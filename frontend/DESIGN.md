@@ -160,6 +160,7 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 - A button that can act only sometimes, such as Import or a search's Clear, stays in place and is off until it can act, so the buttons beside it never move.
 - A busy button's label says what it is doing, such as Saving…. When a control beside it must stay put, as Clear does beside Search, the button keeps the width of its longer label.
 - An action that toggles, such as Pause and Resume, is one button whose label follows the state, so focus stays on it.
+- A button that shows and hides a panel, such as Filters, sets `aria-expanded`. While the panel holds values, the button counts them after its name in `--text-3`, so a closed panel still says the list is narrowed.
 - A destructive or discarding action asks first in a confirmation dialog.
 
 ### Form fields and notices

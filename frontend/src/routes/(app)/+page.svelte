@@ -1,24 +1,31 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
 
-  import SearchIcon from "~icons/lucide/search";
-
-  import { goto, refreshAll } from "$app/navigation";
+  import { goto, refreshAll, snapshot } from "$app/navigation";
   import { page } from "$app/state";
 
   import {
+    SEARCH_MAX_PAGE,
     searchMessages,
     type ApiResult,
     type MessagePage,
+    type SearchPage,
+    type SearchQuery,
     type SearchResult,
   } from "#lib/api.js";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import HistoryDrawer from "#lib/components/HistoryDrawer.svelte";
   import ListHeader from "#lib/components/ListHeader.svelte";
   import MessageTable from "#lib/components/MessageTable.svelte";
+  import ResultsHeader from "#lib/components/ResultsHeader.svelte";
+  import SearchForm from "#lib/components/SearchForm.svelte";
   import { pastTheEndHref, wantedPage } from "#lib/list/pages.js";
-  import { wordsSearch } from "#lib/search/form.js";
-  import { searchOutcome } from "#lib/search/outcome.js";
+  import {
+    emptyForm,
+    filterCount,
+    readForm,
+    type SearchForm as Form,
+  } from "#lib/search/form.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
@@ -78,8 +85,20 @@
   // A search shows in place of the list. It lives only in this page's state,
   // never in its address, so the words stay out of the browser's history and
   // any proxy's log.
-  let words = $state("");
-  type Search = { result: SearchResult | null };
+  let form = $state<Form>(emptyForm());
+  let filtersOpen = $state(false);
+  /** Why the days can't be searched, from the last submit. */
+  let dayProblem = $state<string | null>(null);
+  /** The last submit held nothing to search for, so it shows the list. */
+  let nothingToSearch = $state(false);
+  type Search = {
+    /** What was submitted, at the page asked for. */
+    query: SearchQuery;
+    /** The answer for that page, or null while it loads. */
+    result: SearchResult | null;
+    /** The last page this search answered, kept while another loads. */
+    shown: SearchPage | null;
+  };
   let search = $state<Search | null>(null);
   /** Counts searches, so only the last one's answer shows. */
   let searches = 0;
@@ -96,36 +115,81 @@
         (search.result.kind === "ok" && !search.result.value.fullList)),
   );
 
-  async function runSearch(event: SubmitEvent) {
-    event.preventDefault();
-    if (searching) return;
+  async function runSearch(query: SearchQuery, shown: SearchPage | null) {
     const run = ++searches;
-    const wanted = words.trim();
-    if (wanted === "") {
-      search = null;
-      return;
-    }
-    search = { result: null };
-    const result = await searchMessages(wordsSearch(wanted));
+    search = { query, result: null, shown };
+    const result = await searchMessages(query);
     if (run !== searches || !mounted) return;
     if (result.kind === "session_ended") {
       await goto(signInPath(page.url));
       return;
     }
-    search = { result };
+    search = {
+      query,
+      result,
+      shown: result.kind === "ok" ? result.value : shown,
+    };
+  }
+
+  function submitSearch() {
+    const reading = readForm(form);
+    dayProblem = reading.kind === "invalid" ? reading.problem : null;
+    if (reading.kind === "invalid") return;
+    nothingToSearch = reading.kind === "list";
+    if (reading.kind === "list") {
+      searches++;
+      search = null;
+      return;
+    }
+    void runSearch(reading.query, null);
+  }
+
+  // A turn keeps what was submitted, not what the form holds now.
+  function turnSearch(to: number) {
+    if (search === null) return;
+    window.scrollTo({ top: 0 });
+    void runSearch({ ...search.query, page: to }, search.shown);
   }
 
   function clearSearch() {
     searches++;
-    words = "";
+    form = emptyForm();
+    dayProblem = null;
+    nothingToSearch = false;
     search = null;
   }
 
-  /** The line that says how the search went, read out as it changes. */
-  // Worked out when the answer arrives, so "now" is the answer's time.
-  const outcome = $derived(
-    search ? searchOutcome(search.result, new Date()) : "",
+  const canClear = $derived(
+    search !== null ||
+      nothingToSearch ||
+      dayProblem !== null ||
+      form.words !== "" ||
+      filterCount(form) > 0,
   );
+
+  // Back to this page, from another page or a message's history, shows the
+  // same search without asking again. SvelteKit keeps this in the tab's
+  // session storage.
+  snapshot({
+    capture: () => ({
+      form: $state.snapshot(form),
+      filtersOpen,
+      nothingToSearch,
+      search: $state.snapshot(search),
+    }),
+    restore: (value) => {
+      searches++;
+      form = value.form;
+      filtersOpen = value.filtersOpen;
+      dayProblem = null;
+      nothingToSearch = value.nothingToSearch;
+      search = value.search;
+      // Left before the answer came, so ask again.
+      if (value.search !== null && value.search.result === null) {
+        void runSearch(value.search.query, value.search.shown);
+      }
+    },
+  });
 
   // The list streams, so the load settles before the list arrives. Try again
   // waits for the list too, or a second press would send a second request.
@@ -144,26 +208,44 @@
   // SvelteKit announces the title after each navigation, and only when it
   // changes, so the page number makes Previous and Next heard. It comes from
   // the address, because the list may still be loading when the title is read.
-  const title = $derived(
-    wanted !== null && wanted > 1
+  const title = $derived.by(() => {
+    if (showingResults && search !== null) {
+      return search.query.page > 1
+        ? `Search results, page ${search.query.page}`
+        : "Search results";
+    }
+    return wanted !== null && wanted > 1
       ? `Messages, page ${data.pageParam}`
-      : "Messages",
-  );
+      : "Messages";
+  });
+
+  // A search pages in this page's state, so its page stays out of the
+  // address. The range shows the page asked for at once, from the last total.
+  const searchPager = $derived.by(() => {
+    if (search === null || search.shown === null) return null;
+    const { pageSize, total } = search.shown;
+    if (total === 0) return null;
+    return {
+      page: search.query.page,
+      pageSize,
+      total,
+      label: "Search results",
+      maxPage: SEARCH_MAX_PAGE,
+      onturn: turnSearch,
+    };
+  });
 
   // While another page loads, the pager shows it at once, from the address
   // and the last total. The turn shows where it went before the rows arrive,
   // and on a slow archive the arrows stay put for the next one. A page past
   // the end has no range, and moves back once its answer arrives.
   const pager = $derived.by(() => {
-    if (
-      showingResults ||
-      data.session.kind !== "ok" ||
-      settled?.result.kind !== "ok"
-    ) {
+    if (data.session.kind !== "ok" || settled?.result.kind !== "ok") {
       return null;
     }
     if (list?.kind === "ok") {
-      return list.value.items.length > 0 ? list.value : null;
+      const { page, pageSize, total, items } = list.value;
+      return items.length > 0 ? { page, pageSize, total } : null;
     }
     if (list !== null || wanted === null) return null;
     const { pageSize, total } = settled.result.value;
@@ -204,57 +286,29 @@
 </svelte:head>
 
 <main>
-  <ListHeader title="Messages" {pager} bind:heading />
+  <ListHeader
+    title="Messages"
+    pager={showingResults ? searchPager : pager}
+    bind:heading
+  />
 
   <div class="body">
-    <!-- The input has no name, so a submit before the page has loaded its
-         script sends no words in the address. -->
-    <form class="search" role="search" onsubmit={runSearch}>
-      <!-- The icon and the Search button say what the field is for, so its
-           name is only heard. -->
-      <label class="field words">
-        <span class="visually-hidden">Search messages</span>
-        <SearchIcon />
-        <input
-          type="search"
-          bind:value={words}
-          maxlength="1000"
-          placeholder="Search messages"
-          aria-describedby="words-hint"
-        />
-      </label>
-      <!-- Off, not disabled, while busy, so a focused button keeps its
-           focus. -->
-      <button
-        class="button large submit"
-        type="submit"
-        aria-disabled={searching ? "true" : undefined}
-        ><span class:unused={searching}>Search</span><span
-          class:unused={!searching}>Searching…</span
-        ></button
-      >
-      <!-- Always there, and off until there is something to clear, so Search
-           never moves between two clicks. -->
-      <button
-        class="button large ghost"
-        type="button"
-        disabled={search === null && words === ""}
-        onclick={clearSearch}>Clear</button
-      >
-      <p id="words-hint" class="hint">
-        Searches subject, sender, recipients, text, and attachment names.
-        Capital letters don't matter; accents do.
-      </p>
-    </form>
+    <SearchForm
+      bind:form
+      bind:open={filtersOpen}
+      {searching}
+      {dayProblem}
+      {canClear}
+      onsearch={submitSearch}
+      onclear={clearSearch}
+    />
 
-    {#if search !== null}
-      <p
-        class="outcome"
-        class:problem={search.result !== null && search.result.kind !== "ok"}
-        role="status"
-      >
-        {outcome}
-      </p>
+    {#if search !== null || nothingToSearch}
+      <ResultsHeader
+        result={search?.result ?? null}
+        {nothingToSearch}
+        reach={search?.shown ? SEARCH_MAX_PAGE * search.shown.pageSize : null}
+      />
     {/if}
     {#if showingResults}
       {#if !search?.result}
@@ -301,73 +355,8 @@
     padding: var(--space-24);
   }
 
-  .empty,
-  .outcome {
+  .empty {
     color: var(--text-3);
-  }
-
-  .outcome.problem {
-    color: var(--state-bad-text);
-  }
-
-  /* The buttons sit level with the input, and the hint takes the whole row
-     below them. Under the input alone it wrapped to six lines at 360 px. */
-  .search {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: end;
-    gap: var(--space-4) var(--space-8);
-  }
-
-  .hint {
-    grid-column: 1 / -1;
-    color: var(--text-3);
-    font-size: var(--size-label);
-    line-height: var(--leading-label);
-  }
-
-  /* Both labels share one cell and the unused one is hidden, so the button
-     is always as wide as "Searching…" and Clear, which stops a search,
-     doesn't move while one runs. */
-  .submit {
-    display: inline-grid;
-    place-items: center;
-  }
-
-  .submit > span {
-    grid-area: 1 / 1;
-  }
-
-  .submit > .unused {
-    visibility: hidden;
-  }
-
-  /* The icon sits inside the input's start, over padding kept for it. */
-  .words {
-    position: relative;
-  }
-
-  .words > :global(.icon) {
-    position: absolute;
-    top: 50%;
-    left: var(--space-10);
-    color: var(--text-3);
-    pointer-events: none;
-    translate: 0 -50%;
-  }
-
-  /* An input keeps its default width unless told otherwise, which pushed
-     Clear off a 360 px screen. */
-  .words > input {
-    min-width: 0;
-    padding-inline-start: calc(
-      var(--space-10) + var(--icon-size) + var(--space-8)
-    );
-  }
-
-  .words > input::placeholder {
-    color: var(--text-3);
-    opacity: 1;
   }
 
   @media (max-width: 720px) {

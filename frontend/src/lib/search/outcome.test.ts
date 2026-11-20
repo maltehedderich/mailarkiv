@@ -110,3 +110,34 @@ describe("a search that didn't answer with results", () => {
     expect(searchOutcome(result, NOW)).toBe(sentence);
   });
 });
+
+describe("a search the pages can't show whole", () => {
+  test("past the last page it says how far the pages reach", () => {
+    expect(searchOutcome(found({ total: 100_001 }), NOW, 100_000)).toBe(
+      "100,001 messages match. Only the first 100,000 can be shown. Add words or filters to narrow the search.",
+    );
+    expect(searchOutcome(found({ total: 100_000 }), NOW, 100_000)).toBe(
+      "100,000 messages match.",
+    );
+  });
+
+  test("a page past the reach asks for more words or filters", () => {
+    expect(searchOutcome({ kind: "page_too_deep" }, NOW, 100_000)).toBe(
+      "Search shows at most the first 100,000 results. Add words or filters.",
+    );
+  });
+});
+
+test("fields search couldn't use are named as the form names them", () => {
+  expect(searchOutcome({ kind: "invalid_fields", fields: ["from"] }, NOW)).toBe(
+    "Search couldn't use From. Change it and search again.",
+  );
+  expect(
+    searchOutcome(
+      { kind: "invalid_fields", fields: ["words", "list_date_from"] },
+      NOW,
+    ),
+  ).toBe(
+    "Search couldn't use Search messages, First day. Change them and search again.",
+  );
+});
