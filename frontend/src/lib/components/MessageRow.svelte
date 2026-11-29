@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ArchiveIcon from "~icons/lucide/archive";
+  import ArchiveTimeIcon from "~icons/lucide/calendar-off";
   import DownloadIcon from "~icons/lucide/download";
   import PaperclipIcon from "~icons/lucide/paperclip";
 
@@ -88,12 +88,13 @@
   >
   <!-- The column heads are hidden from screen readers, so values that don't
        name themselves carry their head. The mark keeps its space in every
-       row, so the dates line up. -->
+       row, so the dates line up, and the Date head starts after it. The
+       list explains the mark below its last row. -->
   <span class="date"
     ><span
       class="mark"
       title={message.listDateIsArchiveTime ? "Archive time" : undefined}
-      >{#if message.listDateIsArchiveTime}<ArchiveIcon />{/if}</span
+      >{#if message.listDateIsArchiveTime}<ArchiveTimeIcon />{/if}</span
     ><time datetime={message.listDate}
       ><span class="visually-hidden"
         >{message.listDateIsArchiveTime ? "Archive time " : "Date "}</span

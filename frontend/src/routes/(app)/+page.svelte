@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
 
+  import ArchiveTimeIcon from "~icons/lucide/calendar-off";
+
   import { beforeNavigate, goto, refreshAll } from "$app/navigation";
   import { page } from "$app/state";
 
@@ -377,7 +379,7 @@
     <p class="heads" aria-hidden="true">
       <span>Sender</span>
       <span>Subject</span>
-      <span>Date</span>
+      <span class="date">Date</span>
       <span class="right">Size</span>
     </p>
     {#if items !== null}
@@ -404,6 +406,14 @@
       </ul>
     {/if}
   </div>
+  {#if items?.some((message) => message.listDateIsArchiveTime)}
+    <!-- The mark's title shows only on hover, so its meaning is also here. -->
+    <p class="archive-time">
+      <ArchiveTimeIcon />Marked dates show when MailArkiv first archived the
+      message, because its own date is missing, unreadable, more than 24 hours
+      later, or not read yet.
+    </p>
+  {/if}
 {/snippet}
 
 <HistoryDrawer history={data.history} onclose={closeHistory} />
@@ -538,8 +548,30 @@
     line-height: var(--leading-label);
   }
 
+  /* Every row keeps a slot for the archive time mark before its date. */
+  .heads .date {
+    padding-inline-start: calc(var(--icon-size-small) + var(--space-4));
+  }
+
   .right {
     text-align: right;
+  }
+
+  .archive-time {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-4);
+    color: var(--text-3);
+    font-size: var(--size-label);
+    line-height: var(--leading-label);
+  }
+
+  /* Centred on the first line, however many lines the note takes. */
+  .archive-time :global(.icon) {
+    flex: none;
+    width: var(--icon-size-small);
+    height: var(--icon-size-small);
+    margin-block: calc((var(--leading-label) - var(--icon-size-small)) / 2);
   }
 
   .skeleton li {
