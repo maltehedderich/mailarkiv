@@ -163,3 +163,20 @@ test("a name that looks like an address leaves the real domain whole", async ({
   expect(shown.endCut).toBe(false);
   expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
 });
+
+// A screen reader hears who sent a message as one line, with the name and the
+// address set apart. It used to hear "ceo@example.com x @attacker.example",
+// with no boundary after the name and a break inside the address.
+test("a screen reader hears a sender as one line", async ({ page }) => {
+  await signIn(page);
+  await importSenders(page);
+
+  await expect(rowOf(page, SENDERS.nameIsAddress.subject)).toMatchAriaSnapshot(`
+    - listitem:
+      - text: From ceo@example.com, x@attacker.example
+  `);
+  await expect(rowOf(page, SENDERS.longDomain.subject)).toMatchAriaSnapshot(`
+    - listitem:
+      - text: From ${SENDERS.longDomain.from}
+  `);
+});

@@ -7,20 +7,30 @@
   // A sender on one line: the name cut at its end, then the address cut
   // before its @. Each part is its own <bdi>, so a right-to-left name can't
   // reorder the address.
+  //
+  // A screen reader hears the line as one run of hidden text, "From name,
+  // address", and not the boxes on screen: it read the two halves of a cut
+  // address as two words, and put a space before a comma after the name.
 
   let { sender }: { sender: Sender | null } = $props();
 
   const shown = $derived(senderDisplay(sender));
+  const spoken = $derived(
+    shown.kind === "missing"
+      ? ""
+      : `From ${[shown.name?.text, shown.address?.text].filter(Boolean).join(", ")}`,
+  );
 </script>
 
 {#if shown.kind === "missing"}<span class="missing">{shown.text}</span
   >{:else}<span class="sender"
-    >{#if shown.name !== null}<span class="part name"
-        ><UntrustedText split={shown.name} /></span
+    ><span class="visually-hidden">{spoken}</span>{#if shown.name !== null}<span
+        class="part name"
+        aria-hidden="true"><UntrustedText split={shown.name} /></span
       >{/if}{#if shown.address !== null}<span
         class="part address"
         class:alone={shown.name === null}
-        ><UntrustedText split={shown.address} /></span
+        aria-hidden="true"><UntrustedText split={shown.address} /></span
       >{/if}</span
   >{/if}
 
