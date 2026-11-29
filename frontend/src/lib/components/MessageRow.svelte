@@ -46,7 +46,7 @@
     ),
   );
 
-  // DESIGN.md: the key press must end here. Otherwise it could reach Close once
+  // The key press must end here. Otherwise it could reach Close once
   // the drawer has focus. With a modifier, the browser opens a new tab or window.
   function openOnEnter(event: KeyboardEvent) {
     if (event.key !== "Enter") return;
@@ -130,7 +130,7 @@
     transition: background-color var(--motion-fade);
   }
 
-  /* DESIGN.md: a fill appears at once and fades out. Only a pointer that can
+  /* A fill appears at once and fades out. Only a pointer that can
      hover lights the row, so a tap doesn't leave it lit on a touch screen.
      Keyboard focus on the row or its download lights it the same way. */
   @media (hover: hover) {
@@ -285,10 +285,10 @@
     text-align: right;
   }
 
-  /* DESIGN.md: beside the sidebar, one line leaves the sender too little
-     room. The sender and date take the first line, the subject and size the
-     second, and the download sits across both. Date and size end on one
-     edge. The parent sets the columns. */
+  /* Beside the sidebar, one line leaves the sender too little room. The
+     sender and date take the first line, the subject and size the second,
+     and the download sits across both. Date and size end on one edge. The
+     parent sets the columns. */
   @media (720px < width <= 1040px) {
     li {
       row-gap: var(--space-2);
@@ -324,9 +324,9 @@
     }
   }
 
-  /* DESIGN.md: each row stacks as the sender, the subject, then date and
-     size, with a line between rows. The download sits beside the two lines
-     below the sender. Its fixed column puts every size on one right edge. */
+  /* Each row stacks as the sender, the subject, then date and size, with a
+     line between rows. The download sits beside the two lines below the
+     sender. Its fixed column puts every size on one right edge. */
   @media (max-width: 720px) {
     li {
       grid-template-columns: minmax(0, 1fr) auto var(--control-height-touch);

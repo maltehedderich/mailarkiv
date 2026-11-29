@@ -412,7 +412,8 @@
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
-  /* Above the rows' raised downloads as they scroll under it. Its corners
+  /* Sticky, so the pager stays in view as the list scrolls. Above the rows'
+     raised downloads as they scroll under it. Its corners
      follow the panel's, which a square fill would cover. */
   header {
     position: sticky;
@@ -479,11 +480,11 @@
     min-width: 0;
   }
 
-  /* The columns from DESIGN.md. 185 px fits the widest time, such as
-     "22 May 2026, 09:14:55 +05:30", in Inter at 12 px with tabular numerals,
-     and the archive time mark comes before it. A subgrid's padding doesn't
-     shrink a fixed column, so an edge column includes the rows' padding: 4 px
-     after the download. */
+  /* Sender, subject, date, size, and download. 185 px fits the widest time,
+     such as "22 May 2026, 09:14:55 +05:30", in Inter at 12 px with tabular
+     numerals, and the archive time mark comes before it. A subgrid's padding
+     doesn't shrink a fixed column, so an edge column includes the rows'
+     padding: 4 px after the download. */
   .table {
     --date-width: calc(185px + var(--icon-size-small) + var(--space-4));
 
@@ -541,11 +542,10 @@
     width: 60%;
   }
 
-  /* DESIGN.md: beside the sidebar, one line would leave the sender and
-     subject no room: at 721 px the table is 441 px wide and the fixed
-     columns take 330. So rows take two lines: the sender and date, then the
-     subject and size. MessageRow places its cells, and the skeleton matches
-     its height. */
+  /* Beside the sidebar, one line would leave the sender and subject no room:
+     at 721 px the table is 441 px wide and the fixed columns take 330. So
+     rows take two lines: the sender and date, then the subject and size.
+     MessageRow places its cells, and the skeleton matches its height. */
   @media (720px < width <= 1040px) {
     .table {
       grid-template-columns:
@@ -594,7 +594,7 @@
     }
   }
 
-  /* DESIGN.md: the header row goes, and rows stack. The skeleton keeps the
+  /* The header row goes, and rows stack. The skeleton keeps the
      stacked row's three lines, with the last two as tall as the download
      beside them, so the list doesn't jump when it arrives. */
   @media (max-width: 720px) {
