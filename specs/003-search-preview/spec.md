@@ -214,7 +214,7 @@ The operator documentation states the largest archive that search supports, meas
 - **Very long subject or sender name**: Shortened at the end in rows, in full in the preview. A long name never hides the sender's domain. Long attachment names are shortened in the middle so the extension stays visible.
 - **Sender name that looks like an address**, such as `ceo@example.com` on mail from `x@attacker.example`: The row shows both, set apart, so the name can't pass for the address.
 - **Sender name equal to the address**: The row shows the address once.
-- **Very long sender address**: Shortened before its `@` in rows, so the domain stays visible. A domain too long for its space loses its start, because the end names who owns it.
+- **Very long sender address**: Shortened before its `@` in rows, so the domain stays visible. A domain too long for its space loses its start behind a "…", because the end names who owns it.
 - **No Date header, an unreadable one, or one more than 24 hours later than the first archive time**: The list date is the first archive time, marked as such. The preview says why and shows the header's text, if any.
 - **Date header up to 24 hours later than the first archive time**: Kept, because senders' clocks and time zones are often wrong by hours.
 - **Date header far in the past, such as 1970**: Kept. The message sorts low, and the preview shows the header's text.

@@ -25,14 +25,14 @@
   >{/if}
 
 <style>
-  /* Both parts grow alike until each fits, so a short part shows whole and
-     two long ones share the line half and half. A long name then can't push
-     the domain out of view. */
+  /* The name gives way first. The address keeps its width, up to all but 4em
+     of the line, so a long name can't push the domain out of view, and the
+     name always shows enough to read as one. The line fills its cell, so the
+     address's limit is measured against the cell and not against the text. */
   .sender {
-    display: grid;
-    grid-auto-columns: minmax(0, max-content);
-    grid-auto-flow: column;
+    display: flex;
     column-gap: var(--space-6);
+    width: 100%;
     min-width: 0;
   }
 
@@ -44,11 +44,14 @@
   /* A name can hold "@" and "<", so weight and colour, which it can't fake,
      mark where it ends. */
   .address {
+    flex: none;
+    max-width: calc(100% - 4em - var(--space-6));
     color: var(--text-2);
     font-weight: var(--weight-regular);
   }
 
   .address.alone {
+    max-width: 100%;
     color: var(--text-1);
     font-weight: var(--weight-medium);
   }

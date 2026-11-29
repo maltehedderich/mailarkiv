@@ -210,7 +210,8 @@ A confirmation is a centred native `<dialog>` in `--dialog-width`. Its title nam
 Render every name or string that came from mail, an upload, or a mail server through [`UntrustedText.svelte`](src/lib/components/UntrustedText.svelte): plain text in its own `<bdi>`, with control and bidi characters shown as `--radius-small` code badges such as `U+202E`. Never use `{@html}`.
 
 - A long name is cut where the cut hides the least: a file name in the middle, so its start and extension show, and a domain at its front, so the part that names its owner shows.
-- When two untrusted strings share a line, such as a sender's name and address or a source and folder, the first is medium `--text-1` and the second regular `--text-2`, each isolated on its own. Either can hold any character, so weight and colour are the only boundary. Say which one gives way first, and cap the other so it can't push its neighbour out.
+- A cut never shows part of a character or part of a "…". A start with no room for a character and a whole "…" goes entirely, and an ending cut at its front, such as a long domain, starts with "…".
+- When two untrusted strings share a line, such as a sender's name and address or a source and folder, the first is medium `--text-1` and the second regular `--text-2`, each isolated on its own. Either can hold any character, so weight and colour are the only boundary. Say which one gives way first, and cap the other so it can't push its neighbour out. A sender's name gives way first, and its address keeps all but 4em of the line, so the name still shows enough to read as a name.
 - A mail server's reply keeps `--font-mono`, so its words don't read as MailArkiv's.
 
 ## Do's and Don'ts
