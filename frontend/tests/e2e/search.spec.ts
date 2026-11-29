@@ -251,3 +251,34 @@ test("the search form sits directly above the list", async ({ page }) => {
   expect(importBox.y + importBox.height).toBeLessThanOrEqual(form.y);
   expect(form.y + form.height).toBeLessThanOrEqual(list.y);
 });
+
+// The words field says what it searches and how it matches. Its buttons sit
+// level with the field, and the hint takes the whole row below them, so at
+// 360 px it doesn't wrap into a narrow column.
+for (const width of [1280, 360]) {
+  test(`at ${width} px the words field says what it searches`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await signIn(page);
+    const field = page.getByLabel("Words");
+    await expect(field).toHaveAccessibleDescription(
+      "Searches subject, sender, recipients, text, and attachment names. Capital letters don't matter; accents do.",
+    );
+    const input = (await field.boundingBox())!;
+    for (const name of ["Search", "Clear"]) {
+      const button = (await page
+        .getByRole("button", { name, exact: true })
+        .boundingBox())!;
+      expect(button.y).toBeCloseTo(input.y, 0);
+      expect(button.height).toBeCloseTo(input.height, 0);
+    }
+    const hint = (await page.getByText("Searches subject").boundingBox())!;
+    const clear = (await page
+      .getByRole("button", { name: "Clear" })
+      .boundingBox())!;
+    expect(hint.x).toBeCloseTo(input.x, 0);
+    expect(hint.y).toBeGreaterThanOrEqual(input.y + input.height);
+    expect(hint.x + hint.width).toBeGreaterThan(clear.x);
+  });
+}

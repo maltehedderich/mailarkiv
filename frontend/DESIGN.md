@@ -164,7 +164,7 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 
 ### Form fields and notices
 
-A `field` label wraps a label line above its input. A search field has no browser ×: its Clear button empties the words and the results together. An invalid field gets `aria-invalid="true"` and one line in `--state-bad-text` below it, linked with `aria-describedby`; after a refused submit, focus moves to the first such field. Focus styling overrides the invalid edge, so the active field still changes visibly.
+A `field` label wraps a label line above its input. A hint goes below the field in `--text-3` at label size, tied to the input with `aria-describedby`. When buttons share the field's row, they stay level with the input and the hint takes the whole row below them. A search field has no browser ×: its Clear button empties the words and the results together. An invalid field gets `aria-invalid="true"` and one line in `--state-bad-text` below it, linked with `aria-describedby`; after a refused submit, focus moves to the first such field. Focus styling overrides the invalid edge, so the active field still changes visibly.
 
 A notice above a form is a `--fill-1` box with `--radius-medium`: what happened in `--text-2`, then the next step in `--text-3`. An action's result goes below its submit button, or at the end of a drawer's body in a `role="status"`, so the fields never move.
 

@@ -141,7 +141,10 @@
   }
 
   /** The line that says how the search went, read out as it changes. */
-  const outcome = $derived(search ? searchOutcome(search.result) : "");
+  // Worked out when the answer arrives, so "now" is the answer's time.
+  const outcome = $derived(
+    search ? searchOutcome(search.result, new Date()) : "",
+  );
 
   // The list streams, so the load settles before the list arrives. Try again
   // waits for the list too, or a second press would send a second request.
@@ -320,7 +323,12 @@
     <form class="search" role="search" onsubmit={runSearch}>
       <label class="field words">
         <span>Words</span>
-        <input type="search" bind:value={words} maxlength="1000" />
+        <input
+          type="search"
+          bind:value={words}
+          maxlength="1000"
+          aria-describedby="words-hint"
+        />
       </label>
       <!-- Off, not disabled, while busy, so a focused button keeps its
            focus. -->
@@ -340,6 +348,10 @@
         disabled={search === null && words === ""}
         onclick={clearSearch}>Clear</button
       >
+      <p id="words-hint" class="hint">
+        Searches subject, sender, recipients, text, and attachment names.
+        Capital letters don't matter; accents do.
+      </p>
     </form>
 
     {#if search !== null}
@@ -476,10 +488,20 @@
     color: var(--state-bad-text);
   }
 
+  /* The buttons sit level with the input, and the hint takes the whole row
+     below them. Under the input alone it wrapped to six lines at 360 px. */
   .search {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--space-8);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: end;
+    gap: var(--space-4) var(--space-8);
+  }
+
+  .hint {
+    grid-column: 1 / -1;
+    color: var(--text-3);
+    font-size: var(--size-label);
+    line-height: var(--leading-label);
   }
 
   /* Both labels share one cell and the unused one is hidden, so the button
@@ -500,11 +522,6 @@
 
   /* An input keeps its default width unless told otherwise, which pushed
      Clear off a 360 px screen. */
-  .words {
-    flex: auto;
-    min-width: 0;
-  }
-
   .words > input {
     min-width: 0;
   }
