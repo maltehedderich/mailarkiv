@@ -137,7 +137,7 @@ UI copy follows the Writing rules in [AGENTS.md](../AGENTS.md): sentence case, b
 
 - **State, not verdict.** Name the state and its evidence (`Last successful sync`, `18,342 messages`), never a judgement such as "healthy" or "all good".
 - **Numbers.** Counts carry thousands separators and their noun (`1,284 messages`, `12 new`).
-- **Times.** Use `2 Nov 2026, 09:14:55 +01:00`, in the viewer's time zone with an explicit UTC offset, wherever a person compares times. Format through [`src/lib/format/time.ts`](src/lib/format/time.ts).
+- **Times.** Use `2 Nov 2026, 09:14:55 +01:00`, in the viewer's time zone with an explicit UTC offset, wherever a person compares times. A list row's date reads `2 Nov 2026, 09:14`, because an offset on every row is noise, and shows the full time on hover. Format through [`src/lib/format/time.ts`](src/lib/format/time.ts).
 - **Missing values.** An absent untrusted value reads as a placeholder in parentheses, such as `(no file name)`, in `--text-3` at regular weight, so it can't pass for a real value.
 - **Work in progress.** A busy control says what it's doing (`Saving…`, `Connecting…`). Buttons never spin.
 - **Failed attempts.** Say what happened, then the next step, then where to look if it repeats: `Connect didn't finish within 150 seconds. Nothing was saved. Try again. If this repeats, check the server log.`
@@ -164,24 +164,25 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 
 ### Form fields and notices
 
-A `field` label wraps a label line above its input. A hint goes below the field in `--text-3` at label size, tied to the input with `aria-describedby`. When buttons share the field's row, they stay level with the input and the hint takes the whole row below them. A search field has no browser ×: its Clear button empties the words and the results together. An invalid field gets `aria-invalid="true"` and one line in `--state-bad-text` below it, linked with `aria-describedby`; after a refused submit, focus moves to the first such field. Focus styling overrides the invalid edge, so the active field still changes visibly.
+A `field` label wraps a label line above its input. A view's main search field is the exception: a search icon at the input's start and the Search button beside it say what it is for, so its label is visually hidden and its placeholder repeats it in `--text-3`. No other field has a placeholder, because it is gone once someone types. A hint goes below the field in `--text-3` at label size, tied to the input with `aria-describedby`. When buttons share the field's row, they stay level with the input and the hint takes the whole row below them. A search field has no browser ×: its Clear button empties the words and the results together. An invalid field gets `aria-invalid="true"` and one line in `--state-bad-text` below it, linked with `aria-describedby`; after a refused submit, focus moves to the first such field. Focus styling overrides the invalid edge, so the active field still changes visibly.
 
 A notice above a form is a `--fill-1` box with `--radius-medium`: what happened in `--text-2`, then the next step in `--text-3`. An action's result goes below its submit button, or at the end of a drawer's body in a `role="status"`, so the fields never move.
 
 ### Navigation
 
-The sidebar lists Messages, Sources, and Status, in that order, each with a Lucide icon. An item stays current on every page below it. At 720 px and below the same items become the bottom tabs, icon over label. A status item with active problems carries a pill in `--state-bad-fill` with `--state-bad-text`.
+The sidebar lists Messages, Sources, Import, and Status, in that order, each with a Lucide icon. An item stays current on every page below it. At 720 px and below the same items become the bottom tabs, icon over label. A status item with active problems carries a pill in `--state-bad-fill` with `--state-bad-text`.
 
 ### Lists and rows
 
 - Rows have no dividers and no cards. A row takes `--fill-1` on hover or keyboard focus, and only where the pointer can hover, so a tap leaves nothing lit. A row that opened a drawer stays marked in `--fill-2` until it closes.
 - Rows share column tracks through CSS `subgrid`, so metadata columns line up down the list. Size a fixed column for its widest real value.
 - A row that opens something is one keyboard stop: its name is the link or button and its hit area covers the row. A secondary action, such as download, is a second stop, an icon in `--text-3` that brightens with its row and runs without opening the row.
+- A value that says more on hover, such as a list date's full time, needs to sit above the row's hit area to show its `title`. It does so as a second link to the same place, out of the tab order and hidden from screen readers, so a click on it still opens the row.
 - A list built without table markup hides its visual column header from screen readers and gives unlabelled values a visually hidden label.
 - Skeleton rows keep the real columns and row heights, so the list doesn't jump when data arrives.
 - A mark that only some rows carry after their text, such as the attachment paperclip, ends on its cell's far edge, so the marks form one column.
 - A row mark whose meaning needs words, such as the archive time mark before a date, gets one quiet note under the list while a marked row is on the page. A `title` alone shows only to a pointer that waits. A column head starts where its values start, after any slot kept for a mark.
-- A control that filters or searches a list sits right above it, with its outcome line between them. Other boxes, such as the import box, go above the control.
+- A control that filters or searches a list sits right above it, with its outcome line between them. Other boxes go above the control.
 - An empty list says so in `--text-3`. Where the list is how something gets added, its place holds a `--fill-1` box with a heading, what the thing is, and the view's one primary button, as the empty Sources list does.
 
 ### State marks

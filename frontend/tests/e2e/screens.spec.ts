@@ -14,6 +14,7 @@ import {
   MAILBOX,
   REMOVAL_WARNING,
 } from "./support/sources";
+import { openImport, openMessages } from "./support/views";
 
 // Every screen works by keyboard, at 360 px with no sideways scroll, and
 // meets WCAG 2.2 AA in both themes. Data that didn't arrive says so and
@@ -59,7 +60,9 @@ async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 }
 
+/** Imports a file on the Import view, then returns to the list. */
 async function importFile(page: Page, name: string, buffer = CONTENT) {
+  await openImport(page);
   await page
     .getByLabel("Choose a file")
     .setInputFiles({ name, mimeType: "message/rfc822", buffer });
@@ -67,6 +70,7 @@ async function importFile(page: Page, name: string, buffer = CONTENT) {
   await expect(
     page.getByRole("region", { name: "Notifications" }),
   ).toContainText(/Archived|Already archived/);
+  await openMessages(page);
 }
 
 function rowLink(page: Page) {
@@ -77,17 +81,26 @@ function drawer(page: Page) {
   return page.getByRole("dialog", { name: "History" });
 }
 
-/** Presses Tab until the target has focus, as a keyboard user would. */
-async function tabTo(page: Page, target: Locator) {
+/**
+ * Presses Tab, or Shift+Tab to go back, until the target has focus, as a
+ * keyboard user would.
+ */
+async function tabTo(page: Page, target: Locator, key = "Tab") {
   for (let presses = 0; presses < 40; presses++) {
     if (
       await target.evaluate((element) => element === document.activeElement)
     ) {
       return;
     }
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
-  throw new Error(`Tab never reached ${target}`);
+  throw new Error(`${key} never reached ${target}`);
+}
+
+function navLink(page: Page, name: string) {
+  return page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name });
 }
 
 // Sign-in to download by keyboard alone.
@@ -99,6 +112,9 @@ test("the whole flow works by keyboard", async ({ page }) => {
   await page.keyboard.type(PASSWORD);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await tabTo(page, navLink(page, "Import"));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 
   // Playwright turns on file chooser interception without waiting for it, so
   // a key press sent straight after can beat it and open no chooser. Waiting
@@ -127,6 +143,9 @@ test("the whole flow works by keyboard", async ({ page }) => {
     await page.evaluate(() => document.activeElement === document.body),
   ).toBe(false);
 
+  await tabTo(page, navLink(page, "Messages"), "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
   await tabTo(page, rowLink(page));
   await page.keyboard.press("Enter");
   await expect(drawer(page)).toBeVisible();
@@ -201,6 +220,7 @@ async function visitEveryScreen(
   );
   await check("the list with an import result");
 
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: LONG_NAME,
     mimeType: "message/rfc822",
@@ -217,6 +237,7 @@ async function visitEveryScreen(
   ).toBeVisible();
   await check("the import box with a refusal");
 
+  await openMessages(page);
   await rowLink(page).click();
   await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
   await check("the history");

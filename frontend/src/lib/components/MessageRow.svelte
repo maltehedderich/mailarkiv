@@ -14,7 +14,7 @@
   import { entryName } from "#lib/format/entry.js";
   import { displayName } from "#lib/format/file-name.js";
   import { formatSize } from "#lib/format/size.js";
-  import { formatTime } from "#lib/format/time.js";
+  import { formatListDate, formatTime } from "#lib/format/time.js";
   import { displayParts, displayText } from "#lib/format/untrusted.js";
 
   let { message, historyHref }: { message: Message; historyHref: string } =
@@ -28,6 +28,9 @@
   );
 
   const shownName = $derived(entryName(message.latest));
+  const listDate = $derived(formatListDate(message.listDate));
+
+  let link: HTMLAnchorElement;
 
   // What the link and the download are named by. It has its codes in place,
   // so a label can't be reordered either.
@@ -70,6 +73,7 @@
     ><!-- Its ::after stretches over the row, so the whole row opens the
          history. Keeping focus and scroll lets the dialog give focus back
          to this link. --><a
+      bind:this={link}
       id="history-{message.id}"
       class="link"
       href={historyHref}
@@ -86,20 +90,32 @@
         ></span
       >{/if}</span
   >
-  <!-- The column heads are hidden from screen readers, so values that don't
-       name themselves carry their head. The mark keeps its space in every
-       row, so the dates line up, and the Date head starts after it. The
-       list explains the mark below its last row. -->
-  <span class="date"
+  <!-- A second link to the history, above the row's, so a pointer resting on
+       the date shows the full time with its offset. A click still opens the
+       history, with focus on the row's link, which the dialog returns to.
+       The keyboard and screen readers have that link already, so this one is
+       out of both. The mark keeps its space in every row, so the dates line
+       up, and the Date head starts after it. The list explains the mark
+       below its last row. -->
+  <a
+    class="date"
+    href={historyHref}
+    title={formatTime(message.listDate)}
+    tabindex="-1"
+    aria-hidden="true"
+    data-sveltekit-reset="false"
+    onclick={() => link.focus()}
     ><span
       class="mark"
       title={message.listDateIsArchiveTime ? "Archive time" : undefined}
       >{#if message.listDateIsArchiveTime}<ArchiveTimeIcon />{/if}</span
-    ><time datetime={message.listDate}
-      ><span class="visually-hidden"
-        >{message.listDateIsArchiveTime ? "Archive time " : "Date "}</span
-      >{formatTime(message.listDate)}</time
-    ></span
+    ><time datetime={message.listDate}>{listDate}</time></a
+  >
+  <!-- The column heads are hidden from screen readers, so values that don't
+       name themselves carry their head. -->
+  <span class="visually-hidden"
+    >{message.listDateIsArchiveTime ? "Archive time" : "Date"}
+    {listDate}</span
   >
   <span class="size">{formatSize(message.size)}</span>
   <!-- The page fetches the file, so a failure shows as a toast here. -->
@@ -147,7 +163,7 @@
   }
 
   /* Pressed, waiting for its history, or with its history open. */
-  li:has(.link:active),
+  li:has(.link:active, .date:active),
   li.open {
     background: var(--fill-2);
     transition: none;
@@ -244,17 +260,18 @@
     height: var(--icon-size-small);
   }
 
-  /* Above the link's ::after, so a hover shows its title. */
   .mark {
-    position: relative;
-    z-index: 1;
     width: var(--icon-size-small);
   }
 
+  /* Above the link's ::after, so a hover shows its title. */
   .date {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: var(--space-4);
+    text-decoration: none;
   }
 
   /* Above the link's ::after, so a click here doesn't open the history.
@@ -266,7 +283,8 @@
     color: var(--text-3);
   }
 
-  li:is(:has(:focus-visible), :has(.link:active), .open) .download {
+  li:is(:has(:focus-visible), :has(.link:active, .date:active), .open)
+    .download {
     color: var(--text-2);
   }
 

@@ -2,9 +2,10 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
 
-// A row's date starts on the edge of the "Date" head, marked or not. A date
-// that is the archive time is marked, and one note under the list says what
-// the mark means while a marked row is on the page.
+// A row's date starts on the edge of the "Date" head, marked or not, and
+// gives its full time with the UTC offset on hover. A date that is the
+// archive time is marked, and one note under the list says what the mark
+// means while a marked row is on the page.
 
 const EMAIL = "admin@example.test";
 const PASSWORD = "correct horse battery";
@@ -63,11 +64,21 @@ test("dates line up with their head, and a note explains the mark", async ({
     "Dated",
     "Date: Tue, 1 Sep 2020 10:00:00 +0200\r\n",
   );
-  await expect(rowOf(page, "Dated")).toContainText("1 Sep 2020");
+  // The browser's time zone sets the hour, so only its shape is fixed.
+  await expect(rowOf(page, "Dated").locator("time")).toHaveText(
+    /^1 Sep 2020, \d\d:00$/,
+  );
+  await expect(rowOf(page, "Dated").locator("a:has(time)")).toHaveAttribute(
+    "title",
+    /^1 Sep 2020, \d\d:00:00 [+-]\d\d:\d\d$/,
+  );
+  await expect(rowOf(page, "Dated").getByTitle("Archive time")).toHaveCount(0);
   await expect(page.getByText(NOTE)).toHaveCount(0);
 
   await importMessage(page, "Undated");
-  await expect(rowOf(page, "Undated").locator("[title]")).toHaveCount(1);
+  await expect(rowOf(page, "Undated").getByTitle("Archive time")).toHaveCount(
+    1,
+  );
   await expect(page.getByText(NOTE)).toBeVisible();
 
   const edges = await page.evaluate(() => {
@@ -80,7 +91,7 @@ test("dates line up with their head, and a note explains the mark", async ({
       (span) => span.textContent === "Date",
     )!;
     const times = document.querySelectorAll('[aria-label="Messages"] time');
-    // A time's last child is its visible text, after a hidden label.
+    // A time holds only its visible text.
     return {
       head: left(head),
       times: [...times].map((time) => left(time.lastChild!)),

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
+import { openImport } from "./support/views";
 
 // Paging: every message can be reached a page at a time, and a page past the
 // end moves to the last page.
@@ -197,15 +198,11 @@ test("a page past the end moves to the last page", async ({ page }) => {
 });
 
 // The list is ordered by list date, so an imported message can land on any
-// page. The list stays on its page and counts the new message, and the toast
-// opens it.
-test("an import from a later page stays there, and its toast opens the message", async ({
-  page,
-}) => {
+// page. The toast on the Import view opens it on the list.
+test("an import's toast opens the message on the list", async ({ page }) => {
   await signIn(page);
   await importMany(page, 51);
-  await page.goto(`${server.origin}/?page=2`);
-  await expect(rows(page)).toHaveCount(1);
+  await openImport(page);
 
   await page.getByLabel("Choose a file").setInputFiles({
     name: "newest.eml",
@@ -216,12 +213,12 @@ test("an import from a later page stays there, and its toast opens the message",
 
   const toasts = page.getByRole("region", { name: "Notifications" });
   await expect(toasts).toContainText("Archived");
-  await expect(pages(page)).toContainText("51–52 of 52");
-  await expect(page).toHaveURL(`${server.origin}/?page=2`);
 
   await toasts.getByRole("link", { name: "Open import history" }).click();
-  await expect(page.getByRole("dialog", { name: "History" })).toContainText(
-    "newest.eml",
-  );
-  await expect(page).toHaveURL(/[?&]page=2(&|$)/);
+  const history = page.getByRole("dialog", { name: "History" });
+  await expect(history).toContainText("newest.eml");
+  await expect(page).toHaveURL(/^[^?]*\/\?message=\d+$/);
+
+  await history.getByRole("button", { name: "Close" }).click();
+  await expect(pages(page)).toContainText("1–50 of 52");
 });

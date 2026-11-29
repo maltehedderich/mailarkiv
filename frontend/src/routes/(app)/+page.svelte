@@ -2,12 +2,12 @@
   import { onDestroy, tick } from "svelte";
 
   import ArchiveTimeIcon from "~icons/lucide/calendar-off";
+  import SearchIcon from "~icons/lucide/search";
 
-  import { beforeNavigate, goto, refreshAll } from "$app/navigation";
+  import { goto, refreshAll } from "$app/navigation";
   import { page } from "$app/state";
 
   import {
-    getSession,
     searchMessages,
     type ApiResult,
     type Message,
@@ -16,21 +16,12 @@
   } from "#lib/api.js";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import HistoryDrawer from "#lib/components/HistoryDrawer.svelte";
-  import ImportBox from "#lib/components/ImportBox.svelte";
   import MessageRow from "#lib/components/MessageRow.svelte";
   import Pager from "#lib/components/Pager.svelte";
   import { historyHref } from "#lib/history.js";
-  import { choose } from "#lib/import/choose.js";
-  import { isBusy, type ImportStep } from "#lib/import/step.js";
-  import { upload } from "#lib/import/upload.js";
   import { wordsSearch } from "#lib/search/form.js";
   import { searchOutcome } from "#lib/search/outcome.js";
   import { signInPath } from "#lib/session.js";
-  import {
-    dismissToast,
-    IMPORT_KEY,
-    showToast,
-  } from "#lib/toasts/store.svelte.js";
 
   import type { PageProps } from "./$types";
 
@@ -41,14 +32,6 @@
   onDestroy(() => {
     mounted = false;
   });
-
-  // The page owns the import. Its result is a toast, so it outlives a failed
-  // refresh and a visit to another page.
-  let step = $state<ImportStep>({ kind: "ready" });
-  const busy = $derived(isBusy(step));
-
-  const LEAVE =
-    "An import is still running. If you leave now, the file may not be archived.";
 
   // The latest list that arrived, with the page it is for. A refresh of the
   // same page keeps showing it, so the rows, and the focus in them, stay until
@@ -206,70 +189,6 @@
       : null;
   });
 
-  function chooseFiles(files: File[]) {
-    const choice = choose(files);
-    if (choice.kind === "chosen") step = { kind: "chosen", file: choice.file };
-    if (choice.kind === "refused") {
-      step = { kind: "refused", reason: choice.reason };
-    }
-  }
-
-  async function startImport() {
-    if (step.kind !== "chosen") return;
-    const { file } = step;
-    // The last result stays until the next import starts.
-    dismissToast(IMPORT_KEY);
-    step = { kind: "uploading", file, fraction: 0 };
-    // A session that ended opens sign-in before any byte is sent. Only a
-    // marked 401 changes anything. After any other result the upload goes
-    // ahead, and its own answer decides the outcome.
-    const session = await getSession();
-    if (!mounted) return;
-    if (session.kind === "session_ended") {
-      step = { kind: "chosen", file };
-      await goto(signInPath(page.url));
-      return;
-    }
-    const result = await upload(file, {
-      onProgress: (fraction) => {
-        if (step.kind === "uploading") {
-          step = { kind: "uploading", file, fraction };
-        }
-      },
-      onUploaded: () => {
-        step = { kind: "storing", file };
-      },
-    });
-    if (result.outcome === "session_ended") {
-      if (!mounted) return;
-      step = { kind: "chosen", file };
-      await goto(signInPath(page.url));
-      return;
-    }
-    // The box moves focus to Choose a file if Import had it, and leaves focus
-    // anywhere else alone.
-    step = { kind: "ready" };
-    showToast({ kind: "import", fileName: file.name, result });
-    // Left for another page, so this one doesn't navigate.
-    if (!mounted) return;
-    // The list is ordered by list date, so the message can land on any page.
-    // The list stays on its page with fresh totals, and the toast's link
-    // opens the message. An open history stays open.
-    await refreshAll();
-  }
-
-  // Closing the tab may stop the upload. In-app navigation lets an upload
-  // finish and report through the shared toast store.
-  beforeNavigate((navigation) => {
-    if (!busy || navigation.type === "leave") return;
-    if (navigation.to?.url.pathname === page.url.pathname) return;
-    if (!confirm(LEAVE)) navigation.cancel();
-  });
-
-  function warnBeforeUnload(event: BeforeUnloadEvent) {
-    if (busy) event.preventDefault();
-  }
-
   /** A message whose row gets focus once the list arrives. */
   let rowToFocus: string | null = null;
 
@@ -301,8 +220,6 @@
   <title>{title} · MailArkiv</title>
 </svelte:head>
 
-<svelte:window onbeforeunload={warnBeforeUnload} />
-
 <main>
   <!-- Sticky, with the pager, so the next page is in view wherever the list
        is scrolled. A turn goes to the top of the page. Below the list, the
@@ -315,18 +232,19 @@
   </header>
 
   <div class="body">
-    <!-- Above the search, so the search sits right above the rows it finds. -->
-    <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
-
     <!-- The input has no name, so a submit before the page has loaded its
          script sends no words in the address. -->
     <form class="search" role="search" onsubmit={runSearch}>
+      <!-- The icon and the Search button say what the field is for, so its
+           name is only heard. -->
       <label class="field words">
-        <span>Words</span>
+        <span class="visually-hidden">Search messages</span>
+        <SearchIcon />
         <input
           type="search"
           bind:value={words}
           maxlength="1000"
+          placeholder="Search messages"
           aria-describedby="words-hint"
         />
       </label>
@@ -372,7 +290,10 @@
     {:else if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
     {:else if list?.kind === "ok" && list.value.total === 0}
-      <p class="empty">No mail yet</p>
+      <p class="empty">
+        No mail yet. <a href="/sources">Add a source</a> or
+        <a href="/import">import a file</a>.
+      </p>
     {:else}
       {@render table(
         list?.kind === "ok" && list.value.items.length > 0
@@ -388,7 +309,7 @@
 {#snippet table(items: Message[] | null, label: string)}
   <div class="table">
     <p class="heads" aria-hidden="true">
-      <span>Sender</span>
+      <span>From</span>
       <span>Subject</span>
       <span class="date">Date</span>
       <span class="right">Size</span>
@@ -520,19 +441,41 @@
     visibility: hidden;
   }
 
+  /* The icon sits inside the input's start, over padding kept for it. */
+  .words {
+    position: relative;
+  }
+
+  .words > :global(.icon) {
+    position: absolute;
+    top: 50%;
+    left: var(--space-10);
+    color: var(--text-3);
+    pointer-events: none;
+    translate: 0 -50%;
+  }
+
   /* An input keeps its default width unless told otherwise, which pushed
      Clear off a 360 px screen. */
   .words > input {
     min-width: 0;
+    padding-inline-start: calc(
+      var(--space-10) + var(--icon-size) + var(--space-8)
+    );
   }
 
-  /* Sender, subject, date, size, and download. 185 px fits the widest time,
-     such as "22 May 2026, 09:14:55 +05:30", in Inter at 12 px with tabular
-     numerals, and the archive time mark comes before it. A subgrid's padding
+  .words > input::placeholder {
+    color: var(--text-3);
+    opacity: 1;
+  }
+
+  /* Sender, subject, date, size, and download. 120px fits the widest date,
+     such as "28 May 2026, 00:00", in Inter at 12 px with tabular numerals,
+     and the archive time mark comes before it. A subgrid's padding
      doesn't shrink a fixed column, so an edge column includes the rows'
      padding: 4 px after the download. */
   .table {
-    --date-width: calc(185px + var(--icon-size-small) + var(--space-4));
+    --date-width: calc(120px + var(--icon-size-small) + var(--space-4));
 
     display: grid;
     grid-template-columns:
@@ -654,7 +597,7 @@
     }
 
     .bone.date {
-      width: 140px;
+      width: 90px;
     }
 
     .bone.size {

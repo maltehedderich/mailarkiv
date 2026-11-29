@@ -1,6 +1,7 @@
 <script lang="ts">
   import ActivityIcon from "~icons/lucide/activity";
   import ArchiveIcon from "~icons/lucide/archive";
+  import FileUpIcon from "~icons/lucide/file-up";
   import LogOutIcon from "~icons/lucide/log-out";
   import MailIcon from "~icons/lucide/mail";
 
@@ -103,6 +104,14 @@
       >
         <MailIcon />
         Sources
+      </a>
+      <a
+        class="item"
+        href="/import"
+        aria-current={page.url.pathname === "/import" ? "page" : undefined}
+      >
+        <FileUpIcon />
+        Import
       </a>
       <a
         class="item"

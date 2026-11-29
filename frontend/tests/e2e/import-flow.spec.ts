@@ -6,6 +6,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { startImportGate, type ImportGate } from "./support/proxy";
 import { startServer, type TestServer } from "./support/server";
+import { openImport, openMessages } from "./support/views";
 
 // Import takes two steps, shows progress and then a separate storing state,
 // allows one submission, keeps its result until the next import, and warns
@@ -63,12 +64,14 @@ test.afterEach(async () => {
   await server.stop();
 });
 
+/** Signs in, then opens the Import view. */
 async function signIn(page: Page) {
   await page.goto(gate.origin);
   await page.getByLabel("Email address").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await openImport(page);
 }
 
 /** Counts the uploads the page starts. */
@@ -108,10 +111,10 @@ test("choosing a file shows its name, exact size, and the warning, and stores no
   await expect(importBox(page)).toContainText(`${CONTENT.length} bytes`);
   await expect(importBox(page)).toContainText(WARNING);
   await expect(importButton(page)).toBeEnabled();
-  // The choice alone sends nothing, and the list stays empty after a reload.
+  // The choice alone sends nothing, and the list stays empty.
   await page.waitForTimeout(500);
   expect(imports()).toBe(0);
-  await page.reload();
+  await openMessages(page);
   await expect(page.getByText("No mail yet")).toBeVisible();
 });
 
@@ -156,12 +159,14 @@ test("the result stays until the next import starts", async ({ page }) => {
   await importButton(page).click();
   await expect(result(page)).toContainText("Archived");
 
-  // Opening and closing the history, and choosing the next file, start nothing.
+  // Opening and closing the history on the list, coming back, and choosing
+  // the next file start nothing.
   await result(page).getByRole("link", { name: "Open import history" }).click();
   const drawer = page.getByRole("dialog", { name: "History" });
   await expect(drawer).toBeVisible();
   await drawer.getByRole("button", { name: "Close" }).click();
   await expect(drawer).toBeHidden();
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     ...FILE,
     name: "second.eml",
@@ -196,8 +201,8 @@ test("leaving during an import asks first", async ({ page }) => {
   const confirm = await asked;
   expect(confirm.type()).toBe("confirm");
   await confirm.dismiss();
-  await expect(page).toHaveURL(`${gate.origin}/`);
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await expect(page).toHaveURL(`${gate.origin}/import`);
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 
   // Closing the tab asks too.
   const unloading = page.waitForEvent("dialog");
@@ -313,7 +318,7 @@ test.describe("the browser refuses before uploading", () => {
     page,
   }) => {
     await signIn(page);
-    const heading = page.getByRole("heading", { name: "Messages" });
+    const heading = page.getByRole("heading", { name: "Import" });
 
     // Cancelled everywhere, and only the box offers to copy the file.
     expect(await dragOver(importBox(page))).toEqual({
@@ -425,20 +430,16 @@ test("an import ending moves focus only if Import had it", async ({ page }) => {
   await importButton(page).click();
   await expect(result(page)).toContainText("Archived");
 
-  // Focus left for a row during the upload, and stays there.
+  // Focus left for a link during the upload, and stays there.
   gate.hold();
   await page.getByLabel("Choose a file").setInputFiles(await largeFile());
   await importButton(page).click();
-  // Its row is the older one, so it ends the list once large.eml arrives.
-  const row = page
-    .getByRole("list", { name: "Messages" })
-    .getByRole("link", { name: /^History of/ })
-    .last();
-  await row.focus();
+  const link = page.getByRole("link", { name: "add a source" });
+  await link.focus();
   gate.sendBody();
   gate.answer();
   await expect(result(page)).toContainText("large.eml");
-  await expect(row).toBeFocused();
+  await expect(link).toBeFocused();
 
   // Focus on Import moves to Choose a file when Import turns off, after an
   // import and after a refusal replaces the choice.

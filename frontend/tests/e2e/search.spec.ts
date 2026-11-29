@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
+import { openImport, openMessages } from "./support/views";
 
 // A message is found by a word from its body. The words name people and
 // topics, so they never reach an address the browser, a proxy, or the
@@ -42,20 +43,11 @@ test("a body word finds its message, and no address holds the word", async ({
   page.on("request", (request) => requested.push(request.url()));
 
   await signIn(page);
-
-  await page.getByLabel("Choose a file").setInputFiles({
-    name: "report.eml",
-    mimeType: "message/rfc822",
-    buffer: await readFile(FIXTURE),
-  });
-  await page.getByRole("button", { name: "Import" }).click();
-  await expect(
-    page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
-  ).toHaveCount(1);
+  await importReport(page);
 
   // A new message is searchable within 60 s. Until then it isn't included.
   const results = page.getByRole("list", { name: "Search results" });
-  await page.getByLabel("Words").fill(WORD);
+  await page.getByLabel("Search messages").fill(WORD);
   await expect(async () => {
     await page.getByRole("button", { name: "Search" }).click();
     await expect(page.getByText("1 message matches.")).toBeVisible({
@@ -82,7 +74,7 @@ test("a body word finds its message, and no address holds the word", async ({
   await expect(results.getByRole("listitem")).toHaveCount(1);
 
   await page.getByRole("button", { name: "Clear" }).click();
-  await expect(page.getByLabel("Words")).toHaveValue("");
+  await expect(page.getByLabel("Search messages")).toHaveValue("");
   await expect(
     page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
   ).toHaveCount(1);
@@ -116,7 +108,7 @@ test("Search and Clear stay in place through a search", async ({ page }) => {
     await held;
     await route.continue();
   });
-  await page.getByLabel("Words").fill(WORD);
+  await page.getByLabel("Search messages").fill(WORD);
   await expect(clear).toBeEnabled();
   const sent = page.waitForRequest("**/api/search");
   await search.click();
@@ -128,7 +120,7 @@ test("Search and Clear stay in place through a search", async ({ page }) => {
   expect(await places()).toEqual(before);
 
   await clear.click();
-  await expect(page.getByLabel("Words")).toHaveValue("");
+  await expect(page.getByLabel("Search messages")).toHaveValue("");
   await expect(clear).toBeDisabled();
   expect(await places()).toEqual(before);
 });
@@ -136,9 +128,9 @@ test("Search and Clear stay in place through a search", async ({ page }) => {
 // Clear is the one way to clear: it empties the words and the results
 // together. The browser's own × in the field emptied only the words, and the
 // results stayed for words no longer shown.
-test("the words field has no clear button of its own", async ({ page }) => {
+test("the search field has no clear button of its own", async ({ page }) => {
   await signIn(page);
-  const field = page.getByLabel("Words");
+  const field = page.getByLabel("Search messages");
   await field.fill(WORD);
   const box = (await field.boundingBox())!;
   // Where Chromium draws its ×: 16 to 23 px in from the field's right edge.
@@ -146,13 +138,19 @@ test("the words field has no clear button of its own", async ({ page }) => {
   await expect(field).toHaveValue(WORD);
 });
 
+/** Imports the fixture, then returns to the list, where it is the one row. */
 async function importReport(page: Page) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: "report.eml",
     mimeType: "message/rfc822",
     buffer: await readFile(FIXTURE),
   });
   await page.getByRole("button", { name: "Import" }).click();
+  await expect(
+    page.getByRole("region", { name: "Notifications" }),
+  ).toContainText("Archived");
+  await openMessages(page);
   await expect(
     page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
   ).toHaveCount(1);
@@ -169,7 +167,7 @@ test("a running search says so, and its line holds still", async ({ page }) => {
     await route.continue();
   });
 
-  await page.getByLabel("Words").fill(WORD);
+  await page.getByLabel("Search messages").fill(WORD);
   const sent = page.waitForRequest("**/api/search");
   await page.getByRole("button", { name: "Search" }).click();
   await sent;
@@ -209,7 +207,7 @@ test("an unavailable search leaves the list and its pager", async ({
     }),
   );
 
-  await page.getByLabel("Words").fill(WORD);
+  await page.getByLabel("Search messages").fill(WORD);
   await page.getByRole("button", { name: "Search" }).click();
   await expect(page.locator(".outcome")).toContainText("Search is unavailable");
   await expect(
@@ -224,7 +222,7 @@ test("words with nothing to search for show the whole list and its pager", async
   await signIn(page);
   await importReport(page);
 
-  await page.getByLabel("Words").fill("!!!");
+  await page.getByLabel("Search messages").fill("!!!");
   await page.getByRole("button", { name: "Search" }).click();
   await expect(page.locator(".outcome")).toHaveText(
     "These words have nothing to search for, so this is the whole list.",
@@ -235,33 +233,31 @@ test("words with nothing to search for show the whole list and its pager", async
   await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
 });
 
-// The search form sits right above the rows it searches, with the import box
-// above both, so a reader's eye goes from the words to what they found.
+// The search form leads the view, right above the rows it searches, so a
+// reader's eye goes from the words to what they found. Import has its own
+// view.
 test("the search form sits directly above the list", async ({ page }) => {
   await signIn(page);
   await importReport(page);
 
-  const importBox = (await page
-    .getByRole("region", { name: "Import" })
-    .boundingBox())!;
+  await expect(page.getByRole("region", { name: "Import" })).toHaveCount(0);
   const form = (await page.getByRole("search").boundingBox())!;
   const list = (await page
     .getByRole("list", { name: "Messages" })
     .boundingBox())!;
-  expect(importBox.y + importBox.height).toBeLessThanOrEqual(form.y);
   expect(form.y + form.height).toBeLessThanOrEqual(list.y);
 });
 
-// The words field says what it searches and how it matches. Its buttons sit
+// The search field says what it searches and how it matches. Its buttons sit
 // level with the field, and the hint takes the whole row below them, so at
 // 360 px it doesn't wrap into a narrow column.
 for (const width of [1280, 360]) {
-  test(`at ${width} px the words field says what it searches`, async ({
+  test(`at ${width} px the search field says what it searches`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 800 });
     await signIn(page);
-    const field = page.getByLabel("Words");
+    const field = page.getByLabel("Search messages");
     await expect(field).toHaveAccessibleDescription(
       "Searches subject, sender, recipients, text, and attachment names. Capital letters don't matter; accents do.",
     );
