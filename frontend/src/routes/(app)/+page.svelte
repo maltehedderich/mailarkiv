@@ -249,11 +249,10 @@
     showToast({ kind: "import", fileName: file.name, result });
     // Left for another page, so this one doesn't navigate.
     if (!mounted) return;
-    // The newest message is first, so the list goes back to page 1. An open
-    // history stays open.
-    const url = new URL(page.url.href);
-    url.searchParams.delete("page");
-    await goto(url.pathname + url.search, { refreshAll: true, reset: false });
+    // The list is ordered by list date, so the message can land on any page.
+    // The list stays on its page with fresh totals, and the toast's link
+    // opens the message. An open history stays open.
+    await refreshAll();
   }
 
   // Closing the tab may stop the upload. In-app navigation lets an upload

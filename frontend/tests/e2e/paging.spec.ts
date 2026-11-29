@@ -196,7 +196,10 @@ test("a page past the end moves to the last page", async ({ page }) => {
   await expect(pages(page)).toContainText("51–51 of 51");
 });
 
-test("an import from a later page shows the newest message on page 1", async ({
+// The list is ordered by list date, so an imported message can land on any
+// page. The list stays on its page and counts the new message, and the toast
+// opens it.
+test("an import from a later page stays there, and its toast opens the message", async ({
   page,
 }) => {
   await signIn(page);
@@ -211,14 +214,14 @@ test("an import from a later page shows the newest message on page 1", async ({
   });
   await page.getByRole("button", { name: "Import", exact: true }).click();
 
-  await expect(
-    page.getByRole("region", { name: "Notifications" }),
-  ).toContainText("Archived");
-  await expect(page).toHaveURL(`${server.origin}/`);
-  await expect(
-    rows(page)
-      .first()
-      .getByRole("link", { name: /^History of (newest\.eml|Newest)$/ }),
-  ).toBeVisible();
-  await expect(pages(page)).toContainText("1–50 of 52");
+  const toasts = page.getByRole("region", { name: "Notifications" });
+  await expect(toasts).toContainText("Archived");
+  await expect(pages(page)).toContainText("51–52 of 52");
+  await expect(page).toHaveURL(`${server.origin}/?page=2`);
+
+  await toasts.getByRole("link", { name: "Open import history" }).click();
+  await expect(page.getByRole("dialog", { name: "History" })).toContainText(
+    "newest.eml",
+  );
+  await expect(page).toHaveURL(/[?&]page=2(&|$)/);
 });

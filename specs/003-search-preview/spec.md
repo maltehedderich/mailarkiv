@@ -219,6 +219,7 @@ The operator documentation states the largest archive that search supports, meas
 - **Date header up to 24 hours later than the first archive time**: Kept, because senders' clocks and time zones are often wrong by hours.
 - **Date header far in the past, such as 1970**: Kept. The message sorts low, and the preview shows the header's text.
 - **A message processed after it was listed**: It moves from its first archive time to its sent date in the list.
+- **An import while the list shows a later page**: The list stays on its page and its total counts the new message, which can land on any page because the list is ordered by list date. The import's confirmation links to the message's history.
 - **Text only in HTML**: Searchable through the words in the HTML's text, not its markup.
 - **Text beyond the first 2,000,000 bytes of a body**: Not searchable, and not in the preview.
 - **More than 1,000 parts, or parts nested more than 20 levels deep**: Processing stops at the bound. What was read before it shows and is searchable, and the message is Processed with problems.
