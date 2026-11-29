@@ -40,13 +40,16 @@ depends = ["frontend:build"]
 env = { CGO_ENABLED = "0" }
 run = "go build -o bin/mailarkiv ./cmd/mailarkiv"
 
-# The server looks for the search program beside its own executable.
+# The server looks for the search program beside its own executable. The new
+# binary replaces the old one instead of being copied over it: macOS kills a
+# signed binary whose file changed in place, and a running server keeps the
+# file it started.
 [tasks."search:build"]
 description = "Build the search program, as a static binary on Linux"
 dir = "mailarkiv-search"
 run = [
   "cargo build --release --locked {{ vars.search_target_args }}",
-  "mkdir -p ../bin && cp {{ vars.search_target_dir }}/release/mailarkiv-search ../bin/mailarkiv-search",
+  "mkdir -p ../bin && cp {{ vars.search_target_dir }}/release/mailarkiv-search ../bin/mailarkiv-search.new && mv -f ../bin/mailarkiv-search.new ../bin/mailarkiv-search",
 ]
 
 [tasks."search:build:faults"]
@@ -54,7 +57,7 @@ description = "Build the search program with fault points for the process tests"
 dir = "mailarkiv-search"
 run = [
   "cargo build --locked --features faults {{ vars.search_target_args }}",
-  "mkdir -p ../bin/faults && cp {{ vars.search_target_dir }}/debug/mailarkiv-search ../bin/faults/mailarkiv-search",
+  "mkdir -p ../bin/faults && cp {{ vars.search_target_dir }}/debug/mailarkiv-search ../bin/faults/mailarkiv-search.new && mv -f ../bin/faults/mailarkiv-search.new ../bin/faults/mailarkiv-search",
 ]
 
 [tasks.build]
