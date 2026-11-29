@@ -479,6 +479,48 @@ for (const width of [721, 1041]) {
   });
 }
 
+// The Messages view is wider than the others, because its columns need the
+// room: at 880 px a sender had 240 px at 1440. Its title and its header's
+// last arrow still sit on the list's edges.
+test("at 1440 px the Messages list is 1120 px wide and its header lines up", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  await importFile(page, "statement-29.eml");
+  await expect(rowLink(page)).toBeVisible();
+
+  const edges = await page.evaluate(() => {
+    const row = document.querySelector('[aria-label="Messages"] li')!;
+    const arrows = document.querySelectorAll("header .arrows svg");
+    return {
+      title: document.querySelector("h1")!.getBoundingClientRect().left,
+      text: row.querySelector(".sender")!.getBoundingClientRect().left,
+      // The arrow's glyph sits on the edge, and its button reaches past it.
+      lastArrow: arrows[arrows.length - 1].getBoundingClientRect().right,
+      end: row.querySelector(".download")!.getBoundingClientRect().right,
+    };
+  });
+  expect(edges.title).toBeCloseTo(edges.text, 0);
+  expect(edges.lastArrow).toBeCloseTo(edges.end, 0);
+  // The column is 1120 px less the body's padding on each side.
+  expect(edges.end - edges.text).toBeCloseTo(1120 - 2 * 24, 0);
+
+  // Every other view keeps the narrower column, with its title on its edge.
+  await page.goto(`${server.origin}/status`);
+  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  const status = await page.evaluate(() => {
+    const section = document.querySelector("main section")!;
+    return {
+      title: document.querySelector("h1")!.getBoundingClientRect().left,
+      left: section.getBoundingClientRect().left,
+      width: section.getBoundingClientRect().width,
+    };
+  });
+  expect(status.title).toBeCloseTo(status.left, 0);
+  expect(status.width).toBeCloseTo(880 - 2 * 24, 0);
+});
+
 // At 720 px and below a row stacks. The sender, or the name before
 // processing, keeps the whole width, and the download sits beside the two
 // lines under it. On a line of its own, the download made each row 97 px tall

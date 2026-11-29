@@ -79,7 +79,7 @@ The sizes sit close together, so hierarchy comes from weight and the four text c
 
 Signed-in pages pair a sticky sidebar on `--canvas` with one `--panel` surface inset by `--space-8`. The sidebar's logo row and every view's header are `--header-height` tall, so the logo lines up with the view title. Standalone pages (sign-in and full-page errors) sit directly on `--panel` with no sidebar. A standalone form sits in `--form-width`, a fifth of the way down the viewport rather than centred, so a line added below it never moves its fields.
 
-Every signed-in view centres its body in `--content-width`, and everything in the view starts and ends on that column's edges: the title, row text, section labels, and the header's last control. `--header-inset` puts the header's contents there. A row's padding and hover fill extend into the gutter through a negative margin, so the text doesn't step in from the title. A reader should see one edge, not two.
+Every signed-in view centres its body in `--content-width`, and everything in the view starts and ends on that column's edges: the title, row text, section labels, and the header's last control. Messages is the one exception: it sets `--content-width` to `--list-width` on its `main`, because a sender, a subject, a date, and a size share each row, and at 880 px the sender had 240 px. `--header-inset` puts the header's contents on the edges of whichever width the view's `main` sets. A row's padding and hover fill extend into the gutter through a negative margin, so the text doesn't step in from the title. A reader should see one edge, not two.
 
 Facts sit in a fixed label column beside their values, on Status, on a source's page, and in drawers, so values start on one edge and can be compared down the page.
 

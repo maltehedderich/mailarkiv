@@ -412,6 +412,13 @@
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
+  /* The list's four columns need more room than the other views give: at
+     880 px a sender had 240 px at 1440 px wide. The header follows, because
+     --header-inset reads this width. */
+  main {
+    --content-width: var(--list-width);
+  }
+
   /* Sticky, so the pager stays in view as the list scrolls. Above the rows'
      raised downloads as they scroll under it. Its corners
      follow the panel's, which a square fill would cover. */
