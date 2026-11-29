@@ -115,7 +115,7 @@ The commands in `AGENTS.md` stay, and they change in step 1, with `AGENTS.md` in
 | `mise run check` | `lint`, `typecheck`, `test`, `audit`. CI gates on this | |
 | `mise run sizing` | New, outside `check`. Seeds 5,000,000 messages and measures | Performance, manual |
 
-`search:build` runs `cargo build --release --locked --target x86_64-unknown-linux-musl` and copies the result to `bin/mailarkiv-search`. `search:build:faults` builds with `--features faults` in the dev profile to `bin/faults/mailarkiv-search`, which process tests copy beside the `faults` server binary. `mise run setup` checks for `musl-gcc` and says how to install it. `.github/workflows/check.yml` installs `musl-tools` with `strace`, and caches `~/.cargo/registry` and `mailarkiv-search/target` keyed on `Cargo.lock` and `mise.lock`.
+On Linux, `search:build` runs `cargo build --release --locked --target x86_64-unknown-linux-musl` and copies the result to `bin/mailarkiv-search`. On macOS it leaves out `--target` and builds for the Mac, for development only. `search:build:faults` builds with `--features faults` in the dev profile to `bin/faults/mailarkiv-search`, which process tests copy beside the `faults` server binary. On Linux, `mise run setup` checks for `musl-gcc` and says how to install it. `.github/workflows/check.yml` installs `musl-tools` with `strace`, and caches `~/.cargo/registry` and `mailarkiv-search/target` keyed on `Cargo.lock` and `mise.lock`.
 
 This planning change adds only documents under `specs/003-search-preview/`. Per `AGENTS.md`, the check for it is a review against the constitution and of local links.
 
