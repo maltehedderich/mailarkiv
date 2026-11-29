@@ -311,6 +311,9 @@
   </header>
 
   <div class="body">
+    <!-- Above the search, so the search sits right above the rows it finds. -->
+    <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
+
     <!-- The input has no name, so a submit before the page has loaded its
          script sends no words in the address. -->
     <form class="search" role="search" onsubmit={runSearch}>
@@ -337,8 +340,6 @@
         onclick={clearSearch}>Clear</button
       >
     </form>
-
-    <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
 
     {#if search !== null}
       <p

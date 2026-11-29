@@ -234,3 +234,20 @@ test("words with nothing to search for show the whole list and its pager", async
   ).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
 });
+
+// The search form sits right above the rows it searches, with the import box
+// above both, so a reader's eye goes from the words to what they found.
+test("the search form sits directly above the list", async ({ page }) => {
+  await signIn(page);
+  await importReport(page);
+
+  const importBox = (await page
+    .getByRole("region", { name: "Import" })
+    .boundingBox())!;
+  const form = (await page.getByRole("search").boundingBox())!;
+  const list = (await page
+    .getByRole("list", { name: "Messages" })
+    .boundingBox())!;
+  expect(importBox.y + importBox.height).toBeLessThanOrEqual(form.y);
+  expect(form.y + form.height).toBeLessThanOrEqual(list.y);
+});
