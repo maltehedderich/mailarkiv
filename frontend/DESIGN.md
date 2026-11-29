@@ -179,6 +179,7 @@ The sidebar lists Messages, Sources, and Status, in that order, each with a Luci
 - A row that opens something is one keyboard stop: its name is the link or button and its hit area covers the row. A secondary action, such as download, is a second stop, an icon in `--text-3` that brightens with its row and runs without opening the row.
 - A list built without table markup hides its visual column header from screen readers and gives unlabelled values a visually hidden label.
 - Skeleton rows keep the real columns and row heights, so the list doesn't jump when data arrives.
+- A mark that only some rows carry after their text, such as the attachment paperclip, ends on its cell's far edge, so the marks form one column.
 - A row mark whose meaning needs words, such as the archive time mark before a date, gets one quiet note under the list while a marked row is on the page. A `title` alone shows only to a pointer that waits. A column head starts where its values start, after any slot kept for a mark.
 - A control that filters or searches a list sits right above it, with its outcome line between them. Other boxes, such as the import box, go above the control.
 - An empty list says so in `--text-3`. Where the list is how something gets added, its place holds a `--fill-1` box with a heading, what the thing is, and the view's one primary button, as the empty Sources list does.

@@ -232,6 +232,12 @@
     color: var(--text-3);
   }
 
+  /* On the subject cell's far edge, so the marks down the list form one
+     column. After the subject, they were ragged. */
+  .attachments {
+    margin-inline-start: auto;
+  }
+
   .attachments :global(.icon),
   .mark :global(.icon) {
     width: var(--icon-size-small);
