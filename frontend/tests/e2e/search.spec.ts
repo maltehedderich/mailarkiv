@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
 
@@ -26,18 +26,22 @@ test.afterEach(async () => {
   await server.stop();
 });
 
-test("a body word finds its message, and no address holds the word", async ({
-  page,
-}) => {
-  const requested: string[] = [];
-  page.on("request", (request) => requested.push(request.url()));
-
+async function signIn(page: Page) {
   await server.createAccount("admin@example.test", PASSWORD);
   await page.goto(server.origin);
   await page.getByLabel("Email address").fill("admin@example.test");
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+}
+
+test("a body word finds its message, and no address holds the word", async ({
+  page,
+}) => {
+  const requested: string[] = [];
+  page.on("request", (request) => requested.push(request.url()));
+
+  await signIn(page);
 
   await page.getByLabel("Choose a file").setInputFiles({
     name: "report.eml",
@@ -88,4 +92,56 @@ test("a body word finds its message, and no address holds the word", async ({
   for (const url of requested) {
     expect(url.toLowerCase()).not.toContain(WORD);
   }
+});
+
+// Search and Clear keep their places before, during, and after a search, so
+// a second click lands where the first did. Clear used to appear after the
+// first search and move Search 63 px to the left.
+test("Search and Clear stay in place through a search", async ({ page }) => {
+  await signIn(page);
+  const search = page.getByRole("button", { name: "Search" });
+  const clear = page.getByRole("button", { name: "Clear" });
+  const places = async () => [
+    await search.boundingBox(),
+    await clear.boundingBox(),
+  ];
+
+  // Nothing to clear yet.
+  await expect(clear).toBeDisabled();
+  const before = await places();
+
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/search", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByLabel("Words").fill(WORD);
+  await expect(clear).toBeEnabled();
+  const sent = page.waitForRequest("**/api/search");
+  await search.click();
+  await sent;
+  expect(await places()).toEqual(before);
+
+  answer();
+  await expect(page.getByText("No messages match.")).toBeVisible();
+  expect(await places()).toEqual(before);
+
+  await clear.click();
+  await expect(page.getByLabel("Words")).toHaveValue("");
+  await expect(clear).toBeDisabled();
+  expect(await places()).toEqual(before);
+});
+
+// Clear is the one way to clear: it empties the words and the results
+// together. The browser's own × in the field emptied only the words, and the
+// results stayed for words no longer shown.
+test("the words field has no clear button of its own", async ({ page }) => {
+  await signIn(page);
+  const field = page.getByLabel("Words");
+  await field.fill(WORD);
+  const box = (await field.boundingBox())!;
+  // Where Chromium draws its ×: 16 to 23 px in from the field's right edge.
+  await page.mouse.click(box.x + box.width - 20, box.y + box.height / 2);
+  await expect(field).toHaveValue(WORD);
 });

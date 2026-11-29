@@ -337,11 +337,14 @@
         <input type="search" bind:value={words} maxlength="1000" />
       </label>
       <button class="button large" type="submit">Search</button>
-      {#if search !== null}
-        <button class="button large ghost" type="button" onclick={clearSearch}
-          >Clear</button
-        >
-      {/if}
+      <!-- Always there, and off until there is something to clear, so Search
+           never moves between two clicks. -->
+      <button
+        class="button large ghost"
+        type="button"
+        disabled={search === null && words === ""}
+        onclick={clearSearch}>Clear</button
+      >
     </form>
 
     <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
