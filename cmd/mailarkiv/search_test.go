@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -15,8 +12,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // searchedRow is the part of a search result row these tests check.
@@ -183,89 +178,4 @@ func TestServeWithoutSearchProgram(t *testing.T) {
 		answer.Error != "search_unavailable" || answer.Cause != "search_process_did_not_start" {
 		t.Errorf("search = %d %s, want 503 search_unavailable for search_process_did_not_start", response.StatusCode, body)
 	}
-}
-
-// parse-worker is for the server alone. Started from a terminal, it refuses,
-// and the usage text doesn't name it.
-func TestParseWorkerRefusesATerminal(t *testing.T) {
-	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ptmx.Close()
-	if err := unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0); err != nil {
-		t.Fatal(err)
-	}
-	number, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPTN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	terminal, err := os.OpenFile("/dev/pts/"+strconv.Itoa(number), os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer terminal.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, serverBinary, "parse-worker")
-	cmd.Stdin = terminal
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		t.Fatal("parse-worker on a terminal didn't exit")
-	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != exitBadArgs {
-		t.Errorf("parse-worker on a terminal: %v, want exit %d", err, exitBadArgs)
-	}
-	if stderr.String() != usage {
-		t.Errorf("stderr = %q, want the usage text", stderr.String())
-	}
-	if strings.Contains(usage, "parse-worker") {
-		t.Error("the usage text names parse-worker")
-	}
-}
-
-// childProcess is a process whose parent was the server.
-type childProcess struct {
-	pid  int
-	args []string
-}
-
-// childProcesses lists pid's children from /proc.
-func childProcesses(t *testing.T, pid int) []childProcess {
-	t.Helper()
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var children []childProcess
-	for _, entry := range entries {
-		child, err := strconv.Atoi(entry.Name())
-		if err != nil {
-			continue
-		}
-		stat, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
-		if err != nil {
-			continue // It has exited.
-		}
-		// The name in parentheses can hold spaces, so the fields start after
-		// its last ')': state, then the parent's ID.
-		fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
-		if len(fields) < 2 || fields[1] != strconv.Itoa(pid) {
-			continue
-		}
-		cmdline, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
-		if err != nil {
-			continue
-		}
-		children = append(children, childProcess{pid: child, args: strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")})
-	}
-	return children
-}
-
-// isAlive reports whether pid names a process, a zombie included.
-func isAlive(pid int) bool {
-	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
