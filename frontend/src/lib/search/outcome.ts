@@ -7,8 +7,9 @@ function plural(count: number, one: string, many: string): string {
   return `${counts.format(count)} ${count === 1 ? one : many}`;
 }
 
-/** The line that says how a search went. */
-export function searchOutcome(result: SearchResult): string {
+/** The line that says how a search went. Null is a search still running. */
+export function searchOutcome(result: SearchResult | null): string {
+  if (result === null) return "Searching…";
   switch (result.kind) {
     case "ok": {
       const { total, notIncluded, fullList } = result.value;

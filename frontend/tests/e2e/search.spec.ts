@@ -145,3 +145,92 @@ test("the words field has no clear button of its own", async ({ page }) => {
   await page.mouse.click(box.x + box.width - 20, box.y + box.height / 2);
   await expect(field).toHaveValue(WORD);
 });
+
+async function importReport(page: Page) {
+  await page.getByLabel("Choose a file").setInputFiles({
+    name: "report.eml",
+    mimeType: "message/rfc822",
+    buffer: await readFile(FIXTURE),
+  });
+  await page.getByRole("button", { name: "Import" }).click();
+  await expect(
+    page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
+  ).toHaveCount(1);
+}
+
+// The line under the form says a search is running from its first frame, so
+// it holds its height and the rows below don't jump when the answer arrives.
+test("a running search says so, and its line holds still", async ({ page }) => {
+  await signIn(page);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/search", async (route) => {
+    await held;
+    await route.continue();
+  });
+
+  await page.getByLabel("Words").fill(WORD);
+  const sent = page.waitForRequest("**/api/search");
+  await page.getByRole("button", { name: "Search" }).click();
+  await sent;
+  const line = page.locator(".outcome");
+  await expect(line).toHaveText("Searching…");
+  // Busy, and still focusable, so focus stays on it.
+  const button = page.getByRole("button", { name: "Searching…" });
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  await expect(button).toBeFocused();
+  const running = await line.boundingBox();
+
+  answer();
+  await expect(line).toHaveText("No messages match.");
+  expect(await line.boundingBox()).toEqual(running);
+  await expect(
+    page.getByRole("button", { name: "Search" }),
+  ).not.toHaveAttribute("aria-disabled");
+});
+
+// A search with nothing to show leaves the list and its pager in place,
+// because the line under the form says the list still works.
+test("an unavailable search leaves the list and its pager", async ({
+  page,
+}) => {
+  await signIn(page);
+  await importReport(page);
+  await page.route("**/api/search", (route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "MailArkiv-Response": "1" },
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: "search_unavailable",
+        cause: "search_process_stopped",
+        next_start_at: null,
+      }),
+    }),
+  );
+
+  await page.getByLabel("Words").fill(WORD);
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.locator(".outcome")).toContainText("Search is unavailable");
+  await expect(
+    page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
+  ).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
+});
+
+test("words with nothing to search for show the whole list and its pager", async ({
+  page,
+}) => {
+  await signIn(page);
+  await importReport(page);
+
+  await page.getByLabel("Words").fill("!!!");
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.locator(".outcome")).toHaveText(
+    "These words have nothing to search for, so this is the whole list.",
+  );
+  await expect(
+    page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
+  ).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
+});

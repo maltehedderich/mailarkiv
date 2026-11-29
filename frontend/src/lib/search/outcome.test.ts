@@ -20,6 +20,10 @@ function found(page: Partial<SearchPage>): SearchResult {
   };
 }
 
+test("a search still running says so", () => {
+  expect(searchOutcome(null)).toBe("Searching…");
+});
+
 describe("an answer", () => {
   test.each([
     [{ total: 0 }, "No messages match."],

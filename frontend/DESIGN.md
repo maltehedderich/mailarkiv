@@ -158,6 +158,7 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 
 - A button that can't act is `disabled`. A link, or a submit button that is busy and must keep keyboard focus, uses `aria-disabled="true"` instead.
 - A button that can act only sometimes, such as Import or a search's Clear, stays in place and is off until it can act, so the buttons beside it never move.
+- A busy button's label says what it is doing, such as Saving…. When a control beside it must stay put, as Clear does beside Search, the button keeps the width of its longer label.
 - An action that toggles, such as Pause and Resume, is one button whose label follows the state, so focus stays on it.
 - A destructive or discarding action asks first in a confirmation dialog.
 

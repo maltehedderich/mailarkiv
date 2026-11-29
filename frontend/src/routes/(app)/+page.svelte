@@ -101,8 +101,21 @@
   /** Counts searches, so only the last one's answer shows. */
   let searches = 0;
 
+  const searching = $derived(search !== null && search.result === null);
+  /**
+   * Results replace the list while a search runs and once it has an
+   * answer. A search that failed, or had nothing to search for, leaves the
+   * list and its pager in place under its line.
+   */
+  const showingResults = $derived(
+    search !== null &&
+      (search.result === null ||
+        (search.result.kind === "ok" && !search.result.value.fullList)),
+  );
+
   async function runSearch(event: SubmitEvent) {
     event.preventDefault();
+    if (searching) return;
     const run = ++searches;
     const wanted = words.trim();
     if (wanted === "") {
@@ -126,7 +139,7 @@
   }
 
   /** The line that says how the search went, read out as it changes. */
-  const outcome = $derived(search?.result ? searchOutcome(search.result) : "");
+  const outcome = $derived(search ? searchOutcome(search.result) : "");
 
   // The list streams, so the load settles before the list arrives. Try again
   // waits for the list too, or a second press would send a second request.
@@ -172,7 +185,7 @@
   // the end has no range, and moves back once its answer arrives.
   const pager = $derived.by(() => {
     if (
-      search !== null ||
+      showingResults ||
       data.session.kind !== "ok" ||
       settled?.result.kind !== "ok"
     ) {
@@ -305,7 +318,16 @@
         <span>Words</span>
         <input type="search" bind:value={words} maxlength="1000" />
       </label>
-      <button class="button large" type="submit">Search</button>
+      <!-- Off, not disabled, while busy, so a focused button keeps its
+           focus. -->
+      <button
+        class="button large submit"
+        type="submit"
+        aria-disabled={searching ? "true" : undefined}
+        ><span class:unused={searching}>Search</span><span
+          class:unused={!searching}>Searching…</span
+        ></button
+      >
       <!-- Always there, and off until there is something to clear, so Search
            never moves between two clicks. -->
       <button
@@ -326,7 +348,9 @@
       >
         {outcome}
       </p>
-      {#if search.result === null}
+    {/if}
+    {#if showingResults}
+      {#if !search?.result}
         {@render table(null, "Search results")}
       {:else if search.result.kind === "ok" && search.result.value.items.length > 0}
         {@render table(search.result.value.items, "Search results")}
@@ -446,6 +470,22 @@
     display: flex;
     align-items: flex-end;
     gap: var(--space-8);
+  }
+
+  /* Both labels share one cell and the unused one is hidden, so the button
+     is always as wide as "Searching…" and Clear, which stops a search,
+     doesn't move while one runs. */
+  .submit {
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .submit > span {
+    grid-area: 1 / 1;
+  }
+
+  .submit > .unused {
+    visibility: hidden;
   }
 
   /* An input keeps its default width unless told otherwise, which pushed
