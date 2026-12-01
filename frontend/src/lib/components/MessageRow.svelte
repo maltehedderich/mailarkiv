@@ -302,11 +302,14 @@
   .size {
     color: var(--text-3);
     font-size: var(--size-label);
-    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
+  /* The date keeps Inter's proportional figures. A tabular 1 is wide, with
+     its stem in the middle, so a day such as 13 started 2.5 px inside the
+     Date head. */
   .size {
+    font-variant-numeric: tabular-nums;
     text-align: right;
   }
 

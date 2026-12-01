@@ -71,7 +71,7 @@ Inter Variable (`--font-sans`) sets all interface copy. Geist Mono Variable (`--
 
 The sizes sit close together, so hierarchy comes from weight and the four text colours. A screen rarely needs more than Label, Body, and Section.
 
-- Sizes, counts, and timestamps use `font-variant-numeric: tabular-nums`, and numeric columns align right. Names don't, because tabular numerals widen Inter's hyphen.
+- Sizes, counts, and timestamps use `font-variant-numeric: tabular-nums`, and numeric columns align right. Names don't, because tabular numerals widen Inter's hyphen. A list row's date doesn't either: it starts its column under a head, and Inter's tabular 1 is wide with its stem in the middle, so a day such as 13 would start inside the head's edge.
 - Hashes and codes use `--font-mono` with `font-variant-ligatures: none`. A short hash is the first 8 characters at label size in `--text-3`.
 - A full hash is never shortened. It shows in groups of four so two hashes can be compared by eye, and copying it gives the 64 characters without spaces. Use [`FullHash.svelte`](src/lib/components/FullHash.svelte).
 

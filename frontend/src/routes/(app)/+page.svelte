@@ -470,8 +470,8 @@
   }
 
   /* Sender, subject, date, size, and download. 120px fits the widest date,
-     such as "28 May 2026, 00:00", in Inter at 12 px with tabular numerals,
-     and the archive time mark comes before it. A subgrid's padding
+     such as "30 May 2026, 00:00" at 116 px in Inter at 12 px, and the
+     archive time mark comes before it. A subgrid's padding
      doesn't shrink a fixed column, so an edge column includes the rows'
      padding: 4 px after the download. */
   .table {
