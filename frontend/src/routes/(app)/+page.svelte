@@ -1,33 +1,45 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
 
-  import ArchiveTimeIcon from "~icons/lucide/calendar-off";
-  import SearchIcon from "~icons/lucide/search";
-
-  import { goto, refreshAll } from "$app/navigation";
+  import {
+    afterNavigate,
+    goto,
+    refreshAll,
+    snapshot,
+    type NavigationType,
+  } from "$app/navigation";
   import { page } from "$app/state";
 
   import {
+    SEARCH_MAX_PAGE,
     searchMessages,
     type ApiResult,
-    type Message,
     type MessagePage,
+    type SearchPage,
+    type SearchQuery,
     type SearchResult,
   } from "#lib/api.js";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import HistoryDrawer from "#lib/components/HistoryDrawer.svelte";
-  import MessageRow from "#lib/components/MessageRow.svelte";
-  import Pager from "#lib/components/Pager.svelte";
-  import { historyHref } from "#lib/history.js";
-  import { wordsSearch } from "#lib/search/form.js";
-  import { searchOutcome } from "#lib/search/outcome.js";
+  import ListHeader from "#lib/components/ListHeader.svelte";
+  import MessageTable from "#lib/components/MessageTable.svelte";
+  import ResultsHeader from "#lib/components/ResultsHeader.svelte";
+  import SearchForm from "#lib/components/SearchForm.svelte";
+  import { pastTheEndHref, wantedPage } from "#lib/list/pages.js";
+  import {
+    emptyForm,
+    isEmpty,
+    readForm,
+    refusedFields,
+    type SearchForm as Form,
+  } from "#lib/search/form.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
 
   let { data }: PageProps = $props();
 
-  let heading: HTMLHeadingElement;
+  let heading = $state<HTMLHeadingElement>();
   let mounted = true;
   onDestroy(() => {
     mounted = false;
@@ -69,7 +81,7 @@
       // purpose instead of falling to the page.
       if (before === "unavailable" && result.kind === "ok") {
         await tick();
-        if (document.activeElement === document.body) heading.focus();
+        if (document.activeElement === document.body) heading?.focus();
       }
     });
     return () => {
@@ -80,8 +92,20 @@
   // A search shows in place of the list. It lives only in this page's state,
   // never in its address, so the words stay out of the browser's history and
   // any proxy's log.
-  let words = $state("");
-  type Search = { result: SearchResult | null };
+  let form = $state<Form>(emptyForm());
+  let searchForm: SearchForm | undefined = $state();
+  /** Why the days can't be searched, from the last submit. */
+  let dayProblem = $state<string | null>(null);
+  /** The last submit held nothing to search for, so it shows the list. */
+  let nothingToSearch = $state(false);
+  type Search = {
+    /** What was submitted, at the page asked for. */
+    query: SearchQuery;
+    /** The answer for that page, or null while it loads. */
+    result: SearchResult | null;
+    /** The last page this search answered, kept while another loads. */
+    shown: SearchPage | null;
+  };
   let search = $state<Search | null>(null);
   /** Counts searches, so only the last one's answer shows. */
   let searches = 0;
@@ -98,36 +122,112 @@
         (search.result.kind === "ok" && !search.result.value.fullList)),
   );
 
-  async function runSearch(event: SubmitEvent) {
-    event.preventDefault();
-    if (searching) return;
+  async function runSearch(query: SearchQuery, shown: SearchPage | null) {
     const run = ++searches;
-    const wanted = words.trim();
-    if (wanted === "") {
-      search = null;
-      return;
-    }
-    search = { result: null };
-    const result = await searchMessages(wordsSearch(wanted));
+    search = { query, result: null, shown };
+    const focused = document.activeElement;
+    const result = await searchMessages(query);
     if (run !== searches || !mounted) return;
     if (result.kind === "session_ended") {
       await goto(signInPath(page.url));
       return;
     }
-    search = { result };
+    search = {
+      query,
+      result,
+      shown: result.kind === "ok" ? result.value : shown,
+    };
+    // Focus moves to the first field to change, unless something else was
+    // focused while the search ran.
+    const moved = ![focused, document.body].includes(document.activeElement);
+    if (result.kind === "invalid_fields" && !moved) {
+      searchForm?.showFields(refusedFields(result.fields));
+    }
+  }
+
+  function submitSearch() {
+    const reading = readForm(form);
+    dayProblem = reading.kind === "invalid" ? reading.problem : null;
+    if (reading.kind === "invalid") {
+      searchForm?.showFields(["lastDay"]);
+      return;
+    }
+    nothingToSearch = reading.kind === "list";
+    if (reading.kind !== "search") {
+      searches++;
+      search = null;
+      return;
+    }
+    void runSearch(reading.query, null);
+  }
+
+  // A turn keeps what was submitted, not what the form holds now.
+  function turnSearch(to: number) {
+    if (search === null) return;
+    window.scrollTo({ top: 0 });
+    void runSearch({ ...search.query, page: to }, search.shown);
   }
 
   function clearSearch() {
     searches++;
-    words = "";
+    form = emptyForm();
+    dayProblem = null;
+    nothingToSearch = false;
     search = null;
   }
 
-  /** The line that says how the search went, read out as it changes. */
-  // Worked out when the answer arrives, so "now" is the answer's time.
-  const outcome = $derived(
-    search ? searchOutcome(search.result, new Date()) : "",
+  /** The fields the last search refused, in form order. */
+  const refused = $derived(
+    search?.result?.kind === "invalid_fields"
+      ? refusedFields(search.result.fields)
+      : [],
   );
+
+  const canClear = $derived(
+    search !== null || nothingToSearch || dayProblem !== null || !isEmpty(form),
+  );
+
+  /** How the page was last reached, set before a snapshot is restored. */
+  let arrival: NavigationType | null = null;
+  afterNavigate(({ type }) => {
+    arrival = type;
+  });
+
+  /** Whether the browser loaded this document by Back or Forward. */
+  function loadedByBack(): boolean {
+    const [entry] = performance.getEntriesByType("navigation");
+    return (
+      entry instanceof PerformanceNavigationTiming &&
+      entry.type === "back_forward"
+    );
+  }
+
+  // Back to this page, from another page or a message's history, shows the
+  // same search without asking again. SvelteKit keeps this in the tab's
+  // session storage, so a reload restores it too.
+  snapshot({
+    capture: () => ({
+      form: $state.snapshot(form),
+      nothingToSearch,
+      search: $state.snapshot(search),
+    }),
+    restore: (value) => {
+      searches++;
+      form = value.form;
+      dayProblem = null;
+      nothingToSearch = value.nothingToSearch;
+      search = value.search;
+      // A reload, or in Chromium opening the same address again, enters the
+      // page with an answer that may be old, so the search runs again. Back
+      // and Forward, even from another site, show it as it was. The last
+      // page shown stays, so the pager holds still while the search runs.
+      const reloaded = arrival === "enter" && !loadedByBack();
+      // Left before the answer came, or reloaded, so ask again.
+      if (value.search !== null && (value.search.result === null || reloaded)) {
+        void runSearch(value.search.query, value.search.shown);
+      }
+    },
+  });
 
   // The list streams, so the load settles before the list arrives. Try again
   // waits for the list too, or a second press would send a second request.
@@ -136,51 +236,54 @@
     await data.messages;
   }
 
-  /**
-   * A page past the end, from an old link or a typed address, moves back.
-   * Page 1 has no parameter, as in the pager's links.
-   */
-  async function movePastTheEnd({ items, total, pageSize }: MessagePage) {
-    if (items.length > 0 || total === 0) return;
-    const url = new URL(page.url.href);
-    const last = Math.ceil(total / pageSize);
-    if (last === 1) url.searchParams.delete("page");
-    else url.searchParams.set("page", String(last));
-    await goto(url.pathname + url.search, { replace: true });
+  async function movePastTheEnd(value: MessagePage) {
+    const href = pastTheEndHref(page.url, value);
+    if (href !== null) await goto(href, { replace: true });
   }
 
-  /** The page the address asks for, or null for a value the server refuses. */
-  const wanted = $derived(
-    data.pageParam === null
-      ? 1
-      : /^[1-9]\d*$/.test(data.pageParam)
-        ? Number(data.pageParam)
-        : null,
-  );
+  const wanted = $derived(wantedPage(data.pageParam));
 
   // SvelteKit announces the title after each navigation, and only when it
   // changes, so the page number makes Previous and Next heard. It comes from
   // the address, because the list may still be loading when the title is read.
-  const title = $derived(
-    wanted !== null && wanted > 1
+  const title = $derived.by(() => {
+    if (showingResults && search !== null) {
+      return search.query.page > 1
+        ? `Search results, page ${search.query.page}`
+        : "Search results";
+    }
+    return wanted !== null && wanted > 1
       ? `Messages, page ${data.pageParam}`
-      : "Messages",
-  );
+      : "Messages";
+  });
+
+  // A search pages in this page's state, so its page stays out of the
+  // address. The range shows the page asked for at once, from the last total.
+  const searchPager = $derived.by(() => {
+    if (search === null || search.shown === null) return null;
+    const { pageSize, total } = search.shown;
+    if (total === 0) return null;
+    return {
+      page: search.query.page,
+      pageSize,
+      total,
+      label: "Search results",
+      maxPage: SEARCH_MAX_PAGE,
+      onturn: turnSearch,
+    };
+  });
 
   // While another page loads, the pager shows it at once, from the address
   // and the last total. The turn shows where it went before the rows arrive,
   // and on a slow archive the arrows stay put for the next one. A page past
   // the end has no range, and moves back once its answer arrives.
   const pager = $derived.by(() => {
-    if (
-      showingResults ||
-      data.session.kind !== "ok" ||
-      settled?.result.kind !== "ok"
-    ) {
+    if (data.session.kind !== "ok" || settled?.result.kind !== "ok") {
       return null;
     }
     if (list?.kind === "ok") {
-      return list.value.items.length > 0 ? list.value : null;
+      const { page, pageSize, total, items } = list.value;
+      return items.length > 0 ? { page, pageSize, total } : null;
     }
     if (list !== null || wanted === null) return null;
     const { pageSize, total } = settled.result.value;
@@ -221,71 +324,40 @@
 </svelte:head>
 
 <main>
-  <!-- Sticky, with the pager, so the next page is in view wherever the list
-       is scrolled. A turn goes to the top of the page. Below the list, the
-       next Next was then 2,100 px down at 1280 px wide, and 4,000 at 360. -->
-  <header class="messages-header">
-    <h1 bind:this={heading} tabindex="-1">Messages</h1>
-    {#if pager !== null}
-      <Pager page={pager.page} pageSize={pager.pageSize} total={pager.total} />
-    {/if}
-  </header>
+  <ListHeader
+    title="Messages"
+    pager={showingResults ? searchPager : pager}
+    bind:heading
+  />
 
   <div class="body">
-    <!-- The input has no name, so a submit before the page has loaded its
-         script sends no words in the address. -->
-    <form class="search" role="search" onsubmit={runSearch}>
-      <!-- The icon and the Search button say what the field is for, so its
-           name is only heard. -->
-      <label class="field words">
-        <span class="visually-hidden">Search messages</span>
-        <SearchIcon />
-        <input
-          type="search"
-          bind:value={words}
-          maxlength="1000"
-          placeholder="Search messages"
-          aria-describedby="words-hint"
-        />
-      </label>
-      <!-- Off, not disabled, while busy, so a focused button keeps its
-           focus. -->
-      <button
-        class="button large submit"
-        type="submit"
-        aria-disabled={searching ? "true" : undefined}
-        ><span class:unused={searching}>Search</span><span
-          class:unused={!searching}>Searching…</span
-        ></button
-      >
-      <!-- Always there, and off until there is something to clear, so Search
-           never moves between two clicks. -->
-      <button
-        class="button large ghost"
-        type="button"
-        disabled={search === null && words === ""}
-        onclick={clearSearch}>Clear</button
-      >
-      <p id="words-hint" class="hint">
-        Searches subject, sender, recipients, text, and attachment names.
-        Capital letters don't matter; accents do.
-      </p>
-    </form>
+    <SearchForm
+      bind:this={searchForm}
+      bind:form
+      {searching}
+      {dayProblem}
+      {refused}
+      {canClear}
+      onsearch={submitSearch}
+      onclear={clearSearch}
+    />
 
-    {#if search !== null}
-      <p
-        class="outcome"
-        class:problem={search.result !== null && search.result.kind !== "ok"}
-        role="status"
-      >
-        {outcome}
-      </p>
+    {#if search !== null || nothingToSearch}
+      <ResultsHeader
+        result={search?.result ?? null}
+        query={search?.query ?? null}
+        {nothingToSearch}
+        reach={search?.shown ? SEARCH_MAX_PAGE * search.shown.pageSize : null}
+      />
     {/if}
     {#if showingResults}
       {#if !search?.result}
-        {@render table(null, "Search results")}
+        <MessageTable items={null} label="Search results" />
       {:else if search.result.kind === "ok" && search.result.value.items.length > 0}
-        {@render table(search.result.value.items, "Search results")}
+        <MessageTable
+          items={search.result.value.items}
+          label="Search results"
+        />
       {/if}
     {:else if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
@@ -295,58 +367,15 @@
         <a href="/import">import a file</a>.
       </p>
     {:else}
-      {@render table(
-        list?.kind === "ok" && list.value.items.length > 0
+      <MessageTable
+        items={list?.kind === "ok" && list.value.items.length > 0
           ? list.value.items
-          : null,
-        "Messages",
-      )}
+          : null}
+        label="Messages"
+      />
     {/if}
   </div>
 </main>
-
-<!-- Rows, or skeleton rows while they load. -->
-{#snippet table(items: Message[] | null, label: string)}
-  <div class="table">
-    <p class="heads" aria-hidden="true">
-      <span>From</span>
-      <span>Subject</span>
-      <span class="date">Date</span>
-      <span class="right">Size</span>
-    </p>
-    {#if items !== null}
-      <ul aria-label={label}>
-        {#each items as message (message.id)}
-          <MessageRow
-            {message}
-            historyHref={historyHref(page.url, message.id)}
-          />
-        {/each}
-      </ul>
-    {:else}
-      <!-- Loading, or moving back from past the end. Still, so a slow
-           archive doesn't look busy. -->
-      <ul class="skeleton" aria-hidden="true">
-        {#each { length: 6 }, index (index)}
-          <li>
-            <span class="bone sender"></span>
-            <span class="bone subject"></span>
-            <span class="bone date"></span>
-            <span class="bone size"></span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </div>
-  {#if items?.some((message) => message.listDateIsArchiveTime)}
-    <!-- The mark's title shows only on hover, so its meaning is also here. -->
-    <p class="archive-time">
-      <ArchiveTimeIcon />Marked dates show when MailArkiv first archived the
-      message, because its own date is missing, unreadable, more than 24 hours
-      later, or not read yet.
-    </p>
-  {/if}
-{/snippet}
 
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
@@ -358,40 +387,6 @@
     --content-width: var(--list-width);
   }
 
-  /* Sticky, so the pager stays in view as the list scrolls. Above the rows'
-     raised downloads as they scroll under it. Its corners
-     follow the panel's, which a square fill would cover. */
-  header {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-16);
-    height: var(--header-height);
-    padding: 0 var(--header-inset);
-    border-bottom: 1px solid var(--line);
-    border-radius: var(--radius-large) var(--radius-large) 0 0;
-    background: var(--panel);
-  }
-
-  /* WCAG 2.4.11: focus scrolls a control clear of the header. */
-  :global(html:has(.messages-header)) {
-    scroll-padding-top: var(--header-height);
-  }
-
-  h1 {
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
-  }
-
-  /* Focused only when the content it heads was replaced. */
-  h1:focus {
-    outline: none;
-  }
-
   .body {
     display: grid;
     gap: var(--space-16);
@@ -400,271 +395,13 @@
     padding: var(--space-24);
   }
 
-  .empty,
-  .outcome {
+  .empty {
     color: var(--text-3);
   }
 
-  .outcome.problem {
-    color: var(--state-bad-text);
-  }
-
-  /* The buttons sit level with the input, and the hint takes the whole row
-     below them. Under the input alone it wrapped to six lines at 360 px. */
-  .search {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: end;
-    gap: var(--space-4) var(--space-8);
-  }
-
-  .hint {
-    grid-column: 1 / -1;
-    color: var(--text-3);
-    font-size: var(--size-label);
-    line-height: var(--leading-label);
-  }
-
-  /* Both labels share one cell and the unused one is hidden, so the button
-     is always as wide as "Searching…" and Clear, which stops a search,
-     doesn't move while one runs. */
-  .submit {
-    display: inline-grid;
-    place-items: center;
-  }
-
-  .submit > span {
-    grid-area: 1 / 1;
-  }
-
-  .submit > .unused {
-    visibility: hidden;
-  }
-
-  /* The icon sits inside the input's start, over padding kept for it. */
-  .words {
-    position: relative;
-  }
-
-  .words > :global(.icon) {
-    position: absolute;
-    top: 50%;
-    left: var(--space-10);
-    color: var(--text-3);
-    pointer-events: none;
-    translate: 0 -50%;
-  }
-
-  /* An input keeps its default width unless told otherwise, which pushed
-     Clear off a 360 px screen. */
-  .words > input {
-    min-width: 0;
-    padding-inline-start: calc(
-      var(--space-10) + var(--icon-size) + var(--space-8)
-    );
-  }
-
-  .words > input::placeholder {
-    color: var(--text-3);
-    opacity: 1;
-  }
-
-  /* Sender, subject, date, size, and download. 120px fits the widest date,
-     such as "30 May 2026, 00:00" at 116 px in Inter at 12 px, and the
-     archive time mark comes before it. A subgrid's padding
-     doesn't shrink a fixed column, so an edge column includes the rows'
-     padding: 4 px after the download. */
-  .table {
-    --date-width: calc(120px + var(--icon-size-small) + var(--space-4));
-
-    display: grid;
-    grid-template-columns:
-      minmax(0, 1fr) minmax(0, 1fr) var(--date-width) 62px
-      calc(var(--control-height) + var(--space-4));
-    column-gap: var(--space-12);
-    /* The rows' side padding reaches into the gutter, so names start on the
-       header's edge and only the hover fill extends past it. */
-    margin-inline: calc(-1 * var(--space-10)) calc(-1 * var(--space-4));
-  }
-
-  .heads,
-  ul {
-    display: grid;
-    grid-template-columns: subgrid;
-    grid-column: 1 / -1;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .heads {
-    align-items: center;
-    height: var(--space-32);
-    padding: 0 var(--space-4) 0 var(--space-10);
-    color: var(--text-3);
-    font-size: var(--size-label);
-    font-weight: var(--weight-medium);
-    line-height: var(--leading-label);
-  }
-
-  /* Every row keeps a slot for the archive time mark before its date. */
-  .heads .date {
-    padding-inline-start: calc(var(--icon-size-small) + var(--space-4));
-  }
-
-  .right {
-    text-align: right;
-  }
-
-  .archive-time {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-4);
-    color: var(--text-3);
-    font-size: var(--size-label);
-    line-height: var(--leading-label);
-  }
-
-  /* Centred on the first line, however many lines the note takes. */
-  .archive-time :global(.icon) {
-    flex: none;
-    width: var(--icon-size-small);
-    height: var(--icon-size-small);
-    margin-block: calc((var(--leading-label) - var(--icon-size-small)) / 2);
-  }
-
-  .skeleton li {
-    display: grid;
-    grid-template-columns: subgrid;
-    grid-column: 1 / -1;
-    align-items: center;
-    height: var(--row-height);
-    padding: 0 var(--space-4) 0 var(--space-10);
-  }
-
-  .bone {
-    height: 8px;
-    border-radius: var(--radius-small);
-    background: var(--fill-2);
-  }
-
-  .bone.sender,
-  .bone.subject {
-    width: 60%;
-  }
-
-  /* Beside the sidebar, one line would leave the sender and subject no room:
-     at 721 px the table is 441 px wide and the fixed columns take 330. So
-     rows take two lines: the sender and date, then the subject and size.
-     MessageRow places its cells, and the skeleton matches its height. */
-  @media (720px < width <= 1040px) {
-    .table {
-      grid-template-columns:
-        minmax(0, 1fr) var(--date-width)
-        calc(var(--control-height) + var(--space-4));
-    }
-
-    .heads {
-      display: none;
-    }
-
-    .skeleton li {
-      grid-template-rows: var(--leading-body) var(--leading-body);
-      row-gap: var(--space-2);
-      height: auto;
-      padding-block: var(--space-8);
-    }
-
-    .bone.sender,
-    .bone.date {
-      grid-row: 1;
-    }
-
-    .bone.subject,
-    .bone.size {
-      grid-row: 2;
-    }
-
-    .bone.sender,
-    .bone.subject {
-      grid-column: 1;
-    }
-
-    .bone.date,
-    .bone.size {
-      grid-column: 2;
-      justify-self: end;
-    }
-
-    .bone.date {
-      width: 90px;
-    }
-
-    .bone.size {
-      width: 40px;
-    }
-  }
-
-  /* The header row goes, and rows stack. The skeleton keeps the
-     stacked row's three lines, with the last two as tall as the download
-     beside them, so the list doesn't jump when it arrives. */
   @media (max-width: 720px) {
-    header {
-      padding: 0 var(--space-16);
-      border-radius: 0;
-    }
-
     .body {
       padding: var(--space-16);
-    }
-
-    .table {
-      display: block;
-      margin-inline: calc(-1 * var(--space-8)) calc(-1 * var(--space-4));
-    }
-
-    .heads {
-      display: none;
-    }
-
-    ul {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .skeleton li {
-      grid-template-columns: minmax(0, 1fr) auto var(--control-height-touch);
-      grid-template-rows:
-        var(--leading-body)
-        repeat(2, calc((var(--control-height-touch) - var(--space-2)) / 2));
-      grid-template-areas:
-        "sender sender sender"
-        "subject . ."
-        "date size .";
-      gap: var(--space-2) var(--space-12);
-      height: auto;
-      padding: var(--space-8) var(--space-4) var(--space-8) var(--space-8);
-    }
-
-    .skeleton li:not(:last-child) {
-      border-bottom: 1px solid var(--line);
-    }
-
-    .bone.sender {
-      grid-area: sender;
-    }
-
-    .bone.subject {
-      grid-area: subject;
-    }
-
-    .bone.date {
-      grid-area: date;
-      width: 50%;
-    }
-
-    .bone.size {
-      grid-area: size;
-      width: 40px;
     }
   }
 </style>
