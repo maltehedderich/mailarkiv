@@ -101,7 +101,7 @@ Hierarchy comes from three tonal surface layers (`--canvas` behind `--panel` beh
 A shadow means an element sits above the page:
 
 - `--shadow-panel` frames the main `--panel` surface. In dark mode, surfaces lighten as they rise, so it is only the 1 px `--line` edge.
-- `--shadow-pop` lifts modal drawers, dialogs, and toasts on `--raised`, with `--scrim` behind modal ones.
+- `--shadow-pop` lifts modal drawers, dialogs, popovers, and toasts on `--raised`, with `--scrim` behind modal ones.
 - Nothing else gets a shadow.
 
 Windows High Contrast strips `box-shadow`. Draw every boundary that matters (inputs, notices, toasts) with a `border`, transparent if need be, and pair shadow focus rings with a transparent `outline` so forced-colour modes still paint the edge.
@@ -111,8 +111,8 @@ Windows High Contrast strips `box-shadow`. Draw every boundary that matters (inp
 Corner radii stay tight and mechanical, to match the logo's cabinet geometry:
 
 - `--radius-small`: character-code badges and small marks.
-- `--radius-medium`: buttons, inputs, navigation items, list rows, and inline notices.
-- `--radius-large`: the main `--panel`, drop zones, drawers, dialogs, and toasts.
+- `--radius-medium`: buttons, filter chips, inputs, navigation items, list rows, and inline notices.
+- `--radius-large`: the main `--panel`, drop zones, drawers, dialogs, popovers, and toasts.
 - Pills (`9999px`): only the navigation problem-count badge.
 
 ### Icons and brand marks
@@ -128,6 +128,7 @@ Motion confirms a state change and never decorates it. Nothing loops, and nothin
 - Hover fills appear at once and fade out over `--motion-fade`.
 - Drawers slide in decelerating (`--motion-slide`, `--ease-enter`) and leave faster, accelerating (`--motion-exit`, `--ease-exit`). The scrim fades with them, and the drawer keeps its content until it has gone.
 - Toasts fade in over `--motion-enter`, and the stack rises a few pixels as it appears.
+- Popovers fade in over `--motion-enter`, settling a few pixels down onto their place, and fade out over `--motion-exit`.
 - Skeleton rows are still. A slow archive must not look busy.
 - Under `prefers-reduced-motion: reduce`, nothing animates or fades.
 
@@ -160,7 +161,7 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 - A button that can act only sometimes, such as Import or a search's Clear, stays in place and is off until it can act, so the buttons beside it never move.
 - A busy button's label says what it is doing, such as Saving…. When a control beside it must stay put, as Clear does beside Search, the button keeps the width of its longer label.
 - An action that toggles, such as Pause and Resume, is one button whose label follows the state, so focus stays on it.
-- A button that shows and hides a panel, such as Filters, sets `aria-expanded`. While the panel holds values, the button counts them after its name in `--text-3`, so a closed panel still says the list is narrowed.
+- A button that shows and hides something, such as a filter chip's editor, sets `aria-expanded`.
 - A destructive or discarding action asks first in a confirmation dialog.
 
 ### Form fields and notices
@@ -168,6 +169,25 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 A `field` label wraps a label line above its input. A view's main search field is the exception: a search icon at the input's start and the Search button beside it say what it is for, so its label is visually hidden and its placeholder repeats it in `--text-3`. No other field has a placeholder, because it is gone once someone types. A hint goes below the field in `--text-3` at label size, tied to the input with `aria-describedby`. When buttons share the field's row, they stay level with the input and the hint takes the whole row below them. A search field has no browser ×: its Clear button empties the words and the results together. An invalid field gets `aria-invalid="true"` and one line in `--state-bad-text` below it, linked with `aria-describedby`; after a refused submit, focus moves to the first such field. Focus styling overrides the invalid edge, so the active field still changes visibly.
 
 A notice above a form is a `--fill-1` box with `--radius-medium`: what happened in `--text-2`, then the next step in `--text-3`. An action's result goes below its submit button, or at the end of a drawer's body in a `role="status"`, so the fields never move.
+
+### Filter chips
+
+A list's filters show all the time, as a row of chips between its search field and its outcome line, so a narrowed list says so without anything being opened. Use [`FilterChip.svelte`](src/lib/components/FilterChip.svelte) and the `.chip` class.
+
+- A chip that holds nothing has a dashed `--line-strong` edge, its name, and a chevron, so it reads as a place for a value.
+- A chip that holds a value sits on `--fill-2` with a solid edge and reads `From: anna`: the name in `--text-2`, the value in medium `--text-1`, cut at its end. A remove button follows it, named `Remove From`, and focus stays on the chip when it goes.
+- An on/off filter, such as Has attachments, is one chip with `aria-pressed`. On, it takes the same fill and a check before its name.
+- Chips keep one order, the order the outcome line names filters in, so a chip that gains a value grows in place and nothing else changes order. They wrap where the view is narrow and never scroll sideways, so no set filter hides off screen.
+- Applying, removing, or switching a filter searches at once, with the words as they are typed, so the results always match what the field shows. Words alone wait for the Search button.
+
+### Popovers
+
+A popover edits one thing in place, such as a filter chip's value. It is a `popover="auto"` element with `role="dialog"`, on `--raised` with `--shadow-pop` and `--radius-large`, with no scrim. It sits in the top layer, under what opened it, and stays inside the window.
+
+- It opens with focus in its first field. Its button, or `Enter`, commits and closes it, and focus returns to what opened it.
+- `Escape`, a press outside, or `Tab` out of it closes it without committing. What was typed is dropped, and the next opening starts from the saved value.
+- A refused value keeps it open, or opens it, with the problem line under the field and focus on it. An open popover can cover the outcome line, so the line under the field says what happened on its own.
+- Name it apart from the field inside, such as "From filter" around the field "From", so the field's label stays unique.
 
 ### Navigation
 

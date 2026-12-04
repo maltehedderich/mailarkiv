@@ -122,12 +122,48 @@ function field(page: Page, label: string) {
   return page.getByLabel(label, { exact: true });
 }
 
-async function openFilters(page: Page) {
-  const toggle = page.getByRole("button", { name: /^Filters/ });
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
-    await toggle.click();
-  }
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+function filters(page: Page) {
+  return page.getByRole("group", { name: "Filters" });
+}
+
+/**
+ * A filter's chip, named "From" unset and "From: anna" set. Its Remove
+ * button, "Remove From", doesn't match.
+ */
+function chip(page: Page, label: string) {
+  return filters(page).getByRole("button", {
+    name: new RegExp(`^${label}(:|$)`),
+  });
+}
+
+function attachmentsToggle(page: Page) {
+  return filters(page).getByRole("button", { name: "Has attachments" });
+}
+
+/**
+ * A filter's editor. One that is closing stays on screen while it fades, so
+ * a control in it is always found through its editor.
+ */
+function editor(page: Page, label: string) {
+  return page.getByRole("dialog", { name: `${label} filter` });
+}
+
+/** Sets a text filter, which searches at once. */
+async function setFilter(page: Page, label: string, value: string) {
+  await chip(page, label).click();
+  const dialog = editor(page, label);
+  await dialog.getByLabel(label, { exact: true }).fill(value);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(chip(page, label)).toBeFocused();
+}
+
+/** Fills the Date editor's days, either of which may be empty, and applies. */
+async function setDays(page: Page, first: string, last: string) {
+  await chip(page, "Date").click();
+  const dialog = editor(page, "Date");
+  await dialog.getByLabel("First day", { exact: true }).fill(first);
+  await dialog.getByLabel("Last day", { exact: true }).fill(last);
+  await dialog.getByRole("button", { name: "Apply" }).click();
 }
 
 /**
@@ -330,33 +366,42 @@ test("an unavailable search leaves the list and its pager", async ({
 });
 
 // The server checks fields the form can't, so its refusal names them and
-// opens the filters at the first one, even when they were shut.
+// opens the editor of the first one, in the form's order, with focus in its
+// field.
 test("fields search refuses are named, and the first takes focus", async ({
   page,
 }) => {
   const running = await start();
   await signIn(page, running);
+  let refused = ["list_date_from", "from"];
   await page.route("**/api/search", (route) =>
     route.fulfill({
       status: 400,
       headers: { "MailArkiv-Response": "1" },
       contentType: "application/json",
-      body: JSON.stringify({
-        error: "invalid_fields",
-        fields: ["list_date_from", "from"],
-      }),
+      body: JSON.stringify({ error: "invalid_fields", fields: refused }),
     }),
   );
 
-  const toggle = page.getByRole("button", { name: /^Filters/ });
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await page.getByLabel("Search messages").fill(WORD);
   await page.getByRole("button", { name: "Search" }).click();
   await expect(page.locator(".outcome")).toHaveText(
     "Search couldn't use From and First day. Change them and search again.",
   );
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(field(page, "From")).toBeFocused();
+  const from = editor(page, "From");
+  await expect(from.getByLabel("From", { exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(from).toBeHidden();
+
+  // A refused day opens the Date editor at that day.
+  refused = ["list_date_from"];
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.locator(".outcome")).toHaveText(
+    "Search couldn't use First day. Change it and search again.",
+  );
+  await expect(
+    editor(page, "Date").getByLabel("First day", { exact: true }),
+  ).toBeFocused();
 });
 
 // A forgotten filter is the likeliest reason for no matches, so the line
@@ -365,15 +410,100 @@ test("a search with no matches names its filters", async ({ page }) => {
   const running = await start();
   await signIn(page, running);
 
-  await openFilters(page);
-  await field(page, "From").fill("absendermarke");
-  await field(page, "To").fill("--");
-  await field(page, "Has attachments").check();
-  await page.getByRole("button", { name: /^Filters/ }).click();
-  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await setFilter(page, "From", "absendermarke");
+  await setFilter(page, "To", "--");
+  await attachmentsToggle(page).click();
   await expect(page.locator(".outcome")).toHaveText(
     "No messages match. Filters in use: From and Has attachments.",
   );
+});
+
+// A set filter shows its value on its chip, so a narrowed list says why
+// without opening anything. Remove clears it and searches again at once,
+// and focus stays with the chip.
+test("a set filter shows its value, and Remove clears it and searches again", async ({
+  page,
+}) => {
+  const running = await start();
+  await signIn(page, running);
+  const sent = searchRequests(page);
+  await field(page, "Search messages").fill(WORD);
+
+  await setDays(page, "2026-01-01", "2026-03-31");
+  await expect(chip(page, "Date")).toHaveAccessibleName(
+    "Date: 1 Jan 2026 – 31 Mar 2026",
+  );
+  await setFilter(page, "From", "anna");
+  await expect(chip(page, "From")).toHaveAccessibleName("From: anna");
+  await expect(page.locator(".outcome")).toHaveText(
+    "No messages match. Filters in use: From, First day, and Last day.",
+  );
+  expect(sent).toHaveLength(2);
+  expect(sent[1].postDataJSON()).toMatchObject({ words: WORD, from: "anna" });
+
+  const remove = filters(page).getByRole("button", { name: "Remove From" });
+  await remove.click();
+  await expect(chip(page, "From")).toHaveAccessibleName("From");
+  await expect(chip(page, "From")).toBeFocused();
+  await expect(remove).toHaveCount(0);
+  await expect(page.locator(".outcome")).toHaveText(
+    "No messages match. Filters in use: First day and Last day.",
+  );
+  expect(sent).toHaveLength(3);
+  expect(sent[2].postDataJSON()).toMatchObject({ words: WORD, from: "" });
+});
+
+// Escape closes an editor and drops what was typed in it, so the filter
+// stays as it was, and focus goes back to its chip. The next opening starts
+// from the filter as applied.
+test("Escape closes a filter's editor without applying it", async ({
+  page,
+}) => {
+  const running = await start();
+  await signIn(page, running);
+  const sent = searchRequests(page);
+
+  const from = chip(page, "From");
+  await from.click();
+  const input = editor(page, "From").getByLabel("From", { exact: true });
+  await expect(input).toBeFocused();
+  await input.fill("anna");
+  await page.keyboard.press("Escape");
+  await expect(editor(page, "From")).toBeHidden();
+  await expect(from).toHaveAccessibleName("From");
+  await expect(from).toBeFocused();
+  await expect(page.getByRole("button", { name: "Clear" })).toBeDisabled();
+
+  await from.click();
+  await expect(input).toHaveValue("");
+  expect(sent).toHaveLength(0);
+});
+
+// Has attachments is one button that turns the filter on and off, and each
+// press searches at once.
+test("Has attachments turns on and off, and searches on each press", async ({
+  page,
+}) => {
+  const running = await start();
+  await signIn(page, running);
+  const sent = searchRequests(page);
+  await field(page, "Search messages").fill(WORD);
+  const toggle = attachmentsToggle(page);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".outcome")).toHaveText(
+    "No messages match. Filters in use: Has attachments.",
+  );
+  expect(sent).toHaveLength(1);
+  expect(sent[0].postDataJSON()).toMatchObject({ has_attachments: true });
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".outcome")).toHaveText("No messages match.");
+  expect(sent).toHaveLength(2);
+  expect(sent[1].postDataJSON()).toMatchObject({ has_attachments: false });
 });
 
 test("words with nothing to search for show the whole list and its pager", async ({
@@ -419,9 +549,9 @@ test("the search form sits directly above the list", async ({ page }) => {
 
 // The search field says what it searches and how it matches, in a hint that
 // takes the whole row below the field, so at 360 px it doesn't wrap into a
-// narrow column. At 1280 px Search and Clear sit level with the field. At
-// 360 px the field takes the whole row, and Search and Clear share a row
-// after the filters, so the next press after a filter is a short reach down.
+// narrow column. The filters come below the hint. At 1280 px Search and
+// Clear sit level with the field. At 360 px the field takes the whole row,
+// and Search and Clear share a row between the hint and the filters.
 for (const width of [1280, 360]) {
   test(`at ${width} px the search field says what it searches`, async ({
     page,
@@ -435,9 +565,7 @@ for (const width of [1280, 360]) {
     );
     const input = (await field.boundingBox())!;
     const hint = (await page.getByText("Searches subject").boundingBox())!;
-    const toggle = (await page
-      .getByRole("button", { name: /^Filters/ })
-      .boundingBox())!;
+    const group = (await filters(page).boundingBox())!;
     const [search, clear] = await Promise.all(
       ["Search", "Clear"].map(
         async (name) =>
@@ -448,6 +576,7 @@ for (const width of [1280, 360]) {
     );
     expect(hint.x).toBeCloseTo(input.x, 0);
     expect(hint.y).toBeGreaterThanOrEqual(input.y + input.height);
+    expect(group.x).toBeCloseTo(input.x, 0);
     for (const button of [search, clear]) {
       expect(button.height).toBeCloseTo(input.height, 0);
     }
@@ -456,55 +585,41 @@ for (const width of [1280, 360]) {
         expect(button.y).toBeCloseTo(input.y, 0);
       }
       expect(hint.x + hint.width).toBeGreaterThan(clear.x);
+      expect(group.y).toBeGreaterThanOrEqual(hint.y + hint.height);
     } else {
       expect(input.width).toBeCloseTo(hint.width, 0);
       expect(search.x).toBeCloseTo(input.x, 0);
-      expect(search.y).toBeGreaterThanOrEqual(toggle.y + toggle.height);
+      expect(search.y).toBeGreaterThanOrEqual(hint.y + hint.height);
       expect(clear.y).toBeCloseTo(search.y, 0);
       expect(clear.x).toBeGreaterThanOrEqual(search.x + search.width);
+      expect(group.y).toBeGreaterThanOrEqual(search.y + search.height);
     }
   });
 }
 
-/** Presses Tab until focus leaves from. A date field takes one per part. */
-async function tabPast(page: Page, from: Locator) {
-  for (let presses = 0; presses < 6; presses++) {
-    await page.keyboard.press("Tab");
-    if (
-      !(await from.evaluate((element) => element === document.activeElement))
-    ) {
-      return;
-    }
-  }
-  throw new Error(`Tab never left ${from}`);
-}
-
-// Search comes after the filters it submits, so focus reaches it last. On a
-// wide screen it sits beside the field. At 360 px the form shows in the same
-// order, so focus never jumps back up the page.
+// Focus goes from the words to Search and Clear, then through the filters in
+// the order the outcome line names them. At 360 px the form shows in the
+// same order, so focus never jumps back up the page.
 for (const width of [1280, 360]) {
-  test(`at ${width} px Search and Clear follow the filters in tab order`, async ({
+  test(`at ${width} px Search and Clear come between the words and the filters in tab order`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 800 });
     const running = await start();
     await signIn(page, running);
-    await openFilters(page);
     // Clear is off until there is something to clear, and Tab skips it.
     await field(page, "Search messages").fill(WORD);
 
     const order: [string, Locator][] = [
       ["Search messages", field(page, "Search messages")],
-      ["Filters", page.getByRole("button", { name: /^Filters/ })],
-      ["From", field(page, "From")],
-      ["To", field(page, "To")],
-      ["Subject", field(page, "Subject")],
-      ["Attachment name", field(page, "Attachment name")],
-      ["Has attachments", field(page, "Has attachments")],
-      ["First day", field(page, "First day")],
-      ["Last day", field(page, "Last day")],
       ["Search", page.getByRole("button", { name: "Search", exact: true })],
       ["Clear", page.getByRole("button", { name: "Clear" })],
+      ["From", chip(page, "From")],
+      ["To", chip(page, "To")],
+      ["Subject", chip(page, "Subject")],
+      ["Attachment name", chip(page, "Attachment name")],
+      ["Date", chip(page, "Date")],
+      ["Has attachments", attachmentsToggle(page)],
     ];
 
     if (width === 360) {
@@ -523,72 +638,25 @@ for (const width of [1280, 360]) {
 
     await order[0][1].focus();
     for (let index = 1; index < order.length; index++) {
-      await tabPast(page, order[index - 1][1]);
+      await page.keyboard.press("Tab");
       await expect(order[index][1], order[index][0]).toBeFocused();
     }
   });
 }
 
-/** The first result's box, and the room between the header and tab bar. */
-async function firstResultPlace(page: Page) {
-  const row = (await results(page)
-    .getByRole("listitem")
-    .first()
-    .boundingBox())!;
-  const header = (await page.locator(".list-header").boundingBox())!;
-  const tabBar = (await page
-    .getByRole("navigation", { name: "Main" })
-    .boundingBox())!;
-  return { row, top: header.y + header.height, bottom: tabBar.y };
-}
-
-// At 360 px open filters push the results under the tab bar, so a search
-// scrolls its outcome line up under the header, and the first result shows.
-// Focus stays on Search.
-test("at 360 px with the filters open, a search scrolls its first result into view", async ({
-  page,
-}) => {
-  // Without motion, the scroll has happened by the time the line shows.
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.setViewportSize({ width: 360, height: 800 });
-  const running = await start();
-  await signIn(page, running);
-  await importNumbered(page, running, 3);
-  await field(page, "Search messages").fill("body");
-  await searchUntilAll(page, "3 messages match.");
-
-  await openFilters(page);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  const before = await firstResultPlace(page);
-  expect(before.row.y + before.row.height).toBeGreaterThan(before.bottom);
-
-  const search = page.getByRole("button", { name: "Search", exact: true });
-  const answered = page.waitForResponse("**/api/search");
-  await search.click();
-  await answered;
-  await expect(page.locator(".outcome")).toHaveText("3 messages match.");
-  const { row, top, bottom } = await firstResultPlace(page);
-  expect(row.y).toBeGreaterThanOrEqual(top);
-  expect(row.y + row.height).toBeLessThanOrEqual(bottom);
-  const line = (await page.locator(".outcome").boundingBox())!;
-  expect(line.y).toBeGreaterThanOrEqual(top);
-  expect(line.y).toBeLessThan(row.y);
-  await expect(search).toBeFocused();
-});
-
-// A wide screen keeps Search beside the field, so the page stays where it
-// is, even when the results start below the window.
+// A search leaves the page where it is, even when the results start below
+// the window.
 test("at 1280 px a search doesn't scroll", async ({ page }) => {
   // Without motion, a scroll would have happened by the time the line shows.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.setViewportSize({ width: 1280, height: 400 });
+  // Short enough that the results start below it.
+  await page.setViewportSize({ width: 1280, height: 240 });
   const running = await start();
   await signIn(page, running);
   await importNumbered(page, running, 3);
   await field(page, "Search messages").fill("body");
   await searchUntilAll(page, "3 messages match.");
 
-  await openFilters(page);
   await page.evaluate(() => window.scrollTo(0, 0));
   const answered = page.waitForResponse("**/api/search");
   await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -598,7 +666,7 @@ test("at 1280 px a search doesn't scroll", async ({ page }) => {
     .getByRole("listitem")
     .first()
     .boundingBox())!;
-  expect(row.y).toBeGreaterThan(400);
+  expect(row.y).toBeGreaterThan(240);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
@@ -618,83 +686,89 @@ test("each filter finds exactly its messages, newest first", async ({
     "entwurf",
   ]);
 
-  await openFilters(page);
-  await field(page, "First day").fill("2000-01-01");
+  await setDays(page, "2000-01-01", "");
+  await expect(chip(page, "Date")).toHaveAccessibleName(
+    "Date: 1 Jan 2000 or later",
+  );
   await searchUntilAll(page, "8 messages match.");
 
+  // Each sets one filter, which searches at once, after any words.
   const cases: {
     name: string;
-    fill: Record<string, string>;
-    check?: string;
+    words?: string;
+    filter?: [string, string];
+    days?: [string, string];
+    hasAttachments?: true;
     expected: string[];
   }[] = [
     {
       name: "a complete address in From",
-      fill: { From: "anna@example.com" },
+      filter: ["From", "anna@example.com"],
       expected: ["Rueckfrage", "Vertrag", "Planung"],
     },
     {
       // Not mail.example.com, and not attacker-example.com.
       name: "a domain in From",
-      fill: { From: "example.com" },
+      filter: ["From", "example.com"],
       expected: ["Rueckfrage", "Termin", "Vertrag", "Planung"],
     },
     {
       name: "a word in From",
-      fill: { From: "anna" },
+      filter: ["From", "anna"],
       expected: ["Rueckfrage", "Apfelernte", "Vertrag", "Planung"],
     },
     {
       name: "an address in To",
-      fill: { To: "anna@example.com" },
+      filter: ["To", "anna@example.com"],
       expected: ["Zahlung", "Termin"],
     },
     {
       name: "Subject",
-      fill: { Subject: "termin" },
+      filter: ["Subject", "termin"],
       expected: ["Termin"],
     },
     {
       // Entwurf's body says Vertragsentwurf, but its attachment is Notizen.csv.
       name: "Attachment name",
-      fill: { "Attachment name": "vertrag" },
+      filter: ["Attachment name", "vertrag"],
       expected: ["Vertrag"],
     },
     {
       // A 23-hour day: from 00:00 +01:00 to 00:00 +02:00.
       name: "the day summer time starts",
-      fill: { "First day": "2026-03-29", "Last day": "2026-03-29" },
+      days: ["2026-03-29", "2026-03-29"],
       expected: ["Termin", "Vertrag"],
     },
     {
       // A 25-hour day: from 00:00 +02:00 to 00:00 +01:00.
       name: "the day summer time ends",
-      fill: { "First day": "2026-10-25", "Last day": "2026-10-25" },
+      days: ["2026-10-25", "2026-10-25"],
       expected: ["Rueckfrage", "Rechnung"],
     },
     {
       name: "Has attachments",
-      fill: {},
-      check: "Has attachments",
+      hasAttachments: true,
       expected: ["Entwurf", "Vertrag"],
     },
     {
       name: "words and a filter together",
-      fill: { "Search messages": "vertrag", From: "anna" },
+      words: "vertrag",
+      filter: ["From", "anna"],
       expected: ["Vertrag"],
     },
   ];
 
-  for (const { name, fill, check, expected } of cases) {
+  for (const { name, words, filter, days, hasAttachments, expected } of cases) {
     await test.step(name, async () => {
       await page.getByRole("button", { name: "Clear" }).click();
       await expect(field(page, "Search messages")).toHaveValue("");
-      await expect(field(page, "First day")).toHaveValue("");
-      for (const [label, value] of Object.entries(fill)) {
-        await field(page, label).fill(value);
+      await expect(chip(page, "Date")).toHaveAccessibleName("Date");
+      if (words !== undefined) {
+        await field(page, "Search messages").fill(words);
       }
-      if (check !== undefined) await field(page, check).check();
-      await page.getByRole("button", { name: "Search", exact: true }).click();
+      if (filter !== undefined) await setFilter(page, ...filter);
+      if (days !== undefined) await setDays(page, ...days);
+      if (hasAttachments) await attachmentsToggle(page).click();
       await expect(subjects(page)).toHaveText(expected);
       const count = expected.length;
       await expect(
@@ -706,34 +780,34 @@ test("each filter finds exactly its messages, newest first", async ({
     });
   }
 
+  // The editor stays open at the day to change, and the chip stays unset.
   await test.step("a last day before the first day sends nothing", async () => {
     const sent = searchRequests(page);
     await page.getByRole("button", { name: "Clear" }).click();
-    await field(page, "First day").fill("2026-03-30");
-    await field(page, "Last day").fill("2026-03-29");
-    // With the filters shut, the refusal opens them at the day to change.
-    const toggle = page.getByRole("button", { name: /^Filters/ });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(field(page, "Last day")).toBeFocused();
-    await expect(field(page, "Last day")).toHaveAccessibleDescription(
+    await setDays(page, "2026-03-30", "2026-03-29");
+    const lastDay = editor(page, "Date").getByLabel("Last day", {
+      exact: true,
+    });
+    await expect(lastDay).toBeFocused();
+    await expect(lastDay).toHaveAccessibleDescription(
       "The last day is before the first day.",
     );
-    await expect(field(page, "Last day")).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    );
+    await expect(lastDay).toHaveAttribute("aria-invalid", "true");
+    await expect(chip(page, "Date")).toHaveAccessibleName("Date");
     expect(sent).toHaveLength(0);
+    await page.keyboard.press("Escape");
+    await expect(editor(page, "Date")).toBeHidden();
+    // The refused days never reached the form, so it is empty again.
+    await expect(page.getByRole("button", { name: "Clear" })).toBeDisabled();
   });
 
   await test.step("a form with nothing to search for shows the list", async () => {
     const sent = searchRequests(page);
-    await page.getByRole("button", { name: "Clear" }).click();
     await field(page, "Search messages").fill("?! --");
-    await field(page, "From").fill("@");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await setFilter(page, "From", "@");
+    await expect(page.locator(".outcome")).toHaveText(
+      "These words have nothing to search for, so this is the whole list.",
+    );
     await expect(
       page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
     ).toHaveCount(8);
@@ -813,21 +887,22 @@ test("words and filters reach only the request body", async ({ page }) => {
   await signIn(page, running);
 
   const markers: Record<string, string> = {
-    "Search messages": "wortmarke",
     From: "absendermarke",
     To: "empfaengermarke",
     Subject: "betreffmarke",
     "Attachment name": "anhangmarke",
   };
-  await openFilters(page);
+  await field(page, "Search messages").fill("wortmarke");
+  // Each filter searches as it is set, with the words as typed.
   for (const [label, marker] of Object.entries(markers)) {
-    await field(page, label).fill(marker);
+    await setFilter(page, label, marker);
   }
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  await expect(page.getByText("No messages match.")).toBeVisible();
+  await expect(page.locator(".outcome")).toHaveText(
+    "No messages match. Filters in use: From, To, Subject, and Attachment name.",
+  );
 
-  expect(sent).toHaveLength(1);
-  expect(sent[0].postDataJSON()).toMatchObject({
+  expect(sent).toHaveLength(4);
+  expect(sent[3].postDataJSON()).toMatchObject({
     words: "wortmarke",
     from: "absendermarke",
     to: "empfaengermarke",
@@ -835,7 +910,7 @@ test("words and filters reach only the request body", async ({ page }) => {
     attachment: "anhangmarke",
   });
   const addresses = [...requested, page.url()];
-  for (const marker of Object.values(markers)) {
+  for (const marker of ["wortmarke", ...Object.values(markers)]) {
     for (const address of addresses) {
       expect(address.toLowerCase()).not.toContain(marker);
     }

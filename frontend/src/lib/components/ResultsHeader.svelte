@@ -12,7 +12,6 @@
     query = null,
     nothingToSearch = false,
     reach,
-    line = $bindable(),
   }: {
     /** The answer for the page asked for, or null while it loads. */
     result: SearchResult | null;
@@ -22,8 +21,6 @@
     nothingToSearch?: boolean;
     /** How many results the pages can show, or null before any answered. */
     reach: number | null;
-    /** The line itself, so the page can scroll it into view. */
-    line?: HTMLParagraphElement;
   } = $props();
 
   // Worked out when the answer arrives, so "now" is the answer's time.
@@ -37,19 +34,12 @@
   );
 </script>
 
-<p bind:this={line} class="outcome" role="status">
+<p class="outcome" role="status">
   <span class="what" class:problem>{outcome.what}</span>
   {#if outcome.next !== ""}<span class="next">{outcome.next}</span>{/if}
 </p>
 
 <style>
-  /* Scrolled up under the sticky header, it keeps the room the page leaves
-     above its first line at 720 px and below, so it doesn't touch the
-     header's edge. */
-  .outcome {
-    scroll-margin-top: var(--space-16);
-  }
-
   .what {
     color: var(--text-2);
   }

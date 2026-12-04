@@ -158,6 +158,26 @@ a {
   color: var(--panel);
 }
 
+/* A filter chip. Dashed while it holds nothing, so it reads as a place for a
+   value, and solid on a fill once it holds one. A chip with an editor is a
+   span around its buttons; an on/off chip is one button with aria-pressed. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-height);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-medium);
+}
+
+.chip.set {
+  border-style: solid;
+  background: var(--fill-2);
+}
+
+.button.chip.set:hover {
+  background: var(--fill-3);
+}
+
 /* A form field: label above, input below. */
 .field {
   display: grid;
@@ -285,6 +305,7 @@ dialog.drawer[open]::backdrop {
 
   .button,
   .button.large,
+  .chip,
   .field > input {
     height: var(--control-height-touch);
   }

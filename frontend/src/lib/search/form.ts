@@ -53,7 +53,10 @@ export function isEmpty(form: SearchForm): boolean {
   );
 }
 
-/** How many filters the search will use, for the Filters button. */
+/** Said when the last day is before the first, before any request. */
+export const DAY_ORDER_PROBLEM = "The last day is before the first day.";
+
+/** How many filters the search will use. */
 export function filterCount(form: SearchForm): number {
   const texts = [form.from, form.to, form.subject, form.attachment];
   const days = [form.firstDay, form.lastDay];
@@ -74,10 +77,7 @@ export function readForm(form: SearchForm, page = 1): FormReading {
     form.lastDay !== "" &&
     form.lastDay < form.firstDay
   ) {
-    return {
-      kind: "invalid",
-      problem: "The last day is before the first day.",
-    };
+    return { kind: "invalid", problem: DAY_ORDER_PROBLEM };
   }
   return {
     kind: "search",

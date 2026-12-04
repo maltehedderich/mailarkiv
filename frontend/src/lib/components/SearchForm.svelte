@@ -1,47 +1,84 @@
 <script lang="ts">
-  import { tick } from "svelte";
-  import ChevronIcon from "~icons/lucide/chevron-down";
+  import CheckIcon from "~icons/lucide/check";
   import SearchIcon from "~icons/lucide/search";
 
-  import { filterCount, type SearchForm } from "#lib/search/form.js";
+  import {
+    dayChip,
+    REFUSED_PROBLEM,
+    TEXT_FILTERS,
+    textChip,
+    type TextFilter,
+  } from "#lib/search/filters.js";
+  import { DAY_ORDER_PROBLEM, type SearchForm } from "#lib/search/form.js";
 
+  import FilterChip from "./FilterChip.svelte";
   import FormField from "./FormField.svelte";
 
-  // The search form. The inputs have no name, so a submit before the page
-  // has loaded its script sends nothing, and autocomplete is off, so the
-  // browser keeps no list of what was typed.
+  // The search: words, then a chip for each filter. Every filter shows all
+  // the time, so a list narrowed by one says so without opening anything.
+  // Words alone wait for Search. A filter searches as soon as it is applied,
+  // removed, or turned on or off, with the words as they are typed, so the
+  // results match what the field shows. No input has a name, so a submit
+  // before the page has loaded its script sends nothing, and autocomplete is
+  // off, so the browser keeps no list of what was typed.
 
   let {
     form = $bindable(),
-    open = $bindable(false),
     searching,
     dayProblem,
+    refused,
     canClear,
     onsearch,
     onclear,
   }: {
     form: SearchForm;
-    /** Whether the filters show. */
-    open?: boolean;
     /** A search is running, so Search says so and ignores a second press. */
     searching: boolean;
-    /** Why the days can't be searched, shown under Last day. */
+    /** Why the days can't be searched, from the last search. */
     dayProblem: string | null;
+    /** The fields the last search refused, each marked in its editor. */
+    refused: (keyof SearchForm)[];
     canClear: boolean;
     onsearch: () => void;
     onclear: () => void;
   } = $props();
 
   const id = $props.id();
-  const count = $derived(filterCount(form));
   let words = $state<HTMLInputElement>();
+  let attachments = $state<HTMLButtonElement>();
+  const chips: Partial<Record<TextFilter | "days", FilterChip>> = $state({});
 
-  /** Opens the filters if a field is among them, then focuses the first. */
-  export async function showFields(names: (keyof SearchForm)[]) {
-    if (names.length === 0) return;
-    if (names.some((name) => name !== "words")) open = true;
-    await tick();
-    document.getElementById(`${id}-${names[0]}`)?.focus();
+  // What each editor holds until Apply. Any other way of closing it drops
+  // them, and the next opening starts from the form again.
+  const drafts = $state({
+    from: "",
+    to: "",
+    subject: "",
+    attachment: "",
+    firstDay: "",
+    lastDay: "",
+  });
+  let draftDayProblem = $state<string | null>(null);
+
+  /** Shows the first of these fields, opening its filter, and focuses it. */
+  export function showFields(names: (keyof SearchForm)[]) {
+    const [name] = names;
+    if (name === undefined) return;
+    if (name === "words") words?.focus();
+    else if (name === "hasAttachments") attachments?.focus();
+    else if (name === "firstDay" || name === "lastDay") {
+      chips.days?.show(`${id}-${name}`);
+    } else chips[name]?.show(`${id}-${name}`);
+  }
+
+  function problemFor(field: keyof SearchForm): string | null {
+    return refused.includes(field) ? REFUSED_PROBLEM : null;
+  }
+
+  /** Changes filters and searches, with the words as they are typed. */
+  function apply(changes: Partial<SearchForm>) {
+    Object.assign(form, changes);
+    onsearch();
   }
 
   function submit(event: SubmitEvent) {
@@ -61,130 +98,162 @@
     onclear();
     words?.focus();
   }
+
+  function applyText(event: SubmitEvent, key: TextFilter) {
+    event.preventDefault();
+    chips[key]?.hide();
+    apply({ [key]: drafts[key] });
+  }
+
+  function openDays() {
+    drafts.firstDay = form.firstDay;
+    drafts.lastDay = form.lastDay;
+    draftDayProblem = null;
+  }
+
+  // Days compare as text in their fixed `yyyy-mm-dd` form. A refused range
+  // keeps the editor open at the day to change.
+  function applyDays(event: SubmitEvent) {
+    event.preventDefault();
+    const { firstDay, lastDay } = drafts;
+    if (firstDay !== "" && lastDay !== "" && lastDay < firstDay) {
+      draftDayProblem = DAY_ORDER_PROBLEM;
+      document.getElementById(`${id}-lastDay`)?.focus();
+      return;
+    }
+    chips.days?.hide();
+    apply({ firstDay, lastDay });
+  }
 </script>
 
-<form
-  class="search"
-  role="search"
-  autocomplete="off"
-  novalidate
-  onsubmit={submit}
->
-  <!-- The icon and the Search button say what the field is for, so its name
-       is only heard. -->
-  <label class="field words">
-    <span class="visually-hidden">Search messages</span>
-    <SearchIcon />
-    <input
-      bind:this={words}
-      id="{id}-words"
-      type="search"
-      bind:value={form.words}
-      maxlength="1000"
-      placeholder="Search messages"
-      aria-describedby="{id}-hint"
-      onkeydown={keepWords}
-    />
-  </label>
-  <p id="{id}-hint" class="hint">
-    Searches subject, sender, recipients, text, and attachment names. Capital
-    letters don't matter; accents do.
-  </p>
-  <!-- On a row of its own, so a count that appears here moves nothing. -->
-  <button
-    class="button ghost toggle"
-    type="button"
-    aria-expanded={open}
-    aria-controls="{id}-filters"
-    onclick={() => (open = !open)}
-    >Filters{#if count > 0}<span class="count" aria-hidden="true">{count}</span
-      ><span class="visually-hidden">, {count} in use</span>{/if}<ChevronIcon
-      class="chevron"
-      aria-hidden="true"
-    /></button
-  >
-
-  <div id="{id}-filters" class="filters" hidden={!open}>
-    <FormField
-      label="From"
-      id="{id}-from"
-      bind:value={form.from}
-      maxlength={1000}
-      hint="A name, an address, or a domain such as example.com"
-    />
-    <FormField
-      label="To"
-      id="{id}-to"
-      bind:value={form.to}
-      maxlength={1000}
-      hint="Also matches Cc and Bcc"
-    />
-    <FormField
-      label="Subject"
-      id="{id}-subject"
-      bind:value={form.subject}
-      maxlength={1000}
-    />
-    <FormField
-      label="Attachment name"
-      id="{id}-attachment"
-      bind:value={form.attachment}
-      maxlength={1000}
-    />
-    <!-- Before the days, so the line under Last day pushes no other filter.
-         Above 1040 px it shows after them, on their row. -->
-    <label class="check">
+<div class="search" role="search">
+  <form class="words-row" autocomplete="off" novalidate onsubmit={submit}>
+    <!-- The icon and the Search button say what the field is for, so its
+         name is only heard. -->
+    <label class="field words">
+      <span class="visually-hidden">Search messages</span>
+      <SearchIcon />
       <input
-        id="{id}-hasAttachments"
-        type="checkbox"
-        bind:checked={form.hasAttachments}
+        bind:this={words}
+        id="{id}-words"
+        type="search"
+        bind:value={form.words}
+        maxlength="1000"
+        placeholder="Search messages"
+        aria-describedby="{id}-hint"
+        onkeydown={keepWords}
       />
-      <span>Has attachments</span>
     </label>
-    <div class="days">
-      <FormField
-        label="First day"
-        id="{id}-firstDay"
-        type="date"
-        bind:value={form.firstDay}
-        max={form.lastDay || undefined}
-      />
-      <FormField
-        label="Last day"
-        id="{id}-lastDay"
-        type="date"
-        bind:value={form.lastDay}
-        min={form.firstDay || undefined}
-        problem={dayProblem}
-      />
-    </div>
-  </div>
+    <p id="{id}-hint" class="hint">
+      Searches subject, sender, recipients, text, and attachment names. Capital
+      letters don't matter; accents do.
+    </p>
+    <!-- Off, not disabled, while busy, so a focused button keeps its focus. -->
+    <button
+      class="button large submit"
+      type="submit"
+      aria-disabled={searching ? "true" : undefined}
+      ><span class:unused={searching}>Search</span><span
+        class:unused={!searching}>Searching…</span
+      ></button
+    >
+    <!-- Always there, and off until there is something to clear, so Search
+         never moves between two clicks. -->
+    <button
+      class="button large ghost clear"
+      type="button"
+      disabled={!canClear}
+      onclick={clear}>Clear</button
+    >
+  </form>
 
-  <!-- After the filters they submit, so focus reaches them last. Off, not
-       disabled, while busy, so a focused button keeps its focus. -->
-  <button
-    class="button large submit"
-    type="submit"
-    aria-disabled={searching ? "true" : undefined}
-    ><span class:unused={searching}>Search</span><span class:unused={!searching}
-      >Searching…</span
-    ></button
-  >
-  <!-- Always there, and off until there is something to clear, so Search
-       never moves between two clicks. -->
-  <button
-    class="button large ghost clear"
-    type="button"
-    disabled={!canClear}
-    onclick={clear}>Clear</button
-  >
-</form>
+  <!-- In the order the outcome line names them. -->
+  <div class="filters" role="group" aria-label="Filters">
+    {#each TEXT_FILTERS as filter (filter.key)}
+      <FilterChip
+        bind:this={chips[filter.key]}
+        label={filter.label}
+        value={textChip(form[filter.key])}
+        onopen={() => (drafts[filter.key] = form[filter.key])}
+        onremove={() => apply({ [filter.key]: "" })}
+      >
+        <form
+          class="edit"
+          autocomplete="off"
+          novalidate
+          onsubmit={(event) => applyText(event, filter.key)}
+        >
+          <FormField
+            label={filter.label}
+            id="{id}-{filter.key}"
+            bind:value={drafts[filter.key]}
+            maxlength={1000}
+            hint={filter.hint}
+            problem={problemFor(filter.key)}
+          />
+          <div class="actions">
+            <button class="button large" type="submit">Apply</button>
+          </div>
+        </form>
+      </FilterChip>
+    {/each}
+
+    <FilterChip
+      bind:this={chips.days}
+      label="Date"
+      value={dayChip(form)}
+      onopen={openDays}
+      onremove={() => apply({ firstDay: "", lastDay: "" })}
+    >
+      <form class="edit" autocomplete="off" novalidate onsubmit={applyDays}>
+        <!-- Top-aligned, so a problem under Last day doesn't move First
+             day. -->
+        <div class="days">
+          <FormField
+            label="First day"
+            id="{id}-firstDay"
+            type="date"
+            bind:value={drafts.firstDay}
+            max={drafts.lastDay || undefined}
+            problem={problemFor("firstDay")}
+          />
+          <FormField
+            label="Last day"
+            id="{id}-lastDay"
+            type="date"
+            bind:value={drafts.lastDay}
+            min={drafts.firstDay || undefined}
+            problem={draftDayProblem ?? problemFor("lastDay") ?? dayProblem}
+          />
+        </div>
+        <div class="actions">
+          <button class="button large" type="submit">Apply</button>
+        </div>
+      </form>
+    </FilterChip>
+
+    <button
+      bind:this={attachments}
+      type="button"
+      class="button chip"
+      class:set={form.hasAttachments}
+      aria-pressed={form.hasAttachments}
+      onclick={() => apply({ hasAttachments: !form.hasAttachments })}
+      >{#if form.hasAttachments}<CheckIcon />{/if}Has attachments</button
+    >
+  </div>
+</div>
 
 <style>
-  /* Search and Clear come last in the markup, but here they sit level with
-     the input. The hint takes the whole row below them, rather than
-     wrapping under the input alone. */
   .search {
+    display: grid;
+    gap: var(--space-12);
+  }
+
+  /* Search and Clear come after the hint in the markup, but here they sit
+     level with the input. The hint takes the whole row below them, rather
+     than wrapping under the input alone. */
+  .words-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: end;
@@ -251,48 +320,28 @@
     opacity: 1;
   }
 
-  /* Pulled out by its edge and padding, so its name starts on the column's
-     edge, as the hint's does. The ghost button's edge is invisible. */
-  .toggle {
-    grid-column: 1 / -1;
-    justify-self: start;
-    margin-top: var(--space-4);
-    margin-inline-start: calc(-1px - var(--space-10));
+  /* One line where the view is wide enough, and as many as it takes where it
+     isn't. A chip that gains a value grows in place. */
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8);
   }
 
-  .count {
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Points down while the filters are hidden, up while they show. */
-  .search :global(.chevron) {
+  .filters > .chip > :global(.icon) {
     width: var(--icon-size-small);
     height: var(--icon-size-small);
-    color: var(--text-3);
-    transition: transform var(--motion-fade);
   }
 
-  [aria-expanded="true"] > :global(.chevron) {
-    transform: rotate(180deg);
+  .filters > .chip.set {
+    color: var(--text-1);
   }
 
-  /* Rows of two, so a field and its partner share a line, and the hints
-     under From and To start level. */
-  .filters {
+  .edit {
     display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
     gap: var(--space-16);
-    margin-top: var(--space-8);
   }
 
-  .filters[hidden] {
-    display: none;
-  }
-
-  /* Top-aligned, so a problem under Last day doesn't move First day. */
   .days {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -304,52 +353,15 @@
     min-width: 0;
   }
 
-  /* Here it follows the days on their row, as tall as an input and level
-     with their inputs. At 1040 px and below it keeps its markup place, on a
-     row of its own before them. Its name is a field label, so it looks like
-     the other filters' labels. */
-  .check {
-    order: 1;
+  .actions {
     display: flex;
-    align-items: center;
-    gap: var(--space-8);
-    align-self: start;
-    height: var(--control-height-large);
-    margin-top: calc(var(--leading-label) + var(--space-6));
-    color: var(--text-2);
-    font-size: var(--size-label);
-    font-weight: var(--weight-medium);
-    line-height: var(--leading-label);
+    justify-content: flex-end;
   }
 
-  .check > input {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--text-1);
-  }
-
-  /* Half a column left each day about 110 px at 721 px, and the calendar
-     icon covered its year. The days take a row on the tracks of the fields
-     above, and Has attachments the row before them. */
-  @media (720px < width <= 1040px) {
-    .days {
-      grid-column: 1 / -1;
-      column-gap: var(--space-16);
-    }
-
-    .check {
-      order: 0;
-      margin-top: 0;
-    }
-  }
-
-  /* The form reads in its markup's order, and the field takes its whole row.
-     Search and Clear follow the filters, so after a filter the next press
-     is a short reach down, not a scroll back up. */
+  /* The field takes its whole row, with its hint below it, and Search and
+     Clear below that, ahead of the filters. */
   @media (max-width: 720px) {
-    .search {
+    .words-row {
       grid-template-columns: auto auto minmax(0, 1fr);
     }
 
@@ -360,17 +372,13 @@
     .submit,
     .clear {
       grid-area: auto;
-      margin-top: var(--space-12);
+      margin-top: var(--space-8);
     }
 
-    .filters {
+    /* At touch size a day ran into its calendar icon in half the editor,
+       and a longer date format would be cut. */
+    .days {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .check {
-      order: 0;
-      height: var(--control-height-touch);
-      margin-top: 0;
     }
   }
 </style>
