@@ -62,6 +62,7 @@
   .problem {
     font-size: var(--size-label);
     line-height: var(--leading-label);
+    text-wrap: pretty;
   }
 
   .hint {
