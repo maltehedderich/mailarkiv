@@ -1,6 +1,12 @@
 import { readFile } from "node:fs/promises";
 
-import { expect, test, type Page, type Request } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from "@playwright/test";
 
 import {
   startServer,
@@ -411,9 +417,11 @@ test("the search form sits directly above the list", async ({ page }) => {
   expect(form.y + form.height).toBeLessThanOrEqual(list.y);
 });
 
-// The search field says what it searches and how it matches. Its buttons sit
-// level with the field, and the hint takes the whole row below them, so at
-// 360 px it doesn't wrap into a narrow column.
+// The search field says what it searches and how it matches, in a hint that
+// takes the whole row below the field, so at 360 px it doesn't wrap into a
+// narrow column. At 1280 px Search and Clear sit level with the field. At
+// 360 px the field takes the whole row, and Search and Clear share a row
+// after the filters, so the next press after a filter is a short reach down.
 for (const width of [1280, 360]) {
   test(`at ${width} px the search field says what it searches`, async ({
     page,
@@ -426,22 +434,173 @@ for (const width of [1280, 360]) {
       "Searches subject, sender, recipients, text, and attachment names. Capital letters don't matter; accents do.",
     );
     const input = (await field.boundingBox())!;
-    for (const name of ["Search", "Clear"]) {
-      const button = (await page
-        .getByRole("button", { name, exact: true })
-        .boundingBox())!;
-      expect(button.y).toBeCloseTo(input.y, 0);
-      expect(button.height).toBeCloseTo(input.height, 0);
-    }
     const hint = (await page.getByText("Searches subject").boundingBox())!;
-    const clear = (await page
-      .getByRole("button", { name: "Clear" })
+    const toggle = (await page
+      .getByRole("button", { name: /^Filters/ })
       .boundingBox())!;
+    const [search, clear] = await Promise.all(
+      ["Search", "Clear"].map(
+        async (name) =>
+          (await page
+            .getByRole("button", { name, exact: true })
+            .boundingBox())!,
+      ),
+    );
     expect(hint.x).toBeCloseTo(input.x, 0);
     expect(hint.y).toBeGreaterThanOrEqual(input.y + input.height);
-    expect(hint.x + hint.width).toBeGreaterThan(clear.x);
+    for (const button of [search, clear]) {
+      expect(button.height).toBeCloseTo(input.height, 0);
+    }
+    if (width === 1280) {
+      for (const button of [search, clear]) {
+        expect(button.y).toBeCloseTo(input.y, 0);
+      }
+      expect(hint.x + hint.width).toBeGreaterThan(clear.x);
+    } else {
+      expect(input.width).toBeCloseTo(hint.width, 0);
+      expect(search.x).toBeCloseTo(input.x, 0);
+      expect(search.y).toBeGreaterThanOrEqual(toggle.y + toggle.height);
+      expect(clear.y).toBeCloseTo(search.y, 0);
+      expect(clear.x).toBeGreaterThanOrEqual(search.x + search.width);
+    }
   });
 }
+
+/** Presses Tab until focus leaves from. A date field takes one per part. */
+async function tabPast(page: Page, from: Locator) {
+  for (let presses = 0; presses < 6; presses++) {
+    await page.keyboard.press("Tab");
+    if (
+      !(await from.evaluate((element) => element === document.activeElement))
+    ) {
+      return;
+    }
+  }
+  throw new Error(`Tab never left ${from}`);
+}
+
+// Search comes after the filters it submits, so focus reaches it last. On a
+// wide screen it sits beside the field. At 360 px the form shows in the same
+// order, so focus never jumps back up the page.
+for (const width of [1280, 360]) {
+  test(`at ${width} px Search and Clear follow the filters in tab order`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const running = await start();
+    await signIn(page, running);
+    await openFilters(page);
+    // Clear is off until there is something to clear, and Tab skips it.
+    await field(page, "Search messages").fill(WORD);
+
+    const order: [string, Locator][] = [
+      ["Search messages", field(page, "Search messages")],
+      ["Filters", page.getByRole("button", { name: /^Filters/ })],
+      ["From", field(page, "From")],
+      ["To", field(page, "To")],
+      ["Subject", field(page, "Subject")],
+      ["Attachment name", field(page, "Attachment name")],
+      ["Has attachments", field(page, "Has attachments")],
+      ["First day", field(page, "First day")],
+      ["Last day", field(page, "Last day")],
+      ["Search", page.getByRole("button", { name: "Search", exact: true })],
+      ["Clear", page.getByRole("button", { name: "Clear" })],
+    ];
+
+    if (width === 360) {
+      // Top to bottom, and left to right on a shared row.
+      const boxes = await Promise.all(
+        order.map(async ([name, locator]) => ({
+          name,
+          ...(await locator.boundingBox())!,
+        })),
+      );
+      const shown = boxes
+        .sort((a, b) => Math.round(a.y) - Math.round(b.y) || a.x - b.x)
+        .map(({ name }) => name);
+      expect(shown).toEqual(order.map(([name]) => name));
+    }
+
+    await order[0][1].focus();
+    for (let index = 1; index < order.length; index++) {
+      await tabPast(page, order[index - 1][1]);
+      await expect(order[index][1], order[index][0]).toBeFocused();
+    }
+  });
+}
+
+/** The first result's box, and the room between the header and tab bar. */
+async function firstResultPlace(page: Page) {
+  const row = (await results(page)
+    .getByRole("listitem")
+    .first()
+    .boundingBox())!;
+  const header = (await page.locator(".list-header").boundingBox())!;
+  const tabBar = (await page
+    .getByRole("navigation", { name: "Main" })
+    .boundingBox())!;
+  return { row, top: header.y + header.height, bottom: tabBar.y };
+}
+
+// At 360 px open filters push the results under the tab bar, so a search
+// scrolls its outcome line up under the header, and the first result shows.
+// Focus stays on Search.
+test("at 360 px with the filters open, a search scrolls its first result into view", async ({
+  page,
+}) => {
+  // Without motion, the scroll has happened by the time the line shows.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 360, height: 800 });
+  const running = await start();
+  await signIn(page, running);
+  await importNumbered(page, running, 3);
+  await field(page, "Search messages").fill("body");
+  await searchUntilAll(page, "3 messages match.");
+
+  await openFilters(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const before = await firstResultPlace(page);
+  expect(before.row.y + before.row.height).toBeGreaterThan(before.bottom);
+
+  const search = page.getByRole("button", { name: "Search", exact: true });
+  const answered = page.waitForResponse("**/api/search");
+  await search.click();
+  await answered;
+  await expect(page.locator(".outcome")).toHaveText("3 messages match.");
+  const { row, top, bottom } = await firstResultPlace(page);
+  expect(row.y).toBeGreaterThanOrEqual(top);
+  expect(row.y + row.height).toBeLessThanOrEqual(bottom);
+  const line = (await page.locator(".outcome").boundingBox())!;
+  expect(line.y).toBeGreaterThanOrEqual(top);
+  expect(line.y).toBeLessThan(row.y);
+  await expect(search).toBeFocused();
+});
+
+// A wide screen keeps Search beside the field, so the page stays where it
+// is, even when the results start below the window.
+test("at 1280 px a search doesn't scroll", async ({ page }) => {
+  // Without motion, a scroll would have happened by the time the line shows.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 400 });
+  const running = await start();
+  await signIn(page, running);
+  await importNumbered(page, running, 3);
+  await field(page, "Search messages").fill("body");
+  await searchUntilAll(page, "3 messages match.");
+
+  await openFilters(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const answered = page.waitForResponse("**/api/search");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await answered;
+  await expect(page.locator(".outcome")).toHaveText("3 messages match.");
+  const row = (await results(page)
+    .getByRole("listitem")
+    .first()
+    .boundingBox())!;
+  expect(row.y).toBeGreaterThan(400);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
 
 test("each filter finds exactly its messages, newest first", async ({
   page,

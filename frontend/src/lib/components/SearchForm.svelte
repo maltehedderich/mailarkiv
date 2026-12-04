@@ -86,29 +86,11 @@
       onkeydown={keepWords}
     />
   </label>
-  <!-- Off, not disabled, while busy, so a focused button keeps its focus. -->
-  <button
-    class="button large submit"
-    type="submit"
-    aria-disabled={searching ? "true" : undefined}
-    ><span class:unused={searching}>Search</span><span class:unused={!searching}
-      >Searching…</span
-    ></button
-  >
-  <!-- Always there, and off until there is something to clear, so Search
-       never moves between two clicks. -->
-  <button
-    class="button large ghost"
-    type="button"
-    disabled={!canClear}
-    onclick={clear}>Clear</button
-  >
   <p id="{id}-hint" class="hint">
     Searches subject, sender, recipients, text, and attachment names. Capital
     letters don't matter; accents do.
   </p>
-  <!-- Below the hint, so Search and Clear keep their row beside the field at
-       360 px, and a count that appears here moves neither of them. -->
+  <!-- On a row of its own, so a count that appears here moves nothing. -->
   <button
     class="button ghost toggle"
     type="button"
@@ -149,6 +131,16 @@
       bind:value={form.attachment}
       maxlength={1000}
     />
+    <!-- Before the days, so the line under Last day pushes no other filter.
+         Above 1040 px it shows after them, on their row. -->
+    <label class="check">
+      <input
+        id="{id}-hasAttachments"
+        type="checkbox"
+        bind:checked={form.hasAttachments}
+      />
+      <span>Has attachments</span>
+    </label>
     <div class="days">
       <FormField
         label="First day"
@@ -166,25 +158,45 @@
         problem={dayProblem}
       />
     </div>
-    <label class="check">
-      <input
-        id="{id}-hasAttachments"
-        type="checkbox"
-        bind:checked={form.hasAttachments}
-      />
-      <span>Has attachments</span>
-    </label>
   </div>
+
+  <!-- After the filters they submit, so focus reaches them last. Off, not
+       disabled, while busy, so a focused button keeps its focus. -->
+  <button
+    class="button large submit"
+    type="submit"
+    aria-disabled={searching ? "true" : undefined}
+    ><span class:unused={searching}>Search</span><span class:unused={!searching}
+      >Searching…</span
+    ></button
+  >
+  <!-- Always there, and off until there is something to clear, so Search
+       never moves between two clicks. -->
+  <button
+    class="button large ghost clear"
+    type="button"
+    disabled={!canClear}
+    onclick={clear}>Clear</button
+  >
 </form>
 
 <style>
-  /* The buttons sit level with the input, and the hint takes the whole row
-     below them. Under the input alone it wrapped to six lines at 360 px. */
+  /* Search and Clear come last in the markup, but here they sit level with
+     the input. The hint takes the whole row below them, rather than
+     wrapping under the input alone. */
   .search {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: end;
     gap: var(--space-4) var(--space-8);
+  }
+
+  .submit {
+    grid-area: 1 / 2;
+  }
+
+  .clear {
+    grid-area: 1 / 3;
   }
 
   .hint {
@@ -225,8 +237,8 @@
     translate: 0 -50%;
   }
 
-  /* An input keeps its default width unless told otherwise, which pushed
-     Clear off a 360 px screen. */
+  /* An input keeps its default width unless told otherwise, which can push
+     Search and Clear out of the field's row. */
   .words > input {
     min-width: 0;
     padding-inline-start: calc(
@@ -292,9 +304,12 @@
     min-width: 0;
   }
 
-  /* As tall as an input, and level with the days' inputs beside it. Its
-     name is a field label, so it looks like the other filters' labels. */
+  /* Here it follows the days on their row, as tall as an input and level
+     with their inputs. At 1040 px and below it keeps its markup place, on a
+     row of its own before them. Its name is a field label, so it looks like
+     the other filters' labels. */
   .check {
+    order: 1;
     display: flex;
     align-items: center;
     gap: var(--space-8);
@@ -317,7 +332,7 @@
 
   /* Half a column left each day about 110 px at 721 px, and the calendar
      icon covered its year. The days take a row on the tracks of the fields
-     above, and Has attachments the row below. */
+     above, and Has attachments the row before them. */
   @media (720px < width <= 1040px) {
     .days {
       grid-column: 1 / -1;
@@ -325,16 +340,35 @@
     }
 
     .check {
+      order: 0;
       margin-top: 0;
     }
   }
 
+  /* The form reads in its markup's order, and the field takes its whole row.
+     Search and Clear follow the filters, so after a filter the next press
+     is a short reach down, not a scroll back up. */
   @media (max-width: 720px) {
+    .search {
+      grid-template-columns: auto auto minmax(0, 1fr);
+    }
+
+    .words {
+      grid-column: 1 / -1;
+    }
+
+    .submit,
+    .clear {
+      grid-area: auto;
+      margin-top: var(--space-12);
+    }
+
     .filters {
       grid-template-columns: minmax(0, 1fr);
     }
 
     .check {
+      order: 0;
       height: var(--control-height-touch);
       margin-top: 0;
     }

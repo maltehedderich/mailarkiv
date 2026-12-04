@@ -15,10 +15,13 @@
   let {
     items,
     label,
+    list = $bindable(),
   }: {
     /** Null while loading, or while moving back from past the end. */
     items: Message[] | null;
     label: string;
+    /** The list of rows, once they have arrived. */
+    list?: HTMLUListElement;
   } = $props();
 
   const problemsMarked = $derived(
@@ -37,7 +40,7 @@
     <span class="right">Size</span>
   </p>
   {#if items !== null}
-    <ul aria-label={label}>
+    <ul bind:this={list} aria-label={label}>
       {#each items as message (message.id)}
         <MessageRow {message} historyHref={historyHref(page.url, message.id)} />
       {/each}

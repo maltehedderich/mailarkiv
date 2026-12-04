@@ -123,16 +123,31 @@
         (search.result.kind === "ok" && !search.result.value.fullList)),
   );
 
-  async function runSearch(query: SearchQuery, shown: SearchPage | null) {
+  /**
+   * Runs a search. With reveal, its answer is scrolled into view, unless
+   * focus moved or the page scrolled while it ran.
+   */
+  async function runSearch(
+    query: SearchQuery,
+    shown: SearchPage | null,
+    reveal = false,
+  ) {
     const run = ++searches;
     search = { query, result: null, shown };
     const focused = document.activeElement;
-    const result = await searchMessages(query);
+    const answer = searchMessages(query);
+    // Compared only while the search runs. The skeleton rows that replace
+    // the list, and the answer that replaces them, can scroll a short page
+    // by themselves.
+    await tick();
+    const scrolled = window.scrollY;
+    const result = await answer;
     if (run !== searches || !mounted) return;
     if (result.kind === "session_ended") {
       await goto(signInPath(page.url));
       return;
     }
+    const stayed = window.scrollY === scrolled;
     search = {
       query,
       result,
@@ -141,9 +156,39 @@
     // Focus moves to the first field to change, unless something else was
     // focused while the search ran.
     const moved = ![focused, document.body].includes(document.activeElement);
-    if (result.kind === "invalid_fields" && !moved) {
-      void searchForm?.showFields(refusedFields(result.fields));
+    if (result.kind === "invalid_fields") {
+      if (!moved) void searchForm?.showFields(refusedFields(result.fields));
+    } else if (reveal && !moved && stayed) {
+      await revealOutcome();
     }
+  }
+
+  let outcomeLine = $state<HTMLParagraphElement>();
+  let resultList = $state<HTMLUListElement>();
+
+  // At 720 px and below, open filters can leave the outcome under the tab
+  // bar. If the first result, or the line when there are none, isn't
+  // wholly in view, the line scrolls up to sit under the header. The
+  // page's scroll padding says how much the header and tab bar cover.
+  async function revealOutcome() {
+    if (!matchMedia("(max-width: 720px)").matches) return;
+    await tick();
+    const line = outcomeLine;
+    if (line === undefined) return;
+    const first = showingResults ? resultList?.firstElementChild : null;
+    const { top, bottom } = (first ?? line).getBoundingClientRect();
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(
+      document.documentElement,
+    );
+    const inView =
+      top >= (parseFloat(scrollPaddingTop) || 0) &&
+      bottom <= window.innerHeight - (parseFloat(scrollPaddingBottom) || 0);
+    if (inView) return;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    line.scrollIntoView({
+      block: "start",
+      behavior: reduced ? "instant" : "smooth",
+    });
   }
 
   function submitSearch() {
@@ -157,9 +202,10 @@
     if (reading.kind !== "search") {
       searches++;
       search = null;
+      if (nothingToSearch) void revealOutcome();
       return;
     }
-    void runSearch(reading.query, null);
+    void runSearch(reading.query, null, true);
   }
 
   // A turn keeps what was submitted, not what the form holds now.
@@ -340,6 +386,7 @@
 
     {#if search !== null || nothingToSearch}
       <ResultsHeader
+        bind:line={outcomeLine}
         result={search?.result ?? null}
         query={search?.query ?? null}
         {nothingToSearch}
@@ -351,6 +398,7 @@
         <MessageTable items={null} label="Search results" />
       {:else if search.result.kind === "ok" && search.result.value.items.length > 0}
         <MessageTable
+          bind:list={resultList}
           items={search.result.value.items}
           label="Search results"
         />
