@@ -1,10 +1,12 @@
 <script lang="ts">
   import ArchiveTimeIcon from "~icons/lucide/calendar-off";
+  import ProblemsIcon from "~icons/lucide/triangle-alert";
 
   import { page } from "$app/state";
 
   import type { Message } from "#lib/api.js";
   import MessageRow from "#lib/components/MessageRow.svelte";
+  import { PROBLEMS_NOTE } from "#lib/format/row.js";
   import { historyHref } from "#lib/history.js";
 
   // A list's rows under its column heads, or still skeleton rows while they
@@ -18,6 +20,13 @@
     items: Message[] | null;
     label: string;
   } = $props();
+
+  const problemsMarked = $derived(
+    items?.some((message) => message.processing === "processed_with_problems"),
+  );
+  const archiveTimeMarked = $derived(
+    items?.some((message) => message.listDateIsArchiveTime),
+  );
 </script>
 
 <div class="table">
@@ -48,13 +57,21 @@
     </ul>
   {/if}
 </div>
-{#if items?.some((message) => message.listDateIsArchiveTime)}
-  <!-- The mark's title shows only on hover, so its meaning is also here. -->
-  <p class="archive-time">
-    <ArchiveTimeIcon />Marked dates show when MailArkiv first archived the
-    message, because its own date is missing, unreadable, more than 24 hours
-    later, or not read yet.
-  </p>
+{#if problemsMarked || archiveTimeMarked}
+  <!-- A mark's title shows only on hover, so each mark on the page also says
+       what it means here, in the order the row shows them. -->
+  <div class="notes">
+    {#if problemsMarked}
+      <p><ProblemsIcon />{PROBLEMS_NOTE}</p>
+    {/if}
+    {#if archiveTimeMarked}
+      <p>
+        <ArchiveTimeIcon />Marked dates show when MailArkiv first archived the
+        message, because its own date is missing, unreadable, more than 24 hours
+        later, or not read yet.
+      </p>
+    {/if}
+  </div>
 {/if}
 
 <style>
@@ -105,17 +122,23 @@
     text-align: right;
   }
 
-  .archive-time {
+  .notes {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .notes p {
     display: flex;
     align-items: flex-start;
     gap: var(--space-4);
     color: var(--text-3);
     font-size: var(--size-label);
     line-height: var(--leading-label);
+    text-wrap: pretty;
   }
 
   /* Centred on the first line, however many lines the note takes. */
-  .archive-time :global(.icon) {
+  .notes :global(.icon) {
     flex: none;
     width: var(--icon-size-small);
     height: var(--icon-size-small);

@@ -73,14 +73,14 @@
         />{:else if shown.subject.kind === "missing"}<span class="missing"
           >{shown.subject.text}</span
         >{:else}<UntrustedText split={shown.subject.subject} />{/if}</a
-    >{#if shown.kind === "summary" && message.hasAttachments}<span
-        class="attachments"
-        ><PaperclipIcon /><span class="visually-hidden">Has attachments</span
-        ></span
-      >{/if}{#if shown.kind === "summary" && shown.problems !== null}<span
+    >{#if shown.kind === "summary" && shown.problems !== null}<span
         class="problems"
         title={shown.problems}
         ><ProblemsIcon /><span class="visually-hidden">{shown.problems}</span
+        ></span
+      >{/if}{#if shown.kind === "summary" && message.hasAttachments}<span
+        class="attachments"
+        ><PaperclipIcon /><span class="visually-hidden">Has attachments</span
         ></span
       >{/if}</span
   >
@@ -242,13 +242,29 @@
     color: var(--text-3);
   }
 
+  /* On one line, the state word starts on the subjects' edge and its dot
+     hangs in the column gap before it. The entry's name gives that room
+     back, so a cut name never runs into the dot. Folded rows have no gap
+     before the state, so there the dot sits inline. */
   .state {
     display: flex;
     align-items: center;
     gap: var(--space-6);
     min-width: 0;
+    margin-inline-start: calc(-1 * (var(--dot-size) + var(--space-6)));
     color: var(--text-3);
     white-space: nowrap;
+  }
+
+  .title.entry {
+    margin-inline-end: calc(var(--dot-size) + var(--space-6));
+  }
+
+  @media (max-width: 1040px) {
+    .state,
+    .title.entry {
+      margin-inline: 0;
+    }
   }
 
   .dot {
@@ -275,6 +291,13 @@
      column. After the subject, they were ragged. */
   .link + :is(.attachments, .problems) {
     margin-inline-start: auto;
+  }
+
+  /* Each kind of mark keeps its own column: the paperclip on the far edge,
+     the problem mark one slot in. Without a paperclip, its slot stays
+     empty. */
+  .problems:last-child {
+    margin-inline-end: calc(var(--icon-size-small) + var(--space-4));
   }
 
   .attachments :global(.icon),

@@ -29,6 +29,14 @@ export type RowDisplay =
       tone: "neutral" | "warn";
     };
 
+const PROBLEMS = "Processed with problems";
+
+/**
+ * What the problem mark means, under a list that shows it. It opens with the
+ * words the row gives the mark, so a reader can match the two.
+ */
+export const PROBLEMS_NOTE = `${PROBLEMS}: some parts couldn't be read or a limit was reached. The rest shows and is searchable.`;
+
 /** What a message's row shows, by its processing state. */
 export function rowDisplay(message: Message): RowDisplay {
   switch (message.processing) {
@@ -44,9 +52,7 @@ export function rowDisplay(message: Message): RowDisplay {
         subject,
         label: subject.kind === "missing" ? subject.text : subject.subject.text,
         problems:
-          message.processing === "processed_with_problems"
-            ? "Processed with problems"
-            : null,
+          message.processing === "processed_with_problems" ? PROBLEMS : null,
       };
     }
     case "not_processed":
