@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
+import { openImport, openMessages } from "./support/views";
 
 // A message's history opens from its row, by pointer or keyboard, from
 // an address that survives Back and sign-in.
@@ -40,20 +41,36 @@ async function signIn(page: Page, createdAs = "admin@example.test") {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 }
 
-async function importFile(page: Page, name: string) {
+/** Imports one file on the Import view and waits for the import to end. */
+async function importFile(page: Page, name: string, buffer = CONTENT) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name,
     mimeType: "message/rfc822",
-    buffer: CONTENT,
+    buffer,
   });
   await page.getByRole("button", { name: "Import" }).click();
+  await importEnded(page);
 }
 
 /** Signs in and imports one file, so one row is on the list. */
 async function signInWithOneMessage(page: Page) {
   await signIn(page);
   await importFile(page, "synthetic.eml");
+  await openMessages(page);
   await expect(rowLink(page)).toBeVisible();
+}
+
+/**
+ * The import has ended once Choose a file works again and Import is off until
+ * the next file. Import is off during the upload too, so it can't tell alone,
+ * and the box drops a file chosen before the upload ends.
+ */
+async function importEnded(page: Page) {
+  await expect(page.getByLabel("Choose a file")).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Import", exact: true }),
+  ).toBeDisabled();
 }
 
 function rowLink(page: Page) {
@@ -78,11 +95,9 @@ test("a repeat import adds history and no copy", async ({ page }) => {
   const messages = page.getByRole("list", { name: "Messages" });
 
   await importFile(page, "first.eml");
-  await expect(rowLink(page)).toBeVisible();
   await importFile(page, "second.eml");
-  await expect(messages).toContainText("2×");
   await importFile(page, "second.eml");
-  await expect(messages).toContainText("3×");
+  await openMessages(page);
 
   await expect(messages.getByRole("listitem")).toHaveCount(1);
   const stored = await readdir(join(server.dataDir, "blobs"), {
@@ -94,8 +109,8 @@ test("a repeat import adds history and no copy", async ({ page }) => {
   await rowLink(page).click();
   await expect(drawer(page)).toBeVisible();
 
-  // It names the message as its row does, by the newest entry's name, and
-  // counts the entries as the row's 3× does.
+  // It names the message by the newest entry's name, and counts every
+  // entry.
   await expect(
     page.getByRole("dialog", { name: "History of second.eml" }),
   ).toBeVisible();
@@ -271,12 +286,8 @@ test("the size shows in bytes and as its row shows it", async ({ page }) => {
     CONTENT,
     Buffer.alloc(2048 - CONTENT.length, "x"),
   ]);
-  await page.getByLabel("Choose a file").setInputFiles({
-    name: "two.eml",
-    mimeType: "message/rfc822",
-    buffer: bytes,
-  });
-  await page.getByRole("button", { name: "Import" }).click();
+  await importFile(page, "two.eml", bytes);
+  await openMessages(page);
   await rowLink(page).click();
 
   await expect(drawer(page)).toContainText("2,048 bytes (2 KB)");
@@ -470,17 +481,15 @@ test("at 360 px a long name fits, and Download stays in view", async ({
 }) => {
   const longName = `${"quarterly-statement-".repeat(8)}final.eml`;
   await signIn(page);
-  await importFile(page, longName);
-  await expect(rowLink(page)).toBeVisible();
-  for (const count of [2, 3, 4, 5, 6]) {
+  for (let count = 1; count <= 6; count++) {
     await importFile(page, longName);
-    await expect(page.getByRole("list", { name: "Messages" })).toContainText(
-      `${count}×`,
-    );
   }
 
+  await openMessages(page);
   await rowLink(page).click();
-  await expect(drawer(page)).toBeVisible();
+  await expect(
+    drawer(page).getByRole("heading", { name: "Entries 6" }),
+  ).toBeVisible();
   await page.setViewportSize({ width: 360, height: 480 });
 
   await expect(drawer(page).getByRole("listitem").first()).toContainText(

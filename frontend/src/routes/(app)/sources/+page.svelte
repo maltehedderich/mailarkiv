@@ -267,7 +267,7 @@
     font-weight: var(--weight-regular);
   }
 
-  /* Shaped like the Messages drop zone, the other way mail comes in. */
+  /* Shaped like the Import drop zone, the other way mail comes in. */
   .empty {
     display: grid;
     justify-items: start;

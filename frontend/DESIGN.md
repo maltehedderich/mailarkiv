@@ -71,7 +71,7 @@ Inter Variable (`--font-sans`) sets all interface copy. Geist Mono Variable (`--
 
 The sizes sit close together, so hierarchy comes from weight and the four text colours. A screen rarely needs more than Label, Body, and Section.
 
-- Sizes, counts, and timestamps use `font-variant-numeric: tabular-nums`, and numeric columns align right. Names don't, because tabular numerals widen Inter's hyphen.
+- Sizes, counts, and timestamps use `font-variant-numeric: tabular-nums`, and numeric columns align right. Names don't, because tabular numerals widen Inter's hyphen. A list row's date doesn't either: it starts its column under a head, and Inter's tabular 1 is wide with its stem in the middle, so a day such as 13 would start inside the head's edge.
 - Hashes and codes use `--font-mono` with `font-variant-ligatures: none`. A short hash is the first 8 characters at label size in `--text-3`.
 - A full hash is never shortened. It shows in groups of four so two hashes can be compared by eye, and copying it gives the 64 characters without spaces. Use [`FullHash.svelte`](src/lib/components/FullHash.svelte).
 
@@ -79,7 +79,7 @@ The sizes sit close together, so hierarchy comes from weight and the four text c
 
 Signed-in pages pair a sticky sidebar on `--canvas` with one `--panel` surface inset by `--space-8`. The sidebar's logo row and every view's header are `--header-height` tall, so the logo lines up with the view title. Standalone pages (sign-in and full-page errors) sit directly on `--panel` with no sidebar. A standalone form sits in `--form-width`, a fifth of the way down the viewport rather than centred, so a line added below it never moves its fields.
 
-Every signed-in view centres its body in `--content-width`, and everything in the view starts and ends on that column's edges: the title, row text, section labels, and the header's last control. `--header-inset` puts the header's contents there. A row's padding and hover fill extend into the gutter through a negative margin, so the text doesn't step in from the title. A reader should see one edge, not two.
+Every signed-in view centres its body in `--content-width`, and everything in the view starts and ends on that column's edges: the title, row text, section labels, and the header's last control. Messages is the one exception: it sets `--content-width` to `--list-width` on its `main`, because a sender, a subject, a date, and a size share each row, and at 880 px the sender had 240 px. `--header-inset` puts the header's contents on the edges of whichever width the view's `main` sets. A row's padding and hover fill extend into the gutter through a negative margin, so the text doesn't step in from the title. A reader should see one edge, not two.
 
 Facts sit in a fixed label column beside their values, on Status, on a source's page, and in drawers, so values start on one edge and can be compared down the page.
 
@@ -137,7 +137,7 @@ UI copy follows the Writing rules in [AGENTS.md](../AGENTS.md): sentence case, b
 
 - **State, not verdict.** Name the state and its evidence (`Last successful sync`, `18,342 messages`), never a judgement such as "healthy" or "all good".
 - **Numbers.** Counts carry thousands separators and their noun (`1,284 messages`, `12 new`).
-- **Times.** Use `2 Nov 2026, 09:14:55 +01:00`, in the viewer's time zone with an explicit UTC offset, wherever a person compares times. Format through [`src/lib/format/time.ts`](src/lib/format/time.ts).
+- **Times.** Use `2 Nov 2026, 09:14:55 +01:00`, in the viewer's time zone with an explicit UTC offset, wherever a person compares times. A list row's date reads `2 Nov 2026, 09:14`, because an offset on every row is noise, and shows the full time on hover. Format through [`src/lib/format/time.ts`](src/lib/format/time.ts).
 - **Missing values.** An absent untrusted value reads as a placeholder in parentheses, such as `(no file name)`, in `--text-3` at regular weight, so it can't pass for a real value.
 - **Work in progress.** A busy control says what it's doing (`Saving…`, `Connecting…`). Buttons never spin.
 - **Failed attempts.** Say what happened, then the next step, then where to look if it repeats: `Connect didn't finish within 150 seconds. Nothing was saved. Try again. If this repeats, check the server log.`
@@ -157,26 +157,32 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 | Large   | add `large`      | Forms, standalone pages, drawers, and dialogs         |
 
 - A button that can't act is `disabled`. A link, or a submit button that is busy and must keep keyboard focus, uses `aria-disabled="true"` instead.
+- A button that can act only sometimes, such as Import or a search's Clear, stays in place and is off until it can act, so the buttons beside it never move.
+- A busy button's label says what it is doing, such as Saving…. When a control beside it must stay put, as Clear does beside Search, the button keeps the width of its longer label.
 - An action that toggles, such as Pause and Resume, is one button whose label follows the state, so focus stays on it.
 - A destructive or discarding action asks first in a confirmation dialog.
 
 ### Form fields and notices
 
-A `field` label wraps a label line above its input. An invalid field gets `aria-invalid="true"` and one line in `--state-bad-text` below it, linked with `aria-describedby`; after a refused submit, focus moves to the first such field. Focus styling overrides the invalid edge, so the active field still changes visibly.
+A `field` label wraps a label line above its input. A view's main search field is the exception: a search icon at the input's start and the Search button beside it say what it is for, so its label is visually hidden and its placeholder repeats it in `--text-3`. No other field has a placeholder, because it is gone once someone types. A hint goes below the field in `--text-3` at label size, tied to the input with `aria-describedby`. When buttons share the field's row, they stay level with the input and the hint takes the whole row below them. A search field has no browser ×: its Clear button empties the words and the results together. An invalid field gets `aria-invalid="true"` and one line in `--state-bad-text` below it, linked with `aria-describedby`; after a refused submit, focus moves to the first such field. Focus styling overrides the invalid edge, so the active field still changes visibly.
 
 A notice above a form is a `--fill-1` box with `--radius-medium`: what happened in `--text-2`, then the next step in `--text-3`. An action's result goes below its submit button, or at the end of a drawer's body in a `role="status"`, so the fields never move.
 
 ### Navigation
 
-The sidebar lists Messages, Sources, and Status, in that order, each with a Lucide icon. An item stays current on every page below it. At 720 px and below the same items become the bottom tabs, icon over label. A status item with active problems carries a pill in `--state-bad-fill` with `--state-bad-text`.
+The sidebar lists Messages, Sources, Import, and Status, in that order, each with a Lucide icon. An item stays current on every page below it. At 720 px and below the same items become the bottom tabs, icon over label. A status item with active problems carries a pill in `--state-bad-fill` with `--state-bad-text`.
 
 ### Lists and rows
 
 - Rows have no dividers and no cards. A row takes `--fill-1` on hover or keyboard focus, and only where the pointer can hover, so a tap leaves nothing lit. A row that opened a drawer stays marked in `--fill-2` until it closes.
 - Rows share column tracks through CSS `subgrid`, so metadata columns line up down the list. Size a fixed column for its widest real value.
 - A row that opens something is one keyboard stop: its name is the link or button and its hit area covers the row. A secondary action, such as download, is a second stop, an icon in `--text-3` that brightens with its row and runs without opening the row.
+- A value that says more on hover, such as a list date's full time, needs to sit above the row's hit area to show its `title`. It does so as a second link to the same place, out of the tab order and hidden from screen readers, so a click on it still opens the row.
 - A list built without table markup hides its visual column header from screen readers and gives unlabelled values a visually hidden label.
 - Skeleton rows keep the real columns and row heights, so the list doesn't jump when data arrives.
+- A mark that only some rows carry after their text, such as the attachment paperclip, ends on its cell's far edge, so the marks form one column.
+- A row mark whose meaning needs words, such as the archive time mark before a date, gets one quiet note under the list while a marked row is on the page. A `title` alone shows only to a pointer that waits. A column head starts where its values start, after any slot kept for a mark.
+- A control that filters or searches a list sits right above it, with its outcome line between them. Other boxes go above the control.
 - An empty list says so in `--text-3`. Where the list is how something gets added, its place holds a `--fill-1` box with a heading, what the thing is, and the view's one primary button, as the empty Sources list does.
 
 ### State marks
@@ -210,7 +216,9 @@ A confirmation is a centred native `<dialog>` in `--dialog-width`. Its title nam
 Render every name or string that came from mail, an upload, or a mail server through [`UntrustedText.svelte`](src/lib/components/UntrustedText.svelte): plain text in its own `<bdi>`, with control and bidi characters shown as `--radius-small` code badges such as `U+202E`. Never use `{@html}`.
 
 - A long name is cut where the cut hides the least: a file name in the middle, so its start and extension show, and a domain at its front, so the part that names its owner shows.
-- When two untrusted strings share a line, such as a sender's name and address or a source and folder, the first is medium `--text-1` and the second regular `--text-2`, each isolated on its own. Either can hold any character, so weight and colour are the only boundary. Say which one gives way first, and cap the other so it can't push its neighbour out.
+- A cut never shows part of a character or part of a "…". A start with no room for a character and a whole "…" goes entirely, and an ending cut at its front, such as a long domain, starts with "…".
+- When two untrusted strings share a line, such as a sender's name and address or a source and folder, the first is medium `--text-1` and the second regular `--text-2`, each isolated on its own. Either can hold any character, so weight and colour are the only boundary. Say which one gives way first, and cap the other so it can't push its neighbour out. A sender's name gives way first, and its address keeps all but 4em of the line, so the name still shows enough to read as a name.
+- Screen readers hear a cut value from one visually hidden run of its whole text, with its codes in place, and the cut boxes are `aria-hidden`. Read from the boxes, an address cut before its @ sounded like two words. A sender reads as "From name, address".
 - A mail server's reply keeps `--font-mono`, so its words don't read as MailArkiv's.
 
 ## Do's and Don'ts

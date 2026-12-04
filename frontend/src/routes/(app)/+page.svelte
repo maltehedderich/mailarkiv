@@ -1,25 +1,27 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
 
-  import { beforeNavigate, goto, refreshAll } from "$app/navigation";
+  import ArchiveTimeIcon from "~icons/lucide/calendar-off";
+  import SearchIcon from "~icons/lucide/search";
+
+  import { goto, refreshAll } from "$app/navigation";
   import { page } from "$app/state";
 
-  import { getSession, type ApiResult, type MessagePage } from "#lib/api.js";
+  import {
+    searchMessages,
+    type ApiResult,
+    type Message,
+    type MessagePage,
+    type SearchResult,
+  } from "#lib/api.js";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import HistoryDrawer from "#lib/components/HistoryDrawer.svelte";
-  import ImportBox from "#lib/components/ImportBox.svelte";
   import MessageRow from "#lib/components/MessageRow.svelte";
   import Pager from "#lib/components/Pager.svelte";
   import { historyHref } from "#lib/history.js";
-  import { choose } from "#lib/import/choose.js";
-  import { isBusy, type ImportStep } from "#lib/import/step.js";
-  import { upload } from "#lib/import/upload.js";
+  import { wordsSearch } from "#lib/search/form.js";
+  import { searchOutcome } from "#lib/search/outcome.js";
   import { signInPath } from "#lib/session.js";
-  import {
-    dismissToast,
-    IMPORT_KEY,
-    showToast,
-  } from "#lib/toasts/store.svelte.js";
 
   import type { PageProps } from "./$types";
 
@@ -30,14 +32,6 @@
   onDestroy(() => {
     mounted = false;
   });
-
-  // The page owns the import. Its result is a toast, so it outlives a failed
-  // refresh and a visit to another page.
-  let step = $state<ImportStep>({ kind: "ready" });
-  const busy = $derived(isBusy(step));
-
-  const LEAVE =
-    "An import is still running. If you leave now, the file may not be archived.";
 
   // The latest list that arrived, with the page it is for. A refresh of the
   // same page keeps showing it, so the rows, and the focus in them, stay until
@@ -83,6 +77,58 @@
     };
   });
 
+  // A search shows in place of the list. It lives only in this page's state,
+  // never in its address, so the words stay out of the browser's history and
+  // any proxy's log.
+  let words = $state("");
+  type Search = { result: SearchResult | null };
+  let search = $state<Search | null>(null);
+  /** Counts searches, so only the last one's answer shows. */
+  let searches = 0;
+
+  const searching = $derived(search !== null && search.result === null);
+  /**
+   * Results replace the list while a search runs and once it has an
+   * answer. A search that failed, or had nothing to search for, leaves the
+   * list and its pager in place under its line.
+   */
+  const showingResults = $derived(
+    search !== null &&
+      (search.result === null ||
+        (search.result.kind === "ok" && !search.result.value.fullList)),
+  );
+
+  async function runSearch(event: SubmitEvent) {
+    event.preventDefault();
+    if (searching) return;
+    const run = ++searches;
+    const wanted = words.trim();
+    if (wanted === "") {
+      search = null;
+      return;
+    }
+    search = { result: null };
+    const result = await searchMessages(wordsSearch(wanted));
+    if (run !== searches || !mounted) return;
+    if (result.kind === "session_ended") {
+      await goto(signInPath(page.url));
+      return;
+    }
+    search = { result };
+  }
+
+  function clearSearch() {
+    searches++;
+    words = "";
+    search = null;
+  }
+
+  /** The line that says how the search went, read out as it changes. */
+  // Worked out when the answer arrives, so "now" is the answer's time.
+  const outcome = $derived(
+    search ? searchOutcome(search.result, new Date()) : "",
+  );
+
   // The list streams, so the load settles before the list arrives. Try again
   // waits for the list too, or a second press would send a second request.
   async function retryList() {
@@ -126,7 +172,11 @@
   // and on a slow archive the arrows stay put for the next one. A page past
   // the end has no range, and moves back once its answer arrives.
   const pager = $derived.by(() => {
-    if (data.session.kind !== "ok" || settled?.result.kind !== "ok") {
+    if (
+      showingResults ||
+      data.session.kind !== "ok" ||
+      settled?.result.kind !== "ok"
+    ) {
       return null;
     }
     if (list?.kind === "ok") {
@@ -138,71 +188,6 @@
       ? { page: wanted, pageSize, total }
       : null;
   });
-
-  function chooseFiles(files: File[]) {
-    const choice = choose(files);
-    if (choice.kind === "chosen") step = { kind: "chosen", file: choice.file };
-    if (choice.kind === "refused") {
-      step = { kind: "refused", reason: choice.reason };
-    }
-  }
-
-  async function startImport() {
-    if (step.kind !== "chosen") return;
-    const { file } = step;
-    // The last result stays until the next import starts.
-    dismissToast(IMPORT_KEY);
-    step = { kind: "uploading", file, fraction: 0 };
-    // A session that ended opens sign-in before any byte is sent. Only a
-    // marked 401 changes anything. After any other result the upload goes
-    // ahead, and its own answer decides the outcome.
-    const session = await getSession();
-    if (!mounted) return;
-    if (session.kind === "session_ended") {
-      step = { kind: "chosen", file };
-      await goto(signInPath(page.url));
-      return;
-    }
-    const result = await upload(file, {
-      onProgress: (fraction) => {
-        if (step.kind === "uploading") {
-          step = { kind: "uploading", file, fraction };
-        }
-      },
-      onUploaded: () => {
-        step = { kind: "storing", file };
-      },
-    });
-    if (result.outcome === "session_ended") {
-      if (!mounted) return;
-      step = { kind: "chosen", file };
-      await goto(signInPath(page.url));
-      return;
-    }
-    // The box moves focus to Choose a file if Import had it, and leaves focus
-    // anywhere else alone.
-    step = { kind: "ready" };
-    showToast({ kind: "import", fileName: file.name, result });
-    // Left for another page, so this one doesn't navigate.
-    if (!mounted) return;
-    // The newest message is first, so the list goes back to page 1. An open
-    // history stays open.
-    const url = new URL(page.url.href);
-    url.searchParams.delete("page");
-    await goto(url.pathname + url.search, { refreshAll: true, reset: false });
-  }
-
-  // Closing the tab may stop the upload. In-app navigation lets an upload
-  // finish and report through the shared toast store.
-  beforeNavigate((navigation) => {
-    if (!busy || navigation.type === "leave") return;
-    if (navigation.to?.url.pathname === page.url.pathname) return;
-    if (!confirm(LEAVE)) navigation.cancel();
-  });
-
-  function warnBeforeUnload(event: BeforeUnloadEvent) {
-    if (busy) event.preventDefault();
-  }
 
   /** A message whose row gets focus once the list arrives. */
   let rowToFocus: string | null = null;
@@ -235,8 +220,6 @@
   <title>{title} · MailArkiv</title>
 </svelte:head>
 
-<svelte:window onbeforeunload={warnBeforeUnload} />
-
 <main>
   <!-- Sticky, with the pager, so the next page is in view wherever the list
        is scrolled. A turn goes to the top of the page. Below the list, the
@@ -249,51 +232,132 @@
   </header>
 
   <div class="body">
-    <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
+    <!-- The input has no name, so a submit before the page has loaded its
+         script sends no words in the address. -->
+    <form class="search" role="search" onsubmit={runSearch}>
+      <!-- The icon and the Search button say what the field is for, so its
+           name is only heard. -->
+      <label class="field words">
+        <span class="visually-hidden">Search messages</span>
+        <SearchIcon />
+        <input
+          type="search"
+          bind:value={words}
+          maxlength="1000"
+          placeholder="Search messages"
+          aria-describedby="words-hint"
+        />
+      </label>
+      <!-- Off, not disabled, while busy, so a focused button keeps its
+           focus. -->
+      <button
+        class="button large submit"
+        type="submit"
+        aria-disabled={searching ? "true" : undefined}
+        ><span class:unused={searching}>Search</span><span
+          class:unused={!searching}>Searching…</span
+        ></button
+      >
+      <!-- Always there, and off until there is something to clear, so Search
+           never moves between two clicks. -->
+      <button
+        class="button large ghost"
+        type="button"
+        disabled={search === null && words === ""}
+        onclick={clearSearch}>Clear</button
+      >
+      <p id="words-hint" class="hint">
+        Searches subject, sender, recipients, text, and attachment names.
+        Capital letters don't matter; accents do.
+      </p>
+    </form>
 
-    {#if data.session.kind !== "ok" || list?.kind === "unavailable"}
+    {#if search !== null}
+      <p
+        class="outcome"
+        class:problem={search.result !== null && search.result.kind !== "ok"}
+        role="status"
+      >
+        {outcome}
+      </p>
+    {/if}
+    {#if showingResults}
+      {#if !search?.result}
+        {@render table(null, "Search results")}
+      {:else if search.result.kind === "ok" && search.result.value.items.length > 0}
+        {@render table(search.result.value.items, "Search results")}
+      {/if}
+    {:else if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
     {:else if list?.kind === "ok" && list.value.total === 0}
-      <p class="empty">No mail yet</p>
+      <p class="empty">
+        No mail yet. <a href="/sources">Add a source</a> or
+        <a href="/import">import a file</a>.
+      </p>
     {:else}
-      <div class="table">
-        <p class="heads" aria-hidden="true">
-          <span>Latest entry</span>
-          <span>Recorded</span>
-          <span class="right">Size</span>
-          <span>Hash</span>
-        </p>
-        {#if list?.kind === "ok" && list.value.items.length > 0}
-          <ul aria-label="Messages">
-            {#each list.value.items as message (message.id)}
-              <MessageRow
-                {message}
-                historyHref={historyHref(page.url, message.id)}
-              />
-            {/each}
-          </ul>
-        {:else}
-          <!-- Loading, or moving back from past the end. Still, so a slow
-               archive doesn't look busy. -->
-          <ul class="skeleton" aria-hidden="true">
-            {#each { length: 6 }, index (index)}
-              <li>
-                <span class="bone name"></span>
-                <span class="bone time"></span>
-                <span class="bone size"></span>
-                <span class="bone hash"></span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
+      {@render table(
+        list?.kind === "ok" && list.value.items.length > 0
+          ? list.value.items
+          : null,
+        "Messages",
+      )}
     {/if}
   </div>
 </main>
 
+<!-- Rows, or skeleton rows while they load. -->
+{#snippet table(items: Message[] | null, label: string)}
+  <div class="table">
+    <p class="heads" aria-hidden="true">
+      <span>From</span>
+      <span>Subject</span>
+      <span class="date">Date</span>
+      <span class="right">Size</span>
+    </p>
+    {#if items !== null}
+      <ul aria-label={label}>
+        {#each items as message (message.id)}
+          <MessageRow
+            {message}
+            historyHref={historyHref(page.url, message.id)}
+          />
+        {/each}
+      </ul>
+    {:else}
+      <!-- Loading, or moving back from past the end. Still, so a slow
+           archive doesn't look busy. -->
+      <ul class="skeleton" aria-hidden="true">
+        {#each { length: 6 }, index (index)}
+          <li>
+            <span class="bone sender"></span>
+            <span class="bone subject"></span>
+            <span class="bone date"></span>
+            <span class="bone size"></span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+  {#if items?.some((message) => message.listDateIsArchiveTime)}
+    <!-- The mark's title shows only on hover, so its meaning is also here. -->
+    <p class="archive-time">
+      <ArchiveTimeIcon />Marked dates show when MailArkiv first archived the
+      message, because its own date is missing, unreadable, more than 24 hours
+      later, or not read yet.
+    </p>
+  {/if}
+{/snippet}
+
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
+  /* The list's four columns need more room than the other views give: at
+     880 px a sender had 240 px at 1440 px wide. The header follows, because
+     --header-inset reads this width. */
+  main {
+    --content-width: var(--list-width);
+  }
+
   /* Sticky, so the pager stays in view as the list scrolls. Above the rows'
      raised downloads as they scroll under it. Its corners
      follow the panel's, which a square fill would cover. */
@@ -336,18 +400,86 @@
     padding: var(--space-24);
   }
 
-  .empty {
+  .empty,
+  .outcome {
     color: var(--text-3);
   }
 
-  /* Name, time, size, hash, count, and download. 185 px fits the widest time, such as
-     "22 May 2026, 09:14:55 +05:30", in Inter at 12 px with tabular numerals.
-     A subgrid's padding doesn't shrink a fixed column, so an edge column
-     includes the rows' padding: 4 px after the download. */
+  .outcome.problem {
+    color: var(--state-bad-text);
+  }
+
+  /* The buttons sit level with the input, and the hint takes the whole row
+     below them. Under the input alone it wrapped to six lines at 360 px. */
+  .search {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: end;
+    gap: var(--space-4) var(--space-8);
+  }
+
+  .hint {
+    grid-column: 1 / -1;
+    color: var(--text-3);
+    font-size: var(--size-label);
+    line-height: var(--leading-label);
+  }
+
+  /* Both labels share one cell and the unused one is hidden, so the button
+     is always as wide as "Searching…" and Clear, which stops a search,
+     doesn't move while one runs. */
+  .submit {
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .submit > span {
+    grid-area: 1 / 1;
+  }
+
+  .submit > .unused {
+    visibility: hidden;
+  }
+
+  /* The icon sits inside the input's start, over padding kept for it. */
+  .words {
+    position: relative;
+  }
+
+  .words > :global(.icon) {
+    position: absolute;
+    top: 50%;
+    left: var(--space-10);
+    color: var(--text-3);
+    pointer-events: none;
+    translate: 0 -50%;
+  }
+
+  /* An input keeps its default width unless told otherwise, which pushed
+     Clear off a 360 px screen. */
+  .words > input {
+    min-width: 0;
+    padding-inline-start: calc(
+      var(--space-10) + var(--icon-size) + var(--space-8)
+    );
+  }
+
+  .words > input::placeholder {
+    color: var(--text-3);
+    opacity: 1;
+  }
+
+  /* Sender, subject, date, size, and download. 120px fits the widest date,
+     such as "30 May 2026, 00:00" at 116 px in Inter at 12 px, and the
+     archive time mark comes before it. A subgrid's padding
+     doesn't shrink a fixed column, so an edge column includes the rows'
+     padding: 4 px after the download. */
   .table {
+    --date-width: calc(120px + var(--icon-size-small) + var(--space-4));
+
     display: grid;
     grid-template-columns:
-      minmax(0, 1fr) 185px 62px 72px 40px
+      minmax(0, 1fr) minmax(0, 1fr) var(--date-width) 62px
       calc(var(--control-height) + var(--space-4));
     column-gap: var(--space-12);
     /* The rows' side padding reaches into the gutter, so names start on the
@@ -375,8 +507,30 @@
     line-height: var(--leading-label);
   }
 
+  /* Every row keeps a slot for the archive time mark before its date. */
+  .heads .date {
+    padding-inline-start: calc(var(--icon-size-small) + var(--space-4));
+  }
+
   .right {
     text-align: right;
+  }
+
+  .archive-time {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-4);
+    color: var(--text-3);
+    font-size: var(--size-label);
+    line-height: var(--leading-label);
+  }
+
+  /* Centred on the first line, however many lines the note takes. */
+  .archive-time :global(.icon) {
+    flex: none;
+    width: var(--icon-size-small);
+    height: var(--icon-size-small);
+    margin-block: calc((var(--leading-label) - var(--icon-size-small)) / 2);
   }
 
   .skeleton li {
@@ -394,21 +548,19 @@
     background: var(--fill-2);
   }
 
-  .bone.name {
+  .bone.sender,
+  .bone.subject {
     width: 60%;
   }
 
-  /* Beside the sidebar, one line would leave the name no room: at
-     721 px the table is 441 px wide and the fixed columns take 451. So rows
-     take two lines. The name spans the first three columns, and time, size,
-     and hash keep their order below it. Time comes first here, so its column
-     includes the rows' 10 px left padding. The hash, 58 px wide, takes the
-     flexible column, which is 64 px at 721 px. MessageRow places its cells,
-     and the skeleton matches its height. */
+  /* Beside the sidebar, one line would leave the sender and subject no room:
+     at 721 px the table is 441 px wide and the fixed columns take 330. So
+     rows take two lines: the sender and date, then the subject and size.
+     MessageRow places its cells, and the skeleton matches its height. */
   @media (720px < width <= 1040px) {
     .table {
       grid-template-columns:
-        calc(185px + var(--space-10)) 62px minmax(0, 1fr) 40px
+        minmax(0, 1fr) var(--date-width)
         calc(var(--control-height) + var(--space-4));
     }
 
@@ -417,25 +569,39 @@
     }
 
     .skeleton li {
-      grid-template-rows: var(--leading-body) var(--leading-label);
+      grid-template-rows: var(--leading-body) var(--leading-body);
       row-gap: var(--space-2);
       height: auto;
       padding-block: var(--space-8);
     }
 
-    .bone.name {
+    .bone.sender,
+    .bone.date {
       grid-row: 1;
-      grid-column: 1 / 4;
     }
 
-    .bone.time,
-    .bone.size,
-    .bone.hash {
+    .bone.subject,
+    .bone.size {
       grid-row: 2;
     }
 
-    .bone.hash {
-      width: 56px;
+    .bone.sender,
+    .bone.subject {
+      grid-column: 1;
+    }
+
+    .bone.date,
+    .bone.size {
+      grid-column: 2;
+      justify-self: end;
+    }
+
+    .bone.date {
+      width: 90px;
+    }
+
+    .bone.size {
+      width: 40px;
     }
   }
 
@@ -471,9 +637,9 @@
         var(--leading-body)
         repeat(2, calc((var(--control-height-touch) - var(--space-2)) / 2));
       grid-template-areas:
-        "name name name"
-        "time size ."
-        "hash . .";
+        "sender sender sender"
+        "subject . ."
+        "date size .";
       gap: var(--space-2) var(--space-12);
       height: auto;
       padding: var(--space-8) var(--space-4) var(--space-8) var(--space-8);
@@ -483,23 +649,22 @@
       border-bottom: 1px solid var(--line);
     }
 
-    .bone.name {
-      grid-area: name;
+    .bone.sender {
+      grid-area: sender;
     }
 
-    .bone.time {
-      grid-area: time;
+    .bone.subject {
+      grid-area: subject;
+    }
+
+    .bone.date {
+      grid-area: date;
       width: 50%;
     }
 
     .bone.size {
       grid-area: size;
       width: 40px;
-    }
-
-    .bone.hash {
-      grid-area: hash;
-      width: 64px;
     }
   }
 </style>

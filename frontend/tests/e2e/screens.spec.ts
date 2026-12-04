@@ -14,6 +14,7 @@ import {
   MAILBOX,
   REMOVAL_WARNING,
 } from "./support/sources";
+import { openImport, openMessages } from "./support/views";
 
 // Every screen works by keyboard, at 360 px with no sideways scroll, and
 // meets WCAG 2.2 AA in both themes. Data that didn't arrive says so and
@@ -59,7 +60,9 @@ async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 }
 
+/** Imports a file on the Import view, then returns to the list. */
 async function importFile(page: Page, name: string, buffer = CONTENT) {
+  await openImport(page);
   await page
     .getByLabel("Choose a file")
     .setInputFiles({ name, mimeType: "message/rfc822", buffer });
@@ -67,6 +70,7 @@ async function importFile(page: Page, name: string, buffer = CONTENT) {
   await expect(
     page.getByRole("region", { name: "Notifications" }),
   ).toContainText(/Archived|Already archived/);
+  await openMessages(page);
 }
 
 function rowLink(page: Page) {
@@ -77,17 +81,26 @@ function drawer(page: Page) {
   return page.getByRole("dialog", { name: "History" });
 }
 
-/** Presses Tab until the target has focus, as a keyboard user would. */
-async function tabTo(page: Page, target: Locator) {
+/**
+ * Presses Tab, or Shift+Tab to go back, until the target has focus, as a
+ * keyboard user would.
+ */
+async function tabTo(page: Page, target: Locator, key = "Tab") {
   for (let presses = 0; presses < 40; presses++) {
     if (
       await target.evaluate((element) => element === document.activeElement)
     ) {
       return;
     }
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
-  throw new Error(`Tab never reached ${target}`);
+  throw new Error(`${key} never reached ${target}`);
+}
+
+function navLink(page: Page, name: string) {
+  return page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name });
 }
 
 // Sign-in to download by keyboard alone.
@@ -99,6 +112,9 @@ test("the whole flow works by keyboard", async ({ page }) => {
   await page.keyboard.type(PASSWORD);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await tabTo(page, navLink(page, "Import"));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 
   // Playwright turns on file chooser interception without waiting for it, so
   // a key press sent straight after can beat it and open no chooser. Waiting
@@ -127,6 +143,9 @@ test("the whole flow works by keyboard", async ({ page }) => {
     await page.evaluate(() => document.activeElement === document.body),
   ).toBe(false);
 
+  await tabTo(page, navLink(page, "Messages"), "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
   await tabTo(page, rowLink(page));
   await page.keyboard.press("Enter");
   await expect(drawer(page)).toBeVisible();
@@ -140,7 +159,9 @@ test("the whole flow works by keyboard", async ({ page }) => {
   // The row's second stop is its download.
   await page.keyboard.press("Tab");
   await expect(
-    page.getByRole("button", { name: "Download keyboard.eml" }),
+    page
+      .getByRole("list", { name: "Messages" })
+      .getByRole("button", { name: /^Download / }),
   ).toBeFocused();
   const download = page.waitForEvent("download");
   await page.keyboard.press("Enter");
@@ -199,6 +220,7 @@ async function visitEveryScreen(
   );
   await check("the list with an import result");
 
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: LONG_NAME,
     mimeType: "message/rfc822",
@@ -215,6 +237,7 @@ async function visitEveryScreen(
   ).toBeVisible();
   await check("the import box with a refusal");
 
+  await openMessages(page);
   await rowLink(page).click();
   await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
   await check("the history");
@@ -225,7 +248,17 @@ async function visitEveryScreen(
     join(server.dataDir, "blobs", HASH.slice(0, 2), HASH.slice(2, 4), HASH),
     "Subject: damaged\r\n\r\n",
   );
-  await page.getByRole("button", { name: "Download short.eml" }).click();
+  // The row names the file until processing reads it, then the subject.
+  await page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("listitem")
+    .filter({
+      has: page.getByRole("link", {
+        name: /^History of (short\.eml|Synthetic)$/,
+      }),
+    })
+    .getByRole("button", { name: /^Download / })
+    .click();
   await expect(
     page
       .getByRole("region", { name: "Notifications" })
@@ -467,10 +500,53 @@ for (const width of [721, 1041]) {
   });
 }
 
-// At 720 px and below a row stacks. The name keeps the whole width,
-// and the download sits beside the two lines under it. On a line of its own,
-// the download made each row 97 px tall at 360 px.
-test("at 360 px a stacked row gives the name the whole width", async ({
+// The Messages view is wider than the others, because its columns need the
+// room: at 880 px a sender had 240 px at 1440. Its title and its header's
+// last arrow still sit on the list's edges.
+test("at 1440 px the Messages list is 1120 px wide and its header lines up", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  await importFile(page, "statement-29.eml");
+  await expect(rowLink(page)).toBeVisible();
+
+  const edges = await page.evaluate(() => {
+    const row = document.querySelector('[aria-label="Messages"] li')!;
+    const arrows = document.querySelectorAll("header .arrows svg");
+    return {
+      title: document.querySelector("h1")!.getBoundingClientRect().left,
+      text: row.querySelector(".sender")!.getBoundingClientRect().left,
+      // The arrow's glyph sits on the edge, and its button reaches past it.
+      lastArrow: arrows[arrows.length - 1].getBoundingClientRect().right,
+      end: row.querySelector(".download")!.getBoundingClientRect().right,
+    };
+  });
+  expect(edges.title).toBeCloseTo(edges.text, 0);
+  expect(edges.lastArrow).toBeCloseTo(edges.end, 0);
+  // The column is 1120 px less the body's padding on each side.
+  expect(edges.end - edges.text).toBeCloseTo(1120 - 2 * 24, 0);
+
+  // Every other view keeps the narrower column, with its title on its edge.
+  await page.goto(`${server.origin}/status`);
+  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  const status = await page.evaluate(() => {
+    const section = document.querySelector("main section")!;
+    return {
+      title: document.querySelector("h1")!.getBoundingClientRect().left,
+      left: section.getBoundingClientRect().left,
+      width: section.getBoundingClientRect().width,
+    };
+  });
+  expect(status.title).toBeCloseTo(status.left, 0);
+  expect(status.width).toBeCloseTo(880 - 2 * 24, 0);
+});
+
+// At 720 px and below a row stacks. The sender, or the name before
+// processing, keeps the whole width, and the download sits beside the two
+// lines under it. On a line of its own, the download made each row 97 px tall
+// at 360 px.
+test("at 360 px a stacked row gives its first line the whole width", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 800 });
@@ -488,15 +564,15 @@ test("at 360 px a stacked row gives the name the whole width", async ({
     };
     return {
       row: item.getBoundingClientRect().height,
-      link: box(item.querySelector("a")!),
+      first: box(item.firstElementChild!),
       time: box(item.querySelector("time")!),
       download: box(item.querySelector("button")!),
     };
   });
-  // The name's line runs past the download's left edge.
-  expect(boxes.link.right).toBeGreaterThan(boxes.download.left);
-  // The download starts below the name, level with the time, and after it.
-  expect(boxes.download.top).toBeGreaterThanOrEqual(boxes.link.bottom);
+  // The first line runs past the download's left edge.
+  expect(boxes.first.right).toBeGreaterThan(boxes.download.left);
+  // The download starts below it, no lower than the time, and after it.
+  expect(boxes.download.top).toBeGreaterThanOrEqual(boxes.first.bottom);
   expect(boxes.download.top).toBeLessThanOrEqual(boxes.time.top);
   expect(boxes.download.left).toBeGreaterThan(boxes.time.right);
   expect(boxes.row).toBeLessThan(80);

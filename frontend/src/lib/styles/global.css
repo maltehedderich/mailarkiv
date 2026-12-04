@@ -29,6 +29,13 @@ input {
   font: inherit;
 }
 
+/* A search field's Clear empties the words and the results together. The
+   browser's own × emptied only the words, and left results for words no
+   longer shown. */
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+}
+
 /* iOS Safari otherwise enlarges text in landscape. The toasts set
    --toast-room, so focus scrolls a control clear of them (WCAG 2.4.11). */
 html {

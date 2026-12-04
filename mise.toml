@@ -12,11 +12,17 @@ node = "26"
 rust = { version = "1.100.0", targets = "x86_64-unknown-linux-musl", profile = "minimal", components = "rustfmt,clippy" }
 "cargo:cargo-audit" = "0.23.0"
 
+# The search program ships as a static musl binary for Linux. On any other
+# system it builds for that machine, which serves development only.
+[vars]
+search_target_args = "{% if os() == 'linux' %}--target x86_64-unknown-linux-musl{% endif %}"
+search_target_dir = "target{% if os() == 'linux' %}/x86_64-unknown-linux-musl{% endif %}"
+
 [tasks.setup]
 description = "Install project dependencies from the lockfiles"
 run = [
-  # mimalloc's C code in the search program builds with musl-gcc.
-  "command -v musl-gcc >/dev/null || { echo 'Install musl-gcc: sudo apt-get install musl-tools' >&2; exit 1; }",
+  # mimalloc's C code in the static search program builds with musl-gcc.
+  "{% if os() == 'linux' %}command -v musl-gcc >/dev/null || { echo 'Install musl-gcc: sudo apt-get install musl-tools' >&2; exit 1; }{% endif %}",
   "cd frontend && bun install --frozen-lockfile && bunx playwright install chromium",
   "go mod download",
   "cd mailarkiv-search && cargo fetch --locked",
@@ -34,21 +40,24 @@ depends = ["frontend:build"]
 env = { CGO_ENABLED = "0" }
 run = "go build -o bin/mailarkiv ./cmd/mailarkiv"
 
-# The server looks for the search program beside its own executable.
+# The server looks for the search program beside its own executable. The new
+# binary replaces the old one instead of being copied over it: macOS kills a
+# signed binary whose file changed in place, and a running server keeps the
+# file it started.
 [tasks."search:build"]
-description = "Build the search program as a static binary"
+description = "Build the search program, as a static binary on Linux"
 dir = "mailarkiv-search"
 run = [
-  "cargo build --release --locked --target x86_64-unknown-linux-musl",
-  "mkdir -p ../bin && cp target/x86_64-unknown-linux-musl/release/mailarkiv-search ../bin/mailarkiv-search",
+  "cargo build --release --locked {{ vars.search_target_args }}",
+  "mkdir -p ../bin && cp {{ vars.search_target_dir }}/release/mailarkiv-search ../bin/mailarkiv-search.new && mv -f ../bin/mailarkiv-search.new ../bin/mailarkiv-search",
 ]
 
 [tasks."search:build:faults"]
 description = "Build the search program with fault points for the process tests"
 dir = "mailarkiv-search"
 run = [
-  "cargo build --locked --features faults --target x86_64-unknown-linux-musl",
-  "mkdir -p ../bin/faults && cp target/x86_64-unknown-linux-musl/debug/mailarkiv-search ../bin/faults/mailarkiv-search",
+  "cargo build --locked --features faults {{ vars.search_target_args }}",
+  "mkdir -p ../bin/faults && cp {{ vars.search_target_dir }}/debug/mailarkiv-search ../bin/faults/mailarkiv-search.new && mv -f ../bin/faults/mailarkiv-search.new ../bin/faults/mailarkiv-search",
 ]
 
 [tasks.build]
