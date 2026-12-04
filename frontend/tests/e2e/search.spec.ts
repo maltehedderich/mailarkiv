@@ -239,12 +239,16 @@ test("Search and Clear stay in place through a search", async ({ page }) => {
   await expect(page.getByLabel("Search messages")).toHaveValue("");
   await expect(clear).toBeDisabled();
   expect(await places()).toEqual(before);
+  // Clear turns itself off, so focus goes to the words instead of the page.
+  await expect(page.getByLabel("Search messages")).toBeFocused();
 });
 
 // Clear is the one way to clear: it empties the words and the results
-// together. The browser's own × in the field emptied only the words, and the
-// results stayed for words no longer shown.
-test("the search field has no clear button of its own", async ({ page }) => {
+// together. The browser's own × and Escape in the field emptied only the
+// words, and the results stayed for words no longer shown.
+test("the search field has no clear button or key of its own", async ({
+  page,
+}) => {
   const running = await start();
   await signIn(page, running);
   const field = page.getByLabel("Search messages");
@@ -252,6 +256,8 @@ test("the search field has no clear button of its own", async ({ page }) => {
   const box = (await field.boundingBox())!;
   // Where Chromium draws its ×: 16 to 23 px in from the field's right edge.
   await page.mouse.click(box.x + box.width - 20, box.y + box.height / 2);
+  await expect(field).toHaveValue(WORD);
+  await field.press("Escape");
   await expect(field).toHaveValue(WORD);
 });
 
@@ -317,12 +323,65 @@ test("an unavailable search leaves the list and its pager", async ({
   await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
 });
 
+// The server checks fields the form can't, so its refusal names them and
+// opens the filters at the first one, even when they were shut.
+test("fields search refuses are named, and the first takes focus", async ({
+  page,
+}) => {
+  const running = await start();
+  await signIn(page, running);
+  await page.route("**/api/search", (route) =>
+    route.fulfill({
+      status: 400,
+      headers: { "MailArkiv-Response": "1" },
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: "invalid_fields",
+        fields: ["list_date_from", "from"],
+      }),
+    }),
+  );
+
+  const toggle = page.getByRole("button", { name: /^Filters/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await page.getByLabel("Search messages").fill(WORD);
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.locator(".outcome")).toHaveText(
+    "Search couldn't use From and First day. Change them and search again.",
+  );
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(field(page, "From")).toBeFocused();
+});
+
+// A forgotten filter is the likeliest reason for no matches, so the line
+// names the filters the search used, as submitted.
+test("a search with no matches names its filters", async ({ page }) => {
+  const running = await start();
+  await signIn(page, running);
+
+  await openFilters(page);
+  await field(page, "From").fill("absendermarke");
+  await field(page, "To").fill("--");
+  await field(page, "Has attachments").check();
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.locator(".outcome")).toHaveText(
+    "No messages match. Filters in use: From and Has attachments.",
+  );
+});
+
 test("words with nothing to search for show the whole list and its pager", async ({
   page,
 }) => {
   const running = await start();
   await signIn(page, running);
   await importReport(page);
+  const sent = searchRequests(page);
+
+  // Nothing typed leaves the list as Clear does, with no line.
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.locator(".outcome")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Clear" })).toBeDisabled();
 
   await page.getByLabel("Search messages").fill("!!!");
   await page.getByRole("button", { name: "Search" }).click();
@@ -333,6 +392,7 @@ test("words with nothing to search for show the whole list and its pager", async
     page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
   ).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
+  expect(sent).toHaveLength(0);
 });
 
 // The search form leads the view, right above the rows it searches, so a
@@ -492,7 +552,13 @@ test("each filter finds exactly its messages, newest first", async ({
     await page.getByRole("button", { name: "Clear" }).click();
     await field(page, "First day").fill("2026-03-30");
     await field(page, "Last day").fill("2026-03-29");
+    // With the filters shut, the refusal opens them at the day to change.
+    const toggle = page.getByRole("button", { name: /^Filters/ });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(field(page, "Last day")).toBeFocused();
     await expect(field(page, "Last day")).toHaveAccessibleDescription(
       "The last day is before the first day.",
     );
@@ -517,7 +583,7 @@ test("each filter finds exactly its messages, newest first", async ({
   });
 });
 
-test("Back from a result shows the same search, page, and results", async ({
+test("Back from a result shows the same search and results, and a reload asks again", async ({
   page,
 }) => {
   const running = await start();
@@ -559,11 +625,24 @@ test("Back from a result shows the same search, page, and results", async ({
 
   expect(sent).toHaveLength(0);
 
+  // The tab's session storage restores the search on a reload too, where
+  // its answer may be old, so a reload asks again for the page shown.
+  await test.step("a reload", async () => {
+    const answered = page.waitForResponse("**/api/search");
+    await page.reload();
+    await answered;
+    await expect(field(page, "Search messages")).toHaveValue("body");
+    await expect(pager).toContainText("51–51 of 51");
+    await expect(subjects(page)).toHaveText(["Message 1"]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].postDataJSON()).toMatchObject({ words: "body", page: 2 });
+  });
+
   await pager.getByRole("button", { name: "Previous page" }).click();
   await expect(pager).toContainText("1–50 of 51");
   await expect(results(page).getByRole("listitem")).toHaveCount(50);
-  expect(sent).toHaveLength(1);
-  expect(sent[0].postDataJSON()).toMatchObject({ words: "body", page: 1 });
+  expect(sent).toHaveLength(2);
+  expect(sent[1].postDataJSON()).toMatchObject({ words: "body", page: 1 });
 });
 
 test("words and filters reach only the request body", async ({ page }) => {

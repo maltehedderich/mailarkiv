@@ -1,19 +1,38 @@
-import type { SearchField, SearchResult } from "#lib/api.js";
+import {
+  SEARCH_FIELDS,
+  type SearchField,
+  type SearchQuery,
+  type SearchResult,
+} from "#lib/api.js";
 import { formatTimeToday } from "#lib/format/time.js";
 import { CATEGORIES } from "#lib/status/categories.js";
 
+import { hasTerms } from "./form.js";
+
 const counts = new Intl.NumberFormat("en-US");
+const lists = new Intl.ListFormat("en-US", { type: "conjunction" });
 
 function plural(count: number, one: string, many: string): string {
   return `${counts.format(count)} ${count === 1 ? one : many}`;
 }
 
-/** What a search with no words or filters to look for says. */
-export const WHOLE_LIST =
-  "These words have nothing to search for, so this is the whole list.";
+/** How a search went: what happened, then any notes and next steps. */
+export interface SearchOutcome {
+  what: string;
+  /** Empty when there is nothing to add. */
+  next: string;
+}
 
-const DID_NOT_FINISH =
-  "Search didn't finish. Try again. If this repeats, check Status.";
+/** What a search with no words or filters to look for says. */
+export const WHOLE_LIST: SearchOutcome = {
+  what: "These words have nothing to search for, so this is the whole list.",
+  next: "",
+};
+
+const DID_NOT_FINISH: SearchOutcome = {
+  what: "Search didn't finish.",
+  next: "Try again. If this repeats, check Status.",
+};
 
 /** Each field as the form names it. */
 const LABELS: Record<SearchField, string> = {
@@ -28,61 +47,108 @@ const LABELS: Record<SearchField, string> = {
   page: "Page",
 };
 
+/** The filters a submitted search used, as the form names them. */
+function filtersUsed(query: SearchQuery): string[] {
+  const used: [SearchField, boolean][] = [
+    ["from", hasTerms(query.from)],
+    ["to", hasTerms(query.to)],
+    ["subject", hasTerms(query.subject)],
+    ["attachment", hasTerms(query.attachment)],
+    ["list_date_from", query.listDateFrom !== null],
+    ["list_date_before", query.listDateBefore !== null],
+    ["has_attachments", query.hasAttachments],
+  ];
+  return used.filter(([, inUse]) => inUse).map(([field]) => LABELS[field]);
+}
+
 /**
- * The line that says how a search went. Null is a search still running.
- * `now` decides whether a next start today shows its date. `reach` is how
- * many results the pages can show, or null when no page has answered yet.
+ * Says how a search went. A null result is a search still running. `now`
+ * decides whether a next start today shows its date. `reach` is how many
+ * results the pages can show, or null when no page has answered yet.
+ * `query` is what was submitted, so an empty answer can name its filters.
  */
 export function searchOutcome(
   result: SearchResult | null,
   now: Date,
-  reach: number | null = null,
-): string {
-  if (result === null) return "Searching…";
+  {
+    reach = null,
+    query = null,
+  }: { reach?: number | null; query?: SearchQuery | null } = {},
+): SearchOutcome {
+  if (result === null) return { what: "Searching…", next: "" };
   switch (result.kind) {
     case "ok": {
       const { total, notIncluded, fullList } = result.value;
       if (fullList) return WHOLE_LIST;
-      const lines = [
-        total === 0
-          ? "No messages match."
-          : `${plural(total, "message matches", "messages match")}.`,
-      ];
+      const notes: string[] = [];
+      const filters = total === 0 && query !== null ? filtersUsed(query) : [];
+      if (filters.length > 0) {
+        notes.push(`Filters in use: ${lists.format(filters)}.`);
+      }
       if (notIncluded > 0) {
-        lines.push(
+        notes.push(
           notIncluded === 1
             ? "1 message can't be searched yet, because processing or indexing hasn't reached it."
             : `${counts.format(notIncluded)} messages can't be searched yet, because processing or indexing hasn't reached them.`,
         );
       }
       if (reach !== null && total > reach) {
-        lines.push(
+        notes.push(
           `Only the first ${counts.format(reach)} can be shown. Add words or filters to narrow the search.`,
         );
       }
-      return lines.join(" ");
+      return {
+        what:
+          total === 0
+            ? "No messages match."
+            : `${plural(total, "message matches", "messages match")}.`,
+        next: notes.join(" "),
+      };
     }
     case "search_took_too_long":
-      return "This search took too long. Add words or filters.";
+      return {
+        what: "This search took too long.",
+        next: "Add words or filters.",
+      };
     case "search_unavailable": {
       // Null means a start is already under way.
       const next =
         result.nextStartAt === null
           ? "Search is starting again now."
           : `Search starts again at ${formatTimeToday(result.nextStartAt, now)}.`;
-      return `Search is unavailable. ${CATEGORIES[result.cause].meaning} ${next} The list below still works.`;
+      return {
+        what: `Search is unavailable. ${CATEGORIES[result.cause].meaning}`,
+        next: `${next} The list below still works.`,
+      };
     }
     case "search_did_not_answer":
-      return "Search didn't answer. Try again. If this repeats, check Status.";
-    case "invalid_fields":
+      return {
+        what: "Search didn't answer.",
+        next: "Try again. If this repeats, check Status.",
+      };
+    case "invalid_fields": {
       if (result.fields.every((field) => field === "words")) {
-        return "Search words can be at most 1,000 characters.";
+        return {
+          what: "Search words can be at most 1,000 characters.",
+          next: "",
+        };
       }
-      return `Search couldn't use ${result.fields.map((field) => LABELS[field]).join(", ")}. Change ${result.fields.length === 1 ? "it" : "them"} and search again.`;
+      // In form order, as focus goes to the first.
+      const names = SEARCH_FIELDS.filter((field) =>
+        result.fields.includes(field),
+      ).map((field) => LABELS[field]);
+      return {
+        what: `Search couldn't use ${lists.format(names)}.`,
+        next: `Change ${names.length === 1 ? "it" : "them"} and search again.`,
+      };
+    }
     case "page_too_deep":
       return reach === null
         ? DID_NOT_FINISH
-        : `Search shows at most the first ${counts.format(reach)} results. Add words or filters.`;
+        : {
+            what: `Search shows at most the first ${counts.format(reach)} results.`,
+            next: "Add words or filters.",
+          };
     default:
       return DID_NOT_FINISH;
   }

@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
 
-  import { goto, refreshAll, snapshot } from "$app/navigation";
+  import {
+    afterNavigate,
+    goto,
+    refreshAll,
+    snapshot,
+    type NavigationType,
+  } from "$app/navigation";
   import { page } from "$app/state";
 
   import {
@@ -22,8 +28,9 @@
   import { pastTheEndHref, wantedPage } from "#lib/list/pages.js";
   import {
     emptyForm,
-    filterCount,
+    isEmpty,
     readForm,
+    refusedFields,
     type SearchForm as Form,
   } from "#lib/search/form.js";
   import { signInPath } from "#lib/session.js";
@@ -86,6 +93,7 @@
   // never in its address, so the words stay out of the browser's history and
   // any proxy's log.
   let form = $state<Form>(emptyForm());
+  let searchForm: SearchForm | undefined = $state();
   let filtersOpen = $state(false);
   /** Why the days can't be searched, from the last submit. */
   let dayProblem = $state<string | null>(null);
@@ -118,6 +126,7 @@
   async function runSearch(query: SearchQuery, shown: SearchPage | null) {
     const run = ++searches;
     search = { query, result: null, shown };
+    const focused = document.activeElement;
     const result = await searchMessages(query);
     if (run !== searches || !mounted) return;
     if (result.kind === "session_ended") {
@@ -129,14 +138,23 @@
       result,
       shown: result.kind === "ok" ? result.value : shown,
     };
+    // Focus moves to the first field to change, unless something else was
+    // focused while the search ran.
+    const moved = ![focused, document.body].includes(document.activeElement);
+    if (result.kind === "invalid_fields" && !moved) {
+      void searchForm?.showFields(refusedFields(result.fields));
+    }
   }
 
   function submitSearch() {
     const reading = readForm(form);
     dayProblem = reading.kind === "invalid" ? reading.problem : null;
-    if (reading.kind === "invalid") return;
+    if (reading.kind === "invalid") {
+      void searchForm?.showFields(["lastDay"]);
+      return;
+    }
     nothingToSearch = reading.kind === "list";
-    if (reading.kind === "list") {
+    if (reading.kind !== "search") {
       searches++;
       search = null;
       return;
@@ -160,16 +178,27 @@
   }
 
   const canClear = $derived(
-    search !== null ||
-      nothingToSearch ||
-      dayProblem !== null ||
-      form.words !== "" ||
-      filterCount(form) > 0,
+    search !== null || nothingToSearch || dayProblem !== null || !isEmpty(form),
   );
+
+  /** How the page was last reached, set before a snapshot is restored. */
+  let arrival: NavigationType | null = null;
+  afterNavigate(({ type }) => {
+    arrival = type;
+  });
+
+  /** Whether the browser loaded this document by Back or Forward. */
+  function loadedByBack(): boolean {
+    const [entry] = performance.getEntriesByType("navigation");
+    return (
+      entry instanceof PerformanceNavigationTiming &&
+      entry.type === "back_forward"
+    );
+  }
 
   // Back to this page, from another page or a message's history, shows the
   // same search without asking again. SvelteKit keeps this in the tab's
-  // session storage.
+  // session storage, so a reload restores it too.
   snapshot({
     capture: () => ({
       form: $state.snapshot(form),
@@ -184,8 +213,13 @@
       dayProblem = null;
       nothingToSearch = value.nothingToSearch;
       search = value.search;
-      // Left before the answer came, so ask again.
-      if (value.search !== null && value.search.result === null) {
+      // A reload, or in Chromium opening the same address again, enters the
+      // page with an answer that may be old, so the search runs again. Back
+      // and Forward, even from another site, show it as it was. The last
+      // page shown stays, so the pager holds still while the search runs.
+      const reloaded = arrival === "enter" && !loadedByBack();
+      // Left before the answer came, or reloaded, so ask again.
+      if (value.search !== null && (value.search.result === null || reloaded)) {
         void runSearch(value.search.query, value.search.shown);
       }
     },
@@ -294,6 +328,7 @@
 
   <div class="body">
     <SearchForm
+      bind:this={searchForm}
       bind:form
       bind:open={filtersOpen}
       {searching}
@@ -306,6 +341,7 @@
     {#if search !== null || nothingToSearch}
       <ResultsHeader
         result={search?.result ?? null}
+        query={search?.query ?? null}
         {nothingToSearch}
         reach={search?.shown ? SEARCH_MAX_PAGE * search.shown.pageSize : null}
       />
