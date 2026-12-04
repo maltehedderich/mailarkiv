@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { Message, Processing } from "#lib/api.js";
 
-import { rowDisplay } from "./row";
+import { PROBLEMS_NOTE, rowDisplay } from "./row";
 
 // A row shows what processing read, or, before it has or when it couldn't,
 // the message's capture data and its state. Placeholders for a missing
@@ -74,6 +74,16 @@ describe("rowDisplay", () => {
       subject: { kind: "subject", subject: { text: "Quartalsbericht Q3" } },
       problems: "Processed with problems",
     });
+  });
+
+  test("the note under the list names the problem mark as the row does", () => {
+    const shown = rowDisplay(message("processed_with_problems"));
+    expect(shown.kind === "summary" && shown.problems).toBe(
+      "Processed with problems",
+    );
+    expect(PROBLEMS_NOTE).toBe(
+      "Processed with problems: some parts couldn't be read or a limit was reached. The rest shows and is searchable.",
+    );
   });
 
   test("a row not processed yet shows its capture data and its state", () => {

@@ -53,13 +53,8 @@
   --sidebar-width: 224px;
   --tab-bar-height: 44px;
   --content-width: 880px;
-  /* A view header's side padding. It puts the title and actions on the edges
-     of the centred --content-width column below. In padding, 100% is the
-     header's own width. */
-  --header-inset: max(
-    var(--space-24),
-    (100% - var(--content-width)) / 2 + var(--space-24)
-  );
+  /* The Messages view's column, wider because its four columns need it. */
+  --list-width: 1120px;
   --drawer-width: 440px;
   --form-width: 300px;
   --form-width-wide: 440px;
@@ -123,6 +118,17 @@
     0 12px 40px -8px oklch(0.25 0.03 var(--hue-neutral) / 0.22);
 }
 
+/* A view header's side padding. It puts the title and actions on the edges
+   of the centred --content-width column below. In padding, 100% is the
+   header's own width. Declared on main, not :root, so it uses the
+   --content-width that the view sets on its own main. */
+main {
+  --header-inset: max(
+    var(--space-24),
+    (100% - var(--content-width)) / 2 + var(--space-24)
+  );
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
@@ -153,6 +159,7 @@
     --state-bad-text: oklch(0.76 0.13 25);
     --state-bad-fill: oklch(0.7 0.17 25 / 0.16);
 
+    /* Dark surfaces lighten as they rise, so the panel needs only its edge. */
     --shadow-panel: 0 0 0 1px var(--line);
     --shadow-pop:
       0 0 0 1px var(--line-strong), 0 16px 48px -8px oklch(0 0 0 / 0.65);

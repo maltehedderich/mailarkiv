@@ -85,6 +85,11 @@ for (const viewport of [
       await expect(
         problems.getByTitle("Processed with problems"),
       ).toBeVisible();
+      // A title shows only to a pointer that waits, so a note under the list
+      // says what the mark means.
+      await expect(
+        page.getByText(/^Processed with problems: some parts couldn't be read/),
+      ).toBeVisible();
       const unreadable = rowOf(list, `${SOURCE}, INBOX`);
       await unreadable.scrollIntoViewIfNeeded();
       await expectWhole(

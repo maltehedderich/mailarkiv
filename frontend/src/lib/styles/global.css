@@ -29,6 +29,13 @@ input {
   font: inherit;
 }
 
+/* A search field's Clear empties the words and the results together. The
+   browser's own × emptied only the words, and left results for words no
+   longer shown. */
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+}
+
 /* iOS Safari otherwise enlarges text in landscape. The toasts set
    --toast-room, so focus scrolls a control clear of them (WCAG 2.4.11). */
 html {
@@ -69,7 +76,7 @@ a {
   stroke-width: 1.6;
 }
 
-/* Buttons, as frontend/DESIGN.md's Button section describes. */
+/* Buttons. frontend/DESIGN.md says which variant to use where. */
 .button {
   display: inline-flex;
   align-items: center;
@@ -151,6 +158,26 @@ a {
   color: var(--panel);
 }
 
+/* A filter chip. Dashed while it holds nothing, so it reads as a place for a
+   value, and solid on a fill once it holds one. A chip with an editor is a
+   span around its buttons; an on/off chip is one button with aria-pressed. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-height);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-medium);
+}
+
+.chip.set {
+  border-style: solid;
+  background: var(--fill-2);
+}
+
+.button.chip.set:hover {
+  background: var(--fill-3);
+}
+
 /* A form field: label above, input below. */
 .field {
   display: grid;
@@ -216,7 +243,10 @@ dialog.drawer {
   max-height: none;
   margin: 0;
   padding: 0;
+  /* Forced colours remove the shadow, so this transparent edge is what
+     they paint where the drawer meets the page. */
   border: 0;
+  border-left: 1px solid transparent;
   border-radius: var(--radius-large) 0 0 var(--radius-large);
   background: var(--raised);
   box-shadow: var(--shadow-pop);
@@ -266,7 +296,7 @@ dialog.drawer[open]::backdrop {
   }
 }
 
-/* DESIGN.md: controls grow for touch on narrow screens. */
+/* At 720 px and below, drawers fill the width and controls grow for touch. */
 @media (max-width: 720px) {
   dialog.drawer {
     width: 100%;
@@ -275,6 +305,7 @@ dialog.drawer[open]::backdrop {
 
   .button,
   .button.large,
+  .chip,
   .field > input {
     height: var(--control-height-touch);
   }
@@ -298,7 +329,7 @@ dialog.drawer[open]::backdrop {
   }
 }
 
-/* DESIGN.md: with reduced motion, nothing animates or fades. */
+/* With reduced motion, nothing animates or fades. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

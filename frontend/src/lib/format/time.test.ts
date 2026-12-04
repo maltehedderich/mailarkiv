@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  formatListDate,
   formatOffset,
   formatTime,
   formatTimeToday,
@@ -25,6 +26,26 @@ describe("formatTime", () => {
   test("moves to the next year in the viewer's zone", () => {
     expect(formatTime("2026-12-31T23:05:09.000Z")).toBe(
       "1 Jan 2027, 00:05:09 +01:00",
+    );
+  });
+});
+
+describe("formatListDate", () => {
+  test("shows the date and the minute in the viewer's zone", () => {
+    expect(formatListDate("2026-11-02T08:14:55.000Z")).toBe(
+      "2 Nov 2026, 09:14",
+    );
+  });
+
+  test("uses the clock in force on that date", () => {
+    expect(formatListDate("2026-07-02T08:14:55.000Z")).toBe(
+      "2 Jul 2026, 10:14",
+    );
+  });
+
+  test("cuts the seconds rather than rounding them", () => {
+    expect(formatListDate("2026-12-31T22:59:59.000Z")).toBe(
+      "31 Dec 2026, 23:59",
     );
   });
 });

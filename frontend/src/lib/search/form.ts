@@ -1,4 +1,4 @@
-import type { SearchQuery } from "#lib/api.js";
+import { SEARCH_FIELDS, type SearchField, type SearchQuery } from "#lib/api.js";
 
 import { dayRange } from "./dates.js";
 
@@ -16,7 +16,9 @@ export interface SearchForm {
 
 /** What a submitted form asks for. */
 export type FormReading =
-  /** Nothing to search for, so the list shows. */
+  /** Nothing typed or chosen, so the list shows as Clear leaves it. */
+  | { kind: "empty" }
+  /** Text with nothing to search for, so the list shows under a line. */
   | { kind: "list" }
   | { kind: "search"; query: SearchQuery }
   /** A mistake the form can name before any request. */
@@ -36,16 +38,30 @@ export function emptyForm(): SearchForm {
 }
 
 /** Search splits text at everything but letters and digits. */
-function hasTerms(text: string): boolean {
+export function hasTerms(text: string): boolean {
   return /[\p{L}\p{N}]/u.test(text);
 }
 
-/** How many filters hold something, for the Filters button. */
+/** Whether the form looks empty, so there is nothing to clear. */
+export function isEmpty(form: SearchForm): boolean {
+  const texts = [form.words, form.from, form.to, form.subject, form.attachment];
+  return (
+    texts.every((text) => text.trim() === "") &&
+    form.firstDay === "" &&
+    form.lastDay === "" &&
+    !form.hasAttachments
+  );
+}
+
+/** Said when the last day is before the first, before any request. */
+export const DAY_ORDER_PROBLEM = "The last day is before the first day.";
+
+/** How many filters the search will use. */
 export function filterCount(form: SearchForm): number {
   const texts = [form.from, form.to, form.subject, form.attachment];
   const days = [form.firstDay, form.lastDay];
   return (
-    texts.filter((text) => text.trim() !== "").length +
+    texts.filter(hasTerms).length +
     days.filter((day) => day !== "").length +
     (form.hasAttachments ? 1 : 0)
   );
@@ -53,23 +69,15 @@ export function filterCount(form: SearchForm): number {
 
 /** Reads the form as a search for page, counting from 1. */
 export function readForm(form: SearchForm, page = 1): FormReading {
-  const texts = [form.from, form.to, form.subject, form.attachment];
-  const filtered =
-    texts.some(hasTerms) ||
-    form.firstDay !== "" ||
-    form.lastDay !== "" ||
-    form.hasAttachments;
-  if (!hasTerms(form.words) && !filtered) return { kind: "list" };
+  if (isEmpty(form)) return { kind: "empty" };
+  if (!hasTerms(form.words) && filterCount(form) === 0) return { kind: "list" };
   // Days compare as text in their fixed `yyyy-mm-dd` form.
   if (
     form.firstDay !== "" &&
     form.lastDay !== "" &&
     form.lastDay < form.firstDay
   ) {
-    return {
-      kind: "invalid",
-      problem: "The last day is before the first day.",
-    };
+    return { kind: "invalid", problem: DAY_ORDER_PROBLEM };
   }
   return {
     kind: "search",
@@ -84,4 +92,24 @@ export function readForm(form: SearchForm, page = 1): FormReading {
       page,
     },
   };
+}
+
+/** The form field each request field comes from. The page has none. */
+const FORM_FIELDS: Record<SearchField, keyof SearchForm | null> = {
+  words: "words",
+  from: "from",
+  to: "to",
+  subject: "subject",
+  attachment: "attachment",
+  list_date_from: "firstDay",
+  list_date_before: "lastDay",
+  has_attachments: "hasAttachments",
+  page: null,
+};
+
+/** The form fields behind the request fields search refused, in form order. */
+export function refusedFields(fields: SearchField[]): (keyof SearchForm)[] {
+  return SEARCH_FIELDS.filter((field) => fields.includes(field))
+    .map((field) => FORM_FIELDS[field])
+    .filter((name) => name !== null);
 }

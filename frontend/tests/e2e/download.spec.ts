@@ -6,6 +6,7 @@ import { expect, test, type Download, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
 import { openHistory, openMessage } from "./support/view";
+import { openImport, openMessages } from "./support/views";
 
 // The server checks the stored file before it sends a header, so a bad copy
 // is never saved as the message, and the page says why in a toast.
@@ -40,16 +41,24 @@ async function archiveOneFile(page: Page) {
   await page.getByLabel("Email address").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await importFile(page, "synthetic.eml", CONTENT);
+}
+
+/** Imports a file, clears its toast, and returns to the message list. */
+async function importFile(page: Page, name: string, buffer: Buffer) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
-    name: "synthetic.eml",
+    name,
     mimeType: "message/rfc822",
-    buffer: CONTENT,
+    buffer,
   });
-  await page.getByRole("button", { name: "Import" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
   await expect(toasts(page)).toContainText("Archived");
-  // Only the download's toast is under test.
+  // Only the download's toasts are under test.
   await toasts(page).getByRole("button", { name: "Dismiss" }).click();
   await expect(toasts(page).getByRole("listitem")).toHaveCount(0);
+  await openMessages(page);
 }
 
 function toasts(page: Page) {
@@ -250,14 +259,11 @@ test("a second download waits and Cancel releases the active transfer", async ({
   page,
 }) => {
   await archiveOneFile(page);
-  await page.getByLabel("Choose a file").setInputFiles({
-    name: "second.eml",
-    mimeType: "message/rfc822",
-    buffer: Buffer.from("Subject: Second\r\n\r\nSecond.\r\n"),
-  });
-  await page.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(toasts(page)).toContainText("Archived");
-  await toasts(page).getByRole("button", { name: "Dismiss" }).click();
+  await importFile(
+    page,
+    "second.eml",
+    Buffer.from("Subject: Second\r\n\r\nSecond.\r\n"),
+  );
 
   const requests: string[] = [];
   let release!: () => void;
@@ -328,14 +334,11 @@ test("a focused waiting Cancel survives admission and completion moves focus to 
   page,
 }) => {
   await archiveOneFile(page);
-  await page.getByLabel("Choose a file").setInputFiles({
-    name: "second.eml",
-    mimeType: "message/rfc822",
-    buffer: Buffer.from("Subject: Second\r\n\r\nSecond.\r\n"),
-  });
-  await page.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(toasts(page)).toContainText("Archived");
-  await toasts(page).getByRole("button", { name: "Dismiss" }).click();
+  await importFile(
+    page,
+    "second.eml",
+    Buffer.from("Subject: Second\r\n\r\nSecond.\r\n"),
+  );
   let releaseFirst!: () => void;
   let releaseSecond!: () => void;
   const first = new Promise<void>((resolve) => {
@@ -374,15 +377,12 @@ test("a tall stack keeps to half the screen, newest first, and every toast stays
 }) => {
   await archiveOneFile(page);
   for (const name of ["second.eml", "third.eml", "fourth.eml"]) {
-    await page.getByLabel("Choose a file").setInputFiles({
+    await importFile(
+      page,
       name,
-      mimeType: "message/rfc822",
-      buffer: Buffer.from(`Subject: ${name}\r\n\r\n${name}\r\n`),
-    });
-    await page.getByRole("button", { name: "Import", exact: true }).click();
-    await expect(toasts(page)).toContainText(name);
+      Buffer.from(`Subject: ${name}\r\n\r\n${name}\r\n`),
+    );
   }
-  await toasts(page).getByRole("button", { name: "Dismiss" }).click();
   await page.route("**/original", (route) =>
     route.fulfill({
       status: 500,

@@ -5,6 +5,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
 import { openHistory } from "./support/view";
+import { openImport, openMessages } from "./support/views";
 
 // Every import ends in exactly one of six outcomes. Stubbed answers force
 // each outcome and each kind of proxy answer. The real server then shows that
@@ -74,6 +75,7 @@ async function signIn(page: Page) {
 }
 
 async function importFile(page: Page, file = FILE) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles(file);
   await page.getByRole("button", { name: "Import" }).click();
 }
@@ -276,12 +278,12 @@ test("on the real server, Archived is listed and Failed isn't", async ({
 
   await importFile(page, { ...FILE, name: "archived.eml" });
   await expectOnly(page, "Archived");
-  await expect(list.getByRole("listitem")).toHaveCount(1);
 
   await result(page).getByRole("link", { name: "Open import history" }).click();
   const drawer = page.getByRole("dialog", { name: "History" });
   await expect(drawer).toContainText("archived.eml");
   await drawer.getByRole("button", { name: "Close" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
 
   // A file where the temp directory was makes every temp file fail to open,
   // whichever user runs the server.
@@ -298,19 +300,20 @@ test("on the real server, Archived is listed and Failed isn't", async ({
   await expect(result(page)).toContainText(NOT_ARCHIVED);
 
   // Once processed, a row shows its subject, so its history names the file.
-  await page.reload();
+  await openMessages(page);
   await expect(list.getByRole("listitem")).toHaveCount(1);
   await openHistory(page, list.getByRole("link", { name: /^Open / }));
   await expect(drawer).toContainText("archived.eml");
   await expect(drawer).not.toContainText("failed.eml");
 });
 
-// The refresh after the import fails too, and the result has to survive that,
-// or the administrator never learns that the file may be archived.
+// The pages after the import fail to load too, and the result has to survive
+// that, or the administrator never learns that the file may be archived.
 test("a server that stops during an import leaves Unconfirmed on screen", async ({
   page,
 }) => {
   await signIn(page);
+  await openImport(page);
 
   await page.getByLabel("Choose a file").setInputFiles(FILE);
   await server.stop();
@@ -320,6 +323,7 @@ test("a server that stops during an import leaves Unconfirmed on screen", async 
   const failedLoad = page.getByText("This page couldn't be loaded.");
   await expect(unconfirmed).toBeVisible();
   // The list couldn't be read, so it says so, and shows no empty list.
+  await openMessages(page);
   await expect(failedLoad).toBeVisible();
   await expect(page.getByText("No mail yet")).toHaveCount(0);
 

@@ -125,7 +125,7 @@
     {#if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
     {:else if list?.kind === "ok" && list.value.total === 0}
-      <p class="empty">No processing problems.</p>
+      <p class="empty">No problems in the messages processed so far.</p>
     {:else}
       <MessageTable
         items={list?.kind === "ok" && list.value.items.length > 0
@@ -140,6 +140,12 @@
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
+  /* The same four columns as Messages, so the same width. The header
+     follows, because --header-inset reads this width. */
+  main {
+    --content-width: var(--list-width);
+  }
+
   .body {
     display: grid;
     gap: var(--space-16);
@@ -151,6 +157,10 @@
   .intro,
   .empty {
     color: var(--text-3);
+  }
+
+  .intro {
+    text-wrap: pretty;
   }
 
   @media (max-width: 720px) {

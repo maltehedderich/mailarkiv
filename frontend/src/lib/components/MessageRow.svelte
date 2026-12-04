@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ArchiveIcon from "~icons/lucide/archive";
+  import ArchiveTimeIcon from "~icons/lucide/calendar-off";
   import DownloadIcon from "~icons/lucide/download";
   import PaperclipIcon from "~icons/lucide/paperclip";
   import ProblemsIcon from "~icons/lucide/triangle-alert";
@@ -14,7 +14,7 @@
   import { entryName } from "#lib/format/entry.js";
   import { rowDisplay } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
-  import { formatTime } from "#lib/format/time.js";
+  import { formatListDate, formatTime } from "#lib/format/time.js";
 
   let { message }: { message: Message } = $props();
 
@@ -24,6 +24,7 @@
   // names itself by its latest entry, beside its state. The label has its
   // codes in place, so it can't be reordered either.
   const shown = $derived(rowDisplay(message));
+  const listDate = $derived(formatListDate(message.listDate));
 
   // The view opens once its content has arrived, so the row stays marked
   // from the click until then. A history opened over the list, from a toast
@@ -58,14 +59,14 @@
         />{:else if shown.subject.kind === "missing"}<span class="missing"
           >{shown.subject.text}</span
         >{:else}<UntrustedText split={shown.subject.subject} />{/if}</a
-    >{#if shown.kind === "summary" && message.hasAttachments}<span
-        class="attachments"
-        ><PaperclipIcon /><span class="visually-hidden">Has attachments</span
-        ></span
-      >{/if}{#if shown.kind === "summary" && shown.problems !== null}<span
+    >{#if shown.kind === "summary" && shown.problems !== null}<span
         class="problems"
         title={shown.problems}
         ><ProblemsIcon /><span class="visually-hidden">{shown.problems}</span
+        ></span
+      >{/if}{#if shown.kind === "summary" && message.hasAttachments}<span
+        class="attachments"
+        ><PaperclipIcon /><span class="visually-hidden">Has attachments</span
         ></span
       >{/if}</span
   >
@@ -74,19 +75,29 @@
       ><span class="dot {shown.tone}"></span><span>{shown.state}</span></span
     >
   {/if}
-  <!-- The column heads are hidden from screen readers, so values that don't
-       name themselves carry their head. The mark keeps its space in every
-       row, so the dates line up. -->
-  <span class="date"
+  <!-- A second link to the message, above the row's, so a pointer resting on
+       the date shows the full time with its offset. A click still opens the
+       message. The keyboard and screen readers have the row's link already,
+       so this one is out of both. The mark keeps its space in every row, so
+       the dates line up, and the Date head starts after it. The list explains
+       the mark below its last row. -->
+  <a
+    class="date"
+    href={viewHref}
+    title={formatTime(message.listDate)}
+    tabindex="-1"
+    aria-hidden="true"
     ><span
       class="mark"
       title={message.listDateIsArchiveTime ? "Archive time" : undefined}
-      >{#if message.listDateIsArchiveTime}<ArchiveIcon />{/if}</span
-    ><time datetime={message.listDate}
-      ><span class="visually-hidden"
-        >{message.listDateIsArchiveTime ? "Archive time " : "Date "}</span
-      >{formatTime(message.listDate)}</time
-    ></span
+      >{#if message.listDateIsArchiveTime}<ArchiveTimeIcon />{/if}</span
+    ><time datetime={message.listDate}>{listDate}</time></a
+  >
+  <!-- The column heads are hidden from screen readers, so values that don't
+       name themselves carry their head. -->
+  <span class="visually-hidden"
+    >{message.listDateIsArchiveTime ? "Archive time" : "Date"}
+    {listDate}</span
   >
   <span class="size">{formatSize(message.size)}</span>
   <!-- The page fetches the file, so a failure shows as a toast here. -->
@@ -118,7 +129,7 @@
     transition: background-color var(--motion-fade);
   }
 
-  /* DESIGN.md: a fill appears at once and fades out. Only a pointer that can
+  /* A fill appears at once and fades out. Only a pointer that can
      hover lights the row, so a tap doesn't leave it lit on a touch screen.
      Keyboard focus on the row or its download lights it the same way. */
   @media (hover: hover) {
@@ -134,7 +145,7 @@
   }
 
   /* Pressed, waiting for its message, or with its history open. */
-  li:has(.link:active),
+  li:has(.link:active, .date:active),
   li.open {
     background: var(--fill-2);
     transition: none;
@@ -214,13 +225,29 @@
     color: var(--text-3);
   }
 
+  /* On one line, the state word starts on the subjects' edge and its dot
+     hangs in the column gap before it. The entry's name gives that room
+     back, so a cut name never runs into the dot. Folded rows have no gap
+     before the state, so there the dot sits inline. */
   .state {
     display: flex;
     align-items: center;
     gap: var(--space-6);
     min-width: 0;
+    margin-inline-start: calc(-1 * (var(--dot-size) + var(--space-6)));
     color: var(--text-3);
     white-space: nowrap;
+  }
+
+  .title.entry {
+    margin-inline-end: calc(var(--dot-size) + var(--space-6));
+  }
+
+  @media (max-width: 1040px) {
+    .state,
+    .title.entry {
+      margin-inline: 0;
+    }
   }
 
   .dot {
@@ -243,6 +270,19 @@
     color: var(--text-3);
   }
 
+  /* On the subject cell's far edge, so the marks down the list form one
+     column. After the subject, they were ragged. */
+  .link + :is(.attachments, .problems) {
+    margin-inline-start: auto;
+  }
+
+  /* Each kind of mark keeps its own column: the paperclip on the far edge,
+     the problem mark one slot in. Without a paperclip, its slot stays
+     empty. */
+  .problems:last-child {
+    margin-inline-end: calc(var(--icon-size-small) + var(--space-4));
+  }
+
   .attachments :global(.icon),
   .problems :global(.icon),
   .mark :global(.icon) {
@@ -251,8 +291,7 @@
   }
 
   /* Above the link's ::after, so a hover shows its title. */
-  .problems,
-  .mark {
+  .problems {
     position: relative;
     z-index: 1;
   }
@@ -261,10 +300,14 @@
     width: var(--icon-size-small);
   }
 
+  /* Above the link's ::after, so a hover shows its title. */
   .date {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: var(--space-4);
+    text-decoration: none;
   }
 
   /* Above the link's ::after, so a click here doesn't open the message.
@@ -276,7 +319,8 @@
     color: var(--text-3);
   }
 
-  li:is(:has(:focus-visible), :has(.link:active), .open) .download {
+  li:is(:has(:focus-visible), :has(.link:active, .date:active), .open)
+    .download {
     color: var(--text-2);
   }
 
@@ -294,18 +338,21 @@
   .size {
     color: var(--text-3);
     font-size: var(--size-label);
-    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
+  /* The date keeps Inter's proportional figures. A tabular 1 is wide, with
+     its stem in the middle, so a day such as 13 started 2.5 px inside the
+     Date head. */
   .size {
+    font-variant-numeric: tabular-nums;
     text-align: right;
   }
 
-  /* DESIGN.md: beside the sidebar, one line leaves the sender too little
-     room. The sender and date take the first line, the subject and size the
-     second, and the download sits across both. Date and size end on one
-     edge. The parent sets the columns. */
+  /* Beside the sidebar, one line leaves the sender too little room. The
+     sender and date take the first line, the subject and size the second,
+     and the download sits across both. Date and size end on one edge. The
+     parent sets the columns. */
   @media (720px < width <= 1040px) {
     li {
       row-gap: var(--space-2);
@@ -342,9 +389,9 @@
     }
   }
 
-  /* DESIGN.md: each row stacks as the sender, the subject, then date and
-     size, with a line between rows. The download sits beside the two lines
-     below the sender. Its fixed column puts every size on one right edge. */
+  /* Each row stacks as the sender, the subject, then date and size, with a
+     line between rows. The download sits beside the two lines below the
+     sender. Its fixed column puts every size on one right edge. */
   @media (max-width: 720px) {
     li {
       grid-template-columns: minmax(0, 1fr) auto var(--control-height-touch);

@@ -1,6 +1,7 @@
 <script lang="ts">
   import ActivityIcon from "~icons/lucide/activity";
   import ArchiveIcon from "~icons/lucide/archive";
+  import FileUpIcon from "~icons/lucide/file-up";
   import LogOutIcon from "~icons/lucide/log-out";
   import MailIcon from "~icons/lucide/mail";
 
@@ -106,6 +107,14 @@
       </a>
       <a
         class="item"
+        href="/import"
+        aria-current={page.url.pathname === "/import" ? "page" : undefined}
+      >
+        <FileUpIcon />
+        Import
+      </a>
+      <a
+        class="item"
         href="/status"
         aria-current={page.url.pathname === "/status" ||
         page.url.pathname === "/problems"
@@ -176,7 +185,8 @@
   }
 
   /* As tall as a view header and inset like the panel, so the logo lines up
-     with the view title. */
+     with the view title. Both are whole pixels, which keeps the logo's
+     small tile and grip sharp. */
   .brand {
     display: flex;
     flex: none;
@@ -215,6 +225,8 @@
     transition: none;
   }
 
+  /* --text-3 on this fill falls just under 4.5:1 in light mode, so text
+     here uses --text-2 or stronger. */
   .item[aria-current="page"] {
     background: var(--fill-3);
     color: var(--text-1);
@@ -224,7 +236,9 @@
     color: var(--text-1);
   }
 
-  /* The problem count on the Status item. */
+  /* The problem count on the Status item. Its red on red stays above 4.5:1
+     over the hover and current fills too, so re-measure if any of them
+     changes. */
   .count {
     display: inline-flex;
     align-items: center;
@@ -266,7 +280,7 @@
     box-shadow: var(--shadow-panel);
   }
 
-  /* DESIGN.md: the sidebar becomes a bottom bar of tabs, icon over label, and
+  /* The sidebar becomes a bottom bar of tabs, icon over label, and
      the panel takes the whole width above it. */
   @media (max-width: 720px) {
     .shell {
@@ -345,8 +359,11 @@
       padding: 0;
     }
 
+    /* The transparent border is the edge forced colours paint, since they
+       remove the shadow. */
     .sign-out .problem:not(:empty) {
       padding: var(--space-8) var(--space-12);
+      border: 1px solid transparent;
       border-radius: var(--radius-medium);
       background: var(--raised);
       box-shadow: var(--shadow-pop);

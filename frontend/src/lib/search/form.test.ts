@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import { emptyForm, filterCount, readForm, type SearchForm } from "./form";
+import {
+  emptyForm,
+  filterCount,
+  isEmpty,
+  readForm,
+  refusedFields,
+  type SearchForm,
+} from "./form";
 
 function form(changes: Partial<SearchForm>): SearchForm {
   return { ...emptyForm(), ...changes };
@@ -54,13 +61,23 @@ test("words alone search from the first page with every filter empty", () => {
   });
 });
 
-describe("a form with nothing to search for shows the list without a request", () => {
+describe("a form that looks empty shows the list as Clear leaves it", () => {
   test.each([
     ["empty", {}],
-    ["spaces", { words: "   " }],
+    ["spaces", { words: "   ", from: " " }],
+  ])("%s", (_, changes: Partial<SearchForm>) => {
+    expect(isEmpty(form(changes))).toBe(true);
+    expect(readForm(form(changes))).toEqual({ kind: "empty" });
+  });
+});
+
+describe("text with nothing to search for shows the list without a request", () => {
+  test.each([
     ["punctuation", { words: "?! -- „“" }],
     ["punctuation in filters too", { words: "?!", from: "@", subject: "--" }],
+    ["punctuation in a filter alone", { to: "<>" }],
   ])("%s", (_, changes: Partial<SearchForm>) => {
+    expect(isEmpty(form(changes))).toBe(false);
     expect(readForm(form(changes))).toEqual({ kind: "list" });
   });
 });
@@ -93,10 +110,12 @@ test("a last day before the first day is refused", () => {
   ).toBe("search");
 });
 
-test("the filter count counts each filter with something in it", () => {
+test("the filter count counts each filter the search will use", () => {
   expect(filterCount(emptyForm())).toBe(0);
   expect(filterCount(form({ words: "quartals" }))).toBe(0);
   expect(filterCount(form({ from: "anna", subject: "  " }))).toBe(1);
+  // Search ignores text with no letters or digits.
+  expect(filterCount(form({ from: "@", to: "--", attachment: "." }))).toBe(0);
   expect(
     filterCount(
       form({
@@ -110,4 +129,14 @@ test("the filter count counts each filter with something in it", () => {
       }),
     ),
   ).toBe(7);
+});
+
+test("refused request fields name their form fields in form order", () => {
+  expect(refusedFields(["has_attachments", "list_date_from", "from"])).toEqual([
+    "from",
+    "firstDay",
+    "hasAttachments",
+  ]);
+  // The page has no field of its own.
+  expect(refusedFields(["page"])).toEqual([]);
 });

@@ -11,6 +11,7 @@ import {
   openMessage,
   viewedId,
 } from "./support/view";
+import { openImport, openMessages } from "./support/views";
 
 // A message's history opens from its view, by pointer or keyboard, and over
 // the list from its address, which toasts and Status link to. Both survive
@@ -47,19 +48,23 @@ async function signIn(page: Page, createdAs = "admin@example.test") {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 }
 
-async function importFile(page: Page, name: string) {
+/** Imports one file on the Import view and waits for the import to end. */
+async function importFile(page: Page, name: string, buffer = CONTENT) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name,
     mimeType: "message/rfc822",
-    buffer: CONTENT,
+    buffer,
   });
   await page.getByRole("button", { name: "Import" }).click();
+  await importEnded(page);
 }
 
 /** Signs in and imports one file, so one row is on the list. */
 async function signInWithOneMessage(page: Page) {
   await signIn(page);
   await importFile(page, "synthetic.eml");
+  await openMessages(page);
   await expect(rowLink(page)).toBeVisible();
 }
 
@@ -108,11 +113,9 @@ test("a repeat import adds history and no copy", async ({ page }) => {
   const messages = page.getByRole("list", { name: "Messages" });
 
   await importFile(page, "first.eml");
-  await expect(rowLink(page)).toBeVisible();
   await importFile(page, "second.eml");
-  await importEnded(page);
   await importFile(page, "second.eml");
-  await importEnded(page);
+  await openMessages(page);
 
   await expect(messages.getByRole("listitem")).toHaveCount(1);
   const stored = await readdir(join(server.dataDir, "blobs"), {
@@ -317,12 +320,8 @@ test("the size shows in bytes and as its row shows it", async ({ page }) => {
     CONTENT,
     Buffer.alloc(2048 - CONTENT.length, "x"),
   ]);
-  await page.getByLabel("Choose a file").setInputFiles({
-    name: "two.eml",
-    mimeType: "message/rfc822",
-    buffer: bytes,
-  });
-  await page.getByRole("button", { name: "Import" }).click();
+  await importFile(page, "two.eml", bytes);
+  await openMessages(page);
   await openHistory(page, rowLink(page));
 
   await expect(drawer(page)).toContainText("2,048 bytes (2 KB)");
@@ -495,7 +494,8 @@ for (const id of ["999", "abc"]) {
   });
 }
 
-// DESIGN.md: Try again's button goes when the data arrives, and focus stays.
+// Try again goes when the data arrives, so focus moves to Close and stays in
+// the drawer.
 test("Try again loads the history and keeps focus in the drawer", async ({
   page,
 }) => {
@@ -517,19 +517,17 @@ test("Try again loads the history and keeps focus in the drawer", async ({
 });
 
 // History shows long names in full. At 360 px nothing scrolls sideways.
-// DESIGN: Download stays in view on a long history.
+// The pinned footer keeps Download in view on a long history.
 test("at 360 px a long name fits, and Download stays in view", async ({
   page,
 }) => {
   const longName = `${"quarterly-statement-".repeat(8)}final.eml`;
   await signIn(page);
-  await importFile(page, longName);
-  await expect(rowLink(page)).toBeVisible();
-  for (let count = 2; count <= 6; count++) {
+  for (let count = 1; count <= 6; count++) {
     await importFile(page, longName);
-    await importEnded(page);
   }
 
+  await openMessages(page);
   await openHistory(page, rowLink(page));
   await expect(
     drawer(page).getByRole("heading", { name: "Entries 6" }),

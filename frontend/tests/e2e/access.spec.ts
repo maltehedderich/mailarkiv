@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
+import { openImport, openMessages } from "./support/views";
 
 // Direct requests without a session are tested in Go using the route table.
 // These tests cover browser session behavior.
@@ -54,7 +55,9 @@ async function signInFromStart(page: Page) {
   await expect(page).toHaveURL(`${server.origin}/`);
 }
 
+/** Imports one file, then returns to the message list. */
 async function importFile(page: Page) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: "synthetic.eml",
     mimeType: "message/rfc822",
@@ -64,6 +67,7 @@ async function importFile(page: Page) {
   await expect(
     page.getByRole("region", { name: "Notifications" }),
   ).toContainText("Archived");
+  await openMessages(page);
 }
 
 /** Waits for sign-in and returns its query. */
@@ -122,7 +126,7 @@ test("another site can't show MailArkiv in a frame", async ({ page }) => {
   }
 });
 
-// DESIGN.md, Sign-in: while the request runs, the button says so and keeps
+// While the request runs, the button says so and keeps
 // focus, and a second press doesn't send the form again.
 test("sign-in shows that it's working and sends the form once", async ({
   page,
@@ -208,8 +212,8 @@ test("a session ended by a new password opens sign-in, then returns to the page"
 }) => {
   await server.createAccount(EMAIL, PASSWORD);
   await signInFromStart(page);
-  await page.goto(`${server.origin}/?page=1`);
-  await expect(page.getByText("No mail yet")).toBeVisible();
+  await page.goto(`${server.origin}/import`);
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 
   await server.setPassword(EMAIL, NEW_PASSWORD);
 
@@ -227,15 +231,15 @@ test("a session ended by a new password opens sign-in, then returns to the page"
   await page.getByRole("button", { name: "Import" }).click();
 
   await expect(page).toHaveURL(
-    `${server.origin}/sign-in?ended=1&next=%2F%3Fpage%3D1`,
+    `${server.origin}/sign-in?ended=1&next=%2Fimport`,
   );
   await expect(page.getByText(ENDED)).toBeVisible();
   // The session check runs before the upload, so no byte was sent.
   expect(imports).toEqual([]);
 
   await submitSignIn(page, EMAIL, NEW_PASSWORD);
-  await expect(page).toHaveURL(`${server.origin}/?page=1`);
-  await expect(page.getByText("No mail yet")).toBeVisible();
+  await expect(page).toHaveURL(`${server.origin}/import`);
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 });
 
 // A page left open opens sign-in when the session's 12 hours run out, with no

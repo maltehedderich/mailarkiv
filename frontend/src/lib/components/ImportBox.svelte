@@ -164,8 +164,8 @@
   ondrop={drop}
 />
 
-<!-- Two lines of text in every step, so the box keeps its height and the list
-     under it doesn't move during an import. -->
+<!-- Two lines of text in every step, so the box keeps its height and nothing
+     under it moves during an import. -->
 <section
   bind:this={box}
   class="box"
@@ -368,7 +368,7 @@
     outline-offset: 2px;
   }
 
-  /* DESIGN.md: the buttons move below the text and share the width, and the
+  /* The buttons move below the text and share the width, and the
      file icon goes. */
   @media (max-width: 720px) {
     .box {

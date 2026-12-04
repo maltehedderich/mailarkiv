@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
+import { openImport, openMessages } from "./support/views";
 
 // The status screen lists what the server knows since its latest start, the
 // Status item counts the problems on every signed-in page, and a restart
@@ -114,12 +115,17 @@ test("a damaged original is counted on every page, and a restart clears it", asy
   page,
 }) => {
   await signIn(page);
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: "synthetic.eml",
     mimeType: "message/rfc822",
     buffer: CONTENT,
   });
   await page.getByRole("button", { name: "Import" }).click();
+  await expect(
+    page.getByRole("region", { name: "Notifications" }),
+  ).toContainText("Archived");
+  await openMessages(page);
   const row = page
     .getByRole("list", { name: "Messages" })
     .getByRole("link", { name: /^Open / });

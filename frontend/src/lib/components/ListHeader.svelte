@@ -30,8 +30,9 @@
 </header>
 
 <style>
-  /* Above the rows' raised downloads as they scroll under it. Its corners
-     follow the panel's, which a square fill would cover. */
+  /* Sticky, so the pager stays in view as the list scrolls. Above the rows'
+     raised downloads as they scroll under it. Its corners follow the panel's,
+     which a square fill would cover. */
   header {
     position: sticky;
     top: 0;
