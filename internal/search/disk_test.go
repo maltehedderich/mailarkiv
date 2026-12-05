@@ -66,8 +66,8 @@ func TestDiskValues(t *testing.T) {
 	dir := t.TempDir()
 	free, err := statfsFree(dir)
 	var stat syscall.Statfs_t
-	if statErr := syscall.Statfs(dir, &stat); err != nil || statErr != nil || free != int64(stat.Bavail)*stat.Bsize {
-		t.Errorf("statfsFree gave %d, %v; want %d", free, err, int64(stat.Bavail)*stat.Bsize)
+	if statErr := syscall.Statfs(dir, &stat); err != nil || statErr != nil || free != int64(stat.Bavail)*int64(stat.Bsize) {
+		t.Errorf("statfsFree gave %d, %v; want %d", free, err, int64(stat.Bavail)*int64(stat.Bsize))
 	}
 
 	// A reading comes before each batch.

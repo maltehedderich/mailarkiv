@@ -74,14 +74,14 @@ export const CATEGORIES: Record<FailureCategory, CategoryWords> = {
   },
   search_process_did_not_answer: {
     name: "Search process didn't answer",
-    meaning: "A call passed its time limit.",
+    meaning: "A request to the search process took longer than its time limit.",
     nextStep: "If it repeats, check the server log and the host's free memory.",
   },
   index_write_failed: {
     name: "Index write failed",
     meaning:
       "A batch couldn't be saved to the index, such as through a denied write.",
-    nextStep: "Fix the index location, such as its permissions.",
+    nextStep: "Check that the server can write to the index folder.",
   },
   index_maintenance_failed: {
     name: "Index maintenance failed",

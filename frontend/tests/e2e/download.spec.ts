@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { expect, test, type Download, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
-import { openHistory, openMessage } from "./support/view";
+import { messageSheet, openHistory, openMessage } from "./support/view";
+import { openImport, openMessages } from "./support/views";
 
 // The server checks the stored file before it sends a header, so a bad copy
 // is never saved as the message, and the page says why in a toast.
@@ -40,16 +41,24 @@ async function archiveOneFile(page: Page) {
   await page.getByLabel("Email address").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await importFile(page, "synthetic.eml", CONTENT);
+}
+
+/** Imports a file, clears its toast, and returns to the message list. */
+async function importFile(page: Page, name: string, buffer: Buffer) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
-    name: "synthetic.eml",
+    name,
     mimeType: "message/rfc822",
-    buffer: CONTENT,
+    buffer,
   });
-  await page.getByRole("button", { name: "Import" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
   await expect(toasts(page)).toContainText("Archived");
-  // Only the download's toast is under test.
+  // Only the download's toasts are under test.
   await toasts(page).getByRole("button", { name: "Dismiss" }).click();
   await expect(toasts(page).getByRole("listitem")).toHaveCount(0);
+  await openMessages(page);
 }
 
 function toasts(page: Page) {
@@ -176,37 +185,47 @@ test("a failure stays until it's dismissed, and a retry replaces it", async ({
   ).toBe(false);
 });
 
-test("the message view's Download original saves the file under its hash", async ({
+test("the message sheet's Download original saves the file under its hash", async ({
   page,
 }) => {
   await archiveOneFile(page);
-  await openMessage(page, rowLink(page));
+  const sheet = await openMessage(page, rowLink(page));
 
   const saved = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download original" }).click();
+  await sheet.getByRole("button", { name: "Download original" }).click();
   const download = await saved;
 
   expect(download.suggestedFilename()).toBe(`${HASH}.eml`);
   expect(await readFile((await download.path())!)).toEqual(CONTENT);
 });
 
-// The view can't read a damaged original either, and says so, but its
-// Download original stays, and the download says why it failed.
-test("a failure in the message view shows a toast", async ({ page }) => {
+// The sheet can't read a damaged original either, and says so, but its
+// Download original stays, and the download says why it failed. The sheet is
+// a modal dialog, so the page's toasts are inert while it's open, and the
+// toast shows inside it. It moves to the page when the sheet closes.
+test("a failure in the message sheet shows a toast in the sheet", async ({
+  page,
+}) => {
   await archiveOneFile(page);
   await damage();
-  await openMessage(page, rowLink(page));
-  await expect(page.getByRole("main")).toContainText(
+  const sheet = await openMessage(page, rowLink(page));
+  await expect(sheet).toContainText(
     "its stored original can't be read or doesn't match its content hash",
   );
 
-  await page.getByRole("button", { name: "Download original" }).click();
+  await sheet.getByRole("button", { name: "Download original" }).click();
+  const inSheet = sheet.getByRole("region", { name: "Notifications" });
+  await expect(inSheet).toContainText(DAMAGED);
+  await expect(inSheet).toContainText(NEXT_STEP);
+
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
   await expect(toasts(page)).toContainText(DAMAGED);
-  await expect(toasts(page)).toContainText(NEXT_STEP);
 });
 
-// The drawer is a modal dialog, so the page's toasts are inert while it's
-// open. Its own failure shows inside it, and stays after it closes.
+// The drawer is a modal dialog over the sheet, so the sheet's toasts are inert
+// while it's open. Its own failure shows inside it, and stays in the sheet
+// after it closes.
 test("a failure in the history shows in the drawer and outlasts it", async ({
   page,
 }) => {
@@ -225,7 +244,9 @@ test("a failure in the history shows in the drawer and outlasts it", async ({
   await expect(inDrawer).toContainText(DAMAGED);
   await drawer.getByRole("button", { name: "Close" }).click();
   await expect(drawer).toBeHidden();
-  await expect(toasts(page)).toContainText(DAMAGED);
+  await expect(
+    messageSheet(page).getByRole("region", { name: "Notifications" }),
+  ).toContainText(DAMAGED);
 });
 
 // An answer from something other than MailArkiv, such as a proxy's 502, says
@@ -250,14 +271,11 @@ test("a second download waits and Cancel releases the active transfer", async ({
   page,
 }) => {
   await archiveOneFile(page);
-  await page.getByLabel("Choose a file").setInputFiles({
-    name: "second.eml",
-    mimeType: "message/rfc822",
-    buffer: Buffer.from("Subject: Second\r\n\r\nSecond.\r\n"),
-  });
-  await page.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(toasts(page)).toContainText("Archived");
-  await toasts(page).getByRole("button", { name: "Dismiss" }).click();
+  await importFile(
+    page,
+    "second.eml",
+    Buffer.from("Subject: Second\r\n\r\nSecond.\r\n"),
+  );
 
   const requests: string[] = [];
   let release!: () => void;
@@ -328,14 +346,11 @@ test("a focused waiting Cancel survives admission and completion moves focus to 
   page,
 }) => {
   await archiveOneFile(page);
-  await page.getByLabel("Choose a file").setInputFiles({
-    name: "second.eml",
-    mimeType: "message/rfc822",
-    buffer: Buffer.from("Subject: Second\r\n\r\nSecond.\r\n"),
-  });
-  await page.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(toasts(page)).toContainText("Archived");
-  await toasts(page).getByRole("button", { name: "Dismiss" }).click();
+  await importFile(
+    page,
+    "second.eml",
+    Buffer.from("Subject: Second\r\n\r\nSecond.\r\n"),
+  );
   let releaseFirst!: () => void;
   let releaseSecond!: () => void;
   const first = new Promise<void>((resolve) => {
@@ -374,15 +389,12 @@ test("a tall stack keeps to half the screen, newest first, and every toast stays
 }) => {
   await archiveOneFile(page);
   for (const name of ["second.eml", "third.eml", "fourth.eml"]) {
-    await page.getByLabel("Choose a file").setInputFiles({
+    await importFile(
+      page,
       name,
-      mimeType: "message/rfc822",
-      buffer: Buffer.from(`Subject: ${name}\r\n\r\n${name}\r\n`),
-    });
-    await page.getByRole("button", { name: "Import", exact: true }).click();
-    await expect(toasts(page)).toContainText(name);
+      Buffer.from(`Subject: ${name}\r\n\r\n${name}\r\n`),
+    );
   }
-  await toasts(page).getByRole("button", { name: "Dismiss" }).click();
   await page.route("**/original", (route) =>
     route.fulfill({
       status: 500,

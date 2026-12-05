@@ -11,14 +11,23 @@
   import { signInPath } from "#lib/session.js";
   import { failureWords } from "#lib/toasts/words.js";
 
-  // Every part other than the displayed bodies, with a Save for each. Save
-  // fetches the decoded bytes and saves them only once all have arrived,
-  // under the cleaned name, never shown in the browser.
+  // A section of a message's parts, with a Save for each. Save fetches the
+  // decoded bytes and saves them only once all have arrived, under the
+  // cleaned name, never shown in the browser. Names and types show in full.
 
   let {
+    title,
     messageId,
     attachments,
-  }: { messageId: number; attachments: Attachment[] } = $props();
+  }: {
+    /** The section's heading, before the count. */
+    title: string;
+    messageId: number;
+    attachments: Attachment[];
+  } = $props();
+
+  // Two views of a message can be on screen at once while the sheet steps.
+  const id = $props.id();
 
   type Saving =
     | { kind: "saving"; percent: number }
@@ -58,66 +67,74 @@
   }
 </script>
 
-<section class="attachments" aria-labelledby="attachments-heading">
-  <h2 id="attachments-heading">
-    Attachments <span class="count"
-      >{attachments.length.toLocaleString("en")}</span
-    >
-  </h2>
-  {#if attachments.length === 0}
-    <p class="none">No attachments.</p>
-  {:else}
-    <ul>
-      {#each attachments as attachment (attachment.position)}
-        {@const name = cleanFileName(
-          attachment.name,
-          attachment.position,
-          attachment.kind,
-        )}
-        {@const state = saving[attachment.position]}
-        {@const note = KIND_NOTES[attachment.kind]}
-        <li>
-          <span class="name"
-            >{#if attachment.name === null}<span class="missing">(no name)</span
-              >{:else}<UntrustedText value={attachment.name} />{/if}</span
+<!-- Under the subject, which is the sheet's h2. -->
+<section class="attachments" aria-labelledby="{id}-heading">
+  <h3 id="{id}-heading">
+    {title}
+    <span class="count">{attachments.length.toLocaleString("en")}</span>
+  </h3>
+  <ul>
+    {#each attachments as attachment (attachment.position)}
+      {@const name = cleanFileName(
+        attachment.name,
+        attachment.position,
+        attachment.kind,
+      )}
+      {@const state = saving[attachment.position]}
+      {@const busy = state?.kind === "saving"}
+      {@const note = KIND_NOTES[attachment.kind]}
+      <!-- The cleaned name differs from the one shown when cleaning removed
+           characters, or the part had no name. -->
+      {@const renamed = name !== attachment.name}
+      <li>
+        <span class="name"
+          >{#if attachment.name === null}<span class="missing">(no name)</span
+            >{:else}<UntrustedText value={attachment.name} full />{/if}</span
+        >
+        <span class="type"
+          >{#if attachment.declaredType === null}<span class="missing"
+              >(no type)</span
+            >{:else}<UntrustedText
+              value={attachment.declaredType}
+              full
+            />{/if}</span
+        >
+        <span class="size">{formatSize(attachment.size)}</span>
+        <button
+          class="button save"
+          type="button"
+          aria-label="{busy ? 'Saving' : 'Save'} {name}"
+          aria-disabled={busy ? "true" : undefined}
+          onclick={() => save(attachment, name)}
+          ><span class:unused={busy}>Save</span><span class:unused={!busy}
+            >Saving…</span
+          ></button
+        >
+        {#if note !== null || attachment.damaged || renamed}
+          <span class="notes"
+            >{#if note !== null}<span>{note}</span
+              >{/if}{#if attachment.damaged}<span class="damaged"
+                ><span class="dot"></span>Damaged encoding. Save keeps the bytes
+                that could be decoded.</span
+              >{/if}{#if renamed}<span
+                >Saves as <span class="file"
+                  ><UntrustedText value={name} full /></span
+                ></span
+              >{/if}</span
           >
-          <span class="type"
-            >{#if attachment.declaredType === null}<span class="missing"
-                >No type</span
-              >{:else}<UntrustedText
-                value={attachment.declaredType}
-              />{/if}</span
-          >
-          <span class="size">{formatSize(attachment.size)}</span>
-          <button
-            class="button save"
-            type="button"
-            aria-label="Save {name}"
-            aria-disabled={state?.kind === "saving" ? "true" : undefined}
-            onclick={() => save(attachment, name)}>Save</button
-          >
-          {#if note !== null || attachment.damaged}
-            <span class="notes"
-              >{#if note !== null}<span>{note}</span
-                >{/if}{#if attachment.damaged}<span class="damaged"
-                  ><span class="dot"></span>Damaged encoding. Save keeps the
-                  bytes that could be decoded.</span
-                >{/if}</span
-            >
-          {/if}
-          <span class="saving" role="status"
-            >{#if state?.kind === "saving"}Saving… {state.percent}%{:else if state?.kind === "failed"}<span
-                class="what">{state.what}</span
-              > <span class="next">{state.next}</span>{/if}</span
-          >
-        </li>
-      {/each}
-    </ul>
-  {/if}
+        {/if}
+        <span class="saving" role="status"
+          >{#if state?.kind === "saving"}Saving… {state.percent}%{:else if state?.kind === "failed"}<span
+              class="what">{state.what}</span
+            > <span class="next">{state.next}</span>{/if}</span
+        >
+      </li>
+    {/each}
+  </ul>
 </section>
 
 <style>
-  h2 {
+  h3 {
     margin: 0 0 var(--space-8);
     color: var(--text-1);
     font-size: var(--size-section);
@@ -131,45 +148,56 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .none,
   .missing {
     color: var(--text-3);
     font-weight: var(--weight-regular);
   }
 
+  /* The rows share the list's columns, so types, sizes, and Saves line up.
+     The type column is as wide as the widest type, up to 14rem, and the name
+     takes the rest. */
   ul {
     display: grid;
-    gap: var(--space-4);
-    margin: 0 calc(-1 * var(--space-6)) 0 calc(-1 * var(--space-10));
+    grid-template-columns: minmax(0, 1fr) fit-content(14rem) auto auto;
+    column-gap: var(--space-16);
+    row-gap: var(--space-4);
+    margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  /* Name, type, and size share the width, and Save ends the row. Notes and
-     a save's progress go on lines below, under the name. */
+  /* Name, type, size, and Save on the first line, level with the name's
+     first line when it wraps. Notes and a save's progress go below. */
   li {
     display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 62px auto;
-    column-gap: var(--space-16);
-    align-items: center;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: baseline;
+    align-content: center;
     min-height: var(--row-height);
-    padding: var(--space-4) var(--space-6) var(--space-4) var(--space-10);
+    padding-block: var(--space-4);
     border-radius: var(--radius-medium);
   }
 
-  li:hover {
-    background: var(--fill-1);
+  /* The fill reaches into the gutters as two flat shadows. They paint
+     outside the row without adding to what the body can scroll, where
+     negative margins pushed the list past its section's edge. */
+  @media (hover: hover) {
+    li:hover {
+      background: var(--fill-1);
+      box-shadow:
+        calc(-1 * var(--space-10)) 0 0 var(--fill-1),
+        var(--space-6) 0 0 var(--fill-1);
+    }
   }
 
   .name {
-    display: flex;
     min-width: 0;
     color: var(--text-1);
     font-weight: var(--weight-medium);
   }
 
   .type {
-    display: flex;
     min-width: 0;
     color: var(--text-2);
   }
@@ -178,6 +206,22 @@
     color: var(--text-3);
     font-variant-numeric: tabular-nums;
     text-align: right;
+    white-space: nowrap;
+  }
+
+  /* Both labels share one cell and the unused one is hidden, so the button
+     is always as wide as "Saving…" and the row doesn't move during a save. */
+  .save {
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .save > span {
+    grid-area: 1 / 1;
+  }
+
+  .save > .unused {
+    visibility: hidden;
   }
 
   .notes,
@@ -192,6 +236,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-4) var(--space-12);
+    min-width: 0;
+  }
+
+  .file {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
   }
 
   .saving:empty {
@@ -222,16 +272,23 @@
   }
 
   /* DESIGN.md: at 720 px and below the name takes the width, then the type,
-     size, and notes, with Save beside them. */
+     size, and notes, with Save beside them, and a line between rows. */
   @media (max-width: 720px) {
     ul {
-      margin-left: calc(-1 * var(--space-8));
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 0;
     }
 
     li {
       grid-template-columns: minmax(0, 1fr) auto;
-      row-gap: var(--space-2);
-      padding-left: var(--space-8);
+      gap: var(--space-2) var(--space-12);
+      align-items: center;
+      padding-block: var(--space-8);
+      border-radius: 0;
+    }
+
+    li:not(:last-child) {
+      border-bottom: 1px solid var(--line);
     }
 
     .name {

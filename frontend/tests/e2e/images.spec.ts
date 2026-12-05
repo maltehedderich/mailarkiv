@@ -6,10 +6,12 @@ import { importRead, readMail, type MailFile } from "./support/archive";
 import { startImageHost, type ImageHost } from "./support/imagehost";
 import { startServer, type TestServer } from "./support/server";
 import { EMAIL, PASSWORD, signIn } from "./support/sources";
+import { messageSheet } from "./support/view";
 
 // Embedded images show in their place from data: addresses, only in PNG,
-// JPEG, GIF, and WebP, and always stay in the attachment list. Images from the
-// internet wait for Load images, which lasts for one view of one message.
+// JPEG, GIF, and WebP, and always stay listed under Embedded images, below the
+// body. Images from the internet wait for Load images, which lasts for one
+// view of one message.
 // Each fixture names its images by alt text: "Shown: …" must show and
 // "Hidden: …" must not.
 
@@ -84,7 +86,7 @@ function altsIn(mail: MailFile): string[] {
   );
 }
 
-/** The file names of the image parts, which the attachment list shows. */
+/** The file names of the image parts, which the Embedded images list shows. */
 function imageNamesIn(mail: MailFile): string[] {
   return [
     ...mail.content
@@ -95,9 +97,9 @@ function imageNamesIn(mail: MailFile): string[] {
   ].map((match) => match[1]);
 }
 
-function attachmentRow(page: Page, name: string) {
+function embeddedRow(page: Page, name: string) {
   return page
-    .getByRole("region", { name: /^Attachments/ })
+    .getByRole("region", { name: /^Embedded images/ })
     .getByRole("listitem")
     .filter({ hasText: name });
 }
@@ -120,7 +122,7 @@ test("each allowed embedded image shows in its place, and no other", async ({
     const record = (request: { url(): string }) =>
       requested.push(request.url());
     page.on("request", record);
-    await page.goto(`${server.origin}/messages/${id}`);
+    await page.goto(`${server.origin}/?open=${id}`);
     await expect(frame(page).locator("body")).not.toBeEmpty();
     await page.waitForTimeout(SETTLE_MS);
     page.off("request", record);
@@ -151,27 +153,33 @@ test("each allowed embedded image shows in its place, and no other", async ({
       expect(new URL(url).origin, `${mail.name} requested ${url}`).toBe(origin);
     }
 
-    // Each embedded image stays in the attachment list.
+    // Each embedded image stays listed, with its Save.
     for (const name of imageNamesIn(mail)) {
       await expect(
-        attachmentRow(page, name),
+        embeddedRow(page, name).getByRole("button", { name: /^Save / }),
         `${mail.name}: ${name}`,
-      ).toContainText("Embedded image");
+      ).toBeVisible();
     }
   }
   expect(await host.requests()).toEqual([]);
 });
 
-test("images past 10,000,000 bytes are only in the attachment list", async ({
+test("images past 10,000,000 bytes are only in the Embedded images list", async ({
   page,
 }) => {
   const ids = await importRead(page, server, [await largeImages()]);
   const id = ids.get("large-images.eml")!;
-  await page.goto(`${server.origin}/messages/${id}`);
+  await page.goto(`${server.origin}/?open=${id}`);
   await expect(frame(page).locator("body")).not.toBeEmpty();
 
-  await expect(page.getByRole("main")).toContainText(
-    "Some embedded images are only in the attachment list",
+  const sheet = messageSheet(page);
+  await expect(sheet).toContainText(
+    "Some embedded images are only in the Embedded images list below the message",
+  );
+  // The message has nothing else attached, so nothing is listed above the
+  // body.
+  await expect(sheet.getByRole("region", { name: /^Attachments/ })).toHaveCount(
+    0,
   );
   const shown = await imagesIn(previewFrame(page, id));
   expect(shown.map(({ alt, naturalWidth }) => [alt, naturalWidth > 0])).toEqual(
@@ -182,8 +190,7 @@ test("images past 10,000,000 bytes are only in the attachment list", async ({
     ],
   );
   for (const name of ["large-1.png", "large-2.png", "large-3.png"]) {
-    await expect(attachmentRow(page, name)).toContainText("Embedded image");
-    await expect(attachmentRow(page, name)).toContainText("4 MB");
+    await expect(embeddedRow(page, name)).toContainText("4 MB");
   }
 });
 
@@ -198,28 +205,32 @@ test("images from the internet load only when asked, for that view", async ({
   const ids = await importRead(page, server, [remote, other]);
   const id = ids.get(REMOTE)!;
   const rows = page.getByRole("list", { name: "Messages" });
-  const notice = page
-    .getByRole("main")
-    .getByText("Images from the internet aren't loaded.");
+  const sheet = messageSheet(page);
+  const close = sheet.getByRole("button", { name: "Close" });
+  const notice = sheet.getByText("Images from the internet aren't loaded.");
 
-  await page.goto(`${server.origin}/messages/${id}`);
+  await page.goto(`${server.origin}/?open=${id}`);
   await expect(notice).toBeVisible();
-  await expect(page.getByRole("main")).toContainText(
+  await expect(sheet).toContainText(
     /can tell the sender when and from which network address (this|the) message was opened/,
   );
-  await expect(page.getByRole("main")).toContainText("They weren't archived");
+  await expect(sheet).toContainText("They weren't archived");
   await expectRemoteImages(page, id, false);
   expect(await host.requests()).toEqual([]);
 
-  await page.getByRole("button", { name: "Load images" }).click();
+  await sheet.getByRole("button", { name: "Load images" }).click();
   await expect(notice).toBeHidden();
+  // Loading images replaces the frame, so for a moment there is none, or the
+  // old one detaches while it's read. The poll then tries again.
   await expect
-    .poll(async () =>
-      (await imagesIn(previewFrame(page, id))).map(({ alt, naturalWidth }) => [
-        alt,
-        naturalWidth > 0,
-      ]),
-    )
+    .poll(async () => {
+      const preview = page.frame({
+        url: new RegExp(`/api/messages/${id}/html`),
+      });
+      if (preview === null) return null;
+      const shown = await imagesIn(preview).catch(() => null);
+      return shown?.map(({ alt, naturalWidth }) => [alt, naturalWidth > 0]);
+    })
     .toEqual([
       ["Remote: http", true],
       ["Remote: https", true],
@@ -233,10 +244,8 @@ test("images from the internet load only when asked, for that view", async ({
 
   await test.step("the same message opened again", async () => {
     const before = (await host.requests()).length;
-    await page
-      .getByRole("main")
-      .getByRole("link", { name: "Messages" })
-      .click();
+    await close.click();
+    await expect(sheet).toBeHidden();
     await rows
       .getByRole("link", { name: "Open Images from the internet" })
       .click();
@@ -247,18 +256,16 @@ test("images from the internet load only when asked, for that view", async ({
   });
 
   await test.step("another message, then this one", async () => {
-    await page.getByRole("button", { name: "Load images" }).click();
+    await sheet.getByRole("button", { name: "Load images" }).click();
     await expect(notice).toBeHidden();
-    await page
-      .getByRole("main")
-      .getByRole("link", { name: "Messages" })
-      .click();
+    await close.click();
+    await expect(sheet).toBeHidden();
     await rows.getByRole("link", { name: "Open Pasted screenshot" }).click();
-    await expect(page.getByRole("main")).toContainText("Pasted screenshot");
-    await page
-      .getByRole("main")
-      .getByRole("link", { name: "Messages" })
-      .click();
+    await expect(
+      sheet.getByRole("heading", { name: "Pasted screenshot" }),
+    ).toBeVisible();
+    await close.click();
+    await expect(sheet).toBeHidden();
     const before = (await host.requests()).length;
     await rows
       .getByRole("link", { name: "Open Images from the internet" })

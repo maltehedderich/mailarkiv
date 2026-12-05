@@ -13,8 +13,8 @@ import { startImageHost, type ImageHost } from "./support/imagehost";
 import { startServer, type TestServer } from "./support/server";
 import { EMAIL, PASSWORD, signIn } from "./support/sources";
 
-// Each hostile message shows in the preview, in the view's frame and opened
-// as a page of its own. No script runs, no dialog or window opens, and
+// Each hostile message shows in the preview, in the message sheet's frame and
+// opened as a page of its own. No script runs, no dialog or window opens, and
 // nothing leaves for another host: a request the policy blocks fails with
 // "csp", and one that went out fails to resolve leak.example.test. Links and
 // forms send nothing. Images from the internet load only when asked for, and
@@ -157,7 +157,7 @@ for (const name of hostileFiles()) {
   test(`${name} stays isolated in the frame and in a tab`, async ({ page }) => {
     const ids = await importRead(page, server, [await mailFor(name)]);
     const id = ids.get(name)!;
-    const view = `${server.origin}/messages/${id}`;
+    const view = `${server.origin}/?open=${id}`;
     const preview = `${server.origin}/api/messages/${id}/html`;
 
     const watch = new Watch(page);
@@ -207,13 +207,17 @@ test("loaded images go out as images, with no Referer and no cookie", async ({
   ]);
   const id = ids.get(IMAGE_HOST_TEMPLATE)!;
   const watch = new Watch(page);
-  await page.goto(`${server.origin}/messages/${id}`);
+  const view = `${server.origin}/?open=${id}`;
+  await page.goto(view);
   await expect(
     page.frameLocator('iframe[title="Message body"]').locator("body"),
   ).not.toBeEmpty();
   expect(await host.requests()).toEqual([]);
 
-  await page.getByRole("button", { name: "Load images" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Load images", exact: true })
+    .click();
   const frame = page.frameLocator('iframe[title="Message body"]');
   await expect(frame.getByRole("img", { name: "HTTPS image" })).toBeVisible();
   await expect
@@ -229,7 +233,7 @@ test("loaded images go out as images, with no Referer and no cookie", async ({
     watch,
     page.frame({ url: new RegExp(`/api/messages/${id}/html\\?images=1$`) })!,
   );
-  expect(page.url()).toBe(`${server.origin}/messages/${id}`);
+  expect(page.url()).toBe(view);
   expectOnlyImages(await host.requests());
 
   // The same holds for the preview's address with images, opened in a tab.

@@ -25,7 +25,8 @@ func statfsFree(path string) (int64, error) {
 	if err := syscall.Statfs(path, &stat); err != nil {
 		return 0, err
 	}
-	return int64(stat.Bavail) * stat.Bsize, nil
+	// Bsize is int64 on Linux and uint32 on macOS.
+	return int64(stat.Bavail) * int64(stat.Bsize), nil
 }
 
 // checkDisk reads free space in the index directory, pauses or resumes

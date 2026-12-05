@@ -98,7 +98,7 @@ async function openFixture(page: Page) {
   );
   const ids = await importRead(page, server, [mail]);
   const id = ids.get(FIXTURE)!;
-  await page.goto(`${server.origin}/messages/${id}`);
+  await page.goto(`${server.origin}/?open=${id}`);
   await expect(
     page.getByRole("heading", { name: "Hostile attachments" }),
   ).toBeVisible();

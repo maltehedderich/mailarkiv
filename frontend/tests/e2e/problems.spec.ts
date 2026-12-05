@@ -45,13 +45,15 @@ test("the problem list holds exactly the problem messages", async ({
   );
   await expect(page.getByText("1–5 of 5")).toBeVisible();
 
-  // A message opens from the problem list, and its way up goes back to it.
-  await openMessage(page, list.getByRole("link", { name: "Open Ohne Grenze" }));
+  // A message opens over the problem list, and closing it goes back to it.
+  const sheet = await openMessage(
+    page,
+    list.getByRole("link", { name: "Open Ohne Grenze" }),
+  );
+  await expect(page).toHaveURL(/\/problems\?open=\d+$/);
   const id = viewedId(page);
-  await page
-    .getByRole("main")
-    .getByRole("link", { name: "Processing problems" })
-    .click();
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
   await expect(page).toHaveURL(/\/problems$/);
   await expect(page.getByText("1–5 of 5")).toBeVisible();
 

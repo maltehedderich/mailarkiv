@@ -12,6 +12,7 @@ import {
 } from "./support/malformed";
 import { startServer, type TestServer } from "./support/server";
 import { expectNoSidewaysScroll, tabTo } from "./support/sources";
+import { openImport, openMessages } from "./support/views";
 
 // The status screen lists what the server knows since its latest start, the
 // Status item counts the problems on every signed-in page, and a restart
@@ -143,20 +144,26 @@ test("a damaged original is counted on every page, and a restart clears it", asy
 }) => {
   const started = await start();
   await signIn(page);
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: "synthetic.eml",
     mimeType: "message/rfc822",
     buffer: CONTENT,
   });
   await page.getByRole("button", { name: "Import" }).click();
+  await expect(
+    page.getByRole("region", { name: "Notifications" }),
+  ).toContainText("Archived");
+  await openMessages(page);
   const row = page
     .getByRole("list", { name: "Messages" })
     .getByRole("link", { name: /^Open / });
   await expect(row).toBeVisible();
-  const id = /^\/messages\/(\d+)$/.exec(
+  const id = new URL(
     (await row.getAttribute("href")) ?? "",
-  )?.[1];
-  expect(id).toBeDefined();
+    started.origin,
+  ).searchParams.get("open");
+  expect(id).toMatch(/^\d+$/);
   await expect(statusItem(page, "Status")).toBeVisible();
 
   // Damage the stored copy and download it through the browser's session, so
@@ -325,6 +332,10 @@ test("the search section shows the states, the counts, and the restarts", async 
 test("a killed search process is listed with its time and counted", async ({
   page,
 }) => {
+  test.skip(
+    process.platform !== "linux",
+    "finds the search process in /proc, which only Linux has",
+  );
   await start();
   await signIn(page);
   await expect(statusItem(page, "Status")).toBeVisible();

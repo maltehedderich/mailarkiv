@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("Content-TYpe:multipart/;BoundArY= flat\n\n--flat\n\r0--flat\n0")

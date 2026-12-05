@@ -26,7 +26,7 @@
     type FolderOption,
     type FormOutcome as Outcome,
   } from "#lib/sources/form.js";
-  import { setDrawerOpen } from "#lib/toasts/store.svelte.js";
+  import { setModalOpen } from "#lib/toasts/store.svelte.js";
 
   import DiscardSource from "./DiscardSource.svelte";
   import FolderChoice from "./FolderChoice.svelte";
@@ -38,7 +38,9 @@
   import UntrustedText from "./UntrustedText.svelte";
 
   // Adds a source in two steps over the Sources list: sign in to the mailbox,
-  // then name it and choose its folders. Each opening starts empty.
+  // then name it and choose its folders. Each opening starts empty. A drawer,
+  // not a page, keeps the list in view, and a long folder list scrolls
+  // under a pinned Save.
 
   let {
     open,
@@ -116,7 +118,7 @@
       dialog.inert = false;
       dialog.removeAttribute("aria-hidden");
       dialog.showModal();
-      setDrawerOpen(true);
+      setModalOpen("drawer", true);
       // showModal() would focus Close, the first control. The form starts at
       // its first field.
       void tick().then(() => {
@@ -131,7 +133,7 @@
   // Leaving the page with the drawer open fires no close event.
   $effect(() => () => {
     opening += 1;
-    setDrawerOpen(false);
+    setModalOpen("drawer", false);
   });
 
   beforeNavigate((navigation) => {
@@ -167,7 +169,7 @@
     opening += 1;
     dialog.inert = true;
     dialog.setAttribute("aria-hidden", "true");
-    setDrawerOpen(false);
+    setModalOpen("drawer", false);
     onclose();
   }
 
@@ -178,6 +180,8 @@
     close();
   }
 
+  // A stray click on the scrim mustn't throw away what was typed, so an
+  // edited form asks first.
   function close() {
     if (busy === "save") return;
     if (dirty) discardDialog.open(() => dialog.close());
@@ -221,7 +225,7 @@
       ?.focus();
   }
 
-  /** Shows the outcome below the fields, where it appeared. */
+  /** Shows the outcome after the fields, so they never move, and scrolls it into view. */
   async function show(next: Outcome) {
     outcome = next;
     await tick();
@@ -442,6 +446,8 @@
               Change details
             </button>
           </div>
+          <!-- Name belongs here, not in step one, because Connect doesn't
+               send it. Step one holds only what the check signs in with. -->
           <FormField
             label="Name"
             bind:value={name}

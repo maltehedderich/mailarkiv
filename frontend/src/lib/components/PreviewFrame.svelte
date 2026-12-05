@@ -5,25 +5,56 @@
   // same, so the address opened in a tab is isolated too.
 
   let { src }: { src: string } = $props();
+
+  let frame = $state<HTMLIFrameElement>();
+  /** Focus is in the mail, so keys go there and not to the sheet. */
+  let focused = $state(false);
+
+  // Chromium matches neither :focus nor :focus-within on a frame whose
+  // document holds focus. The page loses focus to the frame and gets it back
+  // when focus leaves, so it checks then which element holds focus.
+  function track() {
+    setTimeout(() => {
+      focused = frame !== undefined && document.activeElement === frame;
+    });
+  }
 </script>
+
+<svelte:window onblur={track} onfocus={track} />
 
 <!-- A new frame for each address: changing a frame's src would add an entry
      to the tab's history, and Back would only reload the preview. -->
 {#key src}
-  <iframe sandbox="" referrerpolicy="no-referrer" title="Message body" {src}
+  <iframe
+    bind:this={frame}
+    class:focused
+    sandbox=""
+    referrerpolicy="no-referrer"
+    title="Message body"
+    {src}
   ></iframe>
 {/key}
 
 <style>
-  /* A sandboxed frame can't report its height, so the content scrolls
-     inside it. */
+  /* A sandboxed frame can't report its height or width, so the content
+     scrolls inside it, sideways too where the mail is wider. The message
+     sheet sets --frame-height, so the frame fills the sheet below its
+     toolbar once scrolled to. */
   iframe {
     display: block;
     width: 100%;
-    height: 70vh;
+    height: var(--frame-height, 70vh);
     min-height: 320px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-medium);
     background: var(--mail-surface);
+  }
+
+  /* Keys go to the mail while it has focus, so the ring shows where they go,
+     whether focus came by Tab or by a click. */
+  iframe:focus,
+  iframe.focused {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
 </style>

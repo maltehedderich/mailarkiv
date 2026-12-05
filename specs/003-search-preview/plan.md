@@ -115,7 +115,7 @@ The commands in `AGENTS.md` stay, and they change in step 1, with `AGENTS.md` in
 | `mise run check` | `lint`, `typecheck`, `test`, `audit`. CI gates on this | |
 | `mise run sizing` | New, outside `check`. Seeds 5,000,000 messages and measures | Performance, manual |
 
-`search:build` runs `cargo build --release --locked --target x86_64-unknown-linux-musl` and copies the result to `bin/mailarkiv-search`. `search:build:faults` builds with `--features faults` in the dev profile to `bin/faults/mailarkiv-search`, which process tests copy beside the `faults` server binary. `mise run setup` checks for `musl-gcc` and says how to install it. `.github/workflows/check.yml` installs `musl-tools` with `strace`, and caches `~/.cargo/registry` and `mailarkiv-search/target` keyed on `Cargo.lock` and `mise.lock`.
+On Linux, `search:build` runs `cargo build --release --locked --target x86_64-unknown-linux-musl` and copies the result to `bin/mailarkiv-search`. On macOS it leaves out `--target` and builds for the Mac, for development only. `search:build:faults` builds with `--features faults` in the dev profile to `bin/faults/mailarkiv-search`, which process tests copy beside the `faults` server binary. On Linux, `mise run setup` checks for `musl-gcc` and says how to install it. `.github/workflows/check.yml` installs `musl-tools` with `strace`, and caches `~/.cargo/registry` and `mailarkiv-search/target` keyed on `Cargo.lock` and `mise.lock`.
 
 This planning change adds only documents under `specs/003-search-preview/`. Per `AGENTS.md`, the check for it is a review against the constitution and of local links.
 
@@ -165,7 +165,7 @@ frontend/src/
 │                        # status words for the new categories, a reader shared by both downloads
 └── routes/(app)/
     ├── +page.svelte     # List and search
-    ├── messages/[id]/   # Message view with the preview frame and attachments
+    ├── messages/[id]/   # Redirects old links to the message sheet over the list, /?open=<id>
     ├── problems/        # Processing problems
     └── status/          # Search and processing section, Rebuild
 frontend/tests/e2e/      # search, preview, images, attachments, rows, problems, status specs
@@ -211,7 +211,7 @@ Each step ends in behavior that tests can check and merges to `main` with `mise 
 | `docs/ARCHITECTURE.md` | Search index rules: pipes instead of a socket, maintenance by request. The technology table names 0.27.0. The `go.mod` line: `x/net` and `x/text` arrive with this slice at the pinned versions. The link to `docs/research/search-benchmark/README.md` points to a file that commit `696b3a0` removed on purpose, so it and ADR 0007's link point to that file at commit `f61d6a1` | Step 1 |
 | `AGENTS.md` | The required checks table: Rust lint and audit, `search:test`, the helper builds that `server:test` and `test:e2e` need, and `musl-gcc` | Step 1 |
 | `mise.toml`, `.github/workflows/check.yml` | Tools, tasks, `musl-tools`, and cargo caches. `dev:server` builds `bin/mailarkiv` instead of `go run`, so the search program is beside it | Step 1 |
-| `frontend/DESIGN.md` | Rows with sender, building on the uncommitted sender rule, in step 1. State marks and the problem list in step 2. The search form and results header in step 3. The message view, preview frame, image notice, and attachment list in step 4. The status section and rebuild confirmation in step 6 | Steps 1 to 4 and 6 |
+| `frontend/DESIGN.md` | Patterns that other screens will share, such as the preview frame, each added before the screen that first needs it. Each screen's own layout stays in its code | Steps 1 to 4 and 6 |
 | `docs/adr/0003` | enmime's options, the boundary scanner, the 20 modules it brings, and the `x/net` pin | Step 2 |
 | `docs/OPERATIONS.md` | How search matches and what it covers, the 100-byte word limit, the 2,000-page limit, what the preview guarantees (FR-051). Where the index lives, its protection, backups, the automatic build, rebuilding, stopping before deleting, the thresholds, the search process and its restarts, the log categories, the processing bounds, `musl-tools` for building, and the supported size (FR-052) | Step 8 |
 | `docs/research/search-sizing/README.md` (new) | The sizing run: method, versions, results | Step 8 |

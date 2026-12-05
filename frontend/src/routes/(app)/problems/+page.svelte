@@ -8,15 +8,17 @@
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import HistoryDrawer from "#lib/components/HistoryDrawer.svelte";
   import ListHeader from "#lib/components/ListHeader.svelte";
+  import MessageSheet from "#lib/components/MessageSheet.svelte";
   import MessageTable from "#lib/components/MessageTable.svelte";
-  import { pastTheEndHref, wantedPage } from "#lib/list/pages.js";
+  import { pageHref, pastTheEndHref, wantedPage } from "#lib/list/pages.js";
+  import { ListSheet } from "#lib/list/sheet.svelte.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
 
   // The messages processing read only in part or couldn't read. It is the
   // message list without search and import, so it pages, refreshes, and
-  // opens histories the same way.
+  // opens messages and histories the same way.
 
   let { data }: PageProps = $props();
 
@@ -50,7 +52,9 @@
         const id = rowToFocus;
         rowToFocus = null;
         await tick();
-        if (document.activeElement === document.body) focusRow(id);
+        if (document.activeElement === document.body && !focusRow(id)) {
+          heading?.focus();
+        }
       }
       if (before === "unavailable" && result.kind === "ok") {
         await tick();
@@ -89,15 +93,37 @@
       : null;
   });
 
+  // The session is read again at each step, and a failed read doesn't
+  // change the rows the sheet steps through.
+  const sheet = new ListSheet({
+    rows: () => {
+      const source = "list";
+      if (list === null) return { source, kind: "loading" };
+      if (list.kind !== "ok") return { source, kind: "failed" };
+      return { source, kind: "rows", ...list.value };
+    },
+    turnTo: (to) => pageHref(page.url, to),
+  });
+
   let rowToFocus: string | null = null;
 
   function focusRow(id: string): boolean {
     const row = document.getElementById(`history-${id}`);
-    row?.focus();
-    return row !== null;
+    if (row === null) return false;
+    row.focus({ preventScroll: true });
+    row.closest("li")?.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+
+  async function closeSheet(last: string | null) {
+    await sheet.close();
+    if (last === null || focusRow(last)) return;
+    if (list === null) rowToFocus = last;
+    else heading?.focus();
   }
 
   async function closeHistory() {
+    if (sheet.closeHistory()) return;
     const url = new URL(page.url.href);
     const id = url.searchParams.get("message");
     if (id === null) return;
@@ -125,7 +151,7 @@
     {#if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
     {:else if list?.kind === "ok" && list.value.total === 0}
-      <p class="empty">No processing problems.</p>
+      <p class="empty">No problems in the messages processed so far.</p>
     {:else}
       <MessageTable
         items={list?.kind === "ok" && list.value.items.length > 0
@@ -137,9 +163,26 @@
   </div>
 </main>
 
+<MessageSheet
+  id={sheet.openId}
+  row={sheet.row}
+  position={sheet.position}
+  canPrevious={sheet.can.previous}
+  canNext={sheet.can.next}
+  turning={sheet.turning}
+  onstep={(direction) => sheet.step(direction)}
+  onhistory={(id) => sheet.openHistory(id)}
+  onclose={closeSheet}
+/>
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
+  /* The same four columns as Messages, so the same width. The header
+     follows, because --header-inset reads this width. */
+  main {
+    --content-width: var(--list-width);
+  }
+
   .body {
     display: grid;
     gap: var(--space-16);
@@ -151,6 +194,10 @@
   .intro,
   .empty {
     color: var(--text-3);
+  }
+
+  .intro {
+    text-wrap: pretty;
   }
 
   @media (max-width: 720px) {

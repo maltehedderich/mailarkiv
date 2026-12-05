@@ -162,11 +162,12 @@ func (m *Module) programCommand() *exec.Cmd {
 }
 
 // processCommand is the command for one search process: no arguments, the
-// data directory as working directory, and killed when the server dies.
+// data directory as working directory, and, on Linux, killed when the server
+// dies.
 func (m *Module) processCommand() *exec.Cmd {
 	cmd := m.command()
 	cmd.Dir = m.config.DataDir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	cmd.SysProcAttr = searchProcAttr()
 	return cmd
 }
 

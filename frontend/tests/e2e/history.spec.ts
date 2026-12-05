@@ -7,12 +7,15 @@ import { expect, test, type Page } from "@playwright/test";
 import { startServer, type TestServer } from "./support/server";
 import {
   historyButton,
+  messageSheet,
   openHistory,
   openMessage,
+  settledSheet,
   viewedId,
 } from "./support/view";
+import { openImport, openMessages } from "./support/views";
 
-// A message's history opens from its view, by pointer or keyboard, and over
+// A message's history opens from its sheet, by pointer or keyboard, and over
 // the list from its address, which toasts and Status link to. Both survive
 // Back and sign-in.
 
@@ -47,19 +50,23 @@ async function signIn(page: Page, createdAs = "admin@example.test") {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 }
 
-async function importFile(page: Page, name: string) {
+/** Imports one file on the Import view and waits for the import to end. */
+async function importFile(page: Page, name: string, buffer = CONTENT) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name,
     mimeType: "message/rfc822",
-    buffer: CONTENT,
+    buffer,
   });
   await page.getByRole("button", { name: "Import" }).click();
+  await importEnded(page);
 }
 
 /** Signs in and imports one file, so one row is on the list. */
 async function signInWithOneMessage(page: Page) {
   await signIn(page);
   await importFile(page, "synthetic.eml");
+  await openMessages(page);
   await expect(rowLink(page)).toBeVisible();
 }
 
@@ -81,7 +88,7 @@ function rowLink(page: Page) {
     .getByRole("link", { name: /^Open / });
 }
 
-/** The message's ID, read from its view, back on the list. */
+/** The message's ID, read from its sheet, back on the list. */
 async function messageId(page: Page): Promise<string> {
   await openMessage(page, rowLink(page));
   const id = viewedId(page);
@@ -108,11 +115,9 @@ test("a repeat import adds history and no copy", async ({ page }) => {
   const messages = page.getByRole("list", { name: "Messages" });
 
   await importFile(page, "first.eml");
-  await expect(rowLink(page)).toBeVisible();
   await importFile(page, "second.eml");
-  await importEnded(page);
   await importFile(page, "second.eml");
-  await importEnded(page);
+  await openMessages(page);
 
   await expect(messages.getByRole("listitem")).toHaveCount(1);
   const stored = await readdir(join(server.dataDir, "blobs"), {
@@ -224,7 +229,7 @@ test("Enter opens the message, then its history, and Escape returns to History",
   await signInWithOneMessage(page);
   await rowLink(page).focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
   await historyButton(page).focus();
 
   // The key is held until the drawer is open, so the press can't reach Close.
@@ -232,14 +237,16 @@ test("Enter opens the message, then its history, and Escape returns to History",
   await expect(drawer(page)).toBeVisible();
   await page.keyboard.up("Enter");
   await expect(drawer(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/messages\/\d+\?history$/);
+  await expect(page).toHaveURL(/\/\?open=(\d+)&message=\1$/);
   await expect(
     drawer(page).getByRole("button", { name: "Close" }),
   ).toBeFocused();
 
+  // Escape closes only the drawer, so the sheet stays under it.
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await expect(messageSheet(page)).toBeVisible();
   await expect(historyButton(page)).toBeFocused();
 });
 
@@ -252,13 +259,13 @@ test("a click opens the history, and Close returns to History", async ({
 
   await drawer(page).getByRole("button", { name: "Close" }).click();
   await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
   await expect(historyButton(page)).toBeFocused();
 });
 
-// Closing takes back the entry History added, so Messages goes back to the
-// list, not to the history.
-test("after the history closes, Messages returns to the list", async ({
+// Closing takes back the entry History added, so the sheet's Close goes back
+// to the list, not to the history or the sheet.
+test("after the history closes, the sheet's Close returns to the list", async ({
   page,
 }) => {
   await signInWithOneMessage(page);
@@ -266,8 +273,9 @@ test("after the history closes, Messages returns to the list", async ({
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
 
-  await page.getByRole("main").getByRole("link", { name: "Messages" }).click();
+  await messageSheet(page).getByRole("button", { name: "Close" }).click();
   await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(messageSheet(page)).toBeHidden();
   await expect(rowLink(page)).toBeVisible();
   await expect(drawer(page)).toBeHidden();
 });
@@ -290,7 +298,8 @@ test("a click on the scrim closes the history, and a drag out of it doesn't", as
 
   await page.mouse.click(100, 400);
   await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await expect(messageSheet(page)).toBeVisible();
   await expect(historyButton(page)).toBeFocused();
 });
 
@@ -317,12 +326,8 @@ test("the size shows in bytes and as its row shows it", async ({ page }) => {
     CONTENT,
     Buffer.alloc(2048 - CONTENT.length, "x"),
   ]);
-  await page.getByLabel("Choose a file").setInputFiles({
-    name: "two.eml",
-    mimeType: "message/rfc822",
-    buffer: bytes,
-  });
-  await page.getByRole("button", { name: "Import" }).click();
+  await importFile(page, "two.eml", bytes);
+  await openMessages(page);
   await openHistory(page, rowLink(page));
 
   await expect(drawer(page)).toContainText("2,048 bytes (2 KB)");
@@ -335,9 +340,9 @@ function rowFill(page: Page) {
     .evaluate((item) => getComputedStyle(item).backgroundColor);
 }
 
-// The view opens once its content has arrived. Until then the row shows the
-// click.
-test("the row stays marked from the click until its message opens", async ({
+// The sheet opens at once, before its content arrives, and the row shows the
+// click from then until the sheet closes.
+test("the row stays marked from the click until its sheet closes", async ({
   page,
 }) => {
   await signInWithOneMessage(page);
@@ -353,10 +358,23 @@ test("the row stays marked from the click until its message opens", async ({
   await rowLink(page).click();
   await page.mouse.move(0, 0);
   await expect.poll(() => rowFill(page)).not.toBe(rest);
-  await expect(page).toHaveURL(`${server.origin}/`);
+  const marked = await rowFill(page);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  const sheet = messageSheet(page);
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator("[aria-busy]")).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
 
   release();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await settledSheet(sheet);
+  await expect(sheet.getByRole("heading", { name: "Synthetic" })).toBeVisible();
+  expect(await rowFill(page)).toBe(marked);
+
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+  await expect.poll(() => rowFill(page)).toBe(rest);
 });
 
 // Beside a history opened over the list, the row it's about stays marked.
@@ -412,11 +430,12 @@ test("Back closes the history, and Forward opens it again", async ({
 
   await page.goBack();
   await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await expect(messageSheet(page)).toBeVisible();
 
   await page.goForward();
   await expect(drawer(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/messages\/\d+\?history$/);
+  await expect(page).toHaveURL(/\/\?open=(\d+)&message=\1$/);
 });
 
 test("an address with the message opens its history, and closing keeps the page", async ({
@@ -495,7 +514,8 @@ for (const id of ["999", "abc"]) {
   });
 }
 
-// DESIGN.md: Try again's button goes when the data arrives, and focus stays.
+// Try again goes when the data arrives, so focus moves to Close and stays in
+// the drawer.
 test("Try again loads the history and keeps focus in the drawer", async ({
   page,
 }) => {
@@ -517,19 +537,17 @@ test("Try again loads the history and keeps focus in the drawer", async ({
 });
 
 // History shows long names in full. At 360 px nothing scrolls sideways.
-// DESIGN: Download stays in view on a long history.
+// The pinned footer keeps Download in view on a long history.
 test("at 360 px a long name fits, and Download stays in view", async ({
   page,
 }) => {
   const longName = `${"quarterly-statement-".repeat(8)}final.eml`;
   await signIn(page);
-  await importFile(page, longName);
-  await expect(rowLink(page)).toBeVisible();
-  for (let count = 2; count <= 6; count++) {
+  for (let count = 1; count <= 6; count++) {
     await importFile(page, longName);
-    await importEnded(page);
   }
 
+  await openMessages(page);
   await openHistory(page, rowLink(page));
   await expect(
     drawer(page).getByRole("heading", { name: "Entries 6" }),

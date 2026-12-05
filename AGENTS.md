@@ -6,11 +6,13 @@ Read [the engineering constitution](.specify/memory/constitution.md) before plan
 
 ## Frontend design
 
-Read [the design guide](frontend/DESIGN.md) before you build or change a screen. Exact values live in [the tokens](frontend/src/lib/styles/tokens.css).
+Read [the design guide](frontend/DESIGN.md) before you build or change a screen. Exact values live in [the tokens](frontend/src/lib/styles/tokens.css). A screen's own layout and measurements live in its code, not in the guide.
 
 ## Required checks
 
-`mise run` is the only interface, so CI, docs, and people all use these commands. Run `mise run setup` first on a new clone. It needs `musl-gcc` from the system's `musl-tools` package (`sudo apt-get install musl-tools`) and stops with that hint when it is missing.
+`mise run` is the only interface, so CI, docs, and people all use these commands. Run `mise run setup` first on a new clone. On Linux it needs `musl-gcc` from the system's `musl-tools` package (`sudo apt-get install musl-tools`) and stops with that hint when it is missing.
+
+MailArkiv runs on Linux, and CI checks it there. macOS works for development. Code that needs Linux, such as `Pdeathsig`, sits in a `_linux.go` file with an `_other.go` fallback. Tests that need Linux, such as those that read `/proc`, run `strace`, or open a terminal device, sit in `_linux_test.go` files. They don't run on macOS, so only CI shows that they pass.
 
 | Command | Runs | Layer |
 | ------- | ---- | ----- |
@@ -18,13 +20,13 @@ Read [the design guide](frontend/DESIGN.md) before you build or change a screen.
 | `mise run typecheck` | `svelte-kit sync`, `svelte-check --fail-on-warnings` | Static |
 | `mise run audit` | `govulncheck ./...`, `bun audit --ignore=GHSA-gcqx-w48m-w2h4`, `cargo audit` in `mailarkiv-search/` | Static, needs network |
 | `mise run search:test` | `cargo test --locked`, then `cargo test --locked --features faults`, in `mailarkiv-search/` | Unit, integration |
-| `mise run server:test` | Builds `bin/mailarkiv-search` and `bin/faults/mailarkiv-search` first, then `go test -race ./...`, including process-level crash, syscall, and marker tests, then `go test -run '^$' -fuzz FuzzBoundaryScanner -fuzztime 10s ./internal/mailparse`. Needs `strace` | Unit, integration, process, fuzz |
+| `mise run server:test` | Builds `bin/mailarkiv-search` and `bin/faults/mailarkiv-search` first, then `go test -race ./...`, including process-level crash, syscall, and marker tests, then `go test -run '^$' -fuzz FuzzBoundaryScanner -fuzztime 10s ./internal/mailparse`. On Linux it needs `strace` | Unit, integration, process, fuzz |
 | `mise run frontend:test` | `vitest run` | Unit |
 | `mise run test:e2e` | Builds `bin/mailarkiv`, `bin/mailarkiv-search`, and `bin/faults/mailarkiv-search`, and `go build` of `bin/imaptestserver`, the test IMAP server, and `bin/imagehost`, the test HTTPS image host that records requests, then `playwright test` against the built binaries and those servers. Search tests run a copy of `bin/mailarkiv` beside the fault build, or with no search program | End to end |
 | `mise run test` | The four test tasks above | |
 | `mise run check` | `lint`, `typecheck`, `test`, `audit`. CI gates on this | |
 
-Other tasks are `setup`, `dev`, `dev:account`, `build`, `frontend:build`, `server:build`, `search:build`, `search:build:faults`, `format`, and `clean`. `search:build` builds the search program as a static musl binary at `bin/mailarkiv-search`, beside the server. `search:build:faults` builds it with test fault points at `bin/faults/mailarkiv-search`, for the process and browser tests. `.github/workflows/check.yml` runs the tasks of `mise run check` in four parts, each on its own runner, because the suites starve each other on one: `static` runs `lint`, `typecheck`, and `audit`; `unit` runs `search:test` and `frontend:test`; `server` runs `server:test`; `e2e` runs `test:e2e`. Each part installs `strace` and `musl-tools`, caches Go and cargo builds, and runs `mise run setup` first. A last job named `check`, which the `main` ruleset requires, passes only when every part passes. A task added to `check` must join a part.
+Other tasks are `setup`, `dev`, `dev:account`, `build`, `frontend:build`, `server:build`, `search:build`, `search:build:faults`, `format`, and `clean`. `search:build` builds the search program at `bin/mailarkiv-search`, beside the server: a static musl binary on Linux, or a binary for the machine elsewhere. `search:build:faults` builds it with test fault points at `bin/faults/mailarkiv-search`, for the process and browser tests. `.github/workflows/check.yml` runs the tasks of `mise run check` in four parts, each on its own runner, because the suites starve each other on one: `static` runs `lint`, `typecheck`, and `audit`; `unit` runs `search:test` and `frontend:test`; `server` runs `server:test`; `e2e` runs `test:e2e`. Each part installs `strace` and `musl-tools`, caches Go and cargo builds, and runs `mise run setup` first. A last job named `check`, which the `main` ruleset requires, passes only when every part passes. A task added to `check` must join a part.
 
 - For documentation-only changes, review affected text against the constitution, check local links, and verify that scope and acceptance behavior agree across documents. These checks are sufficient while runtime behavior is unchanged.
 - When adding tooling, document its exact required check commands here in the same change. Feature plans must identify the checks that apply and the layer each runs at.

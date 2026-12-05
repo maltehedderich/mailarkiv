@@ -172,8 +172,8 @@
     margin-top: var(--space-8);
   }
 
-  /* DESIGN.md: a state's label moves above it, and a count stays beside
-     its label. */
+  /* A state's label moves above it, as labels do at this width. A count
+     stays beside its label, right-aligned, so the counts line up. */
   @media (max-width: 720px) {
     .facts > div {
       grid-template-columns: minmax(0, 1fr);

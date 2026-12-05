@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
-import { openHistory } from "./support/view";
+import { messageSheet, openHistory } from "./support/view";
+import { openMessages } from "./support/views";
 
 // Sign in, import one synthetic file, see it listed, and download the same
 // bytes.
@@ -69,8 +70,10 @@ test("an administrator imports one file and downloads the same bytes", async ({
   // Admin@example.test.
   await submitSignIn(page, "admin@example.test", PASSWORD);
   await expect(page).toHaveURL(`${server.origin}/`);
+  // The empty list offers a way to import a file.
   await expect(page.getByText("No mail yet")).toBeVisible();
-  await expect(page.getByLabel("Choose a file")).toBeVisible();
+  await page.getByRole("link", { name: "import a file" }).click();
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 
   await page.getByLabel("Choose a file").setInputFiles({
     name: "synthetic.eml",
@@ -81,15 +84,23 @@ test("an administrator imports one file and downloads the same bytes", async ({
   await expect(
     page.getByRole("region", { name: "Notifications" }),
   ).toContainText("Archived");
+  await openMessages(page);
 
-  // The new message is first, with its size and a date that ends in its UTC
-  // offset. Its history names the file and the hash the download saves as.
+  // The new message is first, with its size and a date to the minute that
+  // gives its full time and UTC offset on hover. Its history names the file
+  // and the hash the download saves as.
   const row = page
     .getByRole("list", { name: "Messages" })
     .getByRole("listitem")
     .first();
   await expect(row).toContainText(`${CONTENT.length} B`);
-  await expect(row.locator("time")).toHaveText(/[+-]\d\d:\d\d$/);
+  await expect(row.locator("time")).toHaveText(
+    /^\d{1,2} \w{3} \d{4}, \d\d:\d\d$/,
+  );
+  await expect(row.locator("a:has(time)")).toHaveAttribute(
+    "title",
+    /:\d\d [+-]\d\d:\d\d$/,
+  );
   await expect(page.getByText("No mail yet")).toHaveCount(0);
   const drawer = await openHistory(
     page,
@@ -101,7 +112,7 @@ test("an administrator imports one file and downloads the same bytes", async ({
   );
   await drawer.getByRole("button", { name: "Close" }).click();
   await expect(drawer).toBeHidden();
-  await page.getByRole("main").getByRole("link", { name: "Messages" }).click();
+  await messageSheet(page).getByRole("button", { name: "Close" }).click();
   await expect(page).toHaveURL(`${server.origin}/`);
 
   // The page fetches the file and saves it, so the page stays where it is.

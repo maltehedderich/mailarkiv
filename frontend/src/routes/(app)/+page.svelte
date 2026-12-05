@@ -1,11 +1,16 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
 
-  import { beforeNavigate, goto, refreshAll, snapshot } from "$app/navigation";
+  import {
+    afterNavigate,
+    goto,
+    refreshAll,
+    snapshot,
+    type NavigationType,
+  } from "$app/navigation";
   import { page } from "$app/state";
 
   import {
-    getSession,
     SEARCH_MAX_PAGE,
     searchMessages,
     type ApiResult,
@@ -16,27 +21,27 @@
   } from "#lib/api.js";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import HistoryDrawer from "#lib/components/HistoryDrawer.svelte";
-  import ImportBox from "#lib/components/ImportBox.svelte";
   import ListHeader from "#lib/components/ListHeader.svelte";
+  import MessageSheet from "#lib/components/MessageSheet.svelte";
   import MessageTable from "#lib/components/MessageTable.svelte";
   import ResultsHeader from "#lib/components/ResultsHeader.svelte";
   import SearchForm from "#lib/components/SearchForm.svelte";
-  import { choose } from "#lib/import/choose.js";
-  import { isBusy, type ImportStep } from "#lib/import/step.js";
-  import { upload } from "#lib/import/upload.js";
-  import { pastTheEndHref, wantedPage } from "#lib/list/pages.js";
+  import {
+    pageHref,
+    pastTheEndHref,
+    sheetHref,
+    wantedPage,
+  } from "#lib/list/pages.js";
+  import { ListSheet } from "#lib/list/sheet.svelte.js";
   import {
     emptyForm,
-    filterCount,
+    isEmpty,
     readForm,
+    refusedFields,
     type SearchForm as Form,
   } from "#lib/search/form.js";
+  import { reachNote } from "#lib/search/outcome.js";
   import { signInPath } from "#lib/session.js";
-  import {
-    dismissToast,
-    IMPORT_KEY,
-    showToast,
-  } from "#lib/toasts/store.svelte.js";
 
   import type { PageProps } from "./$types";
 
@@ -47,14 +52,6 @@
   onDestroy(() => {
     mounted = false;
   });
-
-  // The page owns the import. Its result is a toast, so it outlives a failed
-  // refresh and a visit to another page.
-  let step = $state<ImportStep>({ kind: "ready" });
-  const busy = $derived(isBusy(step));
-
-  const LEAVE =
-    "An import is still running. If you leave now, the file may not be archived.";
 
   // The latest list that arrived, with the page it is for. A refresh of the
   // same page keeps showing it, so the rows, and the focus in them, stay until
@@ -80,13 +77,16 @@
         return;
       }
       if (result.kind === "ok") await movePastTheEnd(result.value);
-      // The history closed before its row arrived. Anything focused since
-      // keeps focus.
+      // The history or the sheet closed before its row arrived. Anything
+      // focused since keeps focus. A row the page doesn't hold leaves focus
+      // on the heading.
       if (rowToFocus !== null) {
         const id = rowToFocus;
         rowToFocus = null;
         await tick();
-        if (document.activeElement === document.body) focusRow(id);
+        if (document.activeElement === document.body && !focusRow(id)) {
+          heading?.focus();
+        }
       }
       // Try again went away with the failed-load block, so focus moves on
       // purpose instead of falling to the page.
@@ -104,9 +104,11 @@
   // never in its address, so the words stay out of the browser's history and
   // any proxy's log.
   let form = $state<Form>(emptyForm());
-  let filtersOpen = $state(false);
+  let searchForm: SearchForm | undefined = $state();
   /** Why the days can't be searched, from the last submit. */
   let dayProblem = $state<string | null>(null);
+  /** The last submit held nothing to search for, so it shows the list. */
+  let nothingToSearch = $state(false);
   type Search = {
     /** What was submitted, at the page asked for. */
     query: SearchQuery;
@@ -119,9 +121,22 @@
   /** Counts searches, so only the last one's answer shows. */
   let searches = 0;
 
+  const searching = $derived(search !== null && search.result === null);
+  /**
+   * Results replace the list while a search runs and once it has an
+   * answer. A search that failed, or had nothing to search for, leaves the
+   * list and its pager in place under its line.
+   */
+  const showingResults = $derived(
+    search !== null &&
+      (search.result === null ||
+        (search.result.kind === "ok" && !search.result.value.fullList)),
+  );
+
   async function runSearch(query: SearchQuery, shown: SearchPage | null) {
     const run = ++searches;
     search = { query, result: null, shown };
+    const focused = document.activeElement;
     const result = await searchMessages(query);
     if (run !== searches || !mounted) return;
     if (result.kind === "session_ended") {
@@ -133,13 +148,23 @@
       result,
       shown: result.kind === "ok" ? result.value : shown,
     };
+    // Focus moves to the first field to change, unless something else was
+    // focused while the search ran.
+    const moved = ![focused, document.body].includes(document.activeElement);
+    if (result.kind === "invalid_fields" && !moved) {
+      searchForm?.showFields(refusedFields(result.fields));
+    }
   }
 
   function submitSearch() {
     const reading = readForm(form);
     dayProblem = reading.kind === "invalid" ? reading.problem : null;
-    if (reading.kind === "invalid") return;
-    if (reading.kind === "list") {
+    if (reading.kind === "invalid") {
+      searchForm?.showFields(["lastDay"]);
+      return;
+    }
+    nothingToSearch = reading.kind === "list";
+    if (reading.kind !== "search") {
       searches++;
       search = null;
       return;
@@ -158,33 +183,58 @@
     searches++;
     form = emptyForm();
     dayProblem = null;
+    nothingToSearch = false;
     search = null;
   }
 
-  const canClear = $derived(
-    search !== null ||
-      dayProblem !== null ||
-      form.words !== "" ||
-      filterCount(form) > 0,
+  /** The fields the last search refused, in form order. */
+  const refused = $derived(
+    search?.result?.kind === "invalid_fields"
+      ? refusedFields(search.result.fields)
+      : [],
   );
+
+  const canClear = $derived(
+    search !== null || nothingToSearch || dayProblem !== null || !isEmpty(form),
+  );
+
+  /** How the page was last reached, set before a snapshot is restored. */
+  let arrival: NavigationType | null = null;
+  afterNavigate(({ type }) => {
+    arrival = type;
+  });
+
+  /** Whether the browser loaded this document by Back or Forward. */
+  function loadedByBack(): boolean {
+    const [entry] = performance.getEntriesByType("navigation");
+    return (
+      entry instanceof PerformanceNavigationTiming &&
+      entry.type === "back_forward"
+    );
+  }
 
   // Back to this page, from another page or a message's history, shows the
   // same search without asking again. SvelteKit keeps this in the tab's
-  // session storage.
+  // session storage, so a reload restores it too.
   snapshot({
     capture: () => ({
       form: $state.snapshot(form),
-      filtersOpen,
+      nothingToSearch,
       search: $state.snapshot(search),
     }),
     restore: (value) => {
       searches++;
       form = value.form;
-      filtersOpen = value.filtersOpen;
       dayProblem = null;
+      nothingToSearch = value.nothingToSearch;
       search = value.search;
-      // Left before the answer came, so ask again.
-      if (value.search !== null && value.search.result === null) {
+      // A reload, or in Chromium opening the same address again, enters the
+      // page with an answer that may be old, so the search runs again. Back
+      // and Forward, even from another site, show it as it was. The last
+      // page shown stays, so the pager holds still while the search runs.
+      const reloaded = arrival === "enter" && !loadedByBack();
+      // Left before the answer came, or reloaded, so ask again.
+      if (value.search !== null && (value.search.result === null || reloaded)) {
         void runSearch(value.search.query, value.search.shown);
       }
     },
@@ -208,7 +258,7 @@
   // changes, so the page number makes Previous and Next heard. It comes from
   // the address, because the list may still be loading when the title is read.
   const title = $derived.by(() => {
-    if (search !== null) {
+    if (showingResults && search !== null) {
       return search.query.page > 1
         ? `Search results, page ${search.query.page}`
         : "Search results";
@@ -253,82 +303,67 @@
       : null;
   });
 
-  function chooseFiles(files: File[]) {
-    const choice = choose(files);
-    if (choice.kind === "chosen") step = { kind: "chosen", file: choice.file };
-    if (choice.kind === "refused") {
-      step = { kind: "refused", reason: choice.reason };
-    }
-  }
-
-  async function startImport() {
-    if (step.kind !== "chosen") return;
-    const { file } = step;
-    // The last result stays until the next import starts.
-    dismissToast(IMPORT_KEY);
-    step = { kind: "uploading", file, fraction: 0 };
-    // A session that ended opens sign-in before any byte is sent. Only a
-    // marked 401 changes anything. After any other result the upload goes
-    // ahead, and its own answer decides the outcome.
-    const session = await getSession();
-    if (!mounted) return;
-    if (session.kind === "session_ended") {
-      step = { kind: "chosen", file };
-      await goto(signInPath(page.url));
-      return;
-    }
-    const result = await upload(file, {
-      onProgress: (fraction) => {
-        if (step.kind === "uploading") {
-          step = { kind: "uploading", file, fraction };
-        }
-      },
-      onUploaded: () => {
-        step = { kind: "storing", file };
-      },
-    });
-    if (result.outcome === "session_ended") {
-      if (!mounted) return;
-      step = { kind: "chosen", file };
-      await goto(signInPath(page.url));
-      return;
-    }
-    // The box moves focus to Choose a file if Import had it, and leaves focus
-    // anywhere else alone.
-    step = { kind: "ready" };
-    showToast({ kind: "import", fileName: file.name, result });
-    // Left for another page, so this one doesn't navigate.
-    if (!mounted) return;
-    // The newest message is first, so the list goes back to page 1. An open
-    // history stays open.
-    const url = new URL(page.url.href);
-    url.searchParams.delete("page");
-    await goto(url.pathname + url.search, { refreshAll: true, reset: false });
-  }
-
-  // Closing the tab may stop the upload. In-app navigation lets an upload
-  // finish and report through the shared toast store.
-  beforeNavigate((navigation) => {
-    if (!busy || navigation.type === "leave") return;
-    if (navigation.to?.url.pathname === page.url.pathname) return;
-    if (!confirm(LEAVE)) navigation.cancel();
+  // A message opens in a sheet over the list or the search results, and
+  // steps through the rows they show. A step past a page's edge turns the
+  // list's page in the address, or the search's in this page's state. A
+  // search whose page fails shows the list again, so the rows say which
+  // they are. The session is read again at each step, and a failed read
+  // doesn't change the rows.
+  const sheet = new ListSheet({
+    rows: () => {
+      if (showingResults) {
+        const source = "search";
+        const result = search?.result ?? null;
+        if (result === null) return { source, kind: "loading" };
+        if (result.kind !== "ok") return { source, kind: "failed" };
+        const { items, page, pageSize, total } = result.value;
+        return {
+          source,
+          kind: "rows",
+          items,
+          page,
+          pageSize,
+          total,
+          maxPage: SEARCH_MAX_PAGE,
+        };
+      }
+      const source = "list";
+      if (list === null) return { source, kind: "loading" };
+      if (list.kind !== "ok") return { source, kind: "failed" };
+      return { source, kind: "rows", ...list.value };
+    },
+    turnTo: (to) => {
+      if (!showingResults) return pageHref(page.url, to);
+      turnSearch(to);
+      return sheetHref(page.url, null);
+    },
   });
-
-  function warnBeforeUnload(event: BeforeUnloadEvent) {
-    if (busy) event.preventDefault();
-  }
 
   /** A message whose row gets focus once the list arrives. */
   let rowToFocus: string | null = null;
 
   function focusRow(id: string): boolean {
     const row = document.getElementById(`history-${id}`);
-    row?.focus();
-    return row !== null;
+    if (row === null) return false;
+    row.focus({ preventScroll: true });
+    row.closest("li")?.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+
+  // Focus goes back to the row of the message the sheet showed last, which
+  // after a step isn't the one that opened it. A reload streams the list, so
+  // the row may not be there yet, and gets focus when it arrives. A page
+  // turn can leave the row on no page shown, so the heading takes focus.
+  async function closeSheet(last: string | null) {
+    await sheet.close();
+    if (last === null || focusRow(last)) return;
+    if (!showingResults && list === null) rowToFocus = last;
+    else heading?.focus();
   }
 
   // The dialog has closed, by Escape, Close, Back, or a click on the scrim.
   async function closeHistory() {
+    if (sheet.closeHistory()) return;
     const url = new URL(page.url.href);
     const id = url.searchParams.get("message");
     // Back has already left this message's address.
@@ -349,34 +384,35 @@
   <title>{title} · MailArkiv</title>
 </svelte:head>
 
-<svelte:window onbeforeunload={warnBeforeUnload} />
-
 <main>
   <ListHeader
     title="Messages"
-    pager={search === null ? pager : searchPager}
+    pager={showingResults ? searchPager : pager}
     bind:heading
   />
 
   <div class="body">
     <SearchForm
+      bind:this={searchForm}
       bind:form
-      bind:open={filtersOpen}
+      {searching}
       {dayProblem}
+      {refused}
       {canClear}
       onsearch={submitSearch}
       onclear={clearSearch}
     />
 
-    <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
-
-    {#if search !== null}
+    {#if search !== null || nothingToSearch}
       <ResultsHeader
-        result={search.result}
-        shown={search.shown}
-        maxResults={SEARCH_MAX_PAGE * (search.shown?.pageSize ?? 0)}
+        result={search?.result ?? null}
+        query={search?.query ?? null}
+        {nothingToSearch}
+        reach={search?.shown ? SEARCH_MAX_PAGE * search.shown.pageSize : null}
       />
-      {#if search.result === null}
+    {/if}
+    {#if showingResults}
+      {#if !search?.result}
         <MessageTable items={null} label="Search results" />
       {:else if search.result.kind === "ok" && search.result.value.items.length > 0}
         <MessageTable
@@ -387,7 +423,10 @@
     {:else if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
     {:else if list?.kind === "ok" && list.value.total === 0}
-      <p class="empty">No mail yet</p>
+      <p class="empty">
+        No mail yet. <a href="/sources">Add a source</a> or
+        <a href="/import">import a file</a>.
+      </p>
     {:else}
       <MessageTable
         items={list?.kind === "ok" && list.value.items.length > 0
@@ -399,9 +438,30 @@
   </div>
 </main>
 
+<!-- Before the history, so on an address that opens both, the history opens
+     second, on top. -->
+<MessageSheet
+  id={sheet.openId}
+  row={sheet.row}
+  position={sheet.position}
+  canPrevious={sheet.can.previous}
+  canNext={sheet.can.next}
+  nextStop={sheet.reach === null ? null : reachNote(sheet.reach)}
+  turning={sheet.turning}
+  onstep={(direction) => sheet.step(direction)}
+  onhistory={(id) => sheet.openHistory(id)}
+  onclose={closeSheet}
+/>
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
+  /* The list's four columns need more room than the other views give: at
+     880 px a sender had 240 px at 1440 px wide. The header follows, because
+     --header-inset reads this width. */
+  main {
+    --content-width: var(--list-width);
+  }
+
   .body {
     display: grid;
     gap: var(--space-16);

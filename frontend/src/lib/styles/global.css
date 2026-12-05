@@ -29,6 +29,13 @@ input {
   font: inherit;
 }
 
+/* A search field's Clear empties the words and the results together. The
+   browser's own × emptied only the words, and left results for words no
+   longer shown. */
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+}
+
 /* iOS Safari otherwise enlarges text in landscape. The toasts set
    --toast-room, so focus scrolls a control clear of them (WCAG 2.4.11). */
 html {
@@ -69,7 +76,7 @@ a {
   stroke-width: 1.6;
 }
 
-/* Buttons, as frontend/DESIGN.md's Button section describes. */
+/* Buttons. frontend/DESIGN.md says which variant to use where. */
 .button {
   display: inline-flex;
   align-items: center;
@@ -151,6 +158,26 @@ a {
   color: var(--panel);
 }
 
+/* A filter chip. Dashed while it holds nothing, so it reads as a place for a
+   value, and solid on a fill once it holds one. A chip with an editor is a
+   span around its buttons; an on/off chip is one button with aria-pressed. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-height);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-medium);
+}
+
+.chip.set {
+  border-style: solid;
+  background: var(--fill-2);
+}
+
+.button.chip.set:hover {
+  background: var(--fill-3);
+}
+
 /* A form field: label above, input below. */
 .field {
   display: grid;
@@ -206,8 +233,9 @@ a {
 /* A modal drawer on the right edge: a native <dialog> opened with
    showModal(). Its rows hold in every state, so it keeps its layout while it
    slides out after closing. display and overlay hold it on screen until it
-   has gone, and the scrim fades with it. */
-dialog.drawer {
+   has gone, and the scrim fades with it. The message sheet is the same
+   drawer at reading width. */
+dialog:is(.drawer, .sheet) {
   position: fixed;
   inset: 0 0 0 auto;
   width: min(var(--drawer-width), 100%);
@@ -216,7 +244,10 @@ dialog.drawer {
   max-height: none;
   margin: 0;
   padding: 0;
+  /* Forced colours remove the shadow, so this transparent edge is what
+     they paint where the drawer meets the page. */
   border: 0;
+  border-left: 1px solid transparent;
   border-radius: var(--radius-large) 0 0 var(--radius-large);
   background: var(--raised);
   box-shadow: var(--shadow-pop);
@@ -228,7 +259,11 @@ dialog.drawer {
     overlay var(--motion-exit) allow-discrete;
 }
 
-dialog.drawer[open] {
+dialog.sheet {
+  width: min(var(--sheet-width), 100%);
+}
+
+dialog:is(.drawer, .sheet)[open] {
   display: grid;
   translate: 0 0;
   transition:
@@ -238,12 +273,12 @@ dialog.drawer[open] {
 }
 
 @starting-style {
-  dialog.drawer[open] {
+  dialog:is(.drawer, .sheet)[open] {
     translate: 100% 0;
   }
 }
 
-dialog.drawer::backdrop {
+dialog:is(.drawer, .sheet)::backdrop {
   background: var(--scrim);
   opacity: 0;
   transition:
@@ -252,7 +287,7 @@ dialog.drawer::backdrop {
     overlay var(--motion-exit) allow-discrete;
 }
 
-dialog.drawer[open]::backdrop {
+dialog:is(.drawer, .sheet)[open]::backdrop {
   opacity: 1;
   transition:
     opacity var(--motion-slide) var(--ease-enter),
@@ -261,20 +296,22 @@ dialog.drawer[open]::backdrop {
 }
 
 @starting-style {
-  dialog.drawer[open]::backdrop {
+  dialog:is(.drawer, .sheet)[open]::backdrop {
     opacity: 0;
   }
 }
 
-/* DESIGN.md: controls grow for touch on narrow screens. */
+/* At 720 px and below, drawers and the sheet fill the width, and controls
+   grow for touch. */
 @media (max-width: 720px) {
-  dialog.drawer {
+  dialog:is(.drawer, .sheet) {
     width: 100%;
     border-radius: 0;
   }
 
   .button,
   .button.large,
+  .chip,
   .field > input {
     height: var(--control-height-touch);
   }
@@ -298,7 +335,7 @@ dialog.drawer[open]::backdrop {
   }
 }
 
-/* DESIGN.md: with reduced motion, nothing animates or fades. */
+/* With reduced motion, nothing animates or fades. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
