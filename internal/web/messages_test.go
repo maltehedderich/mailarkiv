@@ -2,14 +2,14 @@ package web
 
 import (
 	"bytes"
-	"fmt"
 	"net/http"
 	"testing"
 )
 
-// Contract: GET /api/messages lists the most recent entry first. page starts
-// at 1 and defaults to 1, anything else is 400 bad_page, and a page past the
-// end has no items and the real total.
+// Contract: GET /api/messages lists messages by list date, then first archive
+// time, then ID, all newest first. page starts at 1 and defaults to 1,
+// anything else is 400 bad_page, and a page past the end has no items and the
+// real total.
 func TestListMessages(t *testing.T) {
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
@@ -24,7 +24,7 @@ func TestListMessages(t *testing.T) {
 	}{
 		{older, "older.eml"},
 		{newer, "newer.eml"},
-		// Importing the older bytes again makes them the most recent import.
+		// Importing the older bytes again adds an entry and doesn't move them.
 		{older, "older-again.eml"},
 	} {
 		response, body := h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(step.content), both(session, withFileName(step.name)))
@@ -34,14 +34,12 @@ func TestListMessages(t *testing.T) {
 		ids[string(step.content)] = messageID(t, body)
 	}
 
-	firstPage := fmt.Sprintf(`{"items":[
-		{"id":%d,"content_hash":%q,"size":%d,"observation_count":2,
-		 "latest":{"source_type":"manual_import","observed_at":%q,"account_email":"admin@example.test","file_name":"older-again.eml"}},
-		{"id":%d,"content_hash":%q,"size":%d,"observation_count":1,
-		 "latest":{"source_type":"manual_import","observed_at":%q,"account_email":"admin@example.test","file_name":"newer.eml"}}
-	],"page":1,"page_size":50,"total":2}`,
-		ids[string(older)], hashOf(older), len(older), testTime,
-		ids[string(newer)], hashOf(newer), len(newer), testTime)
+	// The test clock gives every capture the same time, so the newer
+	// message's higher ID puts it first.
+	firstPage := `{"items":[` +
+		notProcessedRow(ids[string(newer)], newer, testTime, 1, importEntry(testTime, "admin@example.test", `"newer.eml"`)) + "," +
+		notProcessedRow(ids[string(older)], older, testTime, 2, importEntry(testTime, "admin@example.test", `"older-again.eml"`)) +
+		`],"page":1,"page_size":50,"total":2}`
 
 	for _, tt := range []struct {
 		name   string
@@ -66,4 +64,22 @@ func TestListMessages(t *testing.T) {
 			assertJSONResponse(t, response, body, tt.status, tt.want)
 		})
 	}
+}
+
+// Contract: a row without a summary has no sender or subject, keeps its
+// latest entry, and marks its list date as the archive time, whether it waits
+// for processing or couldn't be read.
+func TestListUnreadableRow(t *testing.T) {
+	h := newHarness(t, Routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+
+	broken := mail("Kaputt")
+	id := h.importMail(t, session, broken, "kaputt.eml")
+	h.recordProcessed(t, id, unreadable())
+
+	response, body := h.do(t, http.MethodGet, "/api/messages", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"items":[`+
+		summaryLessRow("unreadable", id, broken, testTime, 1, importEntry(testTime, "admin@example.test", `"kaputt.eml"`))+
+		`],"page":1,"page_size":50,"total":1}`)
 }

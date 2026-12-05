@@ -1,0 +1,327 @@
+<script lang="ts">
+  import CheckIcon from "~icons/lucide/check";
+
+  import { goto } from "$app/navigation";
+  import { page } from "$app/state";
+
+  import {
+    getMessageText,
+    type ContentResult,
+    type MessageContent,
+  } from "#lib/api.js";
+  import AttachmentList from "#lib/components/AttachmentList.svelte";
+  import FailedLoad from "#lib/components/FailedLoad.svelte";
+  import ImageNotice from "#lib/components/ImageNotice.svelte";
+  import MessageHeader from "#lib/components/MessageHeader.svelte";
+  import PlainText from "#lib/components/PlainText.svelte";
+  import PreviewFrame from "#lib/components/PreviewFrame.svelte";
+  import { downloadOriginal, type LoadedMessage } from "#lib/message/load.js";
+  import {
+    BODY_CUT,
+    bodyFor,
+    EMBEDDED_LEFT_OUT,
+    frameAddress,
+    LINKS_DONT_OPEN,
+    loadImages,
+    NO_TEXT,
+    notices,
+    showBody,
+    type Body,
+    type BodyView,
+  } from "#lib/message/view.js";
+  import { CONTENT_FAILED, NOT_READ, UNREADABLE } from "#lib/message/words.js";
+  import { signInPath } from "#lib/session.js";
+
+  // One message in the sheet: its subject and facts, its attachments, its
+  // body, then its embedded images. The sheet makes a new one for each
+  // message it loads, so the body's choices, a save's progress, and the frame
+  // start afresh.
+
+  let {
+    message,
+    subjectId,
+    retry,
+  }: {
+    message: LoadedMessage;
+    subjectId: string;
+    /** Reads the message again, after it failed to load. */
+    retry: () => Promise<unknown>;
+  } = $props();
+
+  const content = $derived(
+    message.content.kind === "ok" ? message.content.value : null,
+  );
+  const failure = $derived(
+    message.content.kind === "failed"
+      ? CONTENT_FAILED[message.content.reason]
+      : message.content.kind === "unavailable"
+        ? CONTENT_FAILED.unavailable
+        : null,
+  );
+  // Another try can't bring back a message that isn't in the archive.
+  const retryable = $derived(
+    message.content.kind !== "failed" || message.content.reason !== "not_found",
+  );
+
+  // Files and attached messages sit above the body, so they're found without
+  // scrolling past the mail. Embedded images belong to the body, so they
+  // follow it. Together the two lists hold every part.
+  const files = $derived(
+    content?.parsed?.attachments.filter(
+      (attachment) => attachment.kind !== "embedded_image",
+    ) ?? [],
+  );
+  const images = $derived(
+    content?.parsed?.attachments.filter(
+      (attachment) => attachment.kind === "embedded_image",
+    ) ?? [],
+  );
+
+  // The body's choices belong to this load: any new load, even of the same
+  // message, starts with the HTML and without images from the internet. Raw,
+  // so the content stays the object the load returned and compares equal.
+  let kept = $state.raw<{ content: MessageContent; body: BodyView } | null>(
+    null,
+  );
+  const body = $derived(content === null ? null : bodyFor(kept, content));
+  const shown = $derived(
+    body === null || content === null || content.parsed === null
+      ? null
+      : notices(body, content.parsed),
+  );
+
+  function change(next: BodyView) {
+    if (content !== null) kept = { content, body: next };
+  }
+
+  // The text body, fetched with the message when it shows first, or here
+  // when the administrator switches to it.
+  let fetchedText = $state.raw<{
+    content: MessageContent;
+    result: Promise<ContentResult<string>>;
+  } | null>(null);
+  const text = $derived(
+    fetchedText !== null && fetchedText.content === content
+      ? fetchedText.result
+      : message.text,
+  );
+
+  function fetchText(): Promise<ContentResult<string>> {
+    if (content === null) return Promise.resolve({ kind: "unavailable" });
+    const result = getMessageText(content.id);
+    fetchedText = { content, result };
+    return result;
+  }
+
+  function show(choice: Body) {
+    if (body === null) return;
+    change(showBody(body, choice));
+    if (choice === "text" && text === null) void fetchText();
+  }
+
+  $effect(() => {
+    void text?.then(async (result) => {
+      if (result.kind === "session_ended") await goto(signInPath(page.url));
+    });
+  });
+</script>
+
+<div class="view">
+  {#if content !== null && body !== null}
+    {@const parsed = content.parsed}
+    <MessageHeader {content} entry={message.entry} {subjectId} />
+
+    {#if parsed === null}
+      {@const words =
+        content.processing === "unreadable" ? UNREADABLE : NOT_READ}
+      <div class="notice">
+        <p class="what">{words.what}</p>
+        <p class="next">{words.next}</p>
+        <button
+          class="button"
+          type="button"
+          disabled={message.original === null}
+          onclick={() => downloadOriginal(message)}>Download original</button
+        >
+      </div>
+    {:else}
+      {#if files.length > 0}
+        <AttachmentList
+          title="Attachments"
+          messageId={content.id}
+          attachments={files}
+        />
+      {/if}
+
+      <section class="content" aria-label="Body">
+        {#if body.choices.length > 1 || body.shown === "html"}
+          <div class="bar">
+            {#if body.choices.length > 1}
+              <!-- The check says which is shown without relying on the
+                   fill, as on an on/off filter chip. -->
+              <div class="choices" role="group" aria-label="Show body as">
+                <button
+                  class="button"
+                  type="button"
+                  aria-pressed={body.shown === "html"}
+                  onclick={() => show("html")}
+                  >{#if body.shown === "html"}<CheckIcon />{/if}HTML</button
+                >
+                <button
+                  class="button"
+                  type="button"
+                  aria-pressed={body.shown === "text"}
+                  onclick={() => show("text")}
+                  >{#if body.shown === "text"}<CheckIcon />{/if}Plain text</button
+                >
+              </div>
+            {/if}
+            {#if body.shown === "html"}
+              <p class="links">{LINKS_DONT_OPEN}</p>
+            {/if}
+          </div>
+        {/if}
+
+        {#if shown?.remoteImages || shown?.remoteImagesLoaded}
+          <ImageNotice
+            loaded={shown.remoteImagesLoaded}
+            onload={() => change(loadImages(body))}
+          />
+        {/if}
+        {#if shown?.embeddedImagesLeftOut}
+          <div class="notice"><p class="what">{EMBEDDED_LEFT_OUT}</p></div>
+        {/if}
+        {#if shown?.truncated}
+          <div class="notice">
+            <p class="what">{BODY_CUT.what}</p>
+            <button
+              class="button"
+              type="button"
+              onclick={() => downloadOriginal(message)}
+              >{BODY_CUT.action}</button
+            >
+          </div>
+        {/if}
+
+        {#if body.shown === "html"}
+          <PreviewFrame src={frameAddress(body) ?? ""} />
+        {:else if body.shown === "text" && text !== null}
+          {#await text}
+            <p class="quiet" role="status">Loading the text…</p>
+          {:then result}
+            {#if result.kind === "ok"}
+              <PlainText text={result.value} />
+            {:else if result.kind !== "session_ended"}
+              {@const words =
+                result.kind === "failed"
+                  ? CONTENT_FAILED[result.reason]
+                  : CONTENT_FAILED.unavailable}
+              <FailedLoad
+                retry={fetchText}
+                what={words.what}
+                next={words.next}
+              />
+            {/if}
+          {/await}
+        {:else}
+          <p class="quiet">
+            {NO_TEXT}{#if parsed.encrypted}
+              It's encrypted. Its parts are in the attachment list.{/if}
+          </p>
+        {/if}
+      </section>
+
+      {#if images.length > 0}
+        <AttachmentList
+          title="Embedded images"
+          messageId={content.id}
+          attachments={images}
+        />
+      {/if}
+    {/if}
+  {:else if failure !== null}
+    <FailedLoad
+      retry={retryable ? retry : null}
+      what={failure.what}
+      next={failure.next}
+    />
+  {/if}
+</div>
+
+<style>
+  .view {
+    display: grid;
+    gap: var(--space-24);
+  }
+
+  .view > :global(.attachments),
+  .content {
+    padding-top: var(--space-24);
+    border-top: 1px solid var(--line);
+  }
+
+  .content {
+    display: grid;
+    gap: var(--space-12);
+  }
+
+  /* The switch at the start and the note on links at the far end. The note
+     wraps under the switch where the row is narrow. */
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-8) var(--space-16);
+  }
+
+  .choices {
+    display: flex;
+    gap: var(--space-4);
+  }
+
+  .choices [aria-pressed="true"] {
+    background: var(--fill-3);
+    color: var(--text-1);
+  }
+
+  .choices :global(.icon) {
+    width: var(--icon-size-small);
+    height: var(--icon-size-small);
+  }
+
+  .links {
+    margin-inline-start: auto;
+    color: var(--text-3);
+    font-size: var(--size-label);
+    line-height: var(--leading-label);
+  }
+
+  /* As the notice about images from the internet: what happened, the next
+     step, then the action. */
+  .notice {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-4);
+    padding: var(--space-12);
+    border: 1px solid transparent;
+    border-radius: var(--radius-medium);
+    background: var(--fill-1);
+  }
+
+  .notice .what {
+    color: var(--text-2);
+  }
+
+  .notice .next {
+    color: var(--text-3);
+  }
+
+  .notice .button {
+    margin-top: var(--space-8);
+  }
+
+  .quiet {
+    color: var(--text-3);
+  }
+</style>

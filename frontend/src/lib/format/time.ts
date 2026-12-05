@@ -23,14 +23,29 @@ export function formatOffset(minutesEastOfUtc: number): string {
   return `${sign}${twoDigits(Math.floor(minutes / 60))}:${twoDigits(minutes % 60)}`;
 }
 
+/** A day as `2 Nov 2026`, from its fields in the viewer's time zone. */
+export function formatDay(time: Date): string {
+  return `${time.getDate()} ${MONTHS[time.getMonth()]} ${time.getFullYear()}`;
+}
+
 /** Formats an RFC 3339 time from the server in the viewer's time zone. */
 export function formatTime(rfc3339: string): string {
   const time = new Date(rfc3339);
-  const date = `${time.getDate()} ${MONTHS[time.getMonth()]} ${time.getFullYear()}`;
   const clock = [time.getHours(), time.getMinutes(), time.getSeconds()]
     .map(twoDigits)
     .join(":");
-  return `${date}, ${clock} ${formatOffset(-time.getTimezoneOffset())}`;
+  return `${formatDay(time)}, ${clock} ${formatOffset(-time.getTimezoneOffset())}`;
+}
+
+/**
+ * A list row's date, to the minute and without the offset, so a column of
+ * dates reads at a glance. The row shows formatTime when the pointer rests on
+ * it, and times shown as evidence keep their seconds and offset.
+ */
+export function formatListDate(rfc3339: string): string {
+  const time = new Date(rfc3339);
+  const clock = `${twoDigits(time.getHours())}:${twoDigits(time.getMinutes())}`;
+  return `${formatDay(time)}, ${clock}`;
 }
 
 /**

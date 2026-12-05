@@ -29,8 +29,8 @@ linux_run = """docker run --rm --init \
 [tasks.setup]
 description = "Install project dependencies from the lockfiles"
 run = [
-  # On Linux, mimalloc's C code in the search program builds with musl-gcc.
-  "if [ \"$(uname -s)\" = Linux ] && ! command -v musl-gcc >/dev/null; then echo 'Install musl-gcc: sudo apt-get install musl-tools' >&2; exit 1; fi",
+  # mimalloc's C code in the static search program builds with musl-gcc.
+  "{% if os() == 'linux' %}command -v musl-gcc >/dev/null || { echo 'Install musl-gcc: sudo apt-get install musl-tools' >&2; exit 1; }{% endif %}",
   "cd frontend && bun install --frozen-lockfile && bunx playwright install chromium",
   "go mod download",
   "cd mailarkiv-search && cargo fetch --locked",
@@ -48,13 +48,16 @@ depends = ["frontend:build"]
 env = { CGO_ENABLED = "0" }
 run = "go build -o bin/mailarkiv ./cmd/mailarkiv"
 
-# The server looks for the search program beside its own executable.
+# The server looks for the search program beside its own executable. The new
+# binary replaces the old one instead of being copied over it: macOS kills a
+# signed binary whose file changed in place, and a running server keeps the
+# file it started.
 [tasks."search:build"]
 description = "Build the search program, as a static binary on Linux"
 dir = "mailarkiv-search"
 run = [
   "cargo build --release --locked --target {{vars.search_target}}",
-  "mkdir -p ../bin && cp target/{{vars.search_target}}/release/mailarkiv-search ../bin/mailarkiv-search",
+  "mkdir -p ../bin && cp target/{{vars.search_target}}/release/mailarkiv-search ../bin/mailarkiv-search.new && mv -f ../bin/mailarkiv-search.new ../bin/mailarkiv-search",
 ]
 
 [tasks."search:build:faults"]
@@ -62,7 +65,7 @@ description = "Build the search program with fault points for the process tests"
 dir = "mailarkiv-search"
 run = [
   "cargo build --locked --features faults --target {{vars.search_target}}",
-  "mkdir -p ../bin/faults && cp target/{{vars.search_target}}/debug/mailarkiv-search ../bin/faults/mailarkiv-search",
+  "mkdir -p ../bin/faults && cp target/{{vars.search_target}}/debug/mailarkiv-search ../bin/faults/mailarkiv-search.new && mv -f ../bin/faults/mailarkiv-search.new ../bin/faults/mailarkiv-search",
 ]
 
 [tasks.build]
@@ -145,9 +148,12 @@ run = [
 
 # Go tests start the search program from bin/ and bin/faults/.
 [tasks."server:test"]
-description = "Run the Go tests with the race detector"
+description = "Run the Go tests with the race detector, then fuzz the boundary scanner for 10 seconds"
 depends = ["frontend:build", "search:build", "search:build:faults"]
-run = "go test -race ./..."
+run = [
+  "go test -race ./...",
+  "go test -run '^$' -fuzz FuzzBoundaryScanner -fuzztime 10s ./internal/mailparse",
+]
 
 [tasks."search:test"]
 description = "Run the search program's tests, with and without fault points"
@@ -162,10 +168,11 @@ env = { TZ = "Europe/Berlin" }
 run = "bunx vitest run"
 
 [tasks."test:e2e"]
-description = "Run the browser tests against the built binary and the test IMAP server"
-depends = ["build"]
+description = "Run the browser tests against the built binary, the test IMAP server, and the test image host"
+depends = ["build", "search:build:faults"]
 run = [
   "go build -o bin/imaptestserver ./internal/imaptest/cmd/imaptestserver",
+  "go build -o bin/imagehost ./internal/imagetest/cmd/imagehost",
   "cd frontend && bunx playwright test",
 ]
 

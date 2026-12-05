@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Response } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
+import { openImport, openMessages } from "./support/views";
 
 // Direct requests without a session are tested in Go using the route table.
 // These tests cover browser session behavior.
@@ -15,8 +16,39 @@ const ENDED = "Your session ended. Sign in again to continue.";
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",
 );
+const FRAMED_MARKER = "framedmarkerk2v8";
+/** An HTML body and, as part 2, an HTML attachment, both with the marker. */
+const FRAMED = Buffer.from(
+  [
+    "From: sender@example.test",
+    "To: admin@example.test",
+    "Subject: Framed",
+    "MIME-Version: 1.0",
+    'Content-Type: multipart/mixed; boundary="mix"',
+    "",
+    "--mix",
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    `<p>${FRAMED_MARKER}</p>`,
+    "--mix",
+    "Content-Type: text/html; charset=utf-8",
+    'Content-Disposition: attachment; filename="page.html"',
+    "",
+    `<h1>${FRAMED_MARKER}</h1>`,
+    "--mix--",
+    "",
+  ].join("\r\n"),
+);
 
 let server: TestServer;
+
+// A row names its message by the file name until processing reads it, then
+// by its subject, so the tests find rows by their links.
+function rowLinks(page: Page) {
+  return page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("link", { name: /^Open / });
+}
 
 test.beforeEach(async () => {
   server = await startServer();
@@ -46,7 +78,9 @@ async function signInFromStart(page: Page) {
   await expect(page).toHaveURL(`${server.origin}/`);
 }
 
+/** Imports one file, then returns to the message list. */
 async function importFile(page: Page) {
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: "synthetic.eml",
     mimeType: "message/rfc822",
@@ -56,6 +90,7 @@ async function importFile(page: Page) {
   await expect(
     page.getByRole("region", { name: "Notifications" }),
   ).toContainText("Archived");
+  await openMessages(page);
 }
 
 /** Waits for sign-in and returns its query. */
@@ -114,6 +149,76 @@ test("another site can't show MailArkiv in a frame", async ({ page }) => {
   }
 });
 
+// A signed-in administrator visits another site that frames a message's
+// preview and its HTML attachment. The browser refuses both frames, so
+// neither shows anything from the message and nothing downloads.
+test("another site can't show a preview or an attachment in a frame", async ({
+  page,
+}) => {
+  await server.createAccount(EMAIL, PASSWORD);
+  await signInFromStart(page);
+  const imported = await page.request.post(`${server.origin}/api/imports`, {
+    headers: { "MailArkiv-File-Name": "framed.eml" },
+    data: FRAMED,
+  });
+  expect(imported.status()).toBe(201);
+  const { message } = (await imported.json()) as { message: { id: number } };
+  const preview = `${server.origin}/api/messages/${message.id}/html`;
+  const attachment = `${server.origin}/api/messages/${message.id}/attachments/2`;
+  // This site's own requests get the message, so a frame that showed it
+  // would show the marker.
+  for (const url of [preview, attachment]) {
+    await expect
+      .poll(async () => (await page.request.get(url)).text())
+      .toContain(FRAMED_MARKER);
+  }
+
+  const other = await serveFramingPage(preview, attachment);
+  try {
+    const answers: Response[] = [];
+    const refusals: string[] = [];
+    let downloads = 0;
+    page.on("response", (response) => {
+      if (response.url().startsWith(server.origin)) answers.push(response);
+    });
+    page.on("requestfailed", (request) => {
+      if (request.url().startsWith(server.origin)) {
+        refusals.push(request.failure()?.errorText ?? "");
+      }
+    });
+    page.on("download", () => downloads++);
+
+    await page.goto(other.origin);
+
+    // Chromium shows its own error page in each frame.
+    await expect
+      .poll(() => page.frames().map((frame) => frame.url()))
+      .toEqual([
+        `${other.origin}/`,
+        "chrome-error://chromewebdata/",
+        "chrome-error://chromewebdata/",
+      ]);
+    expect(refusals).toEqual([
+      "net::ERR_BLOCKED_BY_RESPONSE",
+      "net::ERR_BLOCKED_BY_RESPONSE",
+    ]);
+    // MailArkiv answered each request, so the browser's refusal is what kept
+    // the frames empty.
+    expect(answers.length).toBeGreaterThanOrEqual(2);
+    for (const answer of answers) {
+      expect(answer.headers()["content-security-policy"]).toMatch(
+        /frame-ancestors '(none|self)'/,
+      );
+    }
+    for (const frame of page.frames()) {
+      expect(await frame.content()).not.toContain(FRAMED_MARKER);
+    }
+    expect(downloads).toBe(0);
+  } finally {
+    await other.close();
+  }
+});
+
 // While the request runs, the button says so and keeps
 // focus, and a second press doesn't send the form again.
 test("sign-in shows that it's working and sends the form once", async ({
@@ -148,15 +253,19 @@ test("sign-in shows that it's working and sends the form once", async ({
   expect(posts).toBe(1);
 });
 
-/** Serves a page on another origin that frames `url`. */
+/** Serves a page on another origin that frames each of `urls`. */
 async function serveFramingPage(
-  url: string,
+  ...urls: string[]
 ): Promise<{ origin: string; close(): Promise<void> }> {
+  const frames = urls
+    .map(
+      (url, index) =>
+        `<iframe title="Framed ${index + 1}" src="${url}"></iframe>`,
+    )
+    .join("");
   const framer = createServer((_request, response) => {
     response.writeHead(200, { "Content-Type": "text/html" });
-    response.end(
-      `<!doctype html><title>Another site</title><iframe title="Framed" src="${url}"></iframe>`,
-    );
+    response.end(`<!doctype html><title>Another site</title>${frames}`);
   });
   await new Promise<void>((resolve) =>
     framer.listen(0, "127.0.0.1", () => resolve()),
@@ -200,8 +309,8 @@ test("a session ended by a new password opens sign-in, then returns to the page"
 }) => {
   await server.createAccount(EMAIL, PASSWORD);
   await signInFromStart(page);
-  await page.goto(`${server.origin}/?page=1`);
-  await expect(page.getByText("No mail yet")).toBeVisible();
+  await page.goto(`${server.origin}/import`);
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 
   await server.setPassword(EMAIL, NEW_PASSWORD);
 
@@ -219,15 +328,15 @@ test("a session ended by a new password opens sign-in, then returns to the page"
   await page.getByRole("button", { name: "Import" }).click();
 
   await expect(page).toHaveURL(
-    `${server.origin}/sign-in?ended=1&next=%2F%3Fpage%3D1`,
+    `${server.origin}/sign-in?ended=1&next=%2Fimport`,
   );
   await expect(page.getByText(ENDED)).toBeVisible();
   // The session check runs before the upload, so no byte was sent.
   expect(imports).toEqual([]);
 
   await submitSignIn(page, EMAIL, NEW_PASSWORD);
-  await expect(page).toHaveURL(`${server.origin}/?page=1`);
-  await expect(page.getByText("No mail yet")).toBeVisible();
+  await expect(page).toHaveURL(`${server.origin}/import`);
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 });
 
 // A page left open opens sign-in when the session's 12 hours run out, with no
@@ -239,15 +348,13 @@ test("a page left open opens sign-in when the session runs out", async ({
   await page.clock.install();
   await signInFromStart(page);
   await importFile(page);
-  await expect(page.getByRole("list", { name: "Messages" })).toContainText(
-    "synthetic.eml",
-  );
+  await expect(rowLinks(page)).toHaveCount(1);
 
   await page.clock.fastForward("12:00:00");
 
   await expect(page).toHaveURL(`${server.origin}/sign-in?ended=1`);
   await expect(page.getByText(ENDED)).toBeVisible();
-  await expect(page.getByText("synthetic.eml")).toHaveCount(0);
+  await expect(rowLinks(page)).toHaveCount(0);
 });
 
 test("a failed session read during navigation keeps the expiry deadline", async ({
@@ -335,7 +442,7 @@ test("sign-out opens sign-in, and Back shows no list", async ({ page }) => {
   await signInFromStart(page);
   await importFile(page);
   const list = page.getByRole("list", { name: "Messages" });
-  await expect(list).toContainText("synthetic.eml");
+  await expect(rowLinks(page)).toHaveCount(1);
 
   await page.getByRole("button", { name: "Sign out" }).click();
 
@@ -361,11 +468,11 @@ test("sign-out opens sign-in, and Back shows no list", async ({ page }) => {
   // address bar can still read /, so assert against the rendered screen.
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(list).toHaveCount(0);
-  await expect(page.getByText("synthetic.eml")).toHaveCount(0);
+  await expect(rowLinks(page)).toHaveCount(0);
   await expect(page.getByText(/session ended/i)).toHaveCount(0);
 
   // Signing in from there still opens the list.
   await submitSignIn(page, EMAIL, PASSWORD);
   await expect(page).toHaveURL(`${server.origin}/`);
-  await expect(list).toContainText("synthetic.eml");
+  await expect(rowLinks(page)).toHaveCount(1);
 });

@@ -14,15 +14,21 @@
   import { entryName } from "#lib/format/entry.js";
   import { formatBytes, formatSize } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
-  import { setDrawerOpen } from "#lib/toasts/store.svelte.js";
+  import { setModalOpen } from "#lib/toasts/store.svelte.js";
 
   let {
     history,
     onclose,
+    retry,
   }: {
     /** Null keeps the drawer closed. */
     history: ApiResult<MessageHistory> | null;
     onclose: () => void;
+    /**
+     * Fetches the history again, for a page whose load doesn't. By default
+     * Try again reruns the page's load.
+     */
+    retry?: () => Promise<unknown>;
   } = $props();
 
   const numbers = new Intl.NumberFormat("en-US");
@@ -49,7 +55,7 @@
       dialog.inert = false;
       dialog.removeAttribute("aria-hidden");
       dialog.showModal();
-      setDrawerOpen(true);
+      setModalOpen("drawer", true);
       // Untracked, or the effect would run again for its own write.
       untrack(() => (opened += 1));
     }
@@ -60,7 +66,7 @@
   });
 
   // Leaving the page with the drawer open fires no close event.
-  $effect(() => () => setDrawerOpen(false));
+  $effect(() => () => setModalOpen("drawer", false));
 
   // Escape, Close, Back, and a click on the scrim all end here. The drawer is
   // still on screen as it slides out, so it leaves screen readers and the
@@ -69,7 +75,7 @@
   function closed() {
     dialog.inert = true;
     dialog.setAttribute("aria-hidden", "true");
-    setDrawerOpen(false);
+    setModalOpen("drawer", false);
     onclose();
   }
 
@@ -217,7 +223,7 @@
       {/key}
     {:else if shown !== null}
       <div class="body">
-        <FailedLoad />
+        <FailedLoad {retry} />
       </div>
     {/if}
     <!-- The page's toasts are inert behind this modal, so the drawer has its

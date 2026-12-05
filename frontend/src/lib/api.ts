@@ -13,15 +13,44 @@ export type Fetch = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+/** How far processing has read a message, in the server's words. */
+export const PROCESSING_STATES = [
+  "not_processed",
+  "processed",
+  "processed_with_problems",
+  "unreadable",
+] as const;
+
+export type Processing = (typeof PROCESSING_STATES)[number];
+
 export interface Message {
   id: number;
   contentHash: string;
   size: number;
-  /** The latest entry's time, RFC 3339 in UTC. */
-  observedAt: string;
+  processing: Processing;
+  /** The date the list orders by, RFC 3339 in UTC. */
+  listDate: string;
+  /** The list date is the first archive time, not the Date header's. */
+  listDateIsArchiveTime: boolean;
+  /** Null when the message has no summary or no From header. */
+  sender: Sender | null;
+  /** Untrusted. Null when the message has no summary or no Subject header. */
+  subject: string | null;
+  /** False when the message has no summary. */
+  hasAttachments: boolean;
   /** Counts every entry, imports and collections alike. */
   observationCount: number;
   latest: Observation;
+}
+
+/** The first From address. Both parts are untrusted text. */
+export interface Sender {
+  /** Null when the sender gave none, or it equals the address. */
+  name: string | null;
+  /** Null when From wasn't a list of addresses. The name then holds its text. */
+  address: string | null;
+  /** Further From addresses. */
+  more: number;
 }
 
 export interface MessagePage {
@@ -30,6 +59,74 @@ export interface MessagePage {
   pageSize: number;
   total: number;
 }
+
+/** A search as the form holds it. Empty text is no filter. */
+export interface SearchQuery {
+  words: string;
+  from: string;
+  to: string;
+  subject: string;
+  attachment: string;
+  /** RFC 3339 instants, or null for no bound. */
+  listDateFrom: string | null;
+  listDateBefore: string | null;
+  /** True keeps only messages with attachments. */
+  hasAttachments: boolean;
+  page: number;
+}
+
+/** The last page a search can ask for. A later one answers page_too_deep. */
+export const SEARCH_MAX_PAGE = 2_000;
+
+export interface SearchPage extends MessagePage {
+  /** Messages the search couldn't look at yet. */
+  notIncluded: number;
+  /** The words had nothing to search for, so this is the list's page. */
+  fullList: boolean;
+  /** Search needs a rebuild and answered anyway. */
+  mayBeIncomplete: boolean;
+}
+
+/** The fields a search request names when it breaks a rule. */
+export const SEARCH_FIELDS = [
+  "words",
+  "from",
+  "to",
+  "subject",
+  "attachment",
+  "list_date_from",
+  "list_date_before",
+  "has_attachments",
+  "page",
+] as const;
+
+export type SearchField = (typeof SEARCH_FIELDS)[number];
+
+/** Why search can't run: the category of its last failure. */
+export const SEARCH_CAUSES = [
+  "search_process_stopped",
+  "search_process_did_not_start",
+  "index_write_failed",
+  "index_maintenance_failed",
+  "index_needs_rebuild",
+  "low_disk_space",
+  "rebuild_failed",
+] as const;
+
+export type SearchCause = (typeof SEARCH_CAUSES)[number];
+
+export type SearchResult =
+  | ApiResult<SearchPage>
+  | { kind: "invalid_fields"; fields: SearchField[] }
+  | { kind: "page_too_deep" }
+  | { kind: "search_took_too_long" }
+  | {
+      kind: "search_unavailable";
+      cause: SearchCause;
+      /** RFC 3339 in UTC, or null while a start is under way. */
+      nextStartAt: string | null;
+    }
+  | { kind: "search_did_not_answer" };
 
 /** The source column's CHECK constraint enforces the same set on the server. */
 export type SourceType = "manual_import" | "imap_collection";
@@ -75,6 +172,108 @@ export interface MessageHistory {
   observations: Observation[];
 }
 
+/** What processing found wrong with a part, in the server's words. */
+export const PROBLEM_KINDS = [
+  "unknown_charset",
+  "invalid_encoding",
+  "malformed_header",
+  "malformed_structure",
+  "cut_short",
+  "too_many_parts",
+  "nested_too_deeply",
+  "body_cut",
+  "took_too_long",
+] as const;
+
+export type ProblemKind = (typeof PROBLEM_KINDS)[number];
+
+/** Why the list date is the first archive time and not the Date header's. */
+export const DATE_REASONS = ["missing", "unreadable", "ahead"] as const;
+
+export type DateReason = (typeof DATE_REASONS)[number];
+
+export const ATTACHMENT_KINDS = ["file", "message", "embedded_image"] as const;
+
+export type AttachmentKind = (typeof ATTACHMENT_KINDS)[number];
+
+export interface MessageProblem {
+  /** The part number, or null for the whole message. */
+  position: string | null;
+  /** Untrusted. */
+  declaredType: string | null;
+  kind: ProblemKind;
+}
+
+/** One mailbox in full. Both parts are untrusted text. */
+export interface Address {
+  name: string | null;
+  /** Null when the header wasn't a list of addresses. The name holds its text. */
+  address: string | null;
+}
+
+export interface Attachment {
+  /** The part number, which names it in its download address. */
+  position: string;
+  /** Untrusted. */
+  name: string | null;
+  /** Untrusted. */
+  declaredType: string | null;
+  /** Decoded bytes. */
+  size: number;
+  damaged: boolean;
+  kind: AttachmentKind;
+}
+
+/** A message as the view shows it. */
+export interface MessageContent {
+  id: number;
+  contentHash: string;
+  size: number;
+  processing: Processing;
+  /** In part order, with the whole message last. */
+  problems: MessageProblem[];
+  listDate: string;
+  dateReason: DateReason | null;
+  /** Untrusted. The Date header's text. */
+  dateHeader: string | null;
+  /** Null when processing hasn't read the message, or couldn't. */
+  parsed: ParsedMessage | null;
+}
+
+/** What a worker read from the original, in full. Text fields are untrusted. */
+export interface ParsedMessage {
+  subject: string | null;
+  from: Address[];
+  to: Address[];
+  cc: Address[];
+  bcc: Address[];
+  encrypted: boolean;
+  /** Null when the message has no HTML body. */
+  html: {
+    truncated: boolean;
+    remoteImages: boolean;
+    embeddedImagesLeftOut: boolean;
+  } | null;
+  /** Null when the message has no text body. */
+  text: { truncated: boolean } | null;
+  /** In part order. */
+  attachments: Attachment[];
+}
+
+/** Why the view couldn't read a message, in the server's words. */
+export const CONTENT_FAILURES = [
+  "not_found",
+  "stored_original_missing",
+  "stored_original_damaged",
+  "busy",
+  "could_not_read",
+] as const;
+
+export type ContentFailure = (typeof CONTENT_FAILURES)[number];
+
+export type ContentResult<T> =
+  ApiResult<T> | { kind: "failed"; reason: ContentFailure };
+
 export interface SessionInfo {
   problemCount: number;
   /** Whole seconds the session had left when the server answered. */
@@ -91,6 +290,14 @@ export const FAILURE_CATEGORIES = [
   "temp_file_not_removed",
   "message_too_large",
   "message_removed",
+  "search_process_stopped",
+  "search_process_did_not_start",
+  "search_process_did_not_answer",
+  "index_write_failed",
+  "index_maintenance_failed",
+  "index_needs_rebuild",
+  "low_disk_space",
+  "rebuild_failed",
 ] as const;
 
 export type FailureCategory = (typeof FAILURE_CATEGORIES)[number];
@@ -127,12 +334,132 @@ export interface FailureEvent {
   source: FailureSource | null;
   /** An import has already replaced the stored original. */
   restored: boolean;
+  /**
+   * How many failures the event stands for, at least 1. The server merges
+   * a run of one search failure into one event.
+   */
+  repeats: number;
+  /** The newest failure's time, RFC 3339 in UTC. Equals at for one. */
+  lastAt: string;
+  /** Set on search failures only. */
+  detail: FailureDetail | null;
+}
+
+/** The closed reasons a search failure's detail can give. */
+export const FAILURE_CAUSES = [
+  "missing",
+  "not_executable",
+  "bad_hello",
+  "no_space",
+  "permission_denied",
+  "other",
+  "search_process_stopped",
+  "index_maintenance_failed",
+  "index_damaged",
+] as const;
+
+export type FailureCause = (typeof FAILURE_CAUSES)[number];
+
+/** The calls to the search process, as a failure names them. */
+export const SEARCH_OPERATIONS = [
+  "open",
+  "index",
+  "search",
+  "maintain",
+  "close",
+  "size",
+] as const;
+
+export type SearchOperation = (typeof SEARCH_OPERATIONS)[number];
+
+/**
+ * A search failure's IDs and closed words. Which keys are set depends on
+ * the category; the others are null. None carries mail or search text.
+ */
+export interface FailureDetail {
+  exitStatus: number | null;
+  signal: number | null;
+  cause: FailureCause | null;
+  operation: SearchOperation | null;
+  generationId: number | null;
+  rebuildId: number | null;
+  firstMessageId: number | null;
+  lastMessageId: number | null;
+  freeBytes: number | null;
+}
+
+/** Messages by how processing went. */
+export interface ProcessingCounts {
+  notProcessed: number;
+  processedWithProblems: number;
+  unreadable: number;
+}
+
+export const SEARCH_STATES = [
+  "available",
+  "unavailable",
+  "needs_rebuild",
+] as const;
+
+export type SearchState = (typeof SEARCH_STATES)[number];
+
+export const INDEXING_STATES = [
+  "up_to_date",
+  "catching_up",
+  "building",
+  "rebuilding",
+  "paused",
+  "stopped",
+] as const;
+
+export type IndexingState = (typeof INDEXING_STATES)[number];
+
+/** What marked the index Needs rebuild. */
+export const NEEDS_REBUILD_CAUSES = [
+  "search_process_stopped",
+  "index_maintenance_failed",
+  "index_damaged",
+] as const;
+
+export type NeedsRebuildCause = (typeof NEEDS_REBUILD_CAUSES)[number];
+
+/** The rebuild an administrator started, while it runs. */
+export interface RunningRebuild {
+  id: number;
+  /** RFC 3339 in UTC. */
+  startedAt: string;
+  /** The account that started it. */
+  startedBy: string;
+}
+
+export interface SearchStatus {
+  state: SearchState;
+  /** Set while Unavailable and waiting to start again. RFC 3339 in UTC. */
+  nextStartAt: string | null;
+  needsRebuild: { cause: NeedsRebuildCause; since: string } | null;
+  /** Starts after the first since the server started. */
+  restarts: number;
+  indexing: {
+    state: IndexingState;
+    /** Processed messages the searched index hasn't saved. */
+    waiting: number;
+    /** Set while a first build or a rebuild runs, even when paused. */
+    done: number | null;
+    toDo: number | null;
+    /** The latest reading where the index lives, null before the first. */
+    freeBytes: number | null;
+    pauseBelowBytes: number;
+    resumeAtBytes: number;
+  };
+  rebuild: RunningRebuild | null;
 }
 
 /** What the server knows since its latest start. */
 export interface ServerStatus {
   /** RFC 3339 in UTC. */
   startedAt: string;
+  processing: ProcessingCounts;
+  search: SearchStatus;
   recovery: RecoveryResult;
   /** In the order recovery found them. */
   unreferenced: UnreferencedOriginal[];
@@ -424,8 +751,26 @@ export async function listMessages(
   page: string | null,
   fetch: Fetch = globalThis.fetch,
 ): Promise<ApiResult<MessagePage>> {
-  const query = page === null ? "" : `?${new URLSearchParams({ page })}`;
-  return getJSON(fetch, `/api/messages${query}`, parseMessagePage);
+  return getJSON(fetch, `/api/messages${pageQuery(page)}`, parseMessagePage);
+}
+
+/**
+ * Lists one page of the messages processed with problems or that couldn't be
+ * read, as listMessages lists every message.
+ */
+export async function listProcessingProblems(
+  page: string | null,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<MessagePage>> {
+  return getJSON(
+    fetch,
+    `/api/processing-problems${pageQuery(page)}`,
+    parseMessagePage,
+  );
+}
+
+function pageQuery(page: string | null): string {
+  return page === null ? "" : `?${new URLSearchParams({ page })}`;
 }
 
 /**
@@ -441,6 +786,168 @@ export async function getMessage(
     `/api/messages/${encodeURIComponent(id)}`,
     parseHistory,
   );
+}
+
+/**
+ * Searches. The query goes in the body, so search words stay out of
+ * addresses, which proxies and browser history record.
+ */
+/**
+ * The view's calls wait up to 30 s for a worker and 60 s for it to read, so
+ * they give up later than the rest.
+ */
+export const VIEW_TIMEOUT_MS = 100_000;
+
+/**
+ * Reads one message for the view. `id` goes to the server as typed, so one
+ * that names no message comes back as not_found.
+ */
+export async function getMessageContent(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ContentResult<MessageContent>> {
+  return getView(
+    fetch,
+    `/api/messages/${encodeURIComponent(id)}/content`,
+    async (response) => parseContent(await response.json()),
+  );
+}
+
+/** Reads a message's plain text body, as text. */
+export async function getMessageText(
+  id: number,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ContentResult<string>> {
+  return getView(fetch, `/api/messages/${id}/text`, (response) =>
+    response.text(),
+  );
+}
+
+/** The preview frame's address. Only `images` asks for images from the internet. */
+export function previewAddress(id: number, images: boolean): string {
+  return `/api/messages/${id}/html${images ? "?images=1" : ""}`;
+}
+
+/** The address that sends one attachment's decoded bytes as a file. */
+export function attachmentAddress(id: number, position: string): string {
+  return `/api/messages/${id}/attachments/${position}`;
+}
+
+async function getView<T>(
+  fetch: Fetch,
+  path: string,
+  read: (response: Response) => Promise<T | null>,
+): Promise<ContentResult<T>> {
+  try {
+    const response = await fetch(path, {
+      signal: AbortSignal.timeout(VIEW_TIMEOUT_MS),
+    });
+    if (!isMarked(response)) {
+      await discard(response);
+      return { kind: "unavailable" };
+    }
+    if (response.status === 401) {
+      await discard(response);
+      return { kind: "session_ended" };
+    }
+    if (response.status !== 200) {
+      return parseContentFailure(response.status, await response.json());
+    }
+    const value = await read(response);
+    return value === null ? { kind: "unavailable" } : { kind: "ok", value };
+  } catch {
+    // A network error, the timeout, or a body that isn't what it says.
+    return { kind: "unavailable" };
+  }
+}
+
+const CONTENT_FAILURE_STATUS: Record<ContentFailure, number> = {
+  not_found: 404,
+  stored_original_missing: 404,
+  stored_original_damaged: 500,
+  busy: 503,
+  could_not_read: 500,
+};
+
+function parseContentFailure(
+  status: number,
+  body: unknown,
+): ContentResult<never> {
+  const error = field(body, "error");
+  return isOneOf(error, CONTENT_FAILURES) &&
+    CONTENT_FAILURE_STATUS[error] === status
+    ? { kind: "failed", reason: error }
+    : { kind: "unavailable" };
+}
+
+export async function searchMessages(
+  query: SearchQuery,
+  fetch: Fetch = globalThis.fetch,
+): Promise<SearchResult> {
+  const reply = await send(fetch, "POST", "/api/search", {
+    body: {
+      words: query.words,
+      from: query.from,
+      to: query.to,
+      subject: query.subject,
+      attachment: query.attachment,
+      list_date_from: query.listDateFrom,
+      list_date_before: query.listDateBefore,
+      has_attachments: query.hasAttachments,
+      page: query.page,
+    },
+  });
+  if (reply.kind === "timed_out") return { kind: "unavailable" };
+  if (reply.kind !== "answer") return reply;
+  if (reply.status === 200) {
+    const value = parseSearchPage(reply.body);
+    return value === null ? { kind: "unavailable" } : { kind: "ok", value };
+  }
+  return (
+    parseSearchRefusal(reply.status, reply.body) ?? { kind: "unavailable" }
+  );
+}
+
+/** Why a rebuild didn't start. */
+export type RebuildResult =
+  | ApiResult<RunningRebuild>
+  | { kind: "rebuild_running" }
+  | { kind: "not_enough_space"; neededBytes: number; freeBytes: number }
+  | { kind: "no_index" }
+  | { kind: "search_unavailable" };
+
+/** Starts a rebuild of the search index. The request has no body. */
+export async function startRebuild(
+  fetch: Fetch = globalThis.fetch,
+): Promise<RebuildResult> {
+  const reply = await send(fetch, "POST", "/api/search/rebuild");
+  if (reply.kind !== "answer") {
+    return reply.kind === "timed_out" ? { kind: "unavailable" } : reply;
+  }
+  const error = field(reply.body, "error");
+  if (reply.status === 202) {
+    const rebuild = parseRunningRebuild(field(reply.body, "rebuild"));
+    return rebuild === null
+      ? { kind: "unavailable" }
+      : { kind: "ok", value: rebuild };
+  }
+  if (reply.status === 409 && error === "not_enough_space") {
+    const neededBytes = field(reply.body, "needed_bytes");
+    const freeBytes = field(reply.body, "free_bytes");
+    return isCount(neededBytes) && isCount(freeBytes)
+      ? { kind: "not_enough_space", neededBytes, freeBytes }
+      : { kind: "unavailable" };
+  }
+  if (
+    reply.status === 409 &&
+    (error === "rebuild_running" || error === "no_index")
+  ) {
+    return { kind: error };
+  }
+  if (reply.status === 503 && error === "search_unavailable") {
+    return { kind: error };
+  }
+  return { kind: "unavailable" };
 }
 
 /** Reads the status screen's data. */
@@ -852,6 +1359,56 @@ function parseMessagePage(body: unknown): MessagePage | null {
   return { items: messages as Message[], page, pageSize, total };
 }
 
+function parseSearchPage(body: unknown): SearchPage | null {
+  const page = parseMessagePage(body);
+  const notIncluded = field(body, "not_included");
+  const fullList = field(body, "full_list");
+  const mayBeIncomplete = field(body, "may_be_incomplete");
+  if (
+    page === null ||
+    !isCount(notIncluded) ||
+    typeof fullList !== "boolean" ||
+    typeof mayBeIncomplete !== "boolean"
+  ) {
+    return null;
+  }
+  return { ...page, notIncluded, fullList, mayBeIncomplete };
+}
+
+function parseSearchRefusal(
+  status: number,
+  body: unknown,
+): Exclude<
+  SearchResult,
+  { kind: "ok" | "session_ended" | "unavailable" }
+> | null {
+  const error = field(body, "error");
+  if (status === 400 && error === "invalid_fields") {
+    const fields = field(body, "fields");
+    if (
+      !Array.isArray(fields) ||
+      !fields.every((name) => isOneOf(name, SEARCH_FIELDS))
+    ) {
+      return null;
+    }
+    return { kind: "invalid_fields", fields };
+  }
+  if (status === 400 && error === "page_too_deep") return { kind: error };
+  if (status === 422 && error === "search_took_too_long")
+    return { kind: error };
+  if (status === 503 && error === "search_did_not_answer")
+    return { kind: error };
+  if (status === 503 && error === "search_unavailable") {
+    const cause = field(body, "cause");
+    const nextStartAt = field(body, "next_start_at");
+    if (!isOneOf(cause, SEARCH_CAUSES) || !isTimeOrNull(nextStartAt)) {
+      return null;
+    }
+    return { kind: error, cause, nextStartAt };
+  }
+  return null;
+}
+
 function parseHistory(body: unknown): MessageHistory | null {
   const id = field(body, "id");
   const contentHash = field(body, "content_hash");
@@ -868,6 +1425,140 @@ function parseHistory(body: unknown): MessageHistory | null {
   const parsed = observations.map(parseObservation);
   if (parsed.some((observation) => observation === null)) return null;
   return { id, contentHash, size, observations: parsed as Observation[] };
+}
+
+const READ_STATES: readonly Processing[] = [
+  "processed",
+  "processed_with_problems",
+];
+
+function parseContent(body: unknown): MessageContent | null {
+  const id = field(body, "id");
+  const contentHash = field(body, "content_hash");
+  const size = field(body, "size");
+  const processing = field(body, "processing");
+  const problems = parseAll(field(body, "problems"), parseProblem);
+  const listDate = field(body, "list_date");
+  const dateReason = field(body, "date_reason");
+  const dateHeader = field(body, "date_header");
+  if (
+    !isCount(id) ||
+    !isContentHash(contentHash) ||
+    !isCount(size) ||
+    !isOneOf(processing, PROCESSING_STATES) ||
+    problems === null ||
+    !isTime(listDate) ||
+    (dateReason !== null && !isOneOf(dateReason, DATE_REASONS)) ||
+    (dateHeader !== null && typeof dateHeader !== "string")
+  ) {
+    return null;
+  }
+  let parsed: ParsedMessage | null = null;
+  if (READ_STATES.includes(processing)) {
+    parsed = parseParsed(body);
+    if (parsed === null) return null;
+  }
+  return {
+    id,
+    contentHash,
+    size,
+    processing,
+    problems,
+    listDate,
+    dateReason,
+    dateHeader,
+    parsed,
+  };
+}
+
+function parseParsed(body: unknown): ParsedMessage | null {
+  const subject = field(body, "subject");
+  const from = parseAll(field(body, "from"), parseAddress);
+  const to = parseAll(field(body, "to"), parseAddress);
+  const cc = parseAll(field(body, "cc"), parseAddress);
+  const bcc = parseAll(field(body, "bcc"), parseAddress);
+  const encrypted = field(body, "encrypted");
+  const html = parseNullable(field(body, "html"), parseHTMLBody);
+  const text = parseNullable(field(body, "text"), (value) => {
+    const truncated = field(value, "truncated");
+    return typeof truncated === "boolean" ? { truncated } : null;
+  });
+  const attachments = parseAll(field(body, "attachments"), parseAttachment);
+  if (
+    (subject !== null && typeof subject !== "string") ||
+    from === null ||
+    to === null ||
+    cc === null ||
+    bcc === null ||
+    typeof encrypted !== "boolean" ||
+    html === undefined ||
+    text === undefined ||
+    attachments === null
+  ) {
+    return null;
+  }
+  return { subject, from, to, cc, bcc, encrypted, html, text, attachments };
+}
+
+function parseHTMLBody(value: unknown): ParsedMessage["html"] {
+  const truncated = field(value, "truncated");
+  const remoteImages = field(value, "remote_images");
+  const embeddedImagesLeftOut = field(value, "embedded_images_left_out");
+  if (
+    typeof truncated !== "boolean" ||
+    typeof remoteImages !== "boolean" ||
+    typeof embeddedImagesLeftOut !== "boolean"
+  ) {
+    return null;
+  }
+  return { truncated, remoteImages, embeddedImagesLeftOut };
+}
+
+function parseProblem(value: unknown): MessageProblem | null {
+  const position = field(value, "position");
+  const declaredType = field(value, "declared_type");
+  const kind = field(value, "kind");
+  if (
+    (position !== null && typeof position !== "string") ||
+    (declaredType !== null && typeof declaredType !== "string") ||
+    !isOneOf(kind, PROBLEM_KINDS)
+  ) {
+    return null;
+  }
+  return { position, declaredType, kind };
+}
+
+function parseAddress(value: unknown): Address | null {
+  const name = field(value, "name");
+  const address = field(value, "address");
+  if (
+    (name !== null && typeof name !== "string") ||
+    (address !== null && typeof address !== "string")
+  ) {
+    return null;
+  }
+  return { name, address };
+}
+
+function parseAttachment(value: unknown): Attachment | null {
+  const position = field(value, "position");
+  const name = field(value, "name");
+  const declaredType = field(value, "declared_type");
+  const size = field(value, "size");
+  const damaged = field(value, "damaged");
+  const kind = field(value, "kind");
+  if (
+    typeof position !== "string" ||
+    !/^[1-9][0-9]*(\.[1-9][0-9]*)*$/.test(position) ||
+    (name !== null && typeof name !== "string") ||
+    (declaredType !== null && typeof declaredType !== "string") ||
+    !isCount(size) ||
+    typeof damaged !== "boolean" ||
+    !isOneOf(kind, ATTACHMENT_KINDS)
+  ) {
+    return null;
+  }
+  return { position, name, declaredType, size, damaged, kind };
 }
 
 function parseObservation(value: unknown): Observation | null {
@@ -921,12 +1612,16 @@ function parseEntrySource(value: unknown): EntrySource | null {
 
 function parseStatus(body: unknown): ServerStatus | null {
   const startedAt = field(body, "started_at");
+  const processing = parseProcessingCounts(field(body, "processing"));
+  const search = parseSearchStatus(field(body, "search"));
   const recovery = parseRecovery(field(body, "recovery"));
   const unreferenced = field(body, "unreferenced");
   const failures = field(body, "failures");
   const sources = parseAll(field(body, "sources"), parseProblemSource);
   if (
     !isTime(startedAt) ||
+    processing === null ||
+    search === null ||
     recovery === null ||
     !Array.isArray(unreferenced) ||
     !Array.isArray(failures) ||
@@ -940,10 +1635,136 @@ function parseStatus(body: unknown): ServerStatus | null {
   if (events.some((event) => event === null)) return null;
   return {
     startedAt,
+    processing,
+    search,
     recovery,
     unreferenced: originals as UnreferencedOriginal[],
     failures: events as FailureEvent[],
     sources,
+  };
+}
+
+function parseProcessingCounts(value: unknown): ProcessingCounts | null {
+  const notProcessed = field(value, "not_processed");
+  const processedWithProblems = field(value, "processed_with_problems");
+  const unreadable = field(value, "unreadable");
+  if (
+    !isCount(notProcessed) ||
+    !isCount(processedWithProblems) ||
+    !isCount(unreadable)
+  ) {
+    return null;
+  }
+  return { notProcessed, processedWithProblems, unreadable };
+}
+
+/** A state word the interface doesn't know makes the whole status unreadable. */
+function parseSearchStatus(value: unknown): SearchStatus | null {
+  const state = field(value, "state");
+  const nextStartAt = field(value, "next_start_at");
+  const needsRebuild = parseNullable(
+    field(value, "needs_rebuild"),
+    parseNeedsRebuild,
+  );
+  const restarts = field(value, "restarts");
+  const indexing = parseIndexing(field(value, "indexing"));
+  const rebuild = parseNullable(field(value, "rebuild"), parseRunningRebuild);
+  if (
+    !isOneOf(state, SEARCH_STATES) ||
+    !isTimeOrNull(nextStartAt) ||
+    needsRebuild === undefined ||
+    !isCount(restarts) ||
+    indexing === null ||
+    rebuild === undefined
+  ) {
+    return null;
+  }
+  return { state, nextStartAt, needsRebuild, restarts, indexing, rebuild };
+}
+
+function parseNeedsRebuild(
+  value: unknown,
+): SearchStatus["needsRebuild"] | null {
+  const cause = field(value, "cause");
+  const since = field(value, "since");
+  if (!isOneOf(cause, NEEDS_REBUILD_CAUSES) || !isTime(since)) return null;
+  return { cause, since };
+}
+
+function parseIndexing(value: unknown): SearchStatus["indexing"] | null {
+  const state = field(value, "state");
+  const waiting = field(value, "waiting");
+  const done = field(value, "done");
+  const toDo = field(value, "to_do");
+  const freeBytes = field(value, "free_bytes");
+  const pauseBelowBytes = field(value, "pause_below_bytes");
+  const resumeAtBytes = field(value, "resume_at_bytes");
+  if (
+    !isOneOf(state, INDEXING_STATES) ||
+    !isCount(waiting) ||
+    !isCountOrNull(done) ||
+    !isCountOrNull(toDo) ||
+    !isCountOrNull(freeBytes) ||
+    !isCount(pauseBelowBytes) ||
+    !isCount(resumeAtBytes)
+  ) {
+    return null;
+  }
+  return {
+    state,
+    waiting,
+    done,
+    toDo,
+    freeBytes,
+    pauseBelowBytes,
+    resumeAtBytes,
+  };
+}
+
+function parseRunningRebuild(value: unknown): RunningRebuild | null {
+  const id = field(value, "id");
+  const startedAt = field(value, "started_at");
+  const startedBy = field(value, "started_by");
+  if (!isCount(id) || !isTime(startedAt) || typeof startedBy !== "string") {
+    return null;
+  }
+  return { id, startedAt, startedBy };
+}
+
+/**
+ * The contract leaves out keys that don't apply. A word outside the closed
+ * lists makes the detail unreadable.
+ */
+function parseFailureDetail(value: unknown): FailureDetail | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const count = (name: string): number | null | undefined => {
+    const n = field(value, name) ?? null;
+    return n === null || isCount(n) ? n : undefined;
+  };
+  const cause = field(value, "cause") ?? null;
+  const operation = field(value, "operation") ?? null;
+  const detail = {
+    exitStatus: count("exit_status"),
+    signal: count("signal"),
+    generationId: count("generation_id"),
+    rebuildId: count("rebuild_id"),
+    firstMessageId: count("first_message_id"),
+    lastMessageId: count("last_message_id"),
+    freeBytes: count("free_bytes"),
+  };
+  if (
+    Object.values(detail).includes(undefined) ||
+    (cause !== null && !isOneOf(cause, FAILURE_CAUSES)) ||
+    (operation !== null && !isOneOf(operation, SEARCH_OPERATIONS))
+  ) {
+    return null;
+  }
+  return {
+    ...(detail as Omit<FailureDetail, "cause" | "operation">),
+    cause,
+    operation,
   };
 }
 
@@ -1229,12 +2050,22 @@ function parseFailure(value: unknown): FailureEvent | null {
   const sourceId = field(value, "source_id") ?? null;
   const sourceName = field(value, "source_name") ?? null;
   const restored = field(value, "restored");
+  const repeats = field(value, "repeats");
+  const lastAt = field(value, "last_at");
+  const detail = parseNullable(
+    field(value, "detail") ?? null,
+    parseFailureDetail,
+  );
   if (
     !isTime(at) ||
     !isFailureCategory(category) ||
     (messageId !== null && !isCount(messageId)) ||
     (contentHash !== null && !isContentHash(contentHash)) ||
-    typeof restored !== "boolean"
+    typeof restored !== "boolean" ||
+    !isCount(repeats) ||
+    repeats < 1 ||
+    !isTime(lastAt) ||
+    detail === undefined
   ) {
     return null;
   }
@@ -1244,7 +2075,17 @@ function parseFailure(value: unknown): FailureEvent | null {
     source = { id: sourceId, name: sourceName };
   }
   if (source === null && MESSAGE_CATEGORIES.has(category)) return null;
-  return { at, category, messageId, contentHash, source, restored };
+  return {
+    at,
+    category,
+    messageId,
+    contentHash,
+    source,
+    restored,
+    repeats,
+    lastAt,
+    detail,
+  };
 }
 
 const MESSAGE_CATEGORIES: ReadonlySet<FailureCategory> = new Set([
@@ -1261,12 +2102,24 @@ export function parseMessage(value: unknown): Message | null {
   const id = field(value, "id");
   const contentHash = field(value, "content_hash");
   const size = field(value, "size");
+  const processing = field(value, "processing");
+  const listDate = field(value, "list_date");
+  const listDateIsArchiveTime = field(value, "list_date_is_archive_time");
+  const sender = parseNullable(field(value, "sender"), parseSender);
+  const subject = field(value, "subject");
+  const hasAttachments = field(value, "has_attachments");
   const observationCount = field(value, "observation_count");
   const latest = parseObservation(field(value, "latest"));
   if (
     !isCount(id) ||
     !isContentHash(contentHash) ||
     !isCount(size) ||
+    !isOneOf(processing, PROCESSING_STATES) ||
+    !isTime(listDate) ||
+    typeof listDateIsArchiveTime !== "boolean" ||
+    sender === undefined ||
+    (subject !== null && typeof subject !== "string") ||
+    typeof hasAttachments !== "boolean" ||
     !isCount(observationCount) ||
     latest === null
   ) {
@@ -1276,10 +2129,29 @@ export function parseMessage(value: unknown): Message | null {
     id,
     contentHash,
     size,
-    observedAt: latest.observedAt,
+    processing,
+    listDate,
+    listDateIsArchiveTime,
+    sender,
+    subject,
+    hasAttachments,
     observationCount,
     latest,
   };
+}
+
+function parseSender(value: unknown): Sender | null {
+  const name = field(value, "name");
+  const address = field(value, "address");
+  const more = field(value, "more");
+  if (
+    (name !== null && typeof name !== "string") ||
+    (address !== null && typeof address !== "string") ||
+    !isCount(more)
+  ) {
+    return null;
+  }
+  return { name, address, more };
 }
 
 /** Reads a field of a JSON object, or undefined when value isn't one. */
@@ -1300,4 +2172,8 @@ function isContentHash(value: unknown): value is string {
 
 function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isCountOrNull(value: unknown): value is number | null {
+  return value === null || isCount(value);
 }

@@ -27,9 +27,8 @@ const testTime = "2026-11-06T15:50:52.123Z"
 // storedJSON is an import's answer from admin@example.test. fileName is JSON:
 // a quoted name or null.
 func storedJSON(outcome string, id int64, content []byte, fileName string, observationCount int) string {
-	return fmt.Sprintf(`{"outcome":%q,"message":{"id":%d,"content_hash":%q,"size":%d,"observation_count":%d,`+
-		`"latest":{"source_type":"manual_import","observed_at":%q,"account_email":"admin@example.test","file_name":%s}}}`,
-		outcome, id, hashOf(content), len(content), observationCount, testTime, fileName)
+	return fmt.Sprintf(`{"outcome":%q,"message":%s}`, outcome,
+		notProcessedRow(id, content, testTime, observationCount, importEntry(testTime, "admin@example.test", fileName)))
 }
 
 // messageID reads the ID from an import's answer.
@@ -388,8 +387,9 @@ func TestImportStorageWriteFailure(t *testing.T) {
 	response, body := h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(mail("lost")), session)
 	assertJSONResponse(t, response, body, http.StatusInternalServerError, `{"outcome":"failed","reason":"storage_write_failed"}`)
 
+	// The failure, and search, which never starts in this harness.
 	response, body = h.do(t, http.MethodGet, "/api/session", session)
-	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":1,"expires_in":43200}`)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":2,"expires_in":43200}`)
 	response, body = h.do(t, http.MethodGet, "/api/messages", session)
 	assertJSONResponse(t, response, body, http.StatusOK, `{"items":[],"page":1,"page_size":50,"total":0}`)
 }
@@ -529,8 +529,9 @@ func TestDroppedUpload(t *testing.T) {
 		session := withSession(token)
 		response, body := h.do(t, http.MethodGet, "/api/messages", session)
 		assertJSONResponse(t, response, body, http.StatusOK, `{"items":[],"page":1,"page_size":50,"total":0}`)
+		// Only search, which never starts in this harness.
 		response, body = h.do(t, http.MethodGet, "/api/session", session)
-		assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":0,"expires_in":43200}`)
+		assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":1,"expires_in":43200}`)
 	}
 
 	t.Run("the connection closes mid-body", func(t *testing.T) {

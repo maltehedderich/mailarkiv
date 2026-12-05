@@ -1,94 +1,128 @@
 <script lang="ts">
+  import ArchiveTimeIcon from "~icons/lucide/calendar-off";
   import DownloadIcon from "~icons/lucide/download";
+  import PaperclipIcon from "~icons/lucide/paperclip";
+  import ProblemsIcon from "~icons/lucide/triangle-alert";
 
-  import { goto } from "$app/navigation";
   import { navigating, page } from "$app/state";
 
   import type { Message } from "#lib/api.js";
   import EntryName from "#lib/components/EntryName.svelte";
+  import Sender from "#lib/components/Sender.svelte";
+  import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { startDownload } from "#lib/download/start.js";
   import { entryName } from "#lib/format/entry.js";
-  import { displayName } from "#lib/format/file-name.js";
+  import { rowDisplay } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
-  import { formatTime } from "#lib/format/time.js";
+  import { formatListDate, formatTime } from "#lib/format/time.js";
+  import { sheetHref } from "#lib/list/pages.js";
 
-  let { message, historyHref }: { message: Message; historyHref: string } =
-    $props();
+  let { message }: { message: Message } = $props();
 
-  const numbers = new Intl.NumberFormat("en-US");
+  // The list's own address with the message open in the sheet over it, so a
+  // new tab opens both.
+  const viewHref = $derived(sheetHref(page.url, String(message.id)));
 
-  // The row names the message by its latest entry. The name has its codes in
-  // place, so a label can't be reordered either.
-  const shownName = $derived(entryName(message.latest));
-  const name = $derived(displayName(shownName).text);
+  // A message processing has read shows its sender and subject. Any other
+  // names itself by its latest entry, beside its state. The label has its
+  // codes in place, so it can't be reordered either.
+  const shown = $derived(rowDisplay(message));
+  const listDate = $derived(formatListDate(message.listDate));
 
-  // The drawer opens once its history has arrived, so the row stays marked
-  // from the click until then, and while the drawer is open. Beside the drawer,
-  // it shows which row the drawer is about.
+  // The row the sheet or a history over the list is about stays marked
+  // while it shows. The mark follows where a navigation within the list is
+  // going, so it shows from the click and moves at once with a step.
+  const going = $derived.by(() => {
+    const to = navigating.to?.url;
+    return to !== undefined && to.pathname === page.url.pathname ? to : null;
+  });
   const open = $derived(
-    [page.url, navigating.to?.url].some(
+    (going ?? page.url).searchParams.get("open") === String(message.id),
+  );
+  const marked = $derived(
+    [page.url, going].some(
       (url) => url?.searchParams.get("message") === String(message.id),
     ),
   );
-
-  // The key press must end here. Otherwise it could reach Close once
-  // the drawer has focus. With a modifier, the browser opens a new tab or window.
-  function openOnEnter(event: KeyboardEvent) {
-    if (event.key !== "Enter") return;
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
-      return;
-    event.preventDefault();
-    void goto(historyHref, { reset: false });
-  }
 </script>
 
 <!-- One row of the message list. The parent <ul> sets the columns. -->
-<li class:open>
-  <!-- Its ::after stretches over the row, so the whole row opens the history.
-       Keeping focus and scroll lets the dialog give focus back to this link. -->
-  <a
-    id="history-{message.id}"
-    class="name"
-    href={historyHref}
-    aria-label="History of {name}"
-    data-sveltekit-reset="false"
-    onkeydown={openOnEnter}
+<li class:open class:marked>
+  {#if shown.kind === "summary"}
+    <span class="sender"><Sender shown={shown.sender} /></span>
+  {/if}
+  <!-- The title is the subject, or the entry's name when processing hasn't
+       read the message. It is one element in both, so focus stays on the link
+       when processing finishes and the list refreshes. The link's label
+       replaces its content, so the marks sit beside it. -->
+  <span class="title" class:entry={shown.kind === "capture"}
+    ><!-- Its ::after stretches over the row, so the whole row opens the
+         message. The ID lets the sheet or a history closed over the list give
+         focus back here. The list keeps its scroll and focus, so the sheet
+         opens over it where it was. --><a
+      id="history-{message.id}"
+      class="link"
+      href={viewHref}
+      data-sveltekit-reset="false"
+      aria-label="Open {shown.label}"
+      >{#if shown.kind === "capture"}<EntryName
+          entry={shown.entry}
+        />{:else if shown.subject.kind === "missing"}<span class="missing"
+          >{shown.subject.text}</span
+        >{:else}<UntrustedText split={shown.subject.subject} />{/if}</a
+    >{#if shown.kind === "summary" && shown.problems !== null}<span
+        class="problems"
+        title={shown.problems}
+        ><ProblemsIcon /><span class="visually-hidden">{shown.problems}</span
+        ></span
+      >{/if}{#if shown.kind === "summary" && message.hasAttachments}<span
+        class="attachments"
+        ><PaperclipIcon /><span class="visually-hidden">Has attachments</span
+        ></span
+      >{/if}</span
   >
-    <EntryName entry={message.latest} />
-  </a>
+  {#if shown.kind === "capture"}
+    <span class="state"
+      ><span class="dot {shown.tone}"></span><span>{shown.state}</span></span
+    >
+  {/if}
+  <!-- A second link to the message, above the row's, so a pointer resting on
+       the date shows the full time with its offset. A click still opens the
+       message. The keyboard and screen readers have the row's link already,
+       so this one is out of both. The mark keeps its space in every row, so
+       the dates line up, and the Date head starts after it. The list explains
+       the mark below its last row. -->
+  <a
+    class="date"
+    href={viewHref}
+    data-sveltekit-reset="false"
+    title={formatTime(message.listDate)}
+    tabindex="-1"
+    aria-hidden="true"
+    ><span
+      class="mark"
+      title={message.listDateIsArchiveTime ? "Archive time" : undefined}
+      >{#if message.listDateIsArchiveTime}<ArchiveTimeIcon />{/if}</span
+    ><time datetime={message.listDate}>{listDate}</time></a
+  >
   <!-- The column heads are hidden from screen readers, so values that don't
        name themselves carry their head. -->
-  <time class="time" datetime={message.observedAt}
-    ><span class="visually-hidden"
-      >{message.latest.sourceType === "manual_import"
-        ? "Imported"
-        : "Collected"}
-    </span>{formatTime(message.observedAt)}</time
+  <span class="visually-hidden"
+    >{message.listDateIsArchiveTime ? "Archive time" : "Date"}
+    {listDate}</span
   >
   <span class="size">{formatSize(message.size)}</span>
-  <span class="hash"
-    ><span class="visually-hidden">Hash </span>{message.contentHash.slice(
-      0,
-      8,
-    )}</span
-  >
-  <span class="count">
-    {#if message.observationCount > 1}
-      {@const count = numbers.format(message.observationCount)}
-      <span aria-hidden="true">{count}×</span>
-      <span class="visually-hidden">{count} entries</span>
-    {/if}
-  </span>
   <!-- The page fetches the file, so a failure shows as a toast here. -->
   <button
     class="button ghost icon-only download"
     type="button"
-    aria-label="Download {name}"
+    aria-label="Download {shown.label}"
+    title="Download original"
     onclick={() =>
       startDownload({
         id: message.id,
         contentHash: message.contentHash,
-        fileName: shownName,
+        fileName: entryName(message.latest),
       })}
   >
     <DownloadIcon />
@@ -123,39 +157,180 @@
     transition: none;
   }
 
-  /* Pressed, waiting for its history, or with its history open. */
-  li:has(.name:active),
-  li.open {
+  /* Pressed, or the one a history over the list is about. */
+  li:has(.link:active, .date:active),
+  li.marked {
     background: var(--fill-2);
     transition: none;
   }
 
-  .name {
+  /* Open in the sheet: the current item's fill, which still reads under the
+     scrim. On --panel, --text-3 keeps 4.9:1 on it in both themes. */
+  li.open {
+    background: var(--fill-3);
+    transition: none;
+  }
+
+  .sender,
+  .title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+
+  /* Placed by column, because a row processing hasn't read has no sender
+     cell. */
+  .sender {
+    grid-column: 1;
+  }
+
+  .title,
+  .state {
+    grid-column: 2;
+  }
+
+  .date {
+    grid-column: 3;
+  }
+
+  .size {
+    grid-column: 4;
+  }
+
+  .download {
+    grid-column: 5;
+  }
+
+  /* The entry's name takes the sender's place, and the state the
+     subject's. */
+  .title.entry {
+    grid-column: 1;
+  }
+
+  .sender,
+  .entry {
+    font-weight: var(--weight-medium);
+  }
+
+  .link {
     display: flex;
     min-width: 0;
     overflow: hidden;
     color: inherit;
-    font-weight: var(--weight-medium);
     text-decoration: none;
   }
 
-  .name::after {
+  .entry .link {
+    flex: auto;
+  }
+
+  .link::after {
     content: "";
     position: absolute;
     inset: 0;
     border-radius: var(--radius-medium);
   }
 
-  .name:focus-visible {
+  .link:focus-visible {
     outline: none;
   }
 
-  .name:focus-visible::after {
+  .link:focus-visible::after {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
 
-  /* Above the name's ::after, so a click here doesn't open the history.
+  .missing {
+    color: var(--text-3);
+  }
+
+  /* On one line, the state word starts on the subjects' edge and its dot
+     hangs in the column gap before it. The entry's name gives that room
+     back, so a cut name never runs into the dot. Folded rows have no gap
+     before the state, so there the dot sits inline. */
+  .state {
+    display: flex;
+    align-items: center;
+    gap: var(--space-6);
+    min-width: 0;
+    margin-inline-start: calc(-1 * (var(--dot-size) + var(--space-6)));
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+
+  .title.entry {
+    margin-inline-end: calc(var(--dot-size) + var(--space-6));
+  }
+
+  @media (max-width: 1040px) {
+    .state,
+    .title.entry {
+      margin-inline: 0;
+    }
+  }
+
+  .dot {
+    flex: none;
+    width: var(--dot-size);
+    height: var(--dot-size);
+    border-radius: 50%;
+    background: var(--text-4);
+  }
+
+  .dot.warn {
+    background: var(--state-warn);
+  }
+
+  .attachments,
+  .problems,
+  .mark {
+    display: flex;
+    flex: none;
+    color: var(--text-3);
+  }
+
+  /* On the subject cell's far edge, so the marks down the list form one
+     column. After the subject, they were ragged. */
+  .link + :is(.attachments, .problems) {
+    margin-inline-start: auto;
+  }
+
+  /* Each kind of mark keeps its own column: the paperclip on the far edge,
+     the problem mark one slot in. Without a paperclip, its slot stays
+     empty. */
+  .problems:last-child {
+    margin-inline-end: calc(var(--icon-size-small) + var(--space-4));
+  }
+
+  .attachments :global(.icon),
+  .problems :global(.icon),
+  .mark :global(.icon) {
+    width: var(--icon-size-small);
+    height: var(--icon-size-small);
+  }
+
+  /* Above the link's ::after, so a hover shows its title. */
+  .problems {
+    position: relative;
+    z-index: 1;
+  }
+
+  .mark {
+    width: var(--icon-size-small);
+  }
+
+  /* Above the link's ::after, so a hover shows its title. */
+  .date {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    text-decoration: none;
+  }
+
+  /* Above the link's ::after, so a click here doesn't open the message.
      Quiet at rest, so a column of icons doesn't compete with the names, and
      raised with its row. Its own hover raises it again, as on any button. */
   .download {
@@ -164,7 +339,8 @@
     color: var(--text-3);
   }
 
-  li:is(:has(:focus-visible), :has(.name:active), .open) .download {
+  li:is(:has(:focus-visible), :has(.link:active, .date:active), .open, .marked)
+    .download {
     color: var(--text-2);
   }
 
@@ -178,84 +354,71 @@
     }
   }
 
-  .time,
-  .size,
-  .count {
+  .date,
+  .size {
     color: var(--text-3);
     font-size: var(--size-label);
-    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
-  .size,
-  .count {
+  /* The date keeps Inter's proportional figures. A tabular 1 is wide, with
+     its stem in the middle, so a day such as 13 started 2.5 px inside the
+     Date head. */
+  .size {
+    font-variant-numeric: tabular-nums;
     text-align: right;
   }
 
-  .hash {
-    color: var(--text-3);
-    font-family: var(--font-mono);
-    font-size: var(--size-label);
-    font-variant-ligatures: none;
-  }
-
-  /* Beside the sidebar, one line leaves the name too little room,
-     so it takes the first line. Time, size, and hash keep their columns on
-     the second, and the count and download sit across both. The parent sets
-     the columns. */
+  /* Beside the sidebar, one line leaves the sender too little room. The
+     sender and date take the first line, the subject and size the second,
+     and the download sits across both. Date and size end on one edge. The
+     parent sets the columns. */
   @media (720px < width <= 1040px) {
     li {
       row-gap: var(--space-2);
       padding-block: var(--space-8);
     }
 
-    .name {
+    .sender,
+    .title.entry {
       grid-row: 1;
-      grid-column: 1 / 4;
-    }
-
-    .time,
-    .size,
-    .hash {
-      grid-row: 2;
-      line-height: var(--leading-label);
-    }
-
-    .time {
       grid-column: 1;
     }
 
-    .size {
+    .title,
+    .state {
+      grid-row: 2;
+      grid-column: 1;
+    }
+
+    .date {
+      grid-row: 1;
       grid-column: 2;
+      justify-content: flex-end;
     }
 
-    .hash {
-      grid-column: 3;
-    }
-
-    .count {
-      grid-row: 1 / 3;
-      grid-column: 4;
+    .size {
+      grid-row: 2;
+      grid-column: 2;
+      line-height: var(--leading-label);
     }
 
     .download {
       grid-row: 1 / 3;
-      grid-column: 5;
+      grid-column: 3;
     }
   }
 
-  /* Each row stacks as the name, then time and size, then hash
-     and count, with a line between rows. The name keeps the whole width, and
-     the download sits beside the two lines below it. On a line of its own it
-     made each row 97 px tall with its divider, and now rows are 75. Its fixed
-     column puts every size and count on one right edge. */
+  /* Each row stacks as the sender, the subject, then date and size, with a
+     line between rows. The download sits beside the two lines below the
+     sender. Its fixed column puts every size on one right edge. */
   @media (max-width: 720px) {
     li {
       grid-template-columns: minmax(0, 1fr) auto var(--control-height-touch);
       grid-template-areas:
-        "name name name"
-        "time size download"
-        "hash count download";
+        "sender sender sender"
+        "subject subject download"
+        "date size download";
       gap: var(--space-2) var(--space-12);
       padding: var(--space-8) var(--space-4) var(--space-8) var(--space-8);
       border-radius: 0;
@@ -265,38 +428,40 @@
       border-bottom: 1px solid var(--line);
     }
 
-    .name {
-      grid-area: name;
+    .sender,
+    .title.entry {
+      grid-area: sender;
     }
 
-    .count {
-      grid-area: count;
+    .title,
+    .state {
+      grid-area: subject;
     }
 
-    .time {
-      grid-area: time;
+    .date {
+      grid-area: date;
     }
 
     .size {
       grid-area: size;
     }
 
-    .hash {
-      grid-area: hash;
+    .date,
+    .size {
+      line-height: var(--leading-label);
     }
 
-    .time,
-    .size,
-    .hash,
-    .count {
-      line-height: var(--leading-label);
+    /* A stacked date has no column to line up with, so only a mark takes
+       room. */
+    .mark:empty {
+      display: none;
     }
 
     .download {
       grid-area: download;
     }
 
-    .name:focus-visible::after {
+    .link:focus-visible::after {
       border-radius: var(--radius-medium);
     }
   }

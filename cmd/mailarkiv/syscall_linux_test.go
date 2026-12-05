@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -165,9 +162,6 @@ func durableAfterBlob(dataDir, hash string) []traceStep {
 // The 201 response leaves only after the bytes, their directory entries, and
 // the catalog commit are on disk.
 func TestCaptureSyscallOrder(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("traces Linux syscalls with strace")
-	}
 	t.Run("new bytes", func(t *testing.T) {
 		content := []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Traced\r\n\r\nBody.\r\n")
 		hash := contentHash(content)
@@ -220,48 +214,4 @@ func describe(calls []traceCall) string {
 		fmt.Fprintf(&out, "%5d %s %s %.20q\n", c.line, c.name, c.path, c.data)
 	}
 	return out.String()
-}
-
-var processClient = &http.Client{Timeout: processTimeout}
-
-// signInOverHTTP signs in and returns the session cookie's token.
-func signInOverHTTP(t *testing.T, baseURL, address string) string {
-	t.Helper()
-	body := fmt.Sprintf(`{"email":%q,"password":%q}`, address, accountPassword)
-	response, err := processClient.Post(baseURL+"/api/session", "application/json", strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		t.Fatalf("sign in = %d, want 204", response.StatusCode)
-	}
-	for _, cookie := range response.Cookies() {
-		if cookie.Name == "__Host-mailarkiv_session" {
-			return cookie.Value
-		}
-	}
-	t.Fatal("sign-in set no session cookie")
-	return ""
-}
-
-func postImport(t *testing.T, baseURL, token string, content []byte) (*http.Response, string) {
-	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, baseURL+"/api/imports", bytes.NewReader(content))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Sent by hand: net/http/cookiejar withholds Secure cookies over plain HTTP.
-	request.Header.Set("Cookie", "__Host-mailarkiv_session="+token)
-	request.Header.Set("MailArkiv-File-Name", "traced.eml")
-	response, err := processClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	read, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response, string(read)
 }

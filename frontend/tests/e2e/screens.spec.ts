@@ -14,6 +14,14 @@ import {
   MAILBOX,
   REMOVAL_WARNING,
 } from "./support/sources";
+import {
+  historyButton,
+  messageSheet,
+  openHistory,
+  openMessage,
+  viewedId,
+} from "./support/view";
+import { openImport, openMessages } from "./support/views";
 
 // Every screen works by keyboard, at 360 px with no sideways scroll, and
 // meets WCAG 2.2 AA in both themes. Data that didn't arrive says so and
@@ -26,6 +34,48 @@ const CONTENT = Buffer.from(
 );
 const HASH = createHash("sha256").update(CONTENT).digest("hex");
 const LONG_NAME = `${"quarterly-statement-".repeat(8)}final.eml`;
+/** Its subject's word finds it alone. */
+const REPORT_WORD = "quartalsbericht";
+/**
+ * Both bodies, an image from the internet so the view offers to load it, and
+ * a PDF attachment as part 2.
+ */
+const REPORT = Buffer.from(
+  [
+    "From: Anna Schmidt <anna@example.test>",
+    "To: admin@example.test",
+    "Subject: Quartalsbericht",
+    "Date: Mon, 2 Nov 2026 09:14:55 +0100",
+    "MIME-Version: 1.0",
+    'Content-Type: multipart/mixed; boundary="mix"',
+    "",
+    "--mix",
+    'Content-Type: multipart/alternative; boundary="alt"',
+    "",
+    "--alt",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Der Bericht liegt bei.",
+    "--alt",
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    '<p>Der Bericht liegt bei.</p><img src="https://images.example.org/chart.png" alt="Chart">',
+    "--alt--",
+    "--mix",
+    "Content-Type: application/pdf",
+    'Content-Disposition: attachment; filename="bericht.pdf"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    "JVBERi0xLjQK",
+    "--mix--",
+    "",
+  ].join("\r\n"),
+);
+/** Its unknown character set puts it on the problem list. */
+const UNKNOWN_CHARSET = Buffer.from(
+  "Subject: Zeichensatz\r\nMIME-Version: 1.0\r\n" +
+    "Content-Type: text/plain; charset=x-unknown\r\n\r\nText.\r\n",
+);
 const FAILED_LOAD = "This page couldn't be loaded.";
 /** The error page's heading when a page's code didn't arrive. */
 const PAGE_FAILED = "This page couldn't be loaded";
@@ -59,7 +109,9 @@ async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 }
 
+/** Imports a file on the Import view, then returns to the list. */
 async function importFile(page: Page, name: string, buffer = CONTENT) {
+  await openImport(page);
   await page
     .getByLabel("Choose a file")
     .setInputFiles({ name, mimeType: "message/rfc822", buffer });
@@ -67,27 +119,99 @@ async function importFile(page: Page, name: string, buffer = CONTENT) {
   await expect(
     page.getByRole("region", { name: "Notifications" }),
   ).toContainText(/Archived|Already archived/);
+  await openMessages(page);
 }
 
 function rowLink(page: Page) {
-  return page.getByRole("link", { name: /history of/i }).first();
+  return page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("link", { name: /^Open / })
+    .first();
+}
+
+/** The message sheet's Close, which goes back to the list under it. */
+function closeSheet(page: Page) {
+  return messageSheet(page).getByRole("button", { name: "Close" });
+}
+
+function results(page: Page) {
+  return page.getByRole("list", { name: "Search results" });
+}
+
+function words(page: Page) {
+  return page.getByLabel("Search messages", { exact: true });
+}
+
+/** Imports through the API, which the page's session allows. */
+async function importQuietly(page: Page, name: string, buffer: Buffer) {
+  const response = await page.request.post(`${server.origin}/api/imports`, {
+    headers: { "MailArkiv-File-Name": name },
+    data: buffer,
+  });
+  expect(response.status()).toBe(201);
+}
+
+/**
+ * Waits until a search for word finds one message and leaves none out, so
+ * processing and indexing have reached every message. A new message is
+ * searchable within 60 s.
+ */
+async function waitUntilSearchable(page: Page, word: string) {
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.post(
+          `${server.origin}/api/search`,
+          {
+            data: {
+              words: word,
+              from: "",
+              to: "",
+              subject: "",
+              attachment: "",
+              list_date_from: null,
+              list_date_before: null,
+              has_attachments: false,
+              page: 1,
+            },
+          },
+        );
+        if (!response.ok()) return response.status();
+        const { total, not_included } = (await response.json()) as {
+          total: number;
+          not_included: number;
+        };
+        return `${total} found, ${not_included} left out`;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe("1 found, 0 left out");
 }
 
 function drawer(page: Page) {
   return page.getByRole("dialog", { name: "History" });
 }
 
-/** Presses Tab until the target has focus, as a keyboard user would. */
-async function tabTo(page: Page, target: Locator) {
+/**
+ * Presses Tab, or Shift+Tab to go back, until the target has focus, as a
+ * keyboard user would.
+ */
+async function tabTo(page: Page, target: Locator, key = "Tab") {
   for (let presses = 0; presses < 40; presses++) {
     if (
       await target.evaluate((element) => element === document.activeElement)
     ) {
       return;
     }
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
-  throw new Error(`Tab never reached ${target}`);
+  throw new Error(`${key} never reached ${target}`);
+}
+
+function navLink(page: Page, name: string) {
+  return page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name });
 }
 
 // Sign-in to download by keyboard alone.
@@ -99,6 +223,9 @@ test("the whole flow works by keyboard", async ({ page }) => {
   await page.keyboard.type(PASSWORD);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await tabTo(page, navLink(page, "Import"));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
 
   // Playwright turns on file chooser interception without waiting for it, so
   // a key press sent straight after can beat it and open no chooser. Waiting
@@ -127,7 +254,13 @@ test("the whole flow works by keyboard", async ({ page }) => {
     await page.evaluate(() => document.activeElement === document.body),
   ).toBe(false);
 
+  await tabTo(page, navLink(page, "Messages"), "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
   await tabTo(page, rowLink(page));
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await tabTo(page, historyButton(page));
   await page.keyboard.press("Enter");
   await expect(drawer(page)).toBeVisible();
   await expect(
@@ -135,23 +268,69 @@ test("the whole flow works by keyboard", async ({ page }) => {
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
+  await expect(historyButton(page)).toBeFocused();
+  await tabTo(page, closeSheet(page), "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${server.origin}/`);
+  // Focus goes back to the row the sheet showed.
   await expect(rowLink(page)).toBeFocused();
 
   // The row's second stop is its download.
   await page.keyboard.press("Tab");
   await expect(
-    page.getByRole("button", { name: "Download keyboard.eml" }),
+    page
+      .getByRole("list", { name: "Messages" })
+      .getByRole("button", { name: /^Download / }),
   ).toBeFocused();
   const download = page.waitForEvent("download");
   await page.keyboard.press("Enter");
   expect((await download).suggestedFilename()).toBe(`${HASH}.eml`);
 });
 
+// Search, a result, a saved attachment, and back to the same results, by
+// keyboard alone.
+test("search to a saved attachment works by keyboard", async ({ page }) => {
+  await signIn(page);
+  await importQuietly(page, "report.eml", REPORT);
+  await waitUntilSearchable(page, REPORT_WORD);
+  await page.reload();
+
+  await tabTo(page, words(page));
+  await page.keyboard.type(REPORT_WORD);
+  await page.keyboard.press("Enter");
+  const result = results(page).getByRole("link", {
+    name: "Open Quartalsbericht",
+  });
+  await expect(result).toBeVisible();
+
+  await tabTo(page, result);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  const save = messageSheet(page).getByRole("button", {
+    name: "Save bericht.pdf",
+  });
+  await tabTo(page, save);
+  const download = page.waitForEvent("download");
+  await page.keyboard.press("Enter");
+  expect((await download).suggestedFilename()).toBe("bericht.pdf");
+
+  await tabTo(page, closeSheet(page), "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(messageSheet(page)).toBeHidden();
+  await expect(words(page)).toHaveValue(REPORT_WORD);
+  await expect(results(page).getByRole("listitem")).toHaveCount(1);
+  // Focus goes back to the result the sheet showed.
+  await expect(result).toBeFocused();
+});
+
 /**
  * Opens every screen in turn and runs check on each: sign-in and its error,
  * the list with an import result, the import box with a choice and with a
- * refusal, the history, status with a failure and an unreferenced original,
- * the failed-download toast, and the failed-load state.
+ * refusal, the message sheet, the history, search results, a result in the
+ * sheet with its preview, image notice, and attachments, the problem list,
+ * status with a failure and an unreferenced original, the failed-download
+ * toast, and the failed-load state.
  */
 async function visitEveryScreen(
   page: Page,
@@ -199,6 +378,7 @@ async function visitEveryScreen(
   );
   await check("the list with an import result");
 
+  await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: LONG_NAME,
     mimeType: "message/rfc822",
@@ -215,17 +395,75 @@ async function visitEveryScreen(
   ).toBeVisible();
   await check("the import box with a refusal");
 
-  await rowLink(page).click();
+  await openMessages(page);
+  await openMessage(page, rowLink(page));
+  await check("the message sheet");
+  await historyButton(page).click();
   await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
   await check("the history");
   await drawer(page).getByRole("button", { name: "Close" }).click();
+  await expect(drawer(page)).toBeHidden();
+  await closeSheet(page).click();
+  await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(messageSheet(page)).toBeHidden();
+
+  await importQuietly(page, "unknown-charset.eml", UNKNOWN_CHARSET);
+  await importQuietly(page, "report.eml", REPORT);
+  await waitUntilSearchable(page, REPORT_WORD);
+  await words(page).fill(REPORT_WORD);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(results(page).getByRole("listitem")).toHaveCount(1);
+  await check("search results");
+
+  const sheet = await openMessage(
+    page,
+    results(page).getByRole("link", { name: /^Open / }),
+  );
+  await expect(
+    sheet.getByRole("button", { name: "Save bericht.pdf" }),
+  ).toBeVisible();
+  await expect(
+    sheet
+      .frameLocator("iframe")
+      .getByText("Der Bericht liegt bei.", { exact: true }),
+  ).toBeVisible();
+  await check("a result in the sheet with its preview and attachments");
+  await closeSheet(page).click();
+  await expect(sheet).toBeHidden();
+  await expect(results(page).getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(results(page)).toHaveCount(0);
+
+  // Search left no message out, so processing has read the problem message.
+  await page.goto(`${server.origin}/problems`);
+  await expect(
+    page
+      .getByRole("list", { name: "Processing problems" })
+      .getByRole("link", { name: /^Open / }),
+  ).toHaveCount(1);
+  await check("the problem list");
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Messages" })
+    .click();
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 
   // Damage the short file's stored copy, then download it.
   await writeFile(
     join(server.dataDir, "blobs", HASH.slice(0, 2), HASH.slice(2, 4), HASH),
     "Subject: damaged\r\n\r\n",
   );
-  await page.getByRole("button", { name: "Download short.eml" }).click();
+  // The row names the file until processing reads it, then the subject.
+  await page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("listitem")
+    .filter({
+      has: page.getByRole("link", {
+        name: /^Open (short\.eml|Synthetic)$/,
+      }),
+    })
+    .getByRole("button", { name: /^Download / })
+    .click();
   await expect(
     page
       .getByRole("region", { name: "Notifications" })
@@ -283,8 +521,15 @@ async function expectNoAxeViolations(page: Page, screen: string) {
       document.getAnimations().map((animation) => animation.finished),
     ),
   );
+  // The only frame is the message preview. It holds the sender's HTML, which
+  // isn't the interface's to fix, and its sandbox stops axe's timers, so a
+  // run inside it never ends. Legacy mode is the one that passes iframes:
+  // false to axe, which then checks the frame element but not its contents.
+  // options replaces what withTags set, so it comes first.
   const { violations } = await new AxeBuilder({ page })
+    .options({ iframes: false })
     .withTags(WCAG_22_AA)
+    .setLegacyMode()
     .analyze();
   expect(
     violations.map(({ id, nodes }) => ({
@@ -467,10 +712,53 @@ for (const width of [721, 1041]) {
   });
 }
 
-// At 720 px and below a row stacks. The name keeps the whole width,
-// and the download sits beside the two lines under it. On a line of its own,
-// the download made each row 97 px tall at 360 px.
-test("at 360 px a stacked row gives the name the whole width", async ({
+// The Messages view is wider than the others, because its columns need the
+// room: at 880 px a sender had 240 px at 1440. Its title and its header's
+// last arrow still sit on the list's edges.
+test("at 1440 px the Messages list is 1120 px wide and its header lines up", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  await importFile(page, "statement-29.eml");
+  await expect(rowLink(page)).toBeVisible();
+
+  const edges = await page.evaluate(() => {
+    const row = document.querySelector('[aria-label="Messages"] li')!;
+    const arrows = document.querySelectorAll("header .arrows svg");
+    return {
+      title: document.querySelector("h1")!.getBoundingClientRect().left,
+      text: row.querySelector(".sender")!.getBoundingClientRect().left,
+      // The arrow's glyph sits on the edge, and its button reaches past it.
+      lastArrow: arrows[arrows.length - 1].getBoundingClientRect().right,
+      end: row.querySelector(".download")!.getBoundingClientRect().right,
+    };
+  });
+  expect(edges.title).toBeCloseTo(edges.text, 0);
+  expect(edges.lastArrow).toBeCloseTo(edges.end, 0);
+  // The column is 1120 px less the body's padding on each side.
+  expect(edges.end - edges.text).toBeCloseTo(1120 - 2 * 24, 0);
+
+  // Every other view keeps the narrower column, with its title on its edge.
+  await page.goto(`${server.origin}/status`);
+  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  const status = await page.evaluate(() => {
+    const section = document.querySelector("main section")!;
+    return {
+      title: document.querySelector("h1")!.getBoundingClientRect().left,
+      left: section.getBoundingClientRect().left,
+      width: section.getBoundingClientRect().width,
+    };
+  });
+  expect(status.title).toBeCloseTo(status.left, 0);
+  expect(status.width).toBeCloseTo(880 - 2 * 24, 0);
+});
+
+// At 720 px and below a row stacks. The sender, or the name before
+// processing, keeps the whole width, and the download sits beside the two
+// lines under it. On a line of its own, the download made each row 97 px tall
+// at 360 px.
+test("at 360 px a stacked row gives its first line the whole width", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 800 });
@@ -488,15 +776,15 @@ test("at 360 px a stacked row gives the name the whole width", async ({
     };
     return {
       row: item.getBoundingClientRect().height,
-      link: box(item.querySelector("a")!),
+      first: box(item.firstElementChild!),
       time: box(item.querySelector("time")!),
       download: box(item.querySelector("button")!),
     };
   });
-  // The name's line runs past the download's left edge.
-  expect(boxes.link.right).toBeGreaterThan(boxes.download.left);
-  // The download starts below the name, level with the time, and after it.
-  expect(boxes.download.top).toBeGreaterThanOrEqual(boxes.link.bottom);
+  // The first line runs past the download's left edge.
+  expect(boxes.first.right).toBeGreaterThan(boxes.download.left);
+  // The download starts below it, no lower than the time, and after it.
+  expect(boxes.download.top).toBeGreaterThanOrEqual(boxes.first.bottom);
   expect(boxes.download.top).toBeLessThanOrEqual(boxes.time.top);
   expect(boxes.download.left).toBeGreaterThan(boxes.time.right);
   expect(boxes.row).toBeLessThan(80);
@@ -617,14 +905,36 @@ for (const [failure, answer] of Object.entries(FAILURES)) {
       ).toBeFocused();
     });
 
+    test("the message sheet shows the failed-load state and loads again", async ({
+      page,
+    }) => {
+      await signIn(page);
+      await importFile(page, "synthetic.eml");
+      await openMessage(page, rowLink(page));
+      const content = `**/api/messages/${viewedId(page)}/content`;
+      await fail(page, content);
+
+      await page.reload();
+      const sheet = messageSheet(page);
+      await expect(sheet.getByText(FAILED_LOAD)).toBeVisible();
+      await expect(historyButton(page)).toBeVisible();
+
+      await page.unroute(content);
+      await sheet.getByRole("button", { name: "Try again" }).click();
+      await expect(sheet.getByText(FAILED_LOAD)).toHaveCount(0);
+      // Try again went away, so focus moved to the subject on purpose.
+      await expect(
+        sheet.getByRole("heading", { name: "Synthetic" }),
+      ).toBeFocused();
+    });
+
     test("the history shows the failed-load state and loads again", async ({
       page,
     }) => {
       await signIn(page);
       await importFile(page, "synthetic.eml");
-      await rowLink(page).click();
-      await expect(drawer(page)).toBeVisible();
-      const id = new URL(page.url()).searchParams.get("message");
+      await openHistory(page, rowLink(page));
+      const id = viewedId(page);
       await fail(page, `**/api/messages/${id}`);
 
       await page.reload();

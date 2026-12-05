@@ -115,7 +115,7 @@ The commands in `AGENTS.md` stay, and they change in step 1, with `AGENTS.md` in
 | `mise run check` | `lint`, `typecheck`, `test`, `audit`. CI gates on this | |
 | `mise run sizing` | New, outside `check`. Seeds 5,000,000 messages and measures | Performance, manual |
 
-`search:build` runs `cargo build --release --locked --target <arch>-unknown-linux-musl` for the machine's architecture, or for the Mac on macOS, and copies the result to `bin/mailarkiv-search`. `search:build:faults` builds with `--features faults` in the dev profile to `bin/faults/mailarkiv-search`, which process tests copy beside the `faults` server binary. `mise run setup` checks for `musl-gcc` and says how to install it. `.github/workflows/check.yml` installs `musl-tools` with `strace`, and caches `~/.cargo/registry` and `mailarkiv-search/target` keyed on `Cargo.lock` and `mise.lock`.
+On Linux, `search:build` runs `cargo build --release --locked --target <arch>-unknown-linux-musl` for the machine's architecture and copies the result to `bin/mailarkiv-search`. On macOS it builds for the Mac, for development only. `search:build:faults` builds with `--features faults` in the dev profile to `bin/faults/mailarkiv-search`, which process tests copy beside the `faults` server binary. On Linux, `mise run setup` checks for `musl-gcc` and says how to install it. `.github/workflows/check.yml` installs `musl-tools` with `strace`, and caches `~/.cargo/registry` and `mailarkiv-search/target` keyed on `Cargo.lock` and `mise.lock`.
 
 This planning change adds only documents under `specs/003-search-preview/`. Per `AGENTS.md`, the check for it is a review against the constitution and of local links.
 
@@ -165,7 +165,7 @@ frontend/src/
 │                        # status words for the new categories, a reader shared by both downloads
 └── routes/(app)/
     ├── +page.svelte     # List and search
-    ├── messages/[id]/   # Message view with the preview frame and attachments
+    ├── messages/[id]/   # Redirects old links to the message sheet over the list, /?open=<id>
     ├── problems/        # Processing problems
     └── status/          # Search and processing section, Rebuild
 frontend/tests/e2e/      # search, preview, images, attachments, rows, problems, status specs

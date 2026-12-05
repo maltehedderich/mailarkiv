@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,6 +25,8 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
+	"github.com/maltehedderich/mailarkiv/internal/processing"
+	"github.com/maltehedderich/mailarkiv/internal/search"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
@@ -79,6 +83,13 @@ type harness struct {
 	status    *opstatus.Status
 	clock     *fakeClock
 	collector *collect.Collector
+	search    *search.Module
+	// stopProcessing stops processing early, when a search program runs.
+	stopProcessing func()
+	// startSearch starts the search module when the options held it.
+	startSearch func()
+	// markers holds a file for each hung view worker that holds a request.
+	markers string
 }
 
 // harnessOptions choose how the harness collects mail. The zero value has a
@@ -94,6 +105,22 @@ type harnessOptions struct {
 	// checkLimit, if set, gives each request a deadline that far ahead. A
 	// request that signs in then ends as collect's check limit would end it.
 	checkLimit time.Duration
+	// search, if set, is the search program. Processing and the search
+	// module then run until the test ends. Otherwise the search module never
+	// starts, so searches answer 503.
+	search string
+	// freeSpace, if set, replaces the search module's free space reader.
+	freeSpace func(path string) (int64, error)
+	// holdSearch leaves the search module for the test to start with
+	// h.startSearch. Processing still starts.
+	holdSearch bool
+	// views, if set, starts the interactive workers in this mode of the test
+	// binary: 1 for real workers, hang, or cut. Otherwise the view routes
+	// have no viewer and mustn't be called.
+	views string
+	// viewLimit and viewWait, if set, replace the 60 s limit and the 30 s
+	// wait.
+	viewLimit, viewWait time.Duration
 }
 
 func newHarness(t *testing.T, routes []Route) *harness {
@@ -106,6 +133,8 @@ func newHarnessWith(t *testing.T, routes []Route, options harnessOptions) *harne
 	h := &harness{log: &lockedBuffer{}}
 	deps := h.deps(t)
 	deps.Collect = h.openCollector(t, options)
+	deps.Search = h.openSearch(t, options)
+	deps.Processing = h.openViewer(t, options)
 	handler := newHandler(deps, routes)
 	if options.checkLimit > 0 {
 		handler = withDeadline(handler, options.checkLimit)
@@ -154,6 +183,57 @@ func (h *harness) openCollector(t *testing.T, options harnessOptions) *collect.C
 	}
 	h.collector = collector
 	return collector
+}
+
+// openSearch builds the search module. With a program, it runs processing
+// with test-binary workers and the search module until the test ends.
+func (h *harness) openSearch(t *testing.T, options harnessOptions) *search.Module {
+	t.Helper()
+	program := options.search
+	logger := slog.New(slog.NewJSONHandler(h.log, nil))
+	if err := search.Prepare(context.Background(), h.dataDir, h.db); err != nil {
+		t.Fatal(err)
+	}
+	config := search.Config{
+		DataDir: h.dataDir, Program: program, DB: h.db, Archive: h.archive,
+		Status: h.status, Logger: logger, Now: h.clock.Now, FreeSpace: options.freeSpace,
+	}
+	if program != "" {
+		pool, err := processing.NewPool(processing.BackgroundWorkers, processing.MessageLimit, testWorkerCommand, logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		config.Processor = processing.New(h.archive, pool, logger)
+	}
+	h.search = search.New(config)
+	if program != "" {
+		h.stopProcessing = background(t, config.Processor.Run)
+		h.startSearch = func() { background(t, h.search.Run) }
+		if !options.holdSearch {
+			h.startSearch()
+		}
+	}
+	return h.search
+}
+
+// openViewer starts the interactive pool when the options ask for one.
+func (h *harness) openViewer(t *testing.T, options harnessOptions) *processing.Viewer {
+	t.Helper()
+	if options.views == "" {
+		return nil
+	}
+	h.markers = t.TempDir()
+	logger := slog.New(slog.NewJSONHandler(h.log, nil))
+	limit := cmp.Or(options.viewLimit, processing.MessageLimit)
+	wait := cmp.Or(options.viewWait, processing.InteractiveWait)
+	command := func() *exec.Cmd { return workerCommand(options.views, h.markers) }
+	pool, err := processing.NewInteractivePool(processing.InteractiveWorkers, limit, wait, command, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return processing.NewViewer(h.archive, pool, logger)
 }
 
 // deps opens a catalog in a new data directory and builds the modules on it.

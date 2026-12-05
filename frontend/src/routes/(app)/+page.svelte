@@ -1,43 +1,57 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
 
-  import { beforeNavigate, goto, refreshAll } from "$app/navigation";
+  import {
+    afterNavigate,
+    goto,
+    refreshAll,
+    snapshot,
+    type NavigationType,
+  } from "$app/navigation";
   import { page } from "$app/state";
 
-  import { getSession, type ApiResult, type MessagePage } from "#lib/api.js";
+  import {
+    SEARCH_MAX_PAGE,
+    searchMessages,
+    type ApiResult,
+    type MessagePage,
+    type SearchPage,
+    type SearchQuery,
+    type SearchResult,
+  } from "#lib/api.js";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import HistoryDrawer from "#lib/components/HistoryDrawer.svelte";
-  import ImportBox from "#lib/components/ImportBox.svelte";
-  import MessageRow from "#lib/components/MessageRow.svelte";
-  import Pager from "#lib/components/Pager.svelte";
-  import { historyHref } from "#lib/history.js";
-  import { choose } from "#lib/import/choose.js";
-  import { isBusy, type ImportStep } from "#lib/import/step.js";
-  import { upload } from "#lib/import/upload.js";
-  import { signInPath } from "#lib/session.js";
+  import ListHeader from "#lib/components/ListHeader.svelte";
+  import MessageSheet from "#lib/components/MessageSheet.svelte";
+  import MessageTable from "#lib/components/MessageTable.svelte";
+  import ResultsHeader from "#lib/components/ResultsHeader.svelte";
+  import SearchForm from "#lib/components/SearchForm.svelte";
   import {
-    dismissToast,
-    IMPORT_KEY,
-    showToast,
-  } from "#lib/toasts/store.svelte.js";
+    pageHref,
+    pastTheEndHref,
+    sheetHref,
+    wantedPage,
+  } from "#lib/list/pages.js";
+  import { ListSheet } from "#lib/list/sheet.svelte.js";
+  import {
+    emptyForm,
+    isEmpty,
+    readForm,
+    refusedFields,
+    type SearchForm as Form,
+  } from "#lib/search/form.js";
+  import { reachNote } from "#lib/search/outcome.js";
+  import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
 
   let { data }: PageProps = $props();
 
-  let heading: HTMLHeadingElement;
+  let heading = $state<HTMLHeadingElement>();
   let mounted = true;
   onDestroy(() => {
     mounted = false;
   });
-
-  // The page owns the import. Its result is a toast, so it outlives a failed
-  // refresh and a visit to another page.
-  let step = $state<ImportStep>({ kind: "ready" });
-  const busy = $derived(isBusy(step));
-
-  const LEAVE =
-    "An import is still running. If you leave now, the file may not be archived.";
 
   // The latest list that arrived, with the page it is for. A refresh of the
   // same page keeps showing it, so the rows, and the focus in them, stay until
@@ -63,24 +77,167 @@
         return;
       }
       if (result.kind === "ok") await movePastTheEnd(result.value);
-      // The history closed before its row arrived. Anything focused since
-      // keeps focus.
+      // The history or the sheet closed before its row arrived. Anything
+      // focused since keeps focus. A row the page doesn't hold leaves focus
+      // on the heading.
       if (rowToFocus !== null) {
         const id = rowToFocus;
         rowToFocus = null;
         await tick();
-        if (document.activeElement === document.body) focusRow(id);
+        if (document.activeElement === document.body && !focusRow(id)) {
+          heading?.focus();
+        }
       }
       // Try again went away with the failed-load block, so focus moves on
       // purpose instead of falling to the page.
       if (before === "unavailable" && result.kind === "ok") {
         await tick();
-        if (document.activeElement === document.body) heading.focus();
+        if (document.activeElement === document.body) heading?.focus();
       }
     });
     return () => {
       current = false;
     };
+  });
+
+  // A search shows in place of the list. It lives only in this page's state,
+  // never in its address, so the words stay out of the browser's history and
+  // any proxy's log.
+  let form = $state<Form>(emptyForm());
+  let searchForm: SearchForm | undefined = $state();
+  /** Why the days can't be searched, from the last submit. */
+  let dayProblem = $state<string | null>(null);
+  /** The last submit held nothing to search for, so it shows the list. */
+  let nothingToSearch = $state(false);
+  type Search = {
+    /** What was submitted, at the page asked for. */
+    query: SearchQuery;
+    /** The answer for that page, or null while it loads. */
+    result: SearchResult | null;
+    /** The last page this search answered, kept while another loads. */
+    shown: SearchPage | null;
+  };
+  let search = $state<Search | null>(null);
+  /** Counts searches, so only the last one's answer shows. */
+  let searches = 0;
+
+  const searching = $derived(search !== null && search.result === null);
+  /**
+   * Results replace the list while a search runs and once it has an
+   * answer. A search that failed, or had nothing to search for, leaves the
+   * list and its pager in place under its line.
+   */
+  const showingResults = $derived(
+    search !== null &&
+      (search.result === null ||
+        (search.result.kind === "ok" && !search.result.value.fullList)),
+  );
+
+  async function runSearch(query: SearchQuery, shown: SearchPage | null) {
+    const run = ++searches;
+    search = { query, result: null, shown };
+    const focused = document.activeElement;
+    const result = await searchMessages(query);
+    if (run !== searches || !mounted) return;
+    if (result.kind === "session_ended") {
+      await goto(signInPath(page.url));
+      return;
+    }
+    search = {
+      query,
+      result,
+      shown: result.kind === "ok" ? result.value : shown,
+    };
+    // Focus moves to the first field to change, unless something else was
+    // focused while the search ran.
+    const moved = ![focused, document.body].includes(document.activeElement);
+    if (result.kind === "invalid_fields" && !moved) {
+      searchForm?.showFields(refusedFields(result.fields));
+    }
+  }
+
+  function submitSearch() {
+    const reading = readForm(form);
+    dayProblem = reading.kind === "invalid" ? reading.problem : null;
+    if (reading.kind === "invalid") {
+      searchForm?.showFields(["lastDay"]);
+      return;
+    }
+    nothingToSearch = reading.kind === "list";
+    if (reading.kind !== "search") {
+      searches++;
+      search = null;
+      return;
+    }
+    void runSearch(reading.query, null);
+  }
+
+  // A turn keeps what was submitted, not what the form holds now.
+  function turnSearch(to: number) {
+    if (search === null) return;
+    window.scrollTo({ top: 0 });
+    void runSearch({ ...search.query, page: to }, search.shown);
+  }
+
+  function clearSearch() {
+    searches++;
+    form = emptyForm();
+    dayProblem = null;
+    nothingToSearch = false;
+    search = null;
+  }
+
+  /** The fields the last search refused, in form order. */
+  const refused = $derived(
+    search?.result?.kind === "invalid_fields"
+      ? refusedFields(search.result.fields)
+      : [],
+  );
+
+  const canClear = $derived(
+    search !== null || nothingToSearch || dayProblem !== null || !isEmpty(form),
+  );
+
+  /** How the page was last reached, set before a snapshot is restored. */
+  let arrival: NavigationType | null = null;
+  afterNavigate(({ type }) => {
+    arrival = type;
+  });
+
+  /** Whether the browser loaded this document by Back or Forward. */
+  function loadedByBack(): boolean {
+    const [entry] = performance.getEntriesByType("navigation");
+    return (
+      entry instanceof PerformanceNavigationTiming &&
+      entry.type === "back_forward"
+    );
+  }
+
+  // Back to this page, from another page or a message's history, shows the
+  // same search without asking again. SvelteKit keeps this in the tab's
+  // session storage, so a reload restores it too.
+  snapshot({
+    capture: () => ({
+      form: $state.snapshot(form),
+      nothingToSearch,
+      search: $state.snapshot(search),
+    }),
+    restore: (value) => {
+      searches++;
+      form = value.form;
+      dayProblem = null;
+      nothingToSearch = value.nothingToSearch;
+      search = value.search;
+      // A reload, or in Chromium opening the same address again, enters the
+      // page with an answer that may be old, so the search runs again. Back
+      // and Forward, even from another site, show it as it was. The last
+      // page shown stays, so the pager holds still while the search runs.
+      const reloaded = arrival === "enter" && !loadedByBack();
+      // Left before the answer came, or reloaded, so ask again.
+      if (value.search !== null && (value.search.result === null || reloaded)) {
+        void runSearch(value.search.query, value.search.shown);
+      }
+    },
   });
 
   // The list streams, so the load settles before the list arrives. Try again
@@ -90,36 +247,42 @@
     await data.messages;
   }
 
-  /**
-   * A page past the end, from an old link or a typed address, moves back.
-   * Page 1 has no parameter, as in the pager's links.
-   */
-  async function movePastTheEnd({ items, total, pageSize }: MessagePage) {
-    if (items.length > 0 || total === 0) return;
-    const url = new URL(page.url.href);
-    const last = Math.ceil(total / pageSize);
-    if (last === 1) url.searchParams.delete("page");
-    else url.searchParams.set("page", String(last));
-    await goto(url.pathname + url.search, { replace: true });
+  async function movePastTheEnd(value: MessagePage) {
+    const href = pastTheEndHref(page.url, value);
+    if (href !== null) await goto(href, { replace: true });
   }
 
-  /** The page the address asks for, or null for a value the server refuses. */
-  const wanted = $derived(
-    data.pageParam === null
-      ? 1
-      : /^[1-9]\d*$/.test(data.pageParam)
-        ? Number(data.pageParam)
-        : null,
-  );
+  const wanted = $derived(wantedPage(data.pageParam));
 
   // SvelteKit announces the title after each navigation, and only when it
   // changes, so the page number makes Previous and Next heard. It comes from
   // the address, because the list may still be loading when the title is read.
-  const title = $derived(
-    wanted !== null && wanted > 1
+  const title = $derived.by(() => {
+    if (showingResults && search !== null) {
+      return search.query.page > 1
+        ? `Search results, page ${search.query.page}`
+        : "Search results";
+    }
+    return wanted !== null && wanted > 1
       ? `Messages, page ${data.pageParam}`
-      : "Messages",
-  );
+      : "Messages";
+  });
+
+  // A search pages in this page's state, so its page stays out of the
+  // address. The range shows the page asked for at once, from the last total.
+  const searchPager = $derived.by(() => {
+    if (search === null || search.shown === null) return null;
+    const { pageSize, total } = search.shown;
+    if (total === 0) return null;
+    return {
+      page: search.query.page,
+      pageSize,
+      total,
+      label: "Search results",
+      maxPage: SEARCH_MAX_PAGE,
+      onturn: turnSearch,
+    };
+  });
 
   // While another page loads, the pager shows it at once, from the address
   // and the last total. The turn shows where it went before the rows arrive,
@@ -130,7 +293,8 @@
       return null;
     }
     if (list?.kind === "ok") {
-      return list.value.items.length > 0 ? list.value : null;
+      const { page, pageSize, total, items } = list.value;
+      return items.length > 0 ? { page, pageSize, total } : null;
     }
     if (list !== null || wanted === null) return null;
     const { pageSize, total } = settled.result.value;
@@ -139,82 +303,67 @@
       : null;
   });
 
-  function chooseFiles(files: File[]) {
-    const choice = choose(files);
-    if (choice.kind === "chosen") step = { kind: "chosen", file: choice.file };
-    if (choice.kind === "refused") {
-      step = { kind: "refused", reason: choice.reason };
-    }
-  }
-
-  async function startImport() {
-    if (step.kind !== "chosen") return;
-    const { file } = step;
-    // The last result stays until the next import starts.
-    dismissToast(IMPORT_KEY);
-    step = { kind: "uploading", file, fraction: 0 };
-    // A session that ended opens sign-in before any byte is sent. Only a
-    // marked 401 changes anything. After any other result the upload goes
-    // ahead, and its own answer decides the outcome.
-    const session = await getSession();
-    if (!mounted) return;
-    if (session.kind === "session_ended") {
-      step = { kind: "chosen", file };
-      await goto(signInPath(page.url));
-      return;
-    }
-    const result = await upload(file, {
-      onProgress: (fraction) => {
-        if (step.kind === "uploading") {
-          step = { kind: "uploading", file, fraction };
-        }
-      },
-      onUploaded: () => {
-        step = { kind: "storing", file };
-      },
-    });
-    if (result.outcome === "session_ended") {
-      if (!mounted) return;
-      step = { kind: "chosen", file };
-      await goto(signInPath(page.url));
-      return;
-    }
-    // The box moves focus to Choose a file if Import had it, and leaves focus
-    // anywhere else alone.
-    step = { kind: "ready" };
-    showToast({ kind: "import", fileName: file.name, result });
-    // Left for another page, so this one doesn't navigate.
-    if (!mounted) return;
-    // The newest message is first, so the list goes back to page 1. An open
-    // history stays open.
-    const url = new URL(page.url.href);
-    url.searchParams.delete("page");
-    await goto(url.pathname + url.search, { refreshAll: true, reset: false });
-  }
-
-  // Closing the tab may stop the upload. In-app navigation lets an upload
-  // finish and report through the shared toast store.
-  beforeNavigate((navigation) => {
-    if (!busy || navigation.type === "leave") return;
-    if (navigation.to?.url.pathname === page.url.pathname) return;
-    if (!confirm(LEAVE)) navigation.cancel();
+  // A message opens in a sheet over the list or the search results, and
+  // steps through the rows they show. A step past a page's edge turns the
+  // list's page in the address, or the search's in this page's state. A
+  // search whose page fails shows the list again, so the rows say which
+  // they are. The session is read again at each step, and a failed read
+  // doesn't change the rows.
+  const sheet = new ListSheet({
+    rows: () => {
+      if (showingResults) {
+        const source = "search";
+        const result = search?.result ?? null;
+        if (result === null) return { source, kind: "loading" };
+        if (result.kind !== "ok") return { source, kind: "failed" };
+        const { items, page, pageSize, total } = result.value;
+        return {
+          source,
+          kind: "rows",
+          items,
+          page,
+          pageSize,
+          total,
+          maxPage: SEARCH_MAX_PAGE,
+        };
+      }
+      const source = "list";
+      if (list === null) return { source, kind: "loading" };
+      if (list.kind !== "ok") return { source, kind: "failed" };
+      return { source, kind: "rows", ...list.value };
+    },
+    turnTo: (to) => {
+      if (!showingResults) return pageHref(page.url, to);
+      turnSearch(to);
+      return sheetHref(page.url, null);
+    },
   });
-
-  function warnBeforeUnload(event: BeforeUnloadEvent) {
-    if (busy) event.preventDefault();
-  }
 
   /** A message whose row gets focus once the list arrives. */
   let rowToFocus: string | null = null;
 
   function focusRow(id: string): boolean {
     const row = document.getElementById(`history-${id}`);
-    row?.focus();
-    return row !== null;
+    if (row === null) return false;
+    row.focus({ preventScroll: true });
+    row.closest("li")?.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+
+  // Focus goes back to the row of the message the sheet showed last, which
+  // after a step isn't the one that opened it. A reload streams the list, so
+  // the row may not be there yet, and gets focus when it arrives. A page
+  // turn can leave the row on no page shown, so the heading takes focus.
+  async function closeSheet(last: string | null) {
+    await sheet.close();
+    if (last === null || focusRow(last)) return;
+    if (!showingResults && list === null) rowToFocus = last;
+    else heading?.focus();
   }
 
   // The dialog has closed, by Escape, Close, Back, or a click on the scrim.
   async function closeHistory() {
+    if (sheet.closeHistory()) return;
     const url = new URL(page.url.href);
     const id = url.searchParams.get("message");
     // Back has already left this message's address.
@@ -235,97 +384,82 @@
   <title>{title} · MailArkiv</title>
 </svelte:head>
 
-<svelte:window onbeforeunload={warnBeforeUnload} />
-
 <main>
-  <!-- Sticky, with the pager, so the next page is in view wherever the list
-       is scrolled. A turn goes to the top of the page. Below the list, the
-       next Next was then 2,100 px down at 1280 px wide, and 4,000 at 360. -->
-  <header class="messages-header">
-    <h1 bind:this={heading} tabindex="-1">Messages</h1>
-    {#if pager !== null}
-      <Pager page={pager.page} pageSize={pager.pageSize} total={pager.total} />
-    {/if}
-  </header>
+  <ListHeader
+    title="Messages"
+    pager={showingResults ? searchPager : pager}
+    bind:heading
+  />
 
   <div class="body">
-    <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
+    <SearchForm
+      bind:this={searchForm}
+      bind:form
+      {searching}
+      {dayProblem}
+      {refused}
+      {canClear}
+      onsearch={submitSearch}
+      onclear={clearSearch}
+    />
 
-    {#if data.session.kind !== "ok" || list?.kind === "unavailable"}
+    {#if search !== null || nothingToSearch}
+      <ResultsHeader
+        result={search?.result ?? null}
+        query={search?.query ?? null}
+        {nothingToSearch}
+        reach={search?.shown ? SEARCH_MAX_PAGE * search.shown.pageSize : null}
+      />
+    {/if}
+    {#if showingResults}
+      {#if !search?.result}
+        <MessageTable items={null} label="Search results" />
+      {:else if search.result.kind === "ok" && search.result.value.items.length > 0}
+        <MessageTable
+          items={search.result.value.items}
+          label="Search results"
+        />
+      {/if}
+    {:else if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
     {:else if list?.kind === "ok" && list.value.total === 0}
-      <p class="empty">No mail yet</p>
+      <p class="empty">
+        No mail yet. <a href="/sources">Add a source</a> or
+        <a href="/import">import a file</a>.
+      </p>
     {:else}
-      <div class="table">
-        <p class="heads" aria-hidden="true">
-          <span>Latest entry</span>
-          <span>Recorded</span>
-          <span class="right">Size</span>
-          <span>Hash</span>
-        </p>
-        {#if list?.kind === "ok" && list.value.items.length > 0}
-          <ul aria-label="Messages">
-            {#each list.value.items as message (message.id)}
-              <MessageRow
-                {message}
-                historyHref={historyHref(page.url, message.id)}
-              />
-            {/each}
-          </ul>
-        {:else}
-          <!-- Loading, or moving back from past the end. Still, so a slow
-               archive doesn't look busy. -->
-          <ul class="skeleton" aria-hidden="true">
-            {#each { length: 6 }, index (index)}
-              <li>
-                <span class="bone name"></span>
-                <span class="bone time"></span>
-                <span class="bone size"></span>
-                <span class="bone hash"></span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
+      <MessageTable
+        items={list?.kind === "ok" && list.value.items.length > 0
+          ? list.value.items
+          : null}
+        label="Messages"
+      />
     {/if}
   </div>
 </main>
 
+<!-- Before the history, so on an address that opens both, the history opens
+     second, on top. -->
+<MessageSheet
+  id={sheet.openId}
+  row={sheet.row}
+  position={sheet.position}
+  canPrevious={sheet.can.previous}
+  canNext={sheet.can.next}
+  nextStop={sheet.reach === null ? null : reachNote(sheet.reach)}
+  turning={sheet.turning}
+  onstep={(direction) => sheet.step(direction)}
+  onhistory={(id) => sheet.openHistory(id)}
+  onclose={closeSheet}
+/>
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
-  /* Sticky, so the pager stays in view as the list scrolls. Above the rows'
-     raised downloads as they scroll under it. Its corners
-     follow the panel's, which a square fill would cover. */
-  header {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-16);
-    height: var(--header-height);
-    padding: 0 var(--header-inset);
-    border-bottom: 1px solid var(--line);
-    border-radius: var(--radius-large) var(--radius-large) 0 0;
-    background: var(--panel);
-  }
-
-  /* WCAG 2.4.11: focus scrolls a control clear of the header. */
-  :global(html:has(.messages-header)) {
-    scroll-padding-top: var(--header-height);
-  }
-
-  h1 {
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
-  }
-
-  /* Focused only when the content it heads was replaced. */
-  h1:focus {
-    outline: none;
+  /* The list's four columns need more room than the other views give: at
+     880 px a sender had 240 px at 1440 px wide. The header follows, because
+     --header-inset reads this width. */
+  main {
+    --content-width: var(--list-width);
   }
 
   .body {
@@ -340,166 +474,9 @@
     color: var(--text-3);
   }
 
-  /* Name, time, size, hash, count, and download. 185 px fits the widest time, such as
-     "22 May 2026, 09:14:55 +05:30", in Inter at 12 px with tabular numerals.
-     A subgrid's padding doesn't shrink a fixed column, so an edge column
-     includes the rows' padding: 4 px after the download. */
-  .table {
-    display: grid;
-    grid-template-columns:
-      minmax(0, 1fr) 185px 62px 72px 40px
-      calc(var(--control-height) + var(--space-4));
-    column-gap: var(--space-12);
-    /* The rows' side padding reaches into the gutter, so names start on the
-       header's edge and only the hover fill extends past it. */
-    margin-inline: calc(-1 * var(--space-10)) calc(-1 * var(--space-4));
-  }
-
-  .heads,
-  ul {
-    display: grid;
-    grid-template-columns: subgrid;
-    grid-column: 1 / -1;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .heads {
-    align-items: center;
-    height: var(--space-32);
-    padding: 0 var(--space-4) 0 var(--space-10);
-    color: var(--text-3);
-    font-size: var(--size-label);
-    font-weight: var(--weight-medium);
-    line-height: var(--leading-label);
-  }
-
-  .right {
-    text-align: right;
-  }
-
-  .skeleton li {
-    display: grid;
-    grid-template-columns: subgrid;
-    grid-column: 1 / -1;
-    align-items: center;
-    height: var(--row-height);
-    padding: 0 var(--space-4) 0 var(--space-10);
-  }
-
-  .bone {
-    height: 8px;
-    border-radius: var(--radius-small);
-    background: var(--fill-2);
-  }
-
-  .bone.name {
-    width: 60%;
-  }
-
-  /* Beside the sidebar, one line would leave the name no room: at
-     721 px the table is 441 px wide and the fixed columns take 451. So rows
-     take two lines. The name spans the first three columns, and time, size,
-     and hash keep their order below it. Time comes first here, so its column
-     includes the rows' 10 px left padding. The hash, 58 px wide, takes the
-     flexible column, which is 64 px at 721 px. MessageRow places its cells,
-     and the skeleton matches its height. */
-  @media (720px < width <= 1040px) {
-    .table {
-      grid-template-columns:
-        calc(185px + var(--space-10)) 62px minmax(0, 1fr) 40px
-        calc(var(--control-height) + var(--space-4));
-    }
-
-    .heads {
-      display: none;
-    }
-
-    .skeleton li {
-      grid-template-rows: var(--leading-body) var(--leading-label);
-      row-gap: var(--space-2);
-      height: auto;
-      padding-block: var(--space-8);
-    }
-
-    .bone.name {
-      grid-row: 1;
-      grid-column: 1 / 4;
-    }
-
-    .bone.time,
-    .bone.size,
-    .bone.hash {
-      grid-row: 2;
-    }
-
-    .bone.hash {
-      width: 56px;
-    }
-  }
-
-  /* The header row goes, and rows stack. The skeleton keeps the
-     stacked row's three lines, with the last two as tall as the download
-     beside them, so the list doesn't jump when it arrives. */
   @media (max-width: 720px) {
-    header {
-      padding: 0 var(--space-16);
-      border-radius: 0;
-    }
-
     .body {
       padding: var(--space-16);
-    }
-
-    .table {
-      display: block;
-      margin-inline: calc(-1 * var(--space-8)) calc(-1 * var(--space-4));
-    }
-
-    .heads {
-      display: none;
-    }
-
-    ul {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .skeleton li {
-      grid-template-columns: minmax(0, 1fr) auto var(--control-height-touch);
-      grid-template-rows:
-        var(--leading-body)
-        repeat(2, calc((var(--control-height-touch) - var(--space-2)) / 2));
-      grid-template-areas:
-        "name name name"
-        "time size ."
-        "hash . .";
-      gap: var(--space-2) var(--space-12);
-      height: auto;
-      padding: var(--space-8) var(--space-4) var(--space-8) var(--space-8);
-    }
-
-    .skeleton li:not(:last-child) {
-      border-bottom: 1px solid var(--line);
-    }
-
-    .bone.name {
-      grid-area: name;
-    }
-
-    .bone.time {
-      grid-area: time;
-      width: 50%;
-    }
-
-    .bone.size {
-      grid-area: size;
-      width: 40px;
-    }
-
-    .bone.hash {
-      grid-area: hash;
-      width: 64px;
     }
   }
 </style>

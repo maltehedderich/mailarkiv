@@ -20,7 +20,7 @@ MailArkiv is deployed on Linux servers, on amd64 and on arm64. It is developed o
 
 - **Linux builds stay static.** The server is built with `CGO_ENABLED=0`. The search program is built for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, whichever matches the machine. Each architecture builds on its own machine, so nothing cross-compiles.
 - **On macOS, the search program builds for the Mac.** Go code that needs a Linux feature puts it in a `_linux.go` file, beside a `//go:build !linux` file that does without it. The only such feature so far is `Pdeathsig`. Without it, a worker stuck on a message can outlive the server.
-- **Tests of Linux guarantees run only on Linux.** They skip on other systems. On Linux they still fail when a tool they need, such as `strace`, is missing.
+- **Tests of Linux guarantees run only on Linux.** They sit in `_linux_test.go` files or skip on other systems. On Linux they still fail when a tool they need, such as `strace`, is missing.
 - **Full checks from a Mac run in a container.** `mise run linux:check` runs `mise run check` in Ubuntu 24.04 through Docker Desktop, one task at a time. `mise run linux:shell` opens a shell in the same container. The checkout is mounted, and builds, dependencies, and tools live in Docker volumes, so no Linux file reaches the Mac's checkout. CI's runners use the same Ubuntu version.
 - **Measurements name their architecture.** ADR 0007 doesn't say which one its figures come from. The Slice 3 sizing run and every limit in `docs/OPERATIONS.md` name the architecture they were measured on. A limit holds for arm64 only once it has been measured there.
 

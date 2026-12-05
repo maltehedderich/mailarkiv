@@ -26,7 +26,7 @@
     type FolderOption,
     type FormOutcome as Outcome,
   } from "#lib/sources/form.js";
-  import { setDrawerOpen } from "#lib/toasts/store.svelte.js";
+  import { setModalOpen } from "#lib/toasts/store.svelte.js";
 
   import DiscardSource from "./DiscardSource.svelte";
   import FolderChoice from "./FolderChoice.svelte";
@@ -118,7 +118,7 @@
       dialog.inert = false;
       dialog.removeAttribute("aria-hidden");
       dialog.showModal();
-      setDrawerOpen(true);
+      setModalOpen("drawer", true);
       // showModal() would focus Close, the first control. The form starts at
       // its first field.
       void tick().then(() => {
@@ -133,7 +133,7 @@
   // Leaving the page with the drawer open fires no close event.
   $effect(() => () => {
     opening += 1;
-    setDrawerOpen(false);
+    setModalOpen("drawer", false);
   });
 
   beforeNavigate((navigation) => {
@@ -169,7 +169,7 @@
     opening += 1;
     dialog.inert = true;
     dialog.setAttribute("aria-hidden", "true");
-    setDrawerOpen(false);
+    setModalOpen("drawer", false);
     onclose();
   }
 
