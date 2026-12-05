@@ -233,8 +233,9 @@ a {
 /* A modal drawer on the right edge: a native <dialog> opened with
    showModal(). Its rows hold in every state, so it keeps its layout while it
    slides out after closing. display and overlay hold it on screen until it
-   has gone, and the scrim fades with it. */
-dialog.drawer {
+   has gone, and the scrim fades with it. The message sheet is the same
+   drawer at reading width. */
+dialog:is(.drawer, .sheet) {
   position: fixed;
   inset: 0 0 0 auto;
   width: min(var(--drawer-width), 100%);
@@ -258,7 +259,11 @@ dialog.drawer {
     overlay var(--motion-exit) allow-discrete;
 }
 
-dialog.drawer[open] {
+dialog.sheet {
+  width: min(var(--sheet-width), 100%);
+}
+
+dialog:is(.drawer, .sheet)[open] {
   display: grid;
   translate: 0 0;
   transition:
@@ -268,12 +273,12 @@ dialog.drawer[open] {
 }
 
 @starting-style {
-  dialog.drawer[open] {
+  dialog:is(.drawer, .sheet)[open] {
     translate: 100% 0;
   }
 }
 
-dialog.drawer::backdrop {
+dialog:is(.drawer, .sheet)::backdrop {
   background: var(--scrim);
   opacity: 0;
   transition:
@@ -282,7 +287,7 @@ dialog.drawer::backdrop {
     overlay var(--motion-exit) allow-discrete;
 }
 
-dialog.drawer[open]::backdrop {
+dialog:is(.drawer, .sheet)[open]::backdrop {
   opacity: 1;
   transition:
     opacity var(--motion-slide) var(--ease-enter),
@@ -291,14 +296,15 @@ dialog.drawer[open]::backdrop {
 }
 
 @starting-style {
-  dialog.drawer[open]::backdrop {
+  dialog:is(.drawer, .sheet)[open]::backdrop {
     opacity: 0;
   }
 }
 
-/* At 720 px and below, drawers fill the width and controls grow for touch. */
+/* At 720 px and below, drawers and the sheet fill the width, and controls
+   grow for touch. */
 @media (max-width: 720px) {
-  dialog.drawer {
+  dialog:is(.drawer, .sheet) {
     width: 100%;
     border-radius: 0;
   }

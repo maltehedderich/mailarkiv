@@ -263,7 +263,7 @@ test("an import finishes after leaving without changing the destination page", a
   await expect(
     page
       .getByRole("list", { name: "Messages" })
-      .getByRole("link", { name: /^History of/ }),
+      .getByRole("link", { name: /^Open / }),
   ).toHaveCount(1);
 });
 

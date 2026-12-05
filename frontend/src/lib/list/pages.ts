@@ -32,3 +32,31 @@ export function pastTheEndHref(
   else url.searchParams.set("page", String(last));
   return url.pathname + url.search;
 }
+
+/**
+ * This list's address with the message sheet open on `id`, or closed for
+ * null. The page stays, and a history drawer's message goes, because the
+ * sheet opens its own.
+ */
+export function sheetHref(
+  current: Pick<URL, "href">,
+  id: string | null,
+): string {
+  const url = new URL(current.href);
+  url.searchParams.delete("message");
+  if (id === null) url.searchParams.delete("open");
+  else url.searchParams.set("open", id);
+  return url.pathname + url.search;
+}
+
+/**
+ * This list's address at another page, with the sheet closed. Page 1 has no
+ * parameter, as in the pager's links.
+ */
+export function pageHref(current: Pick<URL, "href">, page: number): string {
+  const url = new URL(current.href);
+  url.searchParams.delete("open");
+  if (page === 1) url.searchParams.delete("page");
+  else url.searchParams.set("page", String(page));
+  return url.pathname + url.search;
+}

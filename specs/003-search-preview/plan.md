@@ -165,7 +165,7 @@ frontend/src/
 │                        # status words for the new categories, a reader shared by both downloads
 └── routes/(app)/
     ├── +page.svelte     # List and search
-    ├── messages/[id]/   # Message view with the preview frame and attachments
+    ├── messages/[id]/   # Redirects old links to the message sheet over the list, /?open=<id>
     ├── problems/        # Processing problems
     └── status/          # Search and processing section, Rebuild
 frontend/tests/e2e/      # search, preview, images, attachments, rows, problems, status specs

@@ -35,7 +35,7 @@ function rowOf(page: Page, subject: string): Locator {
   return page
     .getByRole("list", { name: "Messages" })
     .getByRole("listitem")
-    .filter({ has: page.getByRole("link", { name: `History of ${subject}` }) });
+    .filter({ has: page.getByRole("link", { name: `Open ${subject}` }) });
 }
 
 /** Imports a message and waits until processing has read it. */

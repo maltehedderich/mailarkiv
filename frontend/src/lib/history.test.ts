@@ -18,6 +18,12 @@ describe("historyHref", () => {
     );
   });
 
+  test("opens over the message sheet, which stays open", () => {
+    expect(historyHref(new URL("http://localhost/?page=2&open=17"), "17")).toBe(
+      "/?page=2&open=17&message=17",
+    );
+  });
+
   test("another history replaces the open one", () => {
     expect(
       historyHref(new URL("http://localhost/problems?message=4"), 17),

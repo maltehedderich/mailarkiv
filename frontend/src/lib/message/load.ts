@@ -1,0 +1,96 @@
+import {
+  getMessage,
+  getMessageContent,
+  getMessageText,
+  type ContentResult,
+  type Fetch,
+  type MessageContent,
+  type Observation,
+} from "#lib/api.js";
+import { startDownload } from "#lib/download/start.js";
+import { entryName } from "#lib/format/entry.js";
+
+// What the message sheet shows for one message, read in one go.
+
+export interface LoadedMessage {
+  /** The ID as the address gave it. */
+  id: string;
+  content: Exclude<ContentResult<MessageContent>, { kind: "session_ended" }>;
+  /** The text body, fetched here only when it's the body shown first. */
+  text: Promise<ContentResult<string>> | null;
+  /** The newest entry, which names a message processing hasn't read. */
+  entry: Observation | null;
+  /** What the original downloads by, or null when neither read found it. */
+  original: { id: number; contentHash: string } | null;
+}
+
+export type LoadResult =
+  { kind: "loaded"; message: LoadedMessage } | { kind: "session_ended" };
+
+/**
+ * Reads the message. `signal` stops its requests, and the read then ends as
+ * unavailable. The server stops reading for a request that's gone.
+ */
+export async function loadMessage(
+  id: string,
+  signal?: AbortSignal,
+): Promise<LoadResult> {
+  const fetch = signal === undefined ? undefined : stoppedBy(signal);
+  const content = await getMessageContent(id, fetch);
+  if (content.kind === "session_ended") return content;
+  const message = content.kind === "ok" ? content.value : null;
+  const text =
+    message?.parsed?.html === null && message.parsed.text !== null
+      ? getMessageText(message.id, fetch)
+      : null;
+
+  // A message processing hasn't read is named by its newest entry, as its row
+  // is. When the view can't read the message, the history still gives the
+  // hash its original downloads under.
+  const capture =
+    message === null || message.parsed === null
+      ? await getMessage(id, fetch)
+      : null;
+  if (capture?.kind === "session_ended") return capture;
+  const history = capture?.kind === "ok" ? capture.value : null;
+  const original = message ?? history;
+  return {
+    kind: "loaded",
+    message: {
+      id,
+      content,
+      text,
+      entry: history?.observations[0] ?? null,
+      original:
+        original === null
+          ? null
+          : { id: original.id, contentHash: original.contentHash },
+    },
+  };
+}
+
+/** Fetches that also stop when `signal` aborts, besides their own timeout. */
+function stoppedBy(signal: AbortSignal): Fetch {
+  return (input, init) =>
+    globalThis.fetch(input, {
+      ...init,
+      signal:
+        init?.signal == null ? signal : AbortSignal.any([init.signal, signal]),
+    });
+}
+
+/** The message's name, as its row shows it: the subject, or its newest entry. */
+export function messageName(message: LoadedMessage): string | null {
+  const parsed =
+    message.content.kind === "ok" ? message.content.value.parsed : null;
+  return (
+    parsed?.subject ??
+    (message.entry === null ? null : entryName(message.entry))
+  );
+}
+
+/** Downloads the original. The toast names the message as the sheet does. */
+export function downloadOriginal(message: LoadedMessage): void {
+  if (message.original === null) return;
+  void startDownload({ ...message.original, fileName: messageName(message) });
+}

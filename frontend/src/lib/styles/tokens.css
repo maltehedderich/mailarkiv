@@ -56,6 +56,9 @@
   /* The Messages view's column, wider because its four columns need it. */
   --list-width: 1120px;
   --drawer-width: 440px;
+  /* The message sheet: a mail body at reading width, with the list's sender
+     column still in view beside it at 1440 px. */
+  --sheet-width: 880px;
   --form-width: 300px;
   --form-width-wide: 440px;
   --dialog-width: 400px;
@@ -82,6 +85,8 @@
   --panel: oklch(0.998 0.001 var(--hue-neutral));
   --raised: oklch(1 0 0);
   --scrim: oklch(0.2 0.01 var(--hue-neutral) / 0.22);
+  /* Mail is written for white, and the dark theme doesn't change it. */
+  --mail-surface: oklch(1 0 0);
 
   /* Text */
   --text-1: oklch(0.215 0.014 var(--hue-neutral));

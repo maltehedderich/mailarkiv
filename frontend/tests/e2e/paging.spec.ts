@@ -50,7 +50,7 @@ function pages(page: Page) {
  */
 function named(index: number): RegExp {
   const padded = String(index).padStart(2, "0");
-  return new RegExp(`^History of (message-${padded}\\.eml|Message ${index})$`);
+  return new RegExp(`^Open (message-${padded}\\.eml|Message ${index})$`);
 }
 
 function rows(page: Page) {
@@ -128,8 +128,8 @@ test("focus moving up the list stays clear of the header", async ({ page }) => {
   await page.reload();
   await expect(rows(page)).toHaveCount(50);
 
-  await page
-    .getByRole("link", { name: /history of/i })
+  await rows(page)
+    .getByRole("link", { name: /^Open / })
     .last()
     .focus();
   for (let presses = 0; presses < 40; presses++) {

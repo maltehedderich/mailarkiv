@@ -9,12 +9,18 @@
 
   let {
     retry = refreshAll,
+    what = "This page couldn't be loaded.",
+    next = "Try again. If this repeats, check the server log.",
   }: {
     /**
      * Loads the data again, and settles once it has arrived or failed. A list
      * that streams settles later than the load, so its page passes its own.
+     * Null leaves Try again out, for a failure another try can't change.
      */
-    retry?: () => Promise<unknown>;
+    retry?: (() => Promise<unknown>) | null;
+    /** What happened, when the page knows more than that it didn't load. */
+    what?: string;
+    next?: string;
   } = $props();
 
   /**
@@ -42,7 +48,7 @@
 
   async function tryAgain() {
     // Not disabled while busy, so the focused button keeps focus.
-    if (busy) return;
+    if (busy || retry === null) return;
     busy = true;
     const timer = setTimeout(() => (slow = true), SETTLE_MS);
     try {
@@ -62,17 +68,19 @@
 
 <div class="failed">
   <div class="message" role="status">
-    <p class="what">This page couldn't be loaded.</p>
-    <p class="next">Try again. If this repeats, check the server log.</p>
+    <p class="what">{what}</p>
+    <p class="next">{next}</p>
   </div>
-  <button
-    class="button"
-    type="button"
-    aria-disabled={slow ? "true" : undefined}
-    onclick={tryAgain}
-  >
-    {slow ? "Trying again…" : "Try again"}
-  </button>
+  {#if retry !== null}
+    <button
+      class="button"
+      type="button"
+      aria-disabled={slow ? "true" : undefined}
+      onclick={tryAgain}
+    >
+      {slow ? "Trying again…" : "Try again"}
+    </button>
+  {/if}
   <!-- Its own status, so a failed try is announced by its new time. A new
        span for each try, so the same second is heard again too. -->
   <p class="tried" role="status" aria-atomic="true">

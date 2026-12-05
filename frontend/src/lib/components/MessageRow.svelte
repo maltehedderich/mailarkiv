@@ -4,7 +4,6 @@
   import PaperclipIcon from "~icons/lucide/paperclip";
   import ProblemsIcon from "~icons/lucide/triangle-alert";
 
-  import { goto } from "$app/navigation";
   import { navigating, page } from "$app/state";
 
   import type { Message } from "#lib/api.js";
@@ -16,9 +15,13 @@
   import { rowDisplay } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
   import { formatListDate, formatTime } from "#lib/format/time.js";
+  import { sheetHref } from "#lib/list/pages.js";
 
-  let { message, historyHref }: { message: Message; historyHref: string } =
-    $props();
+  let { message }: { message: Message } = $props();
+
+  // The list's own address with the message open in the sheet over it, so a
+  // new tab opens both.
+  const viewHref = $derived(sheetHref(page.url, String(message.id)));
 
   // A message processing has read shows its sender and subject. Any other
   // names itself by its latest entry, beside its state. The label has its
@@ -26,30 +29,25 @@
   const shown = $derived(rowDisplay(message));
   const listDate = $derived(formatListDate(message.listDate));
 
-  let link: HTMLAnchorElement;
-
-  // The drawer opens once its history has arrived, so the row stays marked
-  // from the click until then, and while the drawer is open. Beside the drawer,
-  // it shows which row the drawer is about.
+  // The row the sheet or a history over the list is about stays marked
+  // while it shows. The mark follows where a navigation within the list is
+  // going, so it shows from the click and moves at once with a step.
+  const going = $derived.by(() => {
+    const to = navigating.to?.url;
+    return to !== undefined && to.pathname === page.url.pathname ? to : null;
+  });
   const open = $derived(
-    [page.url, navigating.to?.url].some(
+    (going ?? page.url).searchParams.get("open") === String(message.id),
+  );
+  const marked = $derived(
+    [page.url, going].some(
       (url) => url?.searchParams.get("message") === String(message.id),
     ),
   );
-
-  // The key press must end here. Otherwise it could reach Close once
-  // the drawer has focus. With a modifier, the browser opens a new tab or window.
-  function openOnEnter(event: KeyboardEvent) {
-    if (event.key !== "Enter") return;
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
-      return;
-    event.preventDefault();
-    void goto(historyHref, { reset: false });
-  }
 </script>
 
 <!-- One row of the message list. The parent <ul> sets the columns. -->
-<li class:open>
+<li class:open class:marked>
   {#if shown.kind === "summary"}
     <span class="sender"><Sender shown={shown.sender} /></span>
   {/if}
@@ -59,15 +57,14 @@
        replaces its content, so the marks sit beside it. -->
   <span class="title" class:entry={shown.kind === "capture"}
     ><!-- Its ::after stretches over the row, so the whole row opens the
-         history. Keeping focus and scroll lets the dialog give focus back
-         to this link. --><a
-      bind:this={link}
+         message. The ID lets the sheet or a history closed over the list give
+         focus back here. The list keeps its scroll and focus, so the sheet
+         opens over it where it was. --><a
       id="history-{message.id}"
       class="link"
-      href={historyHref}
-      aria-label="History of {shown.label}"
+      href={viewHref}
       data-sveltekit-reset="false"
-      onkeydown={openOnEnter}
+      aria-label="Open {shown.label}"
       >{#if shown.kind === "capture"}<EntryName
           entry={shown.entry}
         />{:else if shown.subject.kind === "missing"}<span class="missing"
@@ -89,21 +86,19 @@
       ><span class="dot {shown.tone}"></span><span>{shown.state}</span></span
     >
   {/if}
-  <!-- A second link to the history, above the row's, so a pointer resting on
+  <!-- A second link to the message, above the row's, so a pointer resting on
        the date shows the full time with its offset. A click still opens the
-       history, with focus on the row's link, which the dialog returns to.
-       The keyboard and screen readers have that link already, so this one is
-       out of both. The mark keeps its space in every row, so the dates line
-       up, and the Date head starts after it. The list explains the mark
-       below its last row. -->
+       message. The keyboard and screen readers have the row's link already,
+       so this one is out of both. The mark keeps its space in every row, so
+       the dates line up, and the Date head starts after it. The list explains
+       the mark below its last row. -->
   <a
     class="date"
-    href={historyHref}
+    href={viewHref}
+    data-sveltekit-reset="false"
     title={formatTime(message.listDate)}
     tabindex="-1"
     aria-hidden="true"
-    data-sveltekit-reset="false"
-    onclick={() => link.focus()}
     ><span
       class="mark"
       title={message.listDateIsArchiveTime ? "Archive time" : undefined}
@@ -122,6 +117,7 @@
     class="button ghost icon-only download"
     type="button"
     aria-label="Download {shown.label}"
+    title="Download original"
     onclick={() =>
       startDownload({
         id: message.id,
@@ -161,10 +157,17 @@
     transition: none;
   }
 
-  /* Pressed, waiting for its history, or with its history open. */
+  /* Pressed, or the one a history over the list is about. */
   li:has(.link:active, .date:active),
-  li.open {
+  li.marked {
     background: var(--fill-2);
+    transition: none;
+  }
+
+  /* Open in the sheet: the current item's fill, which still reads under the
+     scrim. On --panel, --text-3 keeps 4.9:1 on it in both themes. */
+  li.open {
+    background: var(--fill-3);
     transition: none;
   }
 
@@ -327,7 +330,7 @@
     text-decoration: none;
   }
 
-  /* Above the link's ::after, so a click here doesn't open the history.
+  /* Above the link's ::after, so a click here doesn't open the message.
      Quiet at rest, so a column of icons doesn't compete with the names, and
      raised with its row. Its own hover raises it again, as on any button. */
   .download {
@@ -336,7 +339,7 @@
     color: var(--text-3);
   }
 
-  li:is(:has(:focus-visible), :has(.link:active, .date:active), .open)
+  li:is(:has(:focus-visible), :has(.link:active, .date:active), .open, .marked)
     .download {
     color: var(--text-2);
   }

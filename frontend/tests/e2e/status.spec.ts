@@ -126,14 +126,15 @@ test("a damaged original is counted on every page, and a restart clears it", asy
     page.getByRole("region", { name: "Notifications" }),
   ).toContainText("Archived");
   await openMessages(page);
-  const history = page
+  const row = page
     .getByRole("list", { name: "Messages" })
-    .getByRole("link", { name: /history of/i });
-  await expect(history).toBeVisible();
-  const id = /[?&]message=(\d+)$/.exec(
-    (await history.getAttribute("href")) ?? "",
-  )?.[1];
-  expect(id).toBeDefined();
+    .getByRole("link", { name: /^Open / });
+  await expect(row).toBeVisible();
+  const id = new URL(
+    (await row.getAttribute("href")) ?? "",
+    server.origin,
+  ).searchParams.get("open");
+  expect(id).toMatch(/^\d+$/);
   await expect(statusItem(page, "Status")).toBeVisible();
 
   // Damage the stored copy and download it through the browser's session, so

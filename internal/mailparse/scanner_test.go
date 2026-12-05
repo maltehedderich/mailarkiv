@@ -231,6 +231,30 @@ func TestBoundaryScanner(t *testing.T) {
 	headerOnly := []byte("From: anna@example.test\nContent-Type: multipart/mixed; boundary=0")
 	cases = append(cases, scanCase{name: "the end inside the message's header", input: headerOnly, wantOutput: headerOnly})
 
+	// enmime's reader takes a lone carriage return for a line ending, skips the
+	// byte after it, and stops at the boundary there. It then skips that line
+	// and reads the next one for a delimiter.
+	head := "From: anna@example.test\nContent-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nText\r0--b\n"
+	cases = append(cases,
+		scanCase{
+			// A line ending before the closer would make "0" a line enmime
+			// can't read as a delimiter.
+			name:         "the end after a carriage return stop",
+			input:        []byte(head + "0"),
+			wantOutput:   []byte(head + "0--b--\n"),
+			wantProblems: []Problem{{Position: "", DeclaredType: "multipart/mixed", Kind: CutShort}},
+		},
+		scanCase{
+			name:       "a closing delimiter inside a line after a carriage return stop",
+			input:      []byte(head + "Ende --b--\n"),
+			wantOutput: []byte(head + "Ende --b--\n"),
+		},
+	)
+
+	// Before the first part, enmime finds the boundary anywhere in a line.
+	preamble := []byte("From: anna@example.test\nContent-Type: multipart/mixed; boundary=b\n\nSiehe --b--\n")
+	cases = append(cases, scanCase{name: "a closing delimiter inside a preamble line", input: preamble, wantOutput: preamble})
+
 	runScanCases(t, cases)
 }
 

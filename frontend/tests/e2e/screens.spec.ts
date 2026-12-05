@@ -14,6 +14,13 @@ import {
   MAILBOX,
   REMOVAL_WARNING,
 } from "./support/sources";
+import {
+  historyButton,
+  messageSheet,
+  openHistory,
+  openMessage,
+  viewedId,
+} from "./support/view";
 import { openImport, openMessages } from "./support/views";
 
 // Every screen works by keyboard, at 360 px with no sideways scroll, and
@@ -74,7 +81,15 @@ async function importFile(page: Page, name: string, buffer = CONTENT) {
 }
 
 function rowLink(page: Page) {
-  return page.getByRole("link", { name: /history of/i }).first();
+  return page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("link", { name: /^Open / })
+    .first();
+}
+
+/** The message sheet's Close, which goes back to the list under it. */
+function closeSheet(page: Page) {
+  return messageSheet(page).getByRole("button", { name: "Close" });
 }
 
 function drawer(page: Page) {
@@ -148,12 +163,20 @@ test("the whole flow works by keyboard", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
   await tabTo(page, rowLink(page));
   await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await tabTo(page, historyButton(page));
+  await page.keyboard.press("Enter");
   await expect(drawer(page)).toBeVisible();
   await expect(
     drawer(page).getByRole("button", { name: "Close" }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
+  await expect(historyButton(page)).toBeFocused();
+  await tabTo(page, closeSheet(page), "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${server.origin}/`);
+  // Focus goes back to the row the sheet showed.
   await expect(rowLink(page)).toBeFocused();
 
   // The row's second stop is its download.
@@ -171,8 +194,8 @@ test("the whole flow works by keyboard", async ({ page }) => {
 /**
  * Opens every screen in turn and runs check on each: sign-in and its error,
  * the list with an import result, the import box with a choice and with a
- * refusal, the history, status with a failure and an unreferenced original,
- * the failed-download toast, and the failed-load state.
+ * refusal, the message sheet, the history, status with a failure and an
+ * unreferenced original, the failed-download toast, and the failed-load state.
  */
 async function visitEveryScreen(
   page: Page,
@@ -238,10 +261,16 @@ async function visitEveryScreen(
   await check("the import box with a refusal");
 
   await openMessages(page);
-  await rowLink(page).click();
+  await openMessage(page, rowLink(page));
+  await check("the message sheet");
+  await historyButton(page).click();
   await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
   await check("the history");
   await drawer(page).getByRole("button", { name: "Close" }).click();
+  await expect(drawer(page)).toBeHidden();
+  await closeSheet(page).click();
+  await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(messageSheet(page)).toBeHidden();
 
   // Damage the short file's stored copy, then download it.
   await writeFile(
@@ -254,7 +283,7 @@ async function visitEveryScreen(
     .getByRole("listitem")
     .filter({
       has: page.getByRole("link", {
-        name: /^History of (short\.eml|Synthetic)$/,
+        name: /^Open (short\.eml|Synthetic)$/,
       }),
     })
     .getByRole("button", { name: /^Download / })
@@ -693,14 +722,36 @@ for (const [failure, answer] of Object.entries(FAILURES)) {
       ).toBeFocused();
     });
 
+    test("the message sheet shows the failed-load state and loads again", async ({
+      page,
+    }) => {
+      await signIn(page);
+      await importFile(page, "synthetic.eml");
+      await openMessage(page, rowLink(page));
+      const content = `**/api/messages/${viewedId(page)}/content`;
+      await fail(page, content);
+
+      await page.reload();
+      const sheet = messageSheet(page);
+      await expect(sheet.getByText(FAILED_LOAD)).toBeVisible();
+      await expect(historyButton(page)).toBeVisible();
+
+      await page.unroute(content);
+      await sheet.getByRole("button", { name: "Try again" }).click();
+      await expect(sheet.getByText(FAILED_LOAD)).toHaveCount(0);
+      // Try again went away, so focus moved to the subject on purpose.
+      await expect(
+        sheet.getByRole("heading", { name: "Synthetic" }),
+      ).toBeFocused();
+    });
+
     test("the history shows the failed-load state and loads again", async ({
       page,
     }) => {
       await signIn(page);
       await importFile(page, "synthetic.eml");
-      await rowLink(page).click();
-      await expect(drawer(page)).toBeVisible();
-      const id = new URL(page.url()).searchParams.get("message");
+      await openHistory(page, rowLink(page));
+      const id = viewedId(page);
       await fail(page, `**/api/messages/${id}`);
 
       await page.reload();
