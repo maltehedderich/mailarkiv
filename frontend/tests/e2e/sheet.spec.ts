@@ -7,7 +7,11 @@ import {
 } from "@playwright/test";
 
 import { importRead, readMail, type MailFile } from "./support/archive";
-import { startImageHost, type ImageHost } from "./support/imagehost";
+import {
+  IMAGE_HOST_LAUNCH,
+  startImageHost,
+  type ImageHost,
+} from "./support/imagehost";
 import { collectMalformedSet, startMalformedSet } from "./support/malformed";
 import { startServer, type TestServer } from "./support/server";
 import { EMAIL, PASSWORD, signIn } from "./support/sources";
@@ -26,6 +30,10 @@ const TWO_PAGES = PAGE_SIZE + 2;
 const WORD = "quittung";
 // Longer than any image the preview would still be loading.
 const SETTLE_MS = 1_500;
+
+// A launch option starts its own browser, so it can't be set only for the
+// tests that load from the image host.
+test.use({ launchOptions: IMAGE_HOST_LAUNCH });
 
 declare global {
   interface Window {
