@@ -78,12 +78,12 @@
 
 <dialog
   bind:this={dialog}
-  aria-label="Rebuild the search index?"
+  aria-labelledby="{dom}-title"
   aria-describedby="{dom}-text"
   onclose={closed}
   oncancel={cancelled}
 >
-  <h2>Rebuild the search index?</h2>
+  <h2 id="{dom}-title">Rebuild the search index?</h2>
   <p id="{dom}-text">
     MailArkiv builds a new index from every message in the archive. Search
     answers from the current index until the new one is complete, then switches
@@ -99,28 +99,42 @@
       Cancel
     </button>
     <button
-      class="button large primary"
+      class="button large primary start"
       type="button"
       aria-disabled={busy ? "true" : undefined}
       onclick={start}
+      ><span class:unused={busy}>Rebuild index</span><span class:unused={!busy}
+        >Starting…</span
+      ></button
     >
-      {busy ? "Starting…" : "Rebuild index"}
-    </button>
   </div>
   <p class="problem" role="status">{problem}</p>
 </dialog>
 
 <style>
-  /* A transparent edge, so forced colours still draw the box. */
+  /* A transparent edge, so forced colours still draw the box. Centred
+     across and set a fifth of the way down, not centred vertically, so a
+     refusal added below the buttons grows the dialog downward and never
+     moves them. */
   dialog {
     width: min(var(--dialog-width), calc(100% - 2 * var(--space-16)));
     max-width: none;
+    --top: max(var(--space-32), 20vh);
+    max-height: calc(100dvh - var(--top) - var(--space-16));
+    margin-block: var(--top) auto;
     padding: var(--space-20);
     border: 1px solid transparent;
     border-radius: var(--radius-large);
     background: var(--raised);
     box-shadow: var(--shadow-pop);
     color: var(--text-1);
+  }
+
+  /* On whole pixels, so its edge stays sharp at 1x. */
+  @supports (width: round(1.5px, 1px)) {
+    dialog {
+      --top: max(var(--space-32), round(20vh, 1px));
+    }
   }
 
   dialog[open] {
@@ -148,6 +162,22 @@
     justify-content: flex-end;
     gap: var(--space-8);
     margin-top: var(--space-4);
+  }
+
+  /* Both labels share one cell and the unused one is hidden, so the button
+     is always as wide as "Rebuild index" and Cancel doesn't move while a
+     start waits. */
+  .start {
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .start > span {
+    grid-area: 1 / 1;
+  }
+
+  .start > .unused {
+    visibility: hidden;
   }
 
   .problem {

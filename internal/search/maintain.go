@@ -29,9 +29,14 @@ type maintainAnswer struct {
 }
 
 // maybeMaintain starts a maintenance run for f's generation once one is
-// due and none runs for it.
+// due and none runs for it. A merge writes its new segment before the old
+// files go, so a run that falls due while indexing is paused for low disk
+// space waits for the resume. A run already going isn't stopped.
 func (m *Module) maybeMaintain(ctx context.Context, s *session, f *feed) {
-	if f.commits == 0 {
+	m.mu.Lock()
+	paused := m.paused
+	m.mu.Unlock()
+	if f.commits == 0 || paused {
 		return
 	}
 	now := m.config.Now()

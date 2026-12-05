@@ -54,6 +54,32 @@ func TestLowDiskPausesIndexing(t *testing.T) {
 	}
 }
 
+// A merge writes its new segment before the old files go, so maintenance
+// that falls due while indexing is paused waits for the resume.
+func TestLowDiskPausesMaintenance(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	disk := f.fakeDisk(3 * gib)
+	f.module.diskCheckEvery = 20 * time.Millisecond
+	recorded := f.maintenanceRuns()
+	indexedOnce(f)
+
+	disk.set(int64(1536) << 20)
+	f.waitForIndexing(IndexingPaused)
+	// The first index's one commit is now 10 minutes old, so a tick would
+	// start maintenance.
+	f.advance(maintainAfterTime)
+	f.waitForReadings(disk, 5)
+	if runs := recorded(); len(runs) != 0 {
+		t.Fatalf("maintenance ran while paused: %+v", runs)
+	}
+
+	disk.set(3 * gib)
+	f.waitFor("maintenance after the resume", func() bool { return len(recorded()) == 1 })
+	if run := recorded()[0]; run.generation != f.activeID() || run.answer.Failed != 0 {
+		t.Errorf("run %+v, want the active generation and no failed merge", run)
+	}
+}
+
 func TestDiskValues(t *testing.T) {
 	if pauseBelow != 2*gib || resumeAt != 3*gib {
 		t.Errorf("pause below %d and resume at %d, want 2 GiB and 3 GiB", pauseBelow, resumeAt)

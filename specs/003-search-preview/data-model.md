@@ -273,7 +273,7 @@ A restart clears all of it. The count of maintenance failures starts again at 0,
 | Search time in the search process | 10 s | FR-021 |
 | Index batch | 500 messages or 32 MiB, whichever comes first | FR-036 |
 | Commit | When the queue is empty, after 10,000 messages, or 20 s after the first uncommitted one | FR-020 |
-| Maintenance | After 50 commits or 10 minutes | Plan |
+| Maintenance | After 50 commits or 10 minutes. A run doesn't start while indexing is Paused | Plan |
 | Free space | Pause below 2 GiB, resume at 3 GiB, rebuild needs over 2 GiB plus the active index | FR-037, FR-038 |
 | Restart wait | 1 s, doubling to 60 s, reset after 10 minutes running | FR-039 |
 | Wait before a failed batch is sent again | 1 s, doubling to 60 s, reset by a committed batch | FR-046 |

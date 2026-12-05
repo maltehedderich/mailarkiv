@@ -266,7 +266,7 @@
               Found no leftover temporary files and no unreferenced originals.
             </p>
           {:else}
-            <dl class="counts">
+            <dl class="facts">
               <div>
                 <dt>Temporary files removed</dt>
                 <dd>{numbers.format(recovery.tempFilesRemoved)}</dd>
@@ -367,6 +367,11 @@
   dd,
   .count {
     font-variant-numeric: tabular-nums;
+  }
+
+  /* A line breaks before a time, never inside it. */
+  time {
+    white-space: nowrap;
   }
 
   .note {
@@ -488,21 +493,12 @@
     margin: 0;
   }
 
-  .counts > div {
-    display: grid;
-    grid-template-columns: 200px 40px;
-    column-gap: var(--space-16);
-  }
-
-  /* Left-aligned, so the values line up with the Search section's. */
+  /* A 200 px label column, as the Search facts have, so every value on
+     the screen starts on one edge. */
   .facts > div {
     display: grid;
     grid-template-columns: 200px minmax(0, 1fr);
     column-gap: var(--space-16);
-  }
-
-  .facts dd {
-    text-align: left;
   }
 
   dt {
@@ -512,7 +508,6 @@
   dd {
     margin: 0;
     color: var(--text-1);
-    text-align: right;
   }
 
   /* Small, under a line, because it qualifies the sections above. */
@@ -538,8 +533,9 @@
       grid-template-columns: minmax(0, 1fr);
     }
 
-    .counts > div {
-      grid-template-columns: minmax(0, 1fr) 40px;
+    /* An event's facts wrap here, so each run needs room from the next. */
+    .events {
+      gap: var(--space-8);
     }
 
     .facts > div {
