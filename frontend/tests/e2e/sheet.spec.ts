@@ -614,11 +614,12 @@ test.describe("over the message list", () => {
   test("a search page that fails during a step leaves the sheet where it was", async ({
     page,
   }) => {
-    await importNumbered(page, server, TWO_PAGES);
+    const ids = await importNumbered(page, server, TWO_PAGES);
     await page.reload();
     const sheet = messageSheet(page);
     const results = page.getByRole("list", { name: "Search results" });
     const links = results.getByRole("link", { name: /^Open / });
+    const address = `${server.origin}/?open=${ids.get("Message 2")}`;
 
     await page.getByLabel("Search messages", { exact: true }).fill(WORD);
     // Processing and indexing may not have reached every message yet.
@@ -632,9 +633,11 @@ test.describe("over the message list", () => {
     await expect(position(sheet)).toHaveText("Message 50 of 52");
     await stepButton(sheet, "Next").click();
     await expect(pager(page)).toContainText("51–52 of 52");
-    // Results come newest first, as the list does.
+    // Results come newest first, as the list does. The sheet names the message
+    // before the turn's last navigation lands, and ignores a step until then.
     await expect(sheet).toHaveAccessibleName("Message 2");
-    const address = page.url();
+    await expect(page).toHaveURL(address);
+    await settledSheet(sheet);
 
     // The list shows again under the failed search, and its first page ends
     // with Message 3. The sheet stays on the message it was on.
