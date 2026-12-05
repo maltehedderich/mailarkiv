@@ -23,8 +23,9 @@
   const progress = $derived(progressNote(search));
 </script>
 
-<!-- The search state opens the section, under its heading, as a failure
-     group's name does under Problems, so the heading is its label. -->
+<!-- The search state opens the section beside its heading, which is its
+     label, as Indexing labels the indexing state below it. The page puts
+     these parts in its label and value columns. -->
 <div class="lead">
   <p class="state">
     <span class="dot {searchWords.tone}"></span><span class="word"
@@ -60,7 +61,7 @@
   <div class="stacked">
     <dt>Indexing</dt>
     <dd>
-      <p class="state hung">
+      <p class="state">
         <span class="dot {indexingWords.tone}"></span><span class="word"
           >{indexingWords.word}</span
         >
@@ -110,12 +111,13 @@
   .lead {
     display: grid;
     gap: var(--space-2);
-    /* Sets the section's state apart from the facts that follow it. */
-    margin-bottom: var(--space-4);
   }
 
-  /* The state word is the line's one emphasis, as on a source's page. */
+  /* The state word is the line's one emphasis, as on a source's page. Its
+     dot hangs in the gutter, so both states start on the counts' edge and
+     their dots form one column. */
   .state {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-8);
@@ -126,8 +128,11 @@
     font-weight: var(--weight-medium);
   }
 
+  /* Centred on the state word's line. */
   .dot {
-    flex: none;
+    position: absolute;
+    top: calc((var(--leading-body) - var(--dot-size)) / 2);
+    left: calc(-1 * (var(--dot-size) + var(--space-8)));
     width: var(--dot-size);
     height: var(--dot-size);
     border-radius: 50%;
@@ -173,17 +178,19 @@
     white-space: nowrap;
   }
 
+  /* The page spans this list across its label and value columns, and each
+     row takes those columns, so Indexing sits under the Search heading. */
   dl {
     display: grid;
-    gap: var(--space-4);
+    grid-template-columns: subgrid;
+    row-gap: var(--space-4);
     margin: 0;
   }
 
-  /* A 200 px label column, as the Processing and Recovery facts have. */
   .facts > div {
+    grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: 200px minmax(0, 1fr);
-    column-gap: var(--space-16);
+    grid-template-columns: subgrid;
   }
 
   dt {
@@ -198,17 +205,6 @@
     color: var(--text-1);
   }
 
-  /* The dot hangs in the gutter, so the state word starts on the counts'
-     edge below it. */
-  .hung {
-    position: relative;
-  }
-
-  .hung .dot {
-    position: absolute;
-    left: calc(-1 * (var(--dot-size) + var(--space-8)));
-  }
-
   .actions {
     margin-top: var(--space-8);
   }
@@ -217,6 +213,7 @@
      comes back into the line. A count stays beside its label,
      right-aligned, so the counts line up. */
   @media (max-width: 720px) {
+    dl,
     .facts > div {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -234,8 +231,9 @@
       text-align: right;
     }
 
-    .hung .dot {
+    .dot {
       position: static;
+      flex: none;
     }
   }
 </style>

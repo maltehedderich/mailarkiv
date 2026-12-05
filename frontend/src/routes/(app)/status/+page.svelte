@@ -330,10 +330,14 @@
     padding: var(--space-24);
   }
 
-  /* A 136 px label column, then the content, with a line between sections. */
+  /* One label column for the whole screen, with a line between sections.
+     Section headings and fact labels share it, so every state word, value,
+     and line of text starts on one edge, and every state dot hangs in the
+     gutter before that edge. 200 px fits the longest label, "Unreferenced
+     originals found". */
   section {
     display: grid;
-    grid-template-columns: 136px minmax(0, 1fr);
+    grid-template-columns: 200px minmax(0, 1fr);
     gap: var(--space-8) var(--space-16);
     padding: var(--space-16) 0;
   }
@@ -348,15 +352,26 @@
   }
 
   h2 {
+    grid-column: 1;
     color: var(--text-2);
     font-weight: var(--weight-medium);
   }
 
+  /* A section's content sits in the value column, beside its heading or
+     below it. Facts span both columns, so their labels line up under the
+     heading. The Search section's parts come from SearchStatus, so these
+     rules reach into it. */
   .content {
-    display: grid;
-    align-content: start;
-    gap: var(--space-8);
+    display: contents;
+  }
+
+  .content > :global(*) {
+    grid-column: 2;
     min-width: 0;
+  }
+
+  .content > :global(.facts) {
+    grid-column: 1 / -1;
   }
 
   .value {
@@ -400,8 +415,10 @@
     gap: var(--space-4);
   }
 
-  /* The state word and its dot, with how many times it happened. */
+  /* The name, with how many times it happened. Its dot hangs in the gutter,
+     so the name and the lines under it start on one edge. */
   .state {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -412,12 +429,11 @@
     font-weight: var(--weight-medium);
   }
 
-  /* A source name, cut in its middle when the line is too narrow. It leaves
-     room for the dot, so it stays on the dot's line. */
+  /* A source name, cut in its middle when the line is too narrow. */
   a.name {
     display: inline-flex;
     min-width: 0;
-    max-width: calc(100% - var(--dot-size) - var(--space-8));
+    max-width: 100%;
   }
 
   .count {
@@ -426,8 +442,11 @@
     line-height: var(--leading-label);
   }
 
+  /* Centred on the name's line. */
   .dot {
-    flex: none;
+    position: absolute;
+    top: calc((var(--leading-body) - var(--dot-size)) / 2);
+    left: calc(-1 * (var(--dot-size) + var(--space-8)));
     width: var(--dot-size);
     height: var(--dot-size);
     border-radius: 50%;
@@ -487,18 +506,18 @@
     line-height: var(--leading-label);
   }
 
+  /* Each row takes the section's two columns. */
   dl {
     display: grid;
-    gap: var(--space-4);
+    grid-template-columns: subgrid;
+    row-gap: var(--space-4);
     margin: 0;
   }
 
-  /* A 200 px label column, as the Search facts have, so every value on
-     the screen starts on one edge. */
   .facts > div {
+    grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: 200px minmax(0, 1fr);
-    column-gap: var(--space-16);
+    grid-template-columns: subgrid;
   }
 
   dt {
@@ -533,9 +552,27 @@
       grid-template-columns: minmax(0, 1fr);
     }
 
+    .content > :global(*) {
+      grid-column: 1;
+    }
+
+    /* No gutter to hang it in, so the dot comes back into the line. */
+    .dot {
+      position: static;
+      flex: none;
+    }
+
+    a.name {
+      max-width: calc(100% - var(--dot-size) - var(--space-8));
+    }
+
     /* An event's facts wrap here, so each run needs room from the next. */
     .events {
       gap: var(--space-8);
+    }
+
+    dl {
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .facts > div {
