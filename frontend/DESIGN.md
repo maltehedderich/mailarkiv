@@ -141,7 +141,7 @@ Motion confirms a state change and never decorates it. Nothing loops, and nothin
 UI copy follows the Writing rules in [AGENTS.md](../AGENTS.md): sentence case, buttons that start with a verb, and failures that say what happened before what to do next. The feature spec sets the exact words. State words and failure categories live in one module per feature, copied from the spec's tables, such as [`src/lib/sources/words.ts`](src/lib/sources/words.ts).
 
 - **State, not verdict.** Name the state and its evidence (`Last successful sync`, `18,342 messages`), never a judgement such as "healthy" or "all good".
-- **Numbers.** Counts carry thousands separators and their noun (`1,284 messages`, `12 new`).
+- **Numbers.** Counts carry thousands separators and their noun (`1,284 messages`, `12 new`). Sizes use decimal units (`1.2 MB`), except a value compared with a limit set in binary units, such as free disk space against its threshold, which reads `1.5 GiB`. Format through [`src/lib/format/size.ts`](src/lib/format/size.ts).
 - **Times.** Use `2 Nov 2026, 09:14:55 +01:00`, in the viewer's time zone with an explicit UTC offset, wherever a person compares times. A list row's date reads `2 Nov 2026, 09:14`, because an offset on every row is noise, and shows the full time on hover. Format through [`src/lib/format/time.ts`](src/lib/format/time.ts).
 - **Missing values.** An absent untrusted value reads as a placeholder in parentheses, such as `(no file name)`, in `--text-3` at regular weight, so it can't pass for a real value.
 - **Work in progress.** A busy control says what it's doing (`Saving…`, `Connecting…`). Buttons never spin.
@@ -161,6 +161,7 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 | Icon    | add `icon-only`  | A square ghost or default button with an `aria-label` |
 | Large   | add `large`      | Forms, standalone pages, drawers, and dialogs         |
 
+- A button that is the view's main action only in some states, such as Rebuild index while search needs a rebuild, is primary only then.
 - A button that can't act is `disabled`. A link, or a submit button that is busy and must keep keyboard focus, uses `aria-disabled="true"` instead.
 - A button that can act only sometimes, such as Import or a search's Clear, stays in place and is off until it can act, so the buttons beside it never move.
 - A busy button's label says what it is doing, such as Saving…. When a control beside it must stay put, as Clear does beside Search, or a row's columns must, as on an attachment's Save, the button keeps the width of its longer label.
@@ -244,7 +245,7 @@ The message sheet is the same drawer at reading width, `--sheet-width`: a native
 - Opening focuses the subject, which names the dialog, or Close until the subject arrives. Closing focuses the row of the message shown last, which after a step isn't the one that opened it. When a page turn leaves that row off the page shown, the list's heading takes focus.
 - A drawer opened from the sheet, such as a message's history, stacks above it, and Back closes the drawer first.
 
-A confirmation is a centred native `<dialog>` in `--dialog-width`. Its title names exactly what it acts on, `Cancel` takes focus first so `Enter` alone changes nothing, and a failure keeps it open with a line below the buttons. See [`RemoveSource.svelte`](src/lib/components/RemoveSource.svelte).
+A confirmation is a centred native `<dialog>` in `--dialog-width`. One that can show a failure sits a fifth of the way down instead of centred vertically, so the failure line grows it downward and never moves its buttons. Its title names exactly what it acts on, `Cancel` takes focus first so `Enter` alone changes nothing, and a failure keeps it open with a line below the buttons. While its action waits for an answer, the action's label says what it is doing and neither `Escape` nor `Cancel` closes it, so the answer is never missed. When success removes the control that opened it, focus moves to the heading of the section that shows the result. See [`RemoveSource.svelte`](src/lib/components/RemoveSource.svelte) and [`RebuildConfirm.svelte`](src/lib/components/RebuildConfirm.svelte).
 
 ### Drop zone
 
