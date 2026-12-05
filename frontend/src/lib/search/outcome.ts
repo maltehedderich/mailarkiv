@@ -62,6 +62,14 @@ function filtersUsed(query: SearchQuery): string[] {
 }
 
 /**
+ * Says that the results go on past the pages a search can show. The message
+ * sheet's Next says the same where it stops.
+ */
+export function reachNote(reach: number): string {
+  return `Only the first ${counts.format(reach)} can be shown. Add words or filters to narrow the search.`;
+}
+
+/**
  * Says how a search went. A null result is a search still running. `now`
  * decides whether a next start today shows its date. `reach` is how many
  * results the pages can show, or null when no page has answered yet.
@@ -92,11 +100,7 @@ export function searchOutcome(
             : `${counts.format(notIncluded)} messages can't be searched yet, because processing or indexing hasn't reached them.`,
         );
       }
-      if (reach !== null && total > reach) {
-        notes.push(
-          `Only the first ${counts.format(reach)} can be shown. Add words or filters to narrow the search.`,
-        );
-      }
+      if (reach !== null && total > reach) notes.push(reachNote(reach));
       return {
         what:
           total === 0

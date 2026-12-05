@@ -25,10 +25,15 @@ export const REMOTE_IMAGES = {
   what: "Images from the internet aren't loaded.",
   why: "Loading them can tell the sender when and from which network address this message was opened. They weren't archived, so they may differ from what arrived or be gone.",
   action: "Load images",
+  /** After Load images, in the notice's place. */
+  loaded: "Images from the internet are loaded for this view.",
 };
 
+/** Beside the body switch while the HTML shows. */
+export const LINKS_DONT_OPEN = "Links in the mail don't open";
+
 export const EMBEDDED_LEFT_OUT =
-  "Some embedded images are only in the attachment list, because together they pass the 10 MB the preview shows.";
+  "Some embedded images are only in the Embedded images list below the message, because together they pass the 10 MB the preview shows.";
 
 export const BODY_CUT = {
   what: "This body is cut at 2,000,000 bytes. The rest is only in the original.",
@@ -74,7 +79,10 @@ export function bodyFor(
 }
 
 export interface Notices {
+  /** The HTML refers to images on the internet that aren't loaded. */
   remoteImages: boolean;
+  /** Load images was chosen for this view. */
+  remoteImagesLoaded: boolean;
   embeddedImagesLeftOut: boolean;
   truncated: boolean;
 }
@@ -85,7 +93,26 @@ export function notices(view: BodyView, parsed: ParsedMessage): Notices {
   const shown = view.shown === "text" ? parsed.text : html;
   return {
     remoteImages: html?.remoteImages === true && !view.imagesLoaded,
+    remoteImagesLoaded: html?.remoteImages === true && view.imagesLoaded,
     embeddedImagesLeftOut: html?.embeddedImagesLeftOut === true,
     truncated: shown?.truncated === true,
   };
+}
+
+/** A recipient field longer than this folds, keeping the first few. */
+const FOLD_OVER = 6;
+const FOLD_KEEP = 5;
+
+/**
+ * The addresses a To, Cc, or Bcc field shows, and how many more a "Show N
+ * more" button holds. A field folds only when it hides at least two, so the
+ * button never stands in for a single address.
+ */
+export function foldAddresses<T>(
+  list: readonly T[],
+  expanded: boolean,
+): { shown: readonly T[]; more: number } {
+  if (list.length <= FOLD_OVER) return { shown: list, more: 0 };
+  const more = list.length - FOLD_KEEP;
+  return { shown: expanded ? list : list.slice(0, FOLD_KEEP), more };
 }

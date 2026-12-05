@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ArchiveIcon from "~icons/lucide/archive";
+  import ArchiveTimeIcon from "~icons/lucide/calendar-off";
 
   import type { Address, MessageContent, Observation } from "#lib/api.js";
   import Facts from "#lib/components/Facts.svelte";
@@ -7,6 +7,7 @@
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatBytes } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
+  import { foldAddresses } from "#lib/message/view.js";
   import {
     archiveTimeReason,
     PROBLEM_NAMES,
@@ -16,20 +17,24 @@
 
   // The message's subject, header fields, date, and state. Every value from
   // the mail shows in full through UntrustedText, so nothing it holds can
-  // pass for MailArkiv's own text.
+  // pass for MailArkiv's own text. A long recipient field folds behind a
+  // button that shows the rest in place.
 
   let {
     content,
     entry,
+    subjectId,
   }: {
     content: MessageContent;
     /** The newest entry, which names a message processing hasn't read. */
     entry: Observation | null;
+    /** Names the dialog around the header, which focuses it on opening. */
+    subjectId: string;
   } = $props();
 
   const parsed = $derived(content.parsed);
   const archiveTime = $derived(parsed === null || content.dateReason !== null);
-  const state = $derived(STATES[content.processing]);
+  const processing = $derived(STATES[content.processing]);
 
   function sameAsAddress(address: Address): boolean {
     return (
@@ -51,6 +56,9 @@
           ] as const
         ).filter(([label, list]) => label === "From" || list.length > 0),
   );
+
+  /** Recipient fields showing every address. */
+  let expanded = $state<Record<string, boolean>>({});
 </script>
 
 {#snippet address(entry: Address)}
@@ -66,12 +74,12 @@
 {/snippet}
 
 <div class="header">
-  <h2 class="subject">
+  <h2 class="subject" id={subjectId} tabindex="-1">
     {#if parsed === null}
       <!-- Processing hasn't read the subject, so the capture data names the
            message, as its row does. -->
       {#if entry === null}
-        {state.word}
+        {processing.word}
       {:else if entry.sourceType === "manual_import"}
         {#if entry.fileName === null}<span class="missing">(no name)</span
           >{:else}<UntrustedText value={entry.fileName} full />{/if}
@@ -89,16 +97,30 @@
     {/if}
   </h2>
 
-  <Facts>
+  <Facts fit>
     {#each fields as [label, list] (label)}
+      {@const open = expanded[label] === true}
+      {@const fold =
+        label === "From" ? { shown: list, more: 0 } : foldAddresses(list, open)}
       <div>
         <dt>{label}</dt>
         <dd class="list">
-          {#each list as entry, index (index)}
+          {#each fold.shown as entry, index (index)}
             {@render address(entry)}
           {:else}
             <span class="missing">(no sender)</span>
           {/each}
+          {#if fold.more > 0}
+            <button
+              class="button ghost more"
+              type="button"
+              aria-expanded={open}
+              onclick={() => (expanded[label] = !open)}
+              >{open
+                ? "Show fewer"
+                : `Show ${fold.more.toLocaleString("en")} more`}</button
+            >
+          {/if}
         </dd>
       </div>
     {/each}
@@ -107,7 +129,8 @@
       <dd>
         <span class="date"
           >{#if archiveTime}<span class="mark" title="Archive time"
-              ><ArchiveIcon /><span class="visually-hidden">Archive time</span
+              ><ArchiveTimeIcon /><span class="visually-hidden"
+                >Archive time</span
               ></span
             >{/if}<time datetime={content.listDate}
             >{formatTime(content.listDate)}</time
@@ -131,7 +154,7 @@
         <dt>State</dt>
         <dd class="list">
           <span class="state"
-            ><span class="dot {state.tone}"></span>{state.word}</span
+            ><span class="dot {processing.tone}"></span>{processing.word}</span
           >
           {#each content.problems as problem, index (index)}
             <span class="problem"
@@ -162,6 +185,23 @@
   .header {
     display: grid;
     gap: var(--space-16);
+  }
+
+  /* Values read at body size, beside labels at label size. Each row lines
+     its label up with its value's first line. */
+  div:has(> dt) {
+    align-items: baseline;
+  }
+
+  dd {
+    font-size: var(--size-body);
+    line-height: var(--leading-body);
+  }
+
+  /* Focused by the sheet so a screen reader hears what opened, not to be
+     acted on, so it shows no ring. */
+  .subject:focus {
+    outline: none;
   }
 
   .subject {
@@ -197,6 +237,12 @@
     gap: var(--space-4);
   }
 
+  /* Its label starts on the addresses' edge. */
+  .more {
+    justify-self: start;
+    margin-inline-start: calc(-1 * var(--space-10));
+  }
+
   /* As a row shows a sender, but whole: the name in medium --text-1, then
      the address in --text-2, each its own bdi. */
   .address {
@@ -216,15 +262,18 @@
     color: var(--text-2);
   }
 
+  /* The text, not the mark or dot before it, gives the value its baseline,
+     so it lines up with its label. */
   .date {
     display: inline-flex;
     gap: var(--space-4);
-    align-items: center;
+    align-items: baseline;
     color: var(--text-1);
   }
 
   .mark {
     display: inline-flex;
+    align-self: center;
     color: var(--text-3);
   }
 
@@ -236,18 +285,21 @@
   .note {
     display: block;
     color: var(--text-3);
+    font-size: var(--size-label);
+    line-height: var(--leading-label);
   }
 
   .state {
     display: inline-flex;
     gap: var(--space-6);
-    align-items: center;
+    align-items: baseline;
     color: var(--text-1);
     font-weight: var(--weight-medium);
   }
 
   .dot {
     flex: none;
+    align-self: center;
     width: var(--dot-size);
     height: var(--dot-size);
     border-radius: 50%;

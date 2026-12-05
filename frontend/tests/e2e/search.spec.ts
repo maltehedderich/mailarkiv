@@ -13,7 +13,7 @@ import {
   type ServerOptions,
   type TestServer,
 } from "./support/server";
-import { openHistory, openMessage } from "./support/view";
+import { messageSheet, openHistory, openMessage } from "./support/view";
 import { openImport, openMessages } from "./support/views";
 
 // Search words and filters name people and topics, so they never reach an
@@ -221,7 +221,7 @@ test("a body word finds its message, and no address holds the word", async ({
   // The file name shows only in the history.
   await expect(row).not.toContainText("report.eml");
 
-  // The message opens from the results, and its way up goes back to them.
+  // The message opens from the results, and closing it goes back to them.
   const drawer = await openHistory(
     page,
     row.getByRole("link", { name: "Open Bericht" }),
@@ -229,7 +229,8 @@ test("a body word finds its message, and no address holds the word", async ({
   await expect(drawer).toContainText("report.eml");
   await drawer.getByRole("button", { name: "Close" }).click();
   await expect(drawer).toBeHidden();
-  await page.getByRole("main").getByRole("link", { name: "Messages" }).click();
+  await messageSheet(page).getByRole("button", { name: "Close" }).click();
+  await expect(messageSheet(page)).toBeHidden();
   await expect(results(page).getByRole("listitem")).toHaveCount(1);
 
   await page.getByRole("button", { name: "Clear" }).click();
@@ -839,20 +840,19 @@ test("Back from a result shows the same search and results, and a reload asks ag
   const sent = searchRequests(page);
 
   await test.step("a result's message, then Back", async () => {
-    await openMessage(page, subjects(page).first());
-    await expect(page.getByRole("main")).toContainText("Message 1");
+    const sheet = await openMessage(page, subjects(page).first());
+    await expect(sheet).toContainText("Message 1");
     await page.goBack();
+    await expect(sheet).toBeHidden();
     await expect(field(page, "Search messages")).toHaveValue("body");
     await expect(pager).toContainText("51–51 of 51");
     await expect(subjects(page)).toHaveText(["Message 1"]);
   });
 
-  await test.step("a result's message, then its way up", async () => {
-    await openMessage(page, subjects(page).first());
-    await page
-      .getByRole("main")
-      .getByRole("link", { name: "Messages" })
-      .click();
+  await test.step("a result's message, then Close", async () => {
+    const sheet = await openMessage(page, subjects(page).first());
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await expect(sheet).toBeHidden();
     await expect(field(page, "Search messages")).toHaveValue("body");
     await expect(pager).toContainText("51–51 of 51");
     await expect(subjects(page)).toHaveText(["Message 1"]);

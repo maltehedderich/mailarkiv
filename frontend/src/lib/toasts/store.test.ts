@@ -4,7 +4,7 @@ import {
   dismissToast,
   downloadKey,
   IMPORT_KEY,
-  setDrawerOpen,
+  setModalOpen,
   showToast,
   toastsIn,
   type Toast,
@@ -24,7 +24,8 @@ const unconfirmed: Toast = {
 };
 
 afterEach(() => {
-  setDrawerOpen(false);
+  setModalOpen("drawer", false);
+  setModalOpen("sheet", false);
   for (const { key } of toastsIn("page")) dismissToast(key);
 });
 
@@ -59,17 +60,39 @@ describe("toasts", () => {
   // open. A toast raised then shows in the drawer, and moves out when it closes.
   it("shows a toast raised while the drawer is open in the drawer", () => {
     showToast(unconfirmed);
-    setDrawerOpen(true);
+    setModalOpen("drawer", true);
     showToast(failed(1));
 
     expect(toastsIn("page").map(({ key }) => key)).toEqual([IMPORT_KEY]);
     expect(toastsIn("drawer").map(({ key }) => key)).toEqual([downloadKey(1)]);
 
-    setDrawerOpen(false);
+    setModalOpen("drawer", false);
     expect(toastsIn("drawer")).toEqual([]);
     expect(toastsIn("page").map(({ key }) => key)).toEqual([
       IMPORT_KEY,
       downloadKey(1),
     ]);
+  });
+
+  // The history drawer opens over the message sheet. Its toasts move down to
+  // the sheet when it closes, and the sheet's to the page when that closes.
+  it("moves a closed drawer's toasts to the sheet below it", () => {
+    setModalOpen("sheet", true);
+    showToast(failed(1));
+    setModalOpen("drawer", true);
+    showToast(failed(2));
+
+    expect(toastsIn("sheet").map(({ key }) => key)).toEqual([downloadKey(1)]);
+    expect(toastsIn("drawer").map(({ key }) => key)).toEqual([downloadKey(2)]);
+
+    setModalOpen("drawer", false);
+    expect(toastsIn("sheet").map(({ key }) => key)).toEqual([
+      downloadKey(1),
+      downloadKey(2),
+    ]);
+
+    setModalOpen("sheet", false);
+    expect(toastsIn("sheet")).toEqual([]);
+    expect(toastsIn("page")).toHaveLength(2);
   });
 });

@@ -16,6 +16,7 @@ import {
 } from "./support/sources";
 import {
   historyButton,
+  messageSheet,
   openHistory,
   openMessage,
   viewedId,
@@ -86,9 +87,9 @@ function rowLink(page: Page) {
     .first();
 }
 
-/** The view's way up, which goes back to the list it came from. */
-function upLink(page: Page) {
-  return page.getByRole("main").getByRole("link", { name: "Messages" });
+/** The message sheet's Close, which goes back to the list under it. */
+function closeSheet(page: Page) {
+  return messageSheet(page).getByRole("button", { name: "Close" });
 }
 
 function drawer(page: Page) {
@@ -162,7 +163,7 @@ test("the whole flow works by keyboard", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
   await tabTo(page, rowLink(page));
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
   await tabTo(page, historyButton(page));
   await page.keyboard.press("Enter");
   await expect(drawer(page)).toBeVisible();
@@ -172,12 +173,13 @@ test("the whole flow works by keyboard", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
   await expect(historyButton(page)).toBeFocused();
-  await tabTo(page, upLink(page));
+  await tabTo(page, closeSheet(page), "Shift+Tab");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`${server.origin}/`);
+  // Focus goes back to the row the sheet showed.
+  await expect(rowLink(page)).toBeFocused();
 
   // The row's second stop is its download.
-  await tabTo(page, rowLink(page));
   await page.keyboard.press("Tab");
   await expect(
     page
@@ -192,7 +194,7 @@ test("the whole flow works by keyboard", async ({ page }) => {
 /**
  * Opens every screen in turn and runs check on each: sign-in and its error,
  * the list with an import result, the import box with a choice and with a
- * refusal, the message view, the history, status with a failure and an
+ * refusal, the message sheet, the history, status with a failure and an
  * unreferenced original, the failed-download toast, and the failed-load state.
  */
 async function visitEveryScreen(
@@ -260,14 +262,15 @@ async function visitEveryScreen(
 
   await openMessages(page);
   await openMessage(page, rowLink(page));
-  await check("the message view");
+  await check("the message sheet");
   await historyButton(page).click();
   await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
   await check("the history");
   await drawer(page).getByRole("button", { name: "Close" }).click();
   await expect(drawer(page)).toBeHidden();
-  await upLink(page).click();
+  await closeSheet(page).click();
   await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(messageSheet(page)).toBeHidden();
 
   // Damage the short file's stored copy, then download it.
   await writeFile(
@@ -719,7 +722,7 @@ for (const [failure, answer] of Object.entries(FAILURES)) {
       ).toBeFocused();
     });
 
-    test("the message view shows the failed-load state and loads again", async ({
+    test("the message sheet shows the failed-load state and loads again", async ({
       page,
     }) => {
       await signIn(page);
@@ -729,15 +732,16 @@ for (const [failure, answer] of Object.entries(FAILURES)) {
       await fail(page, content);
 
       await page.reload();
-      await expect(page.getByText(FAILED_LOAD)).toBeVisible();
+      const sheet = messageSheet(page);
+      await expect(sheet.getByText(FAILED_LOAD)).toBeVisible();
       await expect(historyButton(page)).toBeVisible();
 
       await page.unroute(content);
-      await page.getByRole("button", { name: "Try again" }).click();
-      await expect(page.getByText(FAILED_LOAD)).toHaveCount(0);
-      // Try again went away, so focus moved to the heading on purpose.
+      await sheet.getByRole("button", { name: "Try again" }).click();
+      await expect(sheet.getByText(FAILED_LOAD)).toHaveCount(0);
+      // Try again went away, so focus moved to the subject on purpose.
       await expect(
-        page.getByRole("heading", { name: "Message", level: 1 }),
+        sheet.getByRole("heading", { name: "Synthetic" }),
       ).toBeFocused();
     });
 

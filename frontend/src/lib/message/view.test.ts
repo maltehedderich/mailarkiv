@@ -4,6 +4,7 @@ import type { MessageContent, ParsedMessage } from "#lib/api.js";
 
 import {
   bodyFor,
+  foldAddresses,
   frameAddress,
   loadImages,
   NO_TEXT,
@@ -109,6 +110,16 @@ describe("images from the internet", () => {
     expect(notices(body, remote).remoteImages).toBe(false);
   });
 
+  test("say they're loaded once loaded, and only beside the HTML", () => {
+    const body = openBody(17, remote);
+    expect(notices(body, remote).remoteImagesLoaded).toBe(false);
+    const loaded = loadImages(body);
+    expect(notices(loaded, remote).remoteImagesLoaded).toBe(true);
+    expect(notices(showBody(loaded, "text"), remote).remoteImagesLoaded).toBe(
+      false,
+    );
+  });
+
   test("stay loaded while the view switches to the text and back", () => {
     const body = showBody(loadImages(openBody(17, remote)), "text");
     expect(frameAddress(body)).toBeNull();
@@ -135,7 +146,9 @@ describe("images from the internet", () => {
   });
 
   test("give no notice when the HTML has none", () => {
-    expect(notices(openBody(17, parsed()), parsed()).remoteImages).toBe(false);
+    const body = openBody(17, parsed());
+    expect(notices(body, parsed()).remoteImages).toBe(false);
+    expect(notices(loadImages(body), parsed()).remoteImagesLoaded).toBe(false);
   });
 });
 
@@ -167,5 +180,33 @@ describe("notices", () => {
     const body = openBody(17, cut);
     expect(notices(body, cut).truncated).toBe(false);
     expect(notices(showBody(body, "text"), cut).truncated).toBe(true);
+  });
+});
+
+describe("foldAddresses", () => {
+  const letters = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      String.fromCharCode(97 + index),
+    );
+
+  test("shows up to six addresses whole", () => {
+    expect(foldAddresses(letters(6), false)).toEqual({
+      shown: letters(6),
+      more: 0,
+    });
+  });
+
+  test("folds seven to the first five and two more", () => {
+    expect(foldAddresses(letters(7), false)).toEqual({
+      shown: letters(5),
+      more: 2,
+    });
+  });
+
+  test("shows every address once expanded, and still counts the rest", () => {
+    expect(foldAddresses(letters(12), true)).toEqual({
+      shown: letters(12),
+      more: 7,
+    });
   });
 });

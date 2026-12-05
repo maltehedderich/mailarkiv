@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Download, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
-import { openHistory, openMessage } from "./support/view";
+import { messageSheet, openHistory, openMessage } from "./support/view";
 import { openImport, openMessages } from "./support/views";
 
 // The server checks the stored file before it sends a header, so a bad copy
@@ -185,37 +185,47 @@ test("a failure stays until it's dismissed, and a retry replaces it", async ({
   ).toBe(false);
 });
 
-test("the message view's Download original saves the file under its hash", async ({
+test("the message sheet's Download original saves the file under its hash", async ({
   page,
 }) => {
   await archiveOneFile(page);
-  await openMessage(page, rowLink(page));
+  const sheet = await openMessage(page, rowLink(page));
 
   const saved = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download original" }).click();
+  await sheet.getByRole("button", { name: "Download original" }).click();
   const download = await saved;
 
   expect(download.suggestedFilename()).toBe(`${HASH}.eml`);
   expect(await readFile((await download.path())!)).toEqual(CONTENT);
 });
 
-// The view can't read a damaged original either, and says so, but its
-// Download original stays, and the download says why it failed.
-test("a failure in the message view shows a toast", async ({ page }) => {
+// The sheet can't read a damaged original either, and says so, but its
+// Download original stays, and the download says why it failed. The sheet is
+// a modal dialog, so the page's toasts are inert while it's open, and the
+// toast shows inside it. It moves to the page when the sheet closes.
+test("a failure in the message sheet shows a toast in the sheet", async ({
+  page,
+}) => {
   await archiveOneFile(page);
   await damage();
-  await openMessage(page, rowLink(page));
-  await expect(page.getByRole("main")).toContainText(
+  const sheet = await openMessage(page, rowLink(page));
+  await expect(sheet).toContainText(
     "its stored original can't be read or doesn't match its content hash",
   );
 
-  await page.getByRole("button", { name: "Download original" }).click();
+  await sheet.getByRole("button", { name: "Download original" }).click();
+  const inSheet = sheet.getByRole("region", { name: "Notifications" });
+  await expect(inSheet).toContainText(DAMAGED);
+  await expect(inSheet).toContainText(NEXT_STEP);
+
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
   await expect(toasts(page)).toContainText(DAMAGED);
-  await expect(toasts(page)).toContainText(NEXT_STEP);
 });
 
-// The drawer is a modal dialog, so the page's toasts are inert while it's
-// open. Its own failure shows inside it, and stays after it closes.
+// The drawer is a modal dialog over the sheet, so the sheet's toasts are inert
+// while it's open. Its own failure shows inside it, and stays in the sheet
+// after it closes.
 test("a failure in the history shows in the drawer and outlasts it", async ({
   page,
 }) => {
@@ -234,7 +244,9 @@ test("a failure in the history shows in the drawer and outlasts it", async ({
   await expect(inDrawer).toContainText(DAMAGED);
   await drawer.getByRole("button", { name: "Close" }).click();
   await expect(drawer).toBeHidden();
-  await expect(toasts(page)).toContainText(DAMAGED);
+  await expect(
+    messageSheet(page).getByRole("region", { name: "Notifications" }),
+  ).toContainText(DAMAGED);
 });
 
 // An answer from something other than MailArkiv, such as a proxy's 502, says

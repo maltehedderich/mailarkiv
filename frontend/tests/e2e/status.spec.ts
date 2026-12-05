@@ -130,10 +130,11 @@ test("a damaged original is counted on every page, and a restart clears it", asy
     .getByRole("list", { name: "Messages" })
     .getByRole("link", { name: /^Open / });
   await expect(row).toBeVisible();
-  const id = /^\/messages\/(\d+)$/.exec(
+  const id = new URL(
     (await row.getAttribute("href")) ?? "",
-  )?.[1];
-  expect(id).toBeDefined();
+    server.origin,
+  ).searchParams.get("open");
+  expect(id).toMatch(/^\d+$/);
   await expect(statusItem(page, "Status")).toBeVisible();
 
   // Damage the stored copy and download it through the browser's session, so

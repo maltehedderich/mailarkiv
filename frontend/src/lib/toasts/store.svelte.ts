@@ -36,11 +36,12 @@ export type Toast =
     };
 
 /**
- * The history drawer is a modal dialog, which makes the rest of the page inert.
- * A toast raised while it's open shows inside it, and moves to the page when it
- * closes.
+ * Drawers and the message sheet are modal dialogs, which make the rest of the
+ * page inert. A toast raised while one is open shows inside the topmost, and
+ * moves to the one below, or the page, when that closes. A drawer can open
+ * over the sheet.
  */
-export type Place = "page" | "drawer";
+export type Place = "page" | "sheet" | "drawer";
 
 export interface Shown {
   key: string;
@@ -57,7 +58,12 @@ export function downloadKey(messageId: number): string {
 }
 
 let shown = $state<Shown[]>([]);
-let drawerOpen = false;
+/** The modal dialogs open now, the topmost last. */
+let modals: Exclude<Place, "page">[] = [];
+
+function topmost(): Place {
+  return modals.at(-1) ?? "page";
+}
 
 function keyOf(toast: Toast): string {
   return toast.kind === "import" ? IMPORT_KEY : downloadKey(toast.messageId);
@@ -66,7 +72,7 @@ function keyOf(toast: Toast): string {
 /** Shows a toast, in place of any with the same key. */
 export function showToast(toast: Toast): void {
   const key = keyOf(toast);
-  const entry: Shown = { key, place: drawerOpen ? "drawer" : "page", toast };
+  const entry: Shown = { key, place: topmost(), toast };
   const index = shown.findIndex((item) => item.key === key);
   if (index === -1) shown.push(entry);
   else shown[index] = entry;
@@ -82,9 +88,16 @@ export function toastsIn(place: Place): Shown[] {
   return shown.filter((item) => item.place === place);
 }
 
-/** The drawer calls this as it opens and closes. */
-export function setDrawerOpen(open: boolean): void {
-  drawerOpen = open;
-  if (open) return;
-  for (const item of shown) item.place = "page";
+/** A drawer or the sheet calls this as it opens and closes. */
+export function setModalOpen(
+  place: Exclude<Place, "page">,
+  open: boolean,
+): void {
+  modals = modals.filter((modal) => modal !== place);
+  if (open) {
+    modals.push(place);
+    return;
+  }
+  const below = topmost();
+  for (const item of shown) if (item.place === place) item.place = below;
 }

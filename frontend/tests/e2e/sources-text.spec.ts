@@ -12,7 +12,7 @@ import {
   PASSWORD,
   signIn,
 } from "./support/sources";
-import { openHistory } from "./support/view";
+import { messageSheet, openHistory } from "./support/view";
 
 // Folder names come from the mail server, so they're untrusted. Markup shows
 // as text, a bidi override shows as its code, and a long name is cut in its
@@ -142,10 +142,8 @@ test("hostile and long folder names show as text on every screen", async ({
     await expect(drawer.locator("img, script")).toHaveCount(0);
     await drawer.getByRole("button", { name: "Close" }).click();
     await expect(drawer).toBeHidden();
-    await page
-      .getByRole("main")
-      .getByRole("link", { name: "Messages" })
-      .click();
+    await messageSheet(page).getByRole("button", { name: "Close" }).click();
+    await expect(messageSheet(page)).toBeHidden();
     await expect(rows).toHaveCount(3);
   }
   expect(found.toSorted()).toEqual(FOLDERS.toSorted());

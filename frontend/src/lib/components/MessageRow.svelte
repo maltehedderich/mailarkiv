@@ -15,10 +15,13 @@
   import { rowDisplay } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
   import { formatListDate, formatTime } from "#lib/format/time.js";
+  import { sheetHref } from "#lib/list/pages.js";
 
   let { message }: { message: Message } = $props();
 
-  const viewHref = $derived(`/messages/${message.id}`);
+  // The list's own address with the message open in the sheet over it, so a
+  // new tab opens both.
+  const viewHref = $derived(sheetHref(page.url, String(message.id)));
 
   // A message processing has read shows its sender and subject. Any other
   // names itself by its latest entry, beside its state. The label has its
@@ -26,19 +29,25 @@
   const shown = $derived(rowDisplay(message));
   const listDate = $derived(formatListDate(message.listDate));
 
-  // The view opens once its content has arrived, so the row stays marked
-  // from the click until then. A history opened over the list, from a toast
-  // or Status, marks the row it's about while it shows.
+  // The row the sheet or a history over the list is about stays marked
+  // while it shows. The mark follows where a navigation within the list is
+  // going, so it shows from the click and moves at once with a step.
+  const going = $derived.by(() => {
+    const to = navigating.to?.url;
+    return to !== undefined && to.pathname === page.url.pathname ? to : null;
+  });
   const open = $derived(
-    navigating.to?.url.pathname === viewHref ||
-      [page.url, navigating.to?.url].some(
-        (url) => url?.searchParams.get("message") === String(message.id),
-      ),
+    (going ?? page.url).searchParams.get("open") === String(message.id),
+  );
+  const marked = $derived(
+    [page.url, going].some(
+      (url) => url?.searchParams.get("message") === String(message.id),
+    ),
   );
 </script>
 
 <!-- One row of the message list. The parent <ul> sets the columns. -->
-<li class:open>
+<li class:open class:marked>
   {#if shown.kind === "summary"}
     <span class="sender"><Sender shown={shown.sender} /></span>
   {/if}
@@ -48,11 +57,13 @@
        replaces its content, so the marks sit beside it. -->
   <span class="title" class:entry={shown.kind === "capture"}
     ><!-- Its ::after stretches over the row, so the whole row opens the
-         message. The ID lets a history closed over the list give focus
-         back here. --><a
+         message. The ID lets the sheet or a history closed over the list give
+         focus back here. The list keeps its scroll and focus, so the sheet
+         opens over it where it was. --><a
       id="history-{message.id}"
       class="link"
       href={viewHref}
+      data-sveltekit-reset="false"
       aria-label="Open {shown.label}"
       >{#if shown.kind === "capture"}<EntryName
           entry={shown.entry}
@@ -84,6 +95,7 @@
   <a
     class="date"
     href={viewHref}
+    data-sveltekit-reset="false"
     title={formatTime(message.listDate)}
     tabindex="-1"
     aria-hidden="true"
@@ -105,6 +117,7 @@
     class="button ghost icon-only download"
     type="button"
     aria-label="Download {shown.label}"
+    title="Download original"
     onclick={() =>
       startDownload({
         id: message.id,
@@ -144,10 +157,17 @@
     transition: none;
   }
 
-  /* Pressed, waiting for its message, or with its history open. */
+  /* Pressed, or the one a history over the list is about. */
   li:has(.link:active, .date:active),
-  li.open {
+  li.marked {
     background: var(--fill-2);
+    transition: none;
+  }
+
+  /* Open in the sheet: the current item's fill, which still reads under the
+     scrim. On --panel, --text-3 keeps 4.9:1 on it in both themes. */
+  li.open {
+    background: var(--fill-3);
     transition: none;
   }
 
@@ -319,7 +339,7 @@
     color: var(--text-3);
   }
 
-  li:is(:has(:focus-visible), :has(.link:active, .date:active), .open)
+  li:is(:has(:focus-visible), :has(.link:active, .date:active), .open, .marked)
     .download {
     color: var(--text-2);
   }

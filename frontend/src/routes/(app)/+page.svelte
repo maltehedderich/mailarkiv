@@ -22,10 +22,17 @@
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import HistoryDrawer from "#lib/components/HistoryDrawer.svelte";
   import ListHeader from "#lib/components/ListHeader.svelte";
+  import MessageSheet from "#lib/components/MessageSheet.svelte";
   import MessageTable from "#lib/components/MessageTable.svelte";
   import ResultsHeader from "#lib/components/ResultsHeader.svelte";
   import SearchForm from "#lib/components/SearchForm.svelte";
-  import { pastTheEndHref, wantedPage } from "#lib/list/pages.js";
+  import {
+    pageHref,
+    pastTheEndHref,
+    sheetHref,
+    wantedPage,
+  } from "#lib/list/pages.js";
+  import { ListSheet } from "#lib/list/sheet.svelte.js";
   import {
     emptyForm,
     isEmpty,
@@ -33,6 +40,7 @@
     refusedFields,
     type SearchForm as Form,
   } from "#lib/search/form.js";
+  import { reachNote } from "#lib/search/outcome.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
@@ -69,13 +77,16 @@
         return;
       }
       if (result.kind === "ok") await movePastTheEnd(result.value);
-      // The history closed before its row arrived. Anything focused since
-      // keeps focus.
+      // The history or the sheet closed before its row arrived. Anything
+      // focused since keeps focus. A row the page doesn't hold leaves focus
+      // on the heading.
       if (rowToFocus !== null) {
         const id = rowToFocus;
         rowToFocus = null;
         await tick();
-        if (document.activeElement === document.body) focusRow(id);
+        if (document.activeElement === document.body && !focusRow(id)) {
+          heading?.focus();
+        }
       }
       // Try again went away with the failed-load block, so focus moves on
       // purpose instead of falling to the page.
@@ -292,17 +303,67 @@
       : null;
   });
 
+  // A message opens in a sheet over the list or the search results, and
+  // steps through the rows they show. A step past a page's edge turns the
+  // list's page in the address, or the search's in this page's state. A
+  // search whose page fails shows the list again, so the rows say which
+  // they are. The session is read again at each step, and a failed read
+  // doesn't change the rows.
+  const sheet = new ListSheet({
+    rows: () => {
+      if (showingResults) {
+        const source = "search";
+        const result = search?.result ?? null;
+        if (result === null) return { source, kind: "loading" };
+        if (result.kind !== "ok") return { source, kind: "failed" };
+        const { items, page, pageSize, total } = result.value;
+        return {
+          source,
+          kind: "rows",
+          items,
+          page,
+          pageSize,
+          total,
+          maxPage: SEARCH_MAX_PAGE,
+        };
+      }
+      const source = "list";
+      if (list === null) return { source, kind: "loading" };
+      if (list.kind !== "ok") return { source, kind: "failed" };
+      return { source, kind: "rows", ...list.value };
+    },
+    turnTo: (to) => {
+      if (!showingResults) return pageHref(page.url, to);
+      turnSearch(to);
+      return sheetHref(page.url, null);
+    },
+  });
+
   /** A message whose row gets focus once the list arrives. */
   let rowToFocus: string | null = null;
 
   function focusRow(id: string): boolean {
     const row = document.getElementById(`history-${id}`);
-    row?.focus();
-    return row !== null;
+    if (row === null) return false;
+    row.focus({ preventScroll: true });
+    row.closest("li")?.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+
+  // Focus goes back to the row of the message the sheet showed last, which
+  // after a step isn't the one that opened it. A reload streams the list, so
+  // the row may not be there yet, and gets focus when it arrives. A page
+  // turn can leave the row on no page shown, so the heading takes focus.
+  async function closeSheet(last: string | null) {
+    await sheet.close();
+    if (last === null || focusRow(last)) return;
+    if (!showingResults && list === null) rowToFocus = last;
+    else heading?.focus();
   }
 
   // The dialog has closed, by Escape, Close, Back, or a click on the scrim.
   async function closeHistory() {
+    if (sheet.closeHistory()) return;
     const url = new URL(page.url.href);
     const id = url.searchParams.get("message");
     // Back has already left this message's address.
@@ -377,6 +438,20 @@
   </div>
 </main>
 
+<!-- Before the history, so on an address that opens both, the history opens
+     second, on top. -->
+<MessageSheet
+  id={sheet.openId}
+  row={sheet.row}
+  position={sheet.position}
+  canPrevious={sheet.can.previous}
+  canNext={sheet.can.next}
+  nextStop={sheet.reach === null ? null : reachNote(sheet.reach)}
+  turning={sheet.turning}
+  onstep={(direction) => sheet.step(direction)}
+  onhistory={(id) => sheet.openHistory(id)}
+  onclose={closeSheet}
+/>
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>

@@ -7,14 +7,20 @@
   // keep their width.
 
   let {
+    fit = false,
     children,
   }: {
+    /**
+     * Make the label column as wide as the longest label, so values sit
+     * close to their labels where no other facts need to line up with them.
+     */
+    fit?: boolean;
     /** Rows, each a `<div>` holding a `<dt>` and a `<dd>`. */
     children: Snippet;
   } = $props();
 </script>
 
-<dl class="facts">{@render children()}</dl>
+<dl class="facts" class:fit>{@render children()}</dl>
 
 <style>
   .facts {
@@ -30,6 +36,18 @@
     display: grid;
     grid-template-columns: var(--facts-label, 136px) minmax(0, 1fr);
     column-gap: var(--space-16);
+  }
+
+  /* The rows share the list's two columns, so the longest label sets the
+     width for all. */
+  .facts.fit {
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: var(--space-16);
+  }
+
+  .facts.fit > :global(div) {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
   }
 
   .facts :global(dt) {
@@ -53,6 +71,10 @@
   @media (max-width: 720px) {
     .facts {
       gap: var(--space-8);
+    }
+
+    .facts.fit {
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .facts > :global(div) {

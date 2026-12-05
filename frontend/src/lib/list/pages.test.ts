@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { pastTheEndHref, wantedPage } from "./pages";
+import { pageHref, pastTheEndHref, sheetHref, wantedPage } from "./pages";
 
 // A paged list reads its page from the address, and a page past the end moves
 // back to the last page, keeping every other parameter.
@@ -58,5 +58,37 @@ describe("pastTheEndHref", () => {
         total: 50,
       }),
     ).toBe("/");
+  });
+});
+
+describe("sheetHref", () => {
+  test("opens the sheet and keeps the page", () => {
+    expect(sheetHref(new URL("http://localhost/?page=3"), "42")).toBe(
+      "/?page=3&open=42",
+    );
+  });
+
+  test("a step replaces the open message", () => {
+    expect(sheetHref(new URL("http://localhost/problems?open=4"), "5")).toBe(
+      "/problems?open=5",
+    );
+  });
+
+  test("closing keeps the page and drops a history", () => {
+    expect(
+      sheetHref(new URL("http://localhost/?page=2&open=4&message=4"), null),
+    ).toBe("/?page=2");
+  });
+});
+
+describe("pageHref", () => {
+  test("turns the page with the sheet closed", () => {
+    expect(pageHref(new URL("http://localhost/problems?open=4"), 2)).toBe(
+      "/problems?page=2",
+    );
+  });
+
+  test("page 1 has no parameter", () => {
+    expect(pageHref(new URL("http://localhost/?page=2&open=4"), 1)).toBe("/");
   });
 });

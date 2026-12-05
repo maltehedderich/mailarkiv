@@ -61,14 +61,27 @@ export function archiveTimeReason(
   }
 }
 
+/**
+ * The note under an attachment's name. Embedded images are listed in their
+ * own section, whose heading says what they are.
+ */
 export const KIND_NOTES: Record<AttachmentKind, string | null> = {
   file: null,
   message: "Attached message",
-  embedded_image: "Embedded image",
+  embedded_image: null,
 };
 
-export const NOT_READ =
-  "Processing hasn't read this message, so its body and attachments can't be shown. The original downloads unchanged.";
+/** In place of the body of a message processing hasn't read yet. */
+export const NOT_READ = {
+  what: "Processing hasn't read this message, so its body and attachments can't be shown.",
+  next: "The original downloads unchanged.",
+};
+
+/** In place of the body of a message processing couldn't read. */
+export const UNREADABLE = {
+  what: "Processing couldn't read this message, so its body and attachments can't be shown.",
+  next: "The original is stored unchanged, as it arrived, and downloads.",
+};
 
 const TRY_AGAIN = "Try again. If this repeats, check the server log.";
 

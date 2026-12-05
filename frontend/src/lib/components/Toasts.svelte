@@ -196,6 +196,15 @@
     left: var(--space-16);
   }
 
+  /* In the sheet's bottom corner, as on the page. Across the sheet's whole
+     width, a toast's lines ran too long to read. */
+  .toasts.sheet {
+    position: absolute;
+    right: var(--space-16);
+    bottom: var(--space-16);
+    width: min(var(--toast-width), calc(100% - var(--space-32)));
+  }
+
   /* One raised surface with a hairline between toasts, so several read as one
      list and not a pile of cards. It takes at most half the screen's height
      and scrolls past that, so the page stays usable and no toast is pushed

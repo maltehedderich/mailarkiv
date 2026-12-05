@@ -7,13 +7,15 @@ import { expect, test, type Page } from "@playwright/test";
 import { startServer, type TestServer } from "./support/server";
 import {
   historyButton,
+  messageSheet,
   openHistory,
   openMessage,
+  settledSheet,
   viewedId,
 } from "./support/view";
 import { openImport, openMessages } from "./support/views";
 
-// A message's history opens from its view, by pointer or keyboard, and over
+// A message's history opens from its sheet, by pointer or keyboard, and over
 // the list from its address, which toasts and Status link to. Both survive
 // Back and sign-in.
 
@@ -86,7 +88,7 @@ function rowLink(page: Page) {
     .getByRole("link", { name: /^Open / });
 }
 
-/** The message's ID, read from its view, back on the list. */
+/** The message's ID, read from its sheet, back on the list. */
 async function messageId(page: Page): Promise<string> {
   await openMessage(page, rowLink(page));
   const id = viewedId(page);
@@ -227,7 +229,7 @@ test("Enter opens the message, then its history, and Escape returns to History",
   await signInWithOneMessage(page);
   await rowLink(page).focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
   await historyButton(page).focus();
 
   // The key is held until the drawer is open, so the press can't reach Close.
@@ -235,14 +237,16 @@ test("Enter opens the message, then its history, and Escape returns to History",
   await expect(drawer(page)).toBeVisible();
   await page.keyboard.up("Enter");
   await expect(drawer(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/messages\/\d+\?history$/);
+  await expect(page).toHaveURL(/\/\?open=(\d+)&message=\1$/);
   await expect(
     drawer(page).getByRole("button", { name: "Close" }),
   ).toBeFocused();
 
+  // Escape closes only the drawer, so the sheet stays under it.
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await expect(messageSheet(page)).toBeVisible();
   await expect(historyButton(page)).toBeFocused();
 });
 
@@ -255,13 +259,13 @@ test("a click opens the history, and Close returns to History", async ({
 
   await drawer(page).getByRole("button", { name: "Close" }).click();
   await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
   await expect(historyButton(page)).toBeFocused();
 });
 
-// Closing takes back the entry History added, so Messages goes back to the
-// list, not to the history.
-test("after the history closes, Messages returns to the list", async ({
+// Closing takes back the entry History added, so the sheet's Close goes back
+// to the list, not to the history or the sheet.
+test("after the history closes, the sheet's Close returns to the list", async ({
   page,
 }) => {
   await signInWithOneMessage(page);
@@ -269,8 +273,9 @@ test("after the history closes, Messages returns to the list", async ({
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
 
-  await page.getByRole("main").getByRole("link", { name: "Messages" }).click();
+  await messageSheet(page).getByRole("button", { name: "Close" }).click();
   await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(messageSheet(page)).toBeHidden();
   await expect(rowLink(page)).toBeVisible();
   await expect(drawer(page)).toBeHidden();
 });
@@ -293,7 +298,8 @@ test("a click on the scrim closes the history, and a drag out of it doesn't", as
 
   await page.mouse.click(100, 400);
   await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await expect(messageSheet(page)).toBeVisible();
   await expect(historyButton(page)).toBeFocused();
 });
 
@@ -334,9 +340,9 @@ function rowFill(page: Page) {
     .evaluate((item) => getComputedStyle(item).backgroundColor);
 }
 
-// The view opens once its content has arrived. Until then the row shows the
-// click.
-test("the row stays marked from the click until its message opens", async ({
+// The sheet opens at once, before its content arrives, and the row shows the
+// click from then until the sheet closes.
+test("the row stays marked from the click until its sheet closes", async ({
   page,
 }) => {
   await signInWithOneMessage(page);
@@ -352,10 +358,23 @@ test("the row stays marked from the click until its message opens", async ({
   await rowLink(page).click();
   await page.mouse.move(0, 0);
   await expect.poll(() => rowFill(page)).not.toBe(rest);
-  await expect(page).toHaveURL(`${server.origin}/`);
+  const marked = await rowFill(page);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  const sheet = messageSheet(page);
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator("[aria-busy]")).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
 
   release();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await settledSheet(sheet);
+  await expect(sheet.getByRole("heading", { name: "Synthetic" })).toBeVisible();
+  expect(await rowFill(page)).toBe(marked);
+
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+  await expect.poll(() => rowFill(page)).toBe(rest);
 });
 
 // Beside a history opened over the list, the row it's about stays marked.
@@ -411,11 +430,12 @@ test("Back closes the history, and Forward opens it again", async ({
 
   await page.goBack();
   await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await expect(messageSheet(page)).toBeVisible();
 
   await page.goForward();
   await expect(drawer(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/messages\/\d+\?history$/);
+  await expect(page).toHaveURL(/\/\?open=(\d+)&message=\1$/);
 });
 
 test("an address with the message opens its history, and closing keeps the page", async ({

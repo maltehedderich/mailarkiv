@@ -220,7 +220,7 @@ test("an administrator adds a source and follows its first sync", async ({
   // The message's history shows the collection entry.
   await tabTo(page, sent.first().getByRole("link", { name: /^Open / }));
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/messages\/\d+$/);
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
   await tabTo(page, historyButton(page));
   await page.keyboard.press("Enter");
   const drawer = page.getByRole("dialog", { name: /^History/ });

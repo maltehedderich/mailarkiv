@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
-import { openHistory } from "./support/view";
+import { messageSheet, openHistory } from "./support/view";
 import { openMessages } from "./support/views";
 
 // Sign in, import one synthetic file, see it listed, and download the same
@@ -112,7 +112,7 @@ test("an administrator imports one file and downloads the same bytes", async ({
   );
   await drawer.getByRole("button", { name: "Close" }).click();
   await expect(drawer).toBeHidden();
-  await page.getByRole("main").getByRole("link", { name: "Messages" }).click();
+  await messageSheet(page).getByRole("button", { name: "Close" }).click();
   await expect(page).toHaveURL(`${server.origin}/`);
 
   // The page fetches the file and saves it, so the page stays where it is.
