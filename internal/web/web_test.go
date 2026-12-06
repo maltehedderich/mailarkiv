@@ -22,6 +22,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
+	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
@@ -266,13 +267,17 @@ func (h *harness) deps(t *testing.T) Deps {
 	}
 	h.archive = files
 	h.status = status
+	labels := collect.NewLabeler(db)
 	return Deps{
 		Files:    staticFiles(),
 		Logger:   logger,
 		Identity: h.identity,
 		Archive:  files,
 		Status:   status,
-		Labels:   collect.NewLabeler(db),
+		Labels:   labels,
+		Export: export.New(export.Config{
+			Archive: files, Labels: labels, Identity: h.identity, Logger: logger, Now: now,
+		}),
 	}
 }
 

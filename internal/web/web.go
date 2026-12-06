@@ -12,6 +12,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
+	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/processing"
@@ -68,6 +69,9 @@ func Routes() []Route {
 		{Method: http.MethodGet, Path: "/api/messages/{id}/text", Access: SignedIn, Handler: readText},
 		{Method: http.MethodGet, Path: "/api/messages/{id}/html", Access: SignedIn, Handler: readPreview, NoSession: previewWithoutSession},
 		{Method: http.MethodGet, Path: "/api/messages/{id}/attachments/{position}", Access: SignedIn, Handler: downloadAttachment, NoSession: redirectToSignIn},
+		{Method: http.MethodPost, Path: "/api/exports", Access: SignedIn, Handler: startExport},
+		{Method: http.MethodGet, Path: "/api/exports/{id}", Access: SignedIn, Handler: readExport},
+		{Method: http.MethodGet, Path: "/api/exports/{id}/file", Access: SignedIn, Handler: downloadExport},
 		{Method: http.MethodGet, Path: "/api/status", Access: SignedIn, Handler: readStatus},
 		{Method: http.MethodPost, Path: "/api/sources/check", Access: SignedIn, Handler: checkMailbox},
 		{Method: http.MethodPost, Path: "/api/sources", Access: SignedIn, Handler: addSource},
@@ -99,6 +103,7 @@ type Deps struct {
 	Search *search.Module
 	// Processing reads originals for the message view.
 	Processing *processing.Viewer
+	Export     *export.Module
 }
 
 type server struct {
@@ -111,6 +116,7 @@ type server struct {
 	collect    *collect.Collector
 	search     *search.Module
 	processing *processing.Viewer
+	exports    *export.Module
 }
 
 // New returns the server's handler.
@@ -129,6 +135,7 @@ func newHandler(deps Deps, routes []Route) http.Handler {
 		collect:    deps.Collect,
 		search:     deps.Search,
 		processing: deps.Processing,
+		exports:    deps.Export,
 	}
 
 	mux := http.NewServeMux()
