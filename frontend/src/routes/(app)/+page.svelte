@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
 
   import {
     afterNavigate,
@@ -26,6 +26,7 @@
   import MessageTable from "#lib/components/MessageTable.svelte";
   import ResultsHeader from "#lib/components/ResultsHeader.svelte";
   import SearchForm from "#lib/components/SearchForm.svelte";
+  import SelectionBar from "#lib/components/SelectionBar.svelte";
   import {
     pageHref,
     pastTheEndHref,
@@ -41,6 +42,7 @@
     type SearchForm as Form,
   } from "#lib/search/form.js";
   import { reachNote } from "#lib/search/outcome.js";
+  import { selection } from "#lib/selection/selection.svelte.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
@@ -252,6 +254,32 @@
     if (href !== null) await goto(href, { replace: true });
   }
 
+  /** The rows shown, or null while none have arrived. */
+  const shownItems = $derived.by(() => {
+    if (showingResults) {
+      return search?.result?.kind === "ok" ? search.result.value.items : null;
+    }
+    return list?.kind === "ok" ? list.value.items : null;
+  });
+
+  /** Whether the list or the results show, even as skeleton rows. */
+  const tableShown = $derived(
+    showingResults
+      ? !search?.result ||
+          (search.result.kind === "ok" && search.result.value.items.length > 0)
+      : data.session.kind === "ok" &&
+          list?.kind !== "unavailable" &&
+          !(list?.kind === "ok" && list.value.total === 0),
+  );
+
+  // The selection holds only rows the page shows, so another page, a search,
+  // or the list again empties it. A refresh of the same rows keeps it.
+  $effect(() => {
+    if (shownItems === null) return;
+    const ids = shownItems.map((message) => message.id);
+    untrack(() => selection.retain(ids));
+  });
+
   const wanted = $derived(wantedPage(data.pageParam));
 
   // SvelteKit announces the title after each navigation, and only when it
@@ -411,13 +439,17 @@
         reach={search?.shown ? SEARCH_MAX_PAGE * search.shown.pageSize : null}
       />
     {/if}
+    {#if tableShown}
+      <SelectionBar oncleared={() => heading?.focus()} />
+    {/if}
     {#if showingResults}
       {#if !search?.result}
-        <MessageTable items={null} label="Search results" />
+        <MessageTable items={null} label="Search results" selectable />
       {:else if search.result.kind === "ok" && search.result.value.items.length > 0}
         <MessageTable
           items={search.result.value.items}
           label="Search results"
+          selectable
         />
       {/if}
     {:else if data.session.kind !== "ok" || list?.kind === "unavailable"}
@@ -433,6 +465,7 @@
           ? list.value.items
           : null}
         label="Messages"
+        selectable
       />
     {/if}
   </div>

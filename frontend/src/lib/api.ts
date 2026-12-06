@@ -950,6 +950,181 @@ export async function startRebuild(
   return { kind: "unavailable" };
 }
 
+/** An export's state, as the server names it. */
+export const EXPORT_STATES = [
+  "waiting",
+  "sending",
+  "sent",
+  "incomplete",
+  "stopped",
+  "not_started",
+] as const;
+
+export type ExportState = (typeof EXPORT_STATES)[number];
+
+/** Why an export stopped. */
+export const STOP_REASONS = [
+  "transfer_broke",
+  "no_progress",
+  "session_ended",
+  "server_stopped",
+  "read_failed",
+] as const;
+
+export type StopReason = (typeof STOP_REASONS)[number];
+
+/** Why an export never started sending. */
+export const NOT_STARTED_REASONS = ["browser_did_not_fetch"] as const;
+
+export type NotStartedReason = (typeof NOT_STARTED_REASONS)[number];
+
+/** Why a message's stored original can't go in an export. */
+export const UNAVAILABLE_REASONS = [
+  "stored_original_missing",
+  "stored_original_damaged",
+] as const;
+
+export type UnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
+
+/** States that carry no reason. */
+const STATES_WITHOUT_REASON = [
+  "waiting",
+  "sending",
+  "sent",
+  "incomplete",
+] as const;
+
+/**
+ * One export as the server holds it. Only Stopped and Not started carry a
+ * reason.
+ */
+export type ExportRecord = {
+  id: string;
+  fileName: string;
+  /** The file's route, which the page clicks once. */
+  fileAddress: string;
+  startedAt: string;
+  selected: number;
+  /** Messages written or left out so far. */
+  done: number;
+  exported: number;
+  /** In list order. */
+  leftOut: { id: number; reason: UnavailableReason }[];
+  bytesSent: number;
+} & (
+  | { state: (typeof STATES_WITHOUT_REASON)[number]; reason: null }
+  | { state: "stopped"; reason: StopReason }
+  | { state: "not_started"; reason: NotStartedReason }
+);
+
+/** Errors the server gives a selection it refuses, by their status. */
+const EXPORT_BAD_REQUEST = [
+  "no_messages",
+  "too_many_messages",
+  "bad_message_id",
+  "repeated_message_id",
+] as const;
+const EXPORT_CONFLICT = ["unknown_message", "originals_unavailable"] as const;
+
+export type ExportRefusal =
+  (typeof EXPORT_BAD_REQUEST)[number] | (typeof EXPORT_CONFLICT)[number];
+
+export type StartExportResult =
+  ApiResult<ExportRecord> | { kind: "refused"; code: ExportRefusal };
+
+/** Checks a selection and starts its export. The file comes separately. */
+export async function startExport(
+  ids: readonly number[],
+  fetch: Fetch = globalThis.fetch,
+): Promise<StartExportResult> {
+  const reply = await send(fetch, "POST", "/api/exports", {
+    body: { message_ids: ids },
+  });
+  if (reply.kind !== "answer") {
+    return reply.kind === "timed_out" ? { kind: "unavailable" } : reply;
+  }
+  if (reply.status === 201) {
+    const value = parseExport(reply.body);
+    return value === null ? { kind: "unavailable" } : { kind: "ok", value };
+  }
+  const error = field(reply.body, "error");
+  if (
+    (reply.status === 400 && isOneOf(error, EXPORT_BAD_REQUEST)) ||
+    (reply.status === 409 && isOneOf(error, EXPORT_CONFLICT))
+  ) {
+    return { kind: "refused", code: error };
+  }
+  return { kind: "unavailable" };
+}
+
+/** Reads an export's state. */
+export async function readExport(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<ExportRecord>> {
+  return getJSON(fetch, `/api/exports/${encodeURIComponent(id)}`, parseExport);
+}
+
+/** Reads `{ "export": … }`, the answer to a start or a read. */
+export function parseExport(body: unknown): ExportRecord | null {
+  const value = field(body, "export");
+  const id = field(value, "id");
+  const fileName = field(value, "file_name");
+  const fileAddress = field(value, "file_address");
+  const startedAt = field(value, "started_at");
+  const selected = field(value, "selected");
+  const done = field(value, "done");
+  const exported = field(value, "exported");
+  const leftOut = parseAll(field(value, "left_out"), parseLeftOut);
+  const bytesSent = field(value, "bytes_sent");
+  // The page clicks the file address, so it must be this export's own route.
+  if (
+    typeof id !== "string" ||
+    !/^[A-Za-z0-9_-]+$/.test(id) ||
+    fileAddress !== `/api/exports/${id}/file` ||
+    typeof fileName !== "string" ||
+    !isTime(startedAt) ||
+    !isCount(selected) ||
+    !isCount(done) ||
+    !isCount(exported) ||
+    leftOut === null ||
+    !isCount(bytesSent)
+  ) {
+    return null;
+  }
+  const record = {
+    id,
+    fileName,
+    fileAddress,
+    startedAt,
+    selected,
+    done,
+    exported,
+    leftOut,
+    bytesSent,
+  };
+  const state = field(value, "state");
+  const reason = field(value, "reason");
+  if (isOneOf(state, STATES_WITHOUT_REASON) && reason === null) {
+    return { ...record, state, reason };
+  }
+  if (state === "stopped" && isOneOf(reason, STOP_REASONS)) {
+    return { ...record, state, reason };
+  }
+  if (state === "not_started" && isOneOf(reason, NOT_STARTED_REASONS)) {
+    return { ...record, state, reason };
+  }
+  return null;
+}
+
+function parseLeftOut(value: unknown): ExportRecord["leftOut"][number] | null {
+  const id = field(value, "id");
+  const reason = field(value, "reason");
+  return isCount(id) && isOneOf(reason, UNAVAILABLE_REASONS)
+    ? { id, reason }
+    : null;
+}
+
 /** Reads the status screen's data. */
 export async function getStatus(
   fetch: Fetch = globalThis.fetch,

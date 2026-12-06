@@ -431,7 +431,7 @@ async function visitEveryScreen(
   await closeSheet(page).click();
   await expect(sheet).toBeHidden();
   await expect(results(page).getByRole("listitem")).toHaveCount(1);
-  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(results(page)).toHaveCount(0);
 
   // Search left no message out, so processing has read the problem message.
@@ -728,16 +728,17 @@ test("at 1440 px the Messages list is 1120 px wide and its header lines up", asy
     const arrows = document.querySelectorAll("header .arrows svg");
     return {
       title: document.querySelector("h1")!.getBoundingClientRect().left,
-      text: row.querySelector(".sender")!.getBoundingClientRect().left,
+      // The row starts with its selection box. Its label reaches past it.
+      start: row.querySelector("input")!.getBoundingClientRect().left,
       // The arrow's glyph sits on the edge, and its button reaches past it.
       lastArrow: arrows[arrows.length - 1].getBoundingClientRect().right,
       end: row.querySelector(".download")!.getBoundingClientRect().right,
     };
   });
-  expect(edges.title).toBeCloseTo(edges.text, 0);
+  expect(edges.title).toBeCloseTo(edges.start, 0);
   expect(edges.lastArrow).toBeCloseTo(edges.end, 0);
   // The column is 1120 px less the body's padding on each side.
-  expect(edges.end - edges.text).toBeCloseTo(1120 - 2 * 24, 0);
+  expect(edges.end - edges.start).toBeCloseTo(1120 - 2 * 24, 0);
 
   // Every other view keeps the narrower column, with its title on its edge.
   await page.goto(`${server.origin}/status`);
@@ -754,10 +755,10 @@ test("at 1440 px the Messages list is 1120 px wide and its header lines up", asy
   expect(status.width).toBeCloseTo(880 - 2 * 24, 0);
 });
 
-// At 720 px and below a row stacks. The sender, or the name before
-// processing, keeps the whole width, and the download sits beside the two
-// lines under it. On a line of its own, the download made each row 97 px tall
-// at 360 px.
+// At 720 px and below a row stacks. Beside the selection box, the sender, or
+// the name before processing, keeps the whole width, and the download sits
+// beside the two lines under it. On a line of its own, the download made each
+// row 97 px tall at 360 px.
 test("at 360 px a stacked row gives its first line the whole width", async ({
   page,
 }) => {
@@ -776,7 +777,7 @@ test("at 360 px a stacked row gives its first line the whole width", async ({
     };
     return {
       row: item.getBoundingClientRect().height,
-      first: box(item.firstElementChild!),
+      first: box(item.querySelector(".select")!.nextElementSibling!),
       time: box(item.querySelector("time")!),
       download: box(item.querySelector("button")!),
     };

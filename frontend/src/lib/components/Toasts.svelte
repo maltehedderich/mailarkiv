@@ -4,6 +4,7 @@
   import { page } from "$app/state";
 
   import FileName from "#lib/components/FileName.svelte";
+  import { isRunning } from "#lib/export/poll.js";
   import { formatSize } from "#lib/format/size.js";
   import { historyHref } from "#lib/history.js";
   import {
@@ -102,17 +103,20 @@
       {@const words = toastWords(toast)}
       {@const cancellable =
         toast.kind === "downloading" || toast.kind === "download_waiting"}
+      {@const running = toast.kind === "export" && isRunning(toast.export)}
       <li class="toast" data-toast-key={key}>
         <span class="dot {words.tone}"></span>
         <div class="text">
           <p class="state" id={stateId(key)}>
             <strong>{words.word}</strong>
-            <span class="subject">
-              <span class="file"><FileName name={words.name} /></span>
-              {#if words.size !== undefined}
-                <span class="size">{formatSize(words.size)}</span>
-              {/if}
-            </span>
+            {#if words.name !== undefined}
+              <span class="subject">
+                <span class="file"><FileName name={words.name} /></span>
+                {#if words.size !== undefined}
+                  <span class="size">{formatSize(words.size)}</span>
+                {/if}
+              </span>
+            {/if}
           </p>
           {#if words.what !== undefined}
             <p class="what">{words.what}</p>
@@ -148,24 +152,28 @@
         </div>
         <!-- Keep the control mounted when Cancel becomes Dismiss, so keyboard
              focus stays with this result. The state line says which toast
-             each Dismiss closes, since several can be open. -->
-        <button
-          class="button ghost dismiss"
-          class:icon-only={!cancellable}
-          type="button"
-          aria-label={cancellable ? "Cancel" : "Dismiss"}
-          aria-describedby={stateId(key)}
-          onclick={(event) => {
-            if (
-              toast.kind === "downloading" ||
-              toast.kind === "download_waiting"
-            )
-              toast.cancel();
-            else dismiss(key, event.currentTarget);
-          }}
-        >
-          {#if cancellable}Cancel{:else}<CloseIcon />{/if}
-        </button>
+             each Dismiss closes, since several can be open. A running export
+             has none: the browser's download list cancels it, and its toast
+             stays until its outcome is dismissed. -->
+        {#if !running}
+          <button
+            class="button ghost dismiss"
+            class:icon-only={!cancellable}
+            type="button"
+            aria-label={cancellable ? "Cancel" : "Dismiss"}
+            aria-describedby={stateId(key)}
+            onclick={(event) => {
+              if (
+                toast.kind === "downloading" ||
+                toast.kind === "download_waiting"
+              )
+                toast.cancel();
+              else dismiss(key, event.currentTarget);
+            }}
+          >
+            {#if cancellable}Cancel{:else}<CloseIcon />{/if}
+          </button>
+        {/if}
       </li>
     {/each}
   </ol>

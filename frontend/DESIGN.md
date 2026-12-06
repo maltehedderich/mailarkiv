@@ -212,6 +212,17 @@ The sidebar lists Messages, Sources, Import, and Status, in that order, each wit
 - A control that filters or searches a list sits right above it, with its outcome line between them. Other boxes go above the control.
 - An empty list says so in `--text-3`. Where the list is how something gets added, its place holds a `--fill-1` box with a heading, what the thing is, and the view's one primary button, as the empty Sources list does.
 
+#### Selection
+
+Messages and search results can be selected for export. See [`MessageRow.svelte`](src/lib/components/MessageRow.svelte) and [`SelectionBar.svelte`](src/lib/components/SelectionBar.svelte).
+
+- Each row starts with a native checkbox of `--check-size` in `accent-color: --text-1`, in a column of its own, with its box on the header's edge. Its label is the hit area, `--control-height` square, or `--control-height-touch` at 720 px and below, and it sits above the row's link, so a click there selects the row and never opens it. It is the row's first keyboard stop, named by the sender and subject, or by the entry's name where the row shows one. Focus takes the global ring and lights the row in `--fill-1`, as the row's other stops do.
+- A checked row keeps its fills. The checked box alone marks it, because the row's fills already mean hover, pressed, and open.
+- Folded rows keep the box beside both lines. Stacked rows at 720 px and below keep it beside all three, level with the sender's line.
+- The selection bar sits between the outcome line and the list whenever rows show. It reads `3 selected` in `--text-1` with the total size after it in `--text-3`, then Clear and Export at the end. With nothing selected it reads `No messages selected`, and both buttons are off, so the rows never move when the first is selected. Export is primary only while something is selected, and reads `Starting…` while MailArkiv checks the selection.
+- Once something is selected, the bar sticks under the list's header on a `--panel` fill that covers the gutters, and the page's top scroll padding grows by its height, so a focused row never hides behind it. At 360 px the count, size, Clear, and Export share one line.
+- Clear is named `Clear selection` for screen readers, apart from the search's Clear. It moves focus to the view's heading, because it goes off as the selection empties.
+
 ### State marks
 
 A state is a dot of `--dot-size` beside a state word: `--state-ok`, `--state-warn`, `--state-bad`, or neutral `--text-4`. The word carries the meaning. Where states stack in a column, the dot hangs in the gutter so the words start on one edge; at narrow widths it sits inline.
@@ -221,6 +232,12 @@ Status groups and outcome toasts share one order: the dot and state word, the su
 ### Toasts
 
 Toasts sit in a polite live region on `--raised` with `--shadow-pop` and stay until dismissed or replaced, never on a timer. While a modal drawer or the message sheet is open they render inside the topmost one, because everything behind it is `inert`, and move down a layer when it closes. Dismissing one moves focus to the next toast or the region, never to `<body>`.
+
+An export has one toast from Export until its outcome is dismissed, updated in place as the page reads the export's state, on every screen. Its words live in [`src/lib/export/words.ts`](src/lib/export/words.ts).
+
+- Sending: a neutral dot, `Sending`, the file's name, and `2 of 5 messages sent.` It has no button, because the browser's download list cancels the transfer and the outcome must stay until it is read.
+- Sent: an ok dot, `Sent`, the file's name and size, `The file holds 5 messages.`, and in `--text-3` that the browser's download list shows when the file is saved. Dismiss appears with the outcome.
+- A press that starts nothing shows `Not started` with what happened and the next step, and no file name, because there is no file. The next press replaces it.
 
 ### Failed loads and live data
 

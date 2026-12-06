@@ -65,6 +65,8 @@
   --toast-width: 380px;
   --icon-size: 16px;
   --icon-size-small: 14px;
+  /* A checkbox's box. Its hit area is a control's height around it. */
+  --check-size: 16px;
   --dot-size: 6px;
 
   /* Shape */

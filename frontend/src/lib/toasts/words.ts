@@ -1,4 +1,5 @@
 import type { DownloadFailure } from "#lib/download/original.js";
+import { exportWords, notStartedWords } from "#lib/export/words.js";
 import { entryName } from "#lib/format/entry.js";
 import type {
   FailedReason,
@@ -16,8 +17,11 @@ export interface ToastWords {
   tone: Tone;
   /** The state word, such as "Archived". */
   word: string;
-  /** The file name, shown as untrusted text. Null is "(no file name)". */
-  name: string | null;
+  /**
+   * The file name, shown as untrusted text. Null is "(no file name)", and a
+   * toast about no file leaves it out.
+   */
+  name?: string | null;
   /** The stored size, after the name. */
   size?: number;
   /** What happened, in `--text-2`. */
@@ -141,6 +145,10 @@ export function toastWords(toast: Toast): ToastWords {
         next,
       };
     }
+    case "export":
+      return { ...exportWords(toast.export), name: toast.export.fileName };
+    case "export_not_started":
+      return notStartedWords(toast.reason);
   }
 }
 

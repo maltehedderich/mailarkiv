@@ -12,10 +12,13 @@
   let {
     items,
     label,
+    selectable = false,
   }: {
     /** Null while loading, or while moving back from past the end. */
     items: Message[] | null;
     label: string;
+    /** Starts each row with a control that selects it for export. */
+    selectable?: boolean;
   } = $props();
 
   const problemsMarked = $derived(
@@ -26,8 +29,9 @@
   );
 </script>
 
-<div class="table">
+<div class="table" class:selectable>
   <p class="heads" aria-hidden="true">
+    {#if selectable}<span></span>{/if}
     <span>From</span>
     <span>Subject</span>
     <span class="date">Date</span>
@@ -36,7 +40,7 @@
   {#if items !== null}
     <ul aria-label={label}>
       {#each items as message (message.id)}
-        <MessageRow {message} />
+        <MessageRow {message} {selectable} />
       {/each}
     </ul>
   {:else}
@@ -79,6 +83,8 @@
      padding: 4 px after the download. */
   .table {
     --date-width: calc(120px + var(--icon-size-small) + var(--space-4));
+    /* The selection box, with the rows' 10 px of padding before it. */
+    --select-width: calc(var(--check-size) + var(--space-10));
 
     display: grid;
     grid-template-columns:
@@ -88,6 +94,13 @@
     /* The rows' side padding reaches into the gutter, so names start on the
        header's edge and only the hover fill extends past it. */
     margin-inline: calc(-1 * var(--space-10)) calc(-1 * var(--space-4));
+  }
+
+  /* The selection box first, on the header's edge. */
+  .table.selectable {
+    grid-template-columns:
+      var(--select-width) minmax(0, 1fr) minmax(0, 1fr) var(--date-width)
+      62px calc(var(--control-height) + var(--space-4));
   }
 
   .heads,
@@ -162,6 +175,23 @@
     width: 60%;
   }
 
+  /* Counted from the end, as MessageRow places its cells. */
+  .bone.sender {
+    grid-column: -6 / -5;
+  }
+
+  .bone.subject {
+    grid-column: -5 / -4;
+  }
+
+  .bone.date {
+    grid-column: -4 / -3;
+  }
+
+  .bone.size {
+    grid-column: -3 / -2;
+  }
+
   /* Beside the sidebar, one line would leave the sender and subject no room:
      at 721 px the table is 441 px wide and the fixed columns take 330. So
      rows take two lines: the sender and date, then the subject and size.
@@ -170,6 +200,12 @@
     .table {
       grid-template-columns:
         minmax(0, 1fr) var(--date-width)
+        calc(var(--control-height) + var(--space-4));
+    }
+
+    .table.selectable {
+      grid-template-columns:
+        var(--select-width) minmax(0, 1fr) var(--date-width)
         calc(var(--control-height) + var(--space-4));
     }
 
@@ -196,12 +232,12 @@
 
     .bone.sender,
     .bone.subject {
-      grid-column: 1;
+      grid-column: -4 / -3;
     }
 
     .bone.date,
     .bone.size {
-      grid-column: 2;
+      grid-column: -3 / -2;
       justify-self: end;
     }
 
@@ -243,6 +279,16 @@
       gap: var(--space-2) var(--space-12);
       height: auto;
       padding: var(--space-8) var(--space-4) var(--space-8) var(--space-8);
+    }
+
+    .selectable .skeleton li {
+      grid-template-columns:
+        var(--check-size) minmax(0, 1fr) auto
+        var(--control-height-touch);
+      grid-template-areas:
+        "select sender sender sender"
+        "select subject . ."
+        "select date size .";
     }
 
     .skeleton li:not(:last-child) {
