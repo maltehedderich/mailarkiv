@@ -53,3 +53,19 @@ func (id *Identity) SetPassword(ctx context.Context, address, password string) e
 		return clearLimit(ctx, tx, addressKey(email))
 	})
 }
+
+// SessionActive reports whether the key's session still exists and hasn't
+// expired. Sign-out, a new password, and expiry end it, as they end
+// LookupSession's answer. An error means the catalog failed.
+func (id *Identity) SessionActive(ctx context.Context, key SessionKey) (bool, error) {
+	var found int
+	err := id.db.Reader.QueryRowContext(ctx,
+		"SELECT 1 FROM session WHERE token_hash = ? AND expires_at > ?", key[:], id.now().UnixMilli()).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the session: %w", err)
+	}
+	return true, nil
+}

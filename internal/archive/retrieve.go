@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
@@ -35,6 +36,9 @@ type Original struct {
 	MessageID   int64
 	ContentHash string
 	Size        int64
+	// CRC32 is the IEEE CRC-32 of the bytes, which a ZIP header needs before
+	// the bytes are written.
+	CRC32 uint32
 	// FirstArchivedAt is the time of the message's first entry, which
 	// processing's list date rule needs.
 	FirstArchivedAt time.Time
@@ -57,11 +61,11 @@ func (a *Archive) OpenVerified(ctx context.Context, id int64) (Original, error) 
 		return Original{}, fmt.Errorf("read the message: %w", err)
 	}
 
-	file, size, err := openMatching(a.blobPath(contentHash), contentHash)
+	file, checked, err := openMatching(a.blobPath(contentHash), contentHash)
 	switch {
 	case err == nil:
 		return Original{
-			File: file, MessageID: id, ContentHash: contentHash, Size: size,
+			File: file, MessageID: id, ContentHash: contentHash, Size: checked.size, CRC32: checked.crc32,
 			FirstArchivedAt: time.UnixMilli(firstArchived).UTC(),
 		}, nil
 	case errors.Is(err, fs.ErrNotExist):
@@ -87,18 +91,26 @@ func (a *Archive) recordFailedRead(category opstatus.Category, id int64, content
 	})
 }
 
-// openMatching opens the file at path and hashes all of it. It returns the
-// file at its start, with its size, only if the hash matches. An error for a
-// missing file wraps fs.ErrNotExist, and any other means the file can't be
-// read or doesn't match, which counts as Stored original damaged.
-func openMatching(path, contentHash string) (*os.File, int64, error) {
+// checked is what one read of a stored original found.
+type checked struct {
+	size  int64
+	crc32 uint32
+}
+
+// openMatching opens the file at path and reads all of it once, through the
+// SHA-256 and the CRC-32. It returns the file at its start only if the hash
+// matches. An error for a missing file wraps fs.ErrNotExist, and any other
+// means the file can't be read or doesn't match, which counts as Stored
+// original damaged.
+func openMatching(path, contentHash string) (*os.File, checked, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, 0, err
+		return nil, checked{}, err
 	}
 
 	hash := sha256.New()
-	size, err := io.Copy(hash, file)
+	crc := crc32.NewIEEE()
+	size, err := io.Copy(io.MultiWriter(hash, crc), file)
 	if err == nil && hex.EncodeToString(hash.Sum(nil)) != contentHash {
 		err = errHashMismatch
 	}
@@ -108,9 +120,9 @@ func openMatching(path, contentHash string) (*os.File, int64, error) {
 	if err != nil {
 		// Opened for reading only, so closing it can't lose anything.
 		file.Close()
-		return nil, 0, err
+		return nil, checked{}, err
 	}
-	return file, size, nil
+	return file, checked{size: size, crc32: crc.Sum32()}, nil
 }
 
 // History is a message with every entry for its bytes, newest first.

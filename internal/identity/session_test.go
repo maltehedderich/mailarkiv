@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -200,4 +201,99 @@ func TestSessionCantStartFromAReplacedPassword(t *testing.T) {
 	if sessions := f.sessions(t); len(sessions) != 0 {
 		t.Fatalf("sessions = %d, want none", len(sessions))
 	}
+}
+
+func (f *fixture) assertActive(t *testing.T, key SessionKey, want bool, why string) {
+	t.Helper()
+	active, err := f.identity.SessionActive(context.Background(), key)
+	if err != nil {
+		t.Fatalf("SessionActive %s = %v", why, err)
+	}
+	if active != want {
+		t.Fatalf("SessionActive %s = %t, want %t", why, active, want)
+	}
+}
+
+// keyOfToken looks the token up and returns its session's key.
+func (f *fixture) keyOfToken(t *testing.T, token string) SessionKey {
+	t.Helper()
+	session, err := f.identity.LookupSession(context.Background(), token)
+	if err != nil {
+		t.Fatalf("LookupSession = %v", err)
+	}
+	return session.Key
+}
+
+// A session's key is the SHA-256 of its token, the session table's key.
+func TestLookupSessionGivesTheKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.create(t, "admin@example.test", goodPassword)
+	token := f.startSession(t, "admin@example.test", goodPassword)
+
+	if got, want := f.keyOfToken(t, token), SessionKey(sha256.Sum256([]byte(token))); got != want {
+		t.Fatalf("Key = %x, want %x", got, want)
+	}
+}
+
+// SessionActive ends exactly when LookupSession would: on sign-out, on a new
+// password for the session's account, and at expiry.
+func TestSessionActive(t *testing.T) {
+	t.Run("ends with sign-out", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.create(t, "admin@example.test", goodPassword)
+		token := f.startSession(t, "admin@example.test", goodPassword)
+		key := f.keyOfToken(t, token)
+		f.assertActive(t, key, true, "for a live session")
+
+		if err := f.identity.SignOut(context.Background(), token); err != nil {
+			t.Fatalf("SignOut = %v", err)
+		}
+		f.assertActive(t, key, false, "after sign-out")
+	})
+
+	t.Run("ends with a new password for its account only", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.create(t, "admin@example.test", goodPassword)
+		f.create(t, "other@example.test", goodPassword)
+		key := f.keyOfToken(t, f.startSession(t, "admin@example.test", goodPassword))
+		other := f.keyOfToken(t, f.startSession(t, "other@example.test", goodPassword))
+
+		if err := f.identity.SetPassword(context.Background(), "admin@example.test", newPassword); err != nil {
+			t.Fatalf("SetPassword = %v", err)
+		}
+		f.assertActive(t, key, false, "after a new password")
+		f.assertActive(t, other, true, "for another account's session")
+	})
+
+	t.Run("ends when the clock reaches its expiry", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.create(t, "admin@example.test", goodPassword)
+		key := f.keyOfToken(t, f.startSession(t, "admin@example.test", goodPassword))
+		before := f.sessions(t)
+
+		f.clock.Advance(12*time.Hour - time.Millisecond)
+		f.assertActive(t, key, true, "a millisecond before expiry")
+		f.clock.Advance(time.Millisecond)
+		f.assertActive(t, key, false, "at expiry")
+
+		// The check reads only. The expired row stays until a sign-in deletes it.
+		after := f.sessions(t)
+		if len(after) != 1 || !bytes.Equal(after[0].tokenHash, before[0].tokenHash) ||
+			after[0].accountID != before[0].accountID || after[0].expiresAt != before[0].expiresAt {
+			t.Fatalf("sessions = %v, want %v unchanged", after, before)
+		}
+	})
+
+	t.Run("is false for a key with no row", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.create(t, "admin@example.test", goodPassword)
+		f.startSession(t, "admin@example.test", goodPassword)
+		f.assertActive(t, SessionKey(sha256.Sum256([]byte("never issued"))), false, "for an unknown key")
+		f.assertActive(t, SessionKey{}, false, "for the zero key")
+	})
 }
