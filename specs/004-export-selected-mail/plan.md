@@ -57,7 +57,7 @@ Ranked by harm first, then likelihood. Expected values come from the spec and [t
 | 5 | The manifest's history is wrong: entries missing or out of order, entries recorded after the start, a renamed source's new name, or values cleaned the way screens clean them | Medium | High | `TestManifestHistory` builds SC-002's set: repeated imports, an import without a file name, two sources and two folders, a removed source, and an unknown received time, and compares every entry with the history drawer's answer. `TestManifestSnapshot` captures the same bytes and renames a source after the POST. `TestManifestExactValues` round-trips control and bidirectional characters, HTML, and `../` | Integration |
 | 6 | An export keeps sending after its session ends or after shutdown starts | Medium | High | `TestExportStopsWhenSessionEnds` signs out, sets a new password, and lets the session expire on the injected clock, each while a 150,000,000-byte entry is being written. `TestShutdownStopsExport` sends SIGTERM while a reader has stopped reading and expects the handler gone within the 5 s grace | Integration, process |
 | 7 | A file over 4 GiB doesn't open in common or built-in tools | Medium | High | `TestZip64Layout` writes 4.5 GB of generated entries through the export's writer into a sink that keeps the first and last megabyte, and reads the ZIP64 records and the last entries' offsets. Quickstart scenario 10 on Linux, Windows 11, and macOS | Unit, manual |
-| 8 | Server memory grows with the number or size of messages | Medium | High | `TestExportStreams` exports one 150,000,000-byte original and 2,000 small ones and expects under 8 MB allocated by the run beyond the snapshot. Quickstart scenario 9 measures memory at 10,000 messages and 1 GB | Integration, manual |
+| 8 | Server memory grows with the number or size of messages | Medium | High | `TestExportStreams` exports one 150,000,000-byte original and 2,000 small ones and expects the peak heap in use during the run to stay under 8 MB above a reading taken after `Start`. It measures memory in use, not bytes allocated: hashing each original allocates a 32 KB copy buffer, so 2,000 originals allocate about 64 MB in total while the heap in use stays flat. Quickstart scenario 9 measures memory at 10,000 messages and 1 GB | Integration, manual |
 | 9 | Mail content, names, or search words reach the log or the status screen | Medium | High | `TestNoMarkersInLogOrStatus` gains exports ending in each state and a Select all on a search, with markers in subjects, addresses, bodies, file names, source, server, user, and folder names, account addresses, and search words | Process |
 | 10 | The browser doesn't start a download that follows a check, or the page waits for it forever | Medium | Medium | `export.spec.ts` presses Export and expects Chromium's download within the test. `TestNotStartedAfter60s` with `synctest`. Firefox and Safari aren't tested | End to end, integration |
 | 11 | The selection is wrong: lost on paging, back, or reload, kept when the search changes, past 10,000, missing unopened pages, or joined by mail archived later | High | Medium | `selection.test.ts` for every rule in [the data model](data-model.md#selection). `TestSelectAll` for 312 results, `not_included`, `full_list`, a limit of 3, and a message archived after the answer. `selection.spec.ts` across pages, back, and reload. Quickstart scenario 9 at 10,000 and 10,001 | Unit, integration, end to end, manual |
@@ -70,7 +70,11 @@ Ranked by harm first, then likelihood. Expected values come from the spec and [t
 
 ### Cut matrix
 
-The server can't tell a dropped connection from a cancelled download: both fail a write. Process tests run the `faults` server binary; integration tests use the real handler with a client that closes after a given number of bytes. The layout gives exact offsets for each point. Every row expects Stopped with the reason shown, the end of the body without its last chunk, a partial file that `unzip -t` refuses, and no failure event.
+The server can't tell a dropped connection from a cancelled download: both fail a write. The layout gives exact offsets for each point.
+
+- **Connection drops:** integration tests use the real handler with a client that closes after a given number of bytes. Both ends shrink their socket buffers to 8 KiB, or the kernel absorbs the end of a small file and the server sees no failed write.
+- **Server stops:** process tests run the `faults` server binary.
+- **Session ends:** tests in package `export` use a `Conn` that pauses at a byte offset while the session ends. Over a real socket, a few KB of `SHA256SUMS` fit in the kernel's buffers, so a sign-out while it is written can't be timed. Every row expects Stopped with the reason shown, the end of the body without its last chunk, a partial file that `unzip -t` refuses, and no failure event.
 
 | Cut point | Connection drops | Server stops | Session ends |
 | --------- | ---------------- | ------------ | ------------ |
@@ -97,7 +101,7 @@ The commands in `AGENTS.md` stay. Step 1 changes them, with `AGENTS.md` in the s
 | `mise run test` | The four test tasks | |
 | `mise run check` | `lint`, `typecheck`, `test`, `audit`. CI gates on this | |
 
-On Linux, `mise run setup` checks for `unzip` and `bsdtar` and says to run `sudo apt-get install unzip libarchive-tools`. `.github/workflows/check.yml` installs both in the `server` and `e2e` parts, beside `strace` and `musl-tools`. macOS has both.
+On Linux, `mise run setup` checks for `unzip` and `bsdtar` and says to run `sudo apt-get install unzip libarchive-tools`. Every CI part runs `mise run setup`, so `.github/workflows/check.yml` installs `unzip` and `libarchive-tools` in the one install step all parts share, beside `strace` and `musl-tools`. `dev/linux/Dockerfile` installs them too, for `mise run linux:check`. macOS has both.
 
 This planning change adds only documents under `specs/004-export-selected-mail/`. Per `AGENTS.md`, its check is a review against the constitution and of local links.
 
@@ -131,7 +135,8 @@ internal/
 ├── identity/            # Session.Key, SessionActive
 ├── search/              # MatchingIDs
 ├── web/                 # exports.go: the five routes, the file answer's headers and deadlines
-└── archtest/            # export's imports
+├── exporttest/          # New, test support. Extracts export files with unzip and bsdtar and checks them
+└── archtest/            # export's and exporttest's imports
 frontend/src/
 ├── lib/
 │   ├── selection/       # The selection's store in sessionStorage, its scope and limit
@@ -148,6 +153,7 @@ docs/OPERATIONS.md, docs/adr/0011-*.md, docs/adr/0012-*.md, README.md, frontend/
 
 - `export` uses `archive`, `collect`, `identity`, and `fault`. No package but `web` and `cmd/mailarkiv` imports it.
 - `web` and `cmd/mailarkiv` add `export`.
+- `exporttest` imports no module. Only test files import it.
 - `archive`, `collect`, `identity`, and `search` are unchanged.
 
 `tableOwners` doesn't change.
@@ -158,11 +164,11 @@ Each step ends in behavior that tests can check and merges to `main` with `mise 
 
 | Step | Delivers | Verified by |
 | ---- | -------- | ----------- |
-| 1. Walking skeleton | `unzip` and `bsdtar` in `mise run setup`, CI, and `AGENTS.md`. ADR 0011 and ADR 0012, and the ARCHITECTURE lines. `identity.Session.Key` and `SessionActive`. `archive.Snapshot` without labels, `CheckStored` without failure events, and CRC-32 in `OpenVerified`. `export` with Waiting, Sending, and Sent only, the claim rules, stored entries through `CreateRaw`, `SHA256SUMS`, and a manifest with every top-level field and entries without history. The three export routes. A row control on the current page, a bar with the count, size, and Export, the download click, and a toast that polls until Sent | User Story 1 scenarios 2 to 4. `TestExportRoundTrip` on the plain samples. `TestFileClaim`. `export.spec.ts`. Risks 2, 3, 10 |
+| 1. Walking skeleton | `unzip` and `bsdtar` in `mise run setup`, CI, and `AGENTS.md`. ADR 0011 and ADR 0012, and the ARCHITECTURE lines. `identity.Session.Key` and `SessionActive`. `archive.Snapshot` without labels, `CheckStored` without failure events, and CRC-32 in `OpenVerified`. `export` with Waiting, Sending, and Sent only, the claim rules, stored entries through `CreateRaw`, `SHA256SUMS`, and a manifest with every top-level field and entries without history. The three export routes, with every rule for the POST's body, because the body is the trust boundary and is parsed once. `exporttest`, the ZIP checks every Go test uses. A row control on the current page, a bar with the count, size, and Export, the download click, and a toast that polls until Sent | User Story 1 scenarios 2 to 4. `TestExportRoundTrip` on the plain samples. `TestFileClaim`. `TestExportRequestRefused`. `export.spec.ts`. Risks 2, 3, 10 |
 | 2. Manifest | History with labels in the snapshot, oldest first, the UTF-8 check, `mailarkiv_version`, `status`, and SC-001's and SC-002's sets, imported and collected | User Story 1 scenarios 5 to 8 and 12. SC-001 to SC-003. Risks 2, 5 |
 | 3. Selection | Selection across pages in `sessionStorage` with its scope and clear rules, the page control, the 10,000 limit and its message, Clear, sign-out. `GET /api/messages/ids`, `POST /api/search/ids`, `search.MatchingIDs`, `archive.ListSizes` and `Sizes`. The selection pattern in `frontend/DESIGN.md` | User Story 1 scenarios 1, 9 to 11. User Story 4. Risk 11 |
-| 4. Incomplete and stopped | The 409 for failed originals with rows, the offer, and its removal. Failure events from the check. Leaving out during the run, and Incomplete. `read_failed`. Every stop reason, `Stop` on shutdown, Not started at 60 s. The page's states, restart, can't reach, and its place across screens and reloads. The log lines. The four fault points | User Story 2. SC-005, SC-006. The cut matrix. Risks 1, 4, 6, 12 to 15 |
-| 5. Access | Direct requests for every route and case, `Sec-Fetch-Site`, frames, and the refused bodies | User Story 3. SC-004. Risk 3 |
+| 4. Incomplete and stopped | The 409 for failed originals with rows, the offer, and its removal. Failure events from the check. Leaving out during the run, and Incomplete. `read_failed`. Every stop reason, and `Stop` on shutdown, which ends Waiting exports as well as Sending ones and logs each end line itself, because a run blocked in a write may never return to log one. Not started at 60 s. The page's states, restart, can't reach, and its place across screens and reloads. The log lines. The four fault points | User Story 2. SC-005, SC-006. The cut matrix. Risks 1, 4, 6, 12 to 15 |
+| 5. Access | Direct requests for every route and case, from no session, an expired or signed-out one, another administrator, and another site. `Sec-Fetch-Site` and frames | User Story 3. SC-004. Risk 3 |
 | 6. Scale | `TestZip64Layout`, `TestExportStreams`, and quickstart scenarios 9 and 10, with the numbers in the pull request | SC-007, SC-008, SC-011. Risks 7, 8, 17 |
 | 7. Completion | Keyboard, 360 px, axe, announcements, the marker test across states, the operator guide's export section, the README | SC-009, SC-010. FR-027, FR-028. Risks 9, 16 |
 
@@ -172,9 +178,9 @@ Each step ends in behavior that tests can check and merges to `main` with `mise 
 | -------- | ------ | ---- |
 | `docs/adr/0011-exports-use-the-browser-download.md` (new) | Exports go to the browser's own download through a check and a single-use address; single originals and attachments stay in the page. The rule between them, and the plan to converge | Step 1 |
 | `docs/adr/0012-export-file-format.md` (new) | Stored entries named by hash with sizes in their headers, `SHA256SUMS`, `manifest.json` last, JSON, format version 1, and the rule for changing it | Step 1 |
-| `docs/ARCHITECTURE.md` | Rule 11 names stored entries, names from hashes, and the manifest last, and links ADR 0012. The ADR list adds 0011 and 0012 | Step 1 |
-| `AGENTS.md` | `server:test` and `test:e2e` need `unzip` and `bsdtar`. `setup` checks them on Linux. CI installs `unzip` and `libarchive-tools` | Step 1 |
-| `mise.toml`, `.github/workflows/check.yml` | The `setup` check, and the two packages in the `server` and `e2e` parts | Step 1 |
+| `docs/ARCHITECTURE.md` | Rule 11 names stored entries, names from hashes, and the manifest last, and links ADRs 0011 and 0012. The document has no general list of ADRs | Step 1 |
+| `AGENTS.md` | `server:test` needs `unzip` and `bsdtar`, and `test:e2e` needs `unzip`. `setup` checks for both on Linux. Every CI part installs `unzip` and `libarchive-tools` | Step 1 |
+| `mise.toml`, `.github/workflows/check.yml`, `dev/linux/Dockerfile` | The `setup` check, and the two packages in CI's install step and in the Linux container | Step 1 |
 | `frontend/DESIGN.md` | Selection: the row control, the page control, and the selection bar. The export toast's states. Each added before the screen that first needs it | Steps 1, 3, 4 |
 | `docs/OPERATIONS.md` | Exports (FR-028): the file's name, layout, and order, every manifest field, format version 1, checking with `SHA256SUMS` on Linux, macOS, and Windows, recognizing an incomplete export, the 10,000 limit, what an export guarantees and doesn't, protecting an export, untrusted values, and importing an exported message again | Step 7 |
 | `README.md` | Status: Slice 4 of 7 works, with export | Step 7 |

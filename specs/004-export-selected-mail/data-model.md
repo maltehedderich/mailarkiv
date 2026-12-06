@@ -44,13 +44,15 @@ The snapshot is dropped once the export leaves Sending or Waiting, so a finished
 | Sending | `sending` | Sending, `done` of `selected` | The browser's file request claimed it |
 | Sent | `sent` | Sent | The last byte of the file was written and flushed, and nothing was left out |
 | Incomplete | `incomplete` | Incomplete | The same, with at least one message left out |
-| Stopped | `stopped` | Stopped | A write failed, 60 s passed without progress, the session ended, the server stopped, or an original failed partway through its entry |
+| Stopped | `stopped` | Stopped | A write failed, 60 s passed without progress, the session ended, the server stopped while the export waited or sent, or an original failed partway through its entry |
 | Not started | `not_started` | Not started | 60 s passed with no file request |
 
 ```text
 Waiting ──file request──▶ Sending ──last byte──▶ Sent or Incomplete
    │                         │
-   └──60 s──▶ Not started    └──failure──▶ Stopped
+   ├──60 s──▶ Not started    └──failure──▶ Stopped
+   │
+   └──shutdown──▶ Stopped
 ```
 
 Sent, Incomplete, Stopped, and Not started are final. A selection refused at the POST never becomes a record; the page shows it as Not started from the POST's answer.
@@ -148,6 +150,8 @@ No new category. An export records Stored original missing and Stored original d
 
 `outcome` is the state's API word. `reason` is the stop or not-started reason, `originals_unavailable` for a POST refused by the check before the download, or empty. `slog` adds the time. Neither line holds an address, a name, a subject, a file name, or search words.
 
+A POST whose body breaks the syntax rules, or that names an unknown message, starts no export and logs nothing. `Stop` logs the end line of each export it ends, once.
+
 ## Bounds
 
 | Bound | Value | Source |
@@ -155,7 +159,7 @@ No new category. An export records Stored original missing and Stored original d
 | Messages per export | 1 to 10,000 | FR-003 |
 | POST body | 256 KiB | 10,000 IDs of up to 19 digits, with commas and the field name |
 | Window for the file request | 60 s from the start | FR-024 |
-| No progress | 60 s, the existing `transferStall` | FR-019 |
+| No progress | 60 s, `export.NoProgress`, the same bound as `web`'s `transferStall` for imports and single downloads | FR-019 |
 | Largest entry | 150,000,000 bytes, `archive.MaxSize` | Slice 1 |
 | Finished records kept | 1,000 | This plan |
 | Poll interval | 1 s, then 2, 5, and 10 s while MailArkiv can't be reached | This plan |
