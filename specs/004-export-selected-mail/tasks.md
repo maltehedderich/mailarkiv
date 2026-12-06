@@ -99,9 +99,9 @@ Writing these tasks against the code at commit `a2d1237` exposed places where th
 
 > **NOTE: Write these tests first, and ensure they fail before implementation.**
 
-- [ ] T009 [P] Extend `internal/identity/session_test.go`: `LookupSession` sets `Session.Key` to the SHA-256 of the token. `SessionActive(ctx, key)` is true for a live session. It is false after `SignOut`, after `SetPassword` for the session's account, once the injected clock reaches the session's expiry, and for a key with no row
-- [ ] T010 [P] Write `internal/archive/retrieve_test.go`: for each of seven synthetic samples (valid mail, broken MIME, non-UTF-8 text, no `Message-ID`, mixed line endings, NUL bytes, no final line break) and one generated original of 3,000,000 bytes, `OpenVerified` returns `CRC32` equal to `crc32.ChecksumIEEE` of the input, with `File` at offset 0 and reading back the same bytes
-- [ ] T011 [P] Extend `internal/archtest/archtest_test.go`
+- [X] T009 [P] Extend `internal/identity/session_test.go`: `LookupSession` sets `Session.Key` to the SHA-256 of the token. `SessionActive(ctx, key)` is true for a live session. It is false after `SignOut`, after `SetPassword` for the session's account, once the injected clock reaches the session's expiry, and for a key with no row
+- [X] T010 [P] Write `internal/archive/retrieve_test.go`: for each of seven synthetic samples (valid mail, broken MIME, non-UTF-8 text, no `Message-ID`, mixed line endings, NUL bytes, no final line break) and one generated original of 3,000,000 bytes, `OpenVerified` returns `CRC32` equal to `crc32.ChecksumIEEE` of the input, with `File` at offset 0 and reading back the same bytes
+- [X] T011 [P] Extend `internal/archtest/archtest_test.go`
   - Imports, from [the plan](plan.md#project-structure): `internal/export` uses `internal/archive`, `internal/collect`, `internal/identity`, and `internal/fault`. `internal/web` and `cmd/mailarkiv` add `internal/export`. `internal/exporttest` imports no module
   - No other module imports `internal/export`, and no non-test file imports `internal/exporttest`. `tableOwners` doesn't change, and `internal/export` writes no table
   - Add one bad in-memory source per new rule, including `internal/archive` → `internal/export`, `internal/collect` → `internal/export`, `internal/export` → `internal/web`, `internal/export` → `internal/sqlitedb`, and `internal/web` → `internal/exporttest`, so the checker can't pass on an empty tree
@@ -117,8 +117,8 @@ Writing these tasks against the code at commit `a2d1237` exposed places where th
 
 ### Implementation for Phase 2
 
-- [ ] T013 Add `SessionKey` (`[32]byte`, "the SHA-256 of a session's token, which is the `session` table's key"), `Session.Key` set by `LookupSession`, and `SessionActive(ctx, key)` to `internal/identity/identity.go` and `internal/identity/session.go`, to pass T009. `SessionActive` reads the row and its expiry with the injected clock on the reader pool, as `LookupSession` does, and changes nothing
-- [ ] T014 Change `openMatching` in `internal/archive/retrieve.go` to feed SHA-256 and CRC-32 through one `io.MultiWriter`, and add `CRC32 uint32` to `Original`, to pass T010
+- [X] T013 Add `SessionKey` (`[32]byte`, "the SHA-256 of a session's token, which is the `session` table's key"), `Session.Key` set by `LookupSession`, and `SessionActive(ctx, key)` to `internal/identity/identity.go` and `internal/identity/session.go`, to pass T009. `SessionActive` reads the row and its expiry with the injected clock on the reader pool, as `LookupSession` does, and changes nothing
+- [X] T014 Change `openMatching` in `internal/archive/retrieve.go` to feed SHA-256 and CRC-32 through one `io.MultiWriter`, and add `CRC32 uint32` to `Original`, to pass T010
 
 **Checkpoint**: `mise run check` passes. Single downloads behave as before, and `archtest` knows `export` and `exporttest`.
 
