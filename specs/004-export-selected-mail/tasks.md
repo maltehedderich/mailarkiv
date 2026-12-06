@@ -108,7 +108,7 @@ Writing these tasks against the code at commit `a2d1237` exposed places where th
 
 ### Test support for Phase 2
 
-- [ ] T012 [P] Write `internal/exporttest/exporttest.go`, standard library only
+- [X] T012 [P] Write `internal/exporttest/exporttest.go`, standard library only
   - `Check(t, file []byte) Result`: write the file to `t.TempDir()`, extract it with `unzip -q` into one folder and with `bsdtar -xf` into another, and run `sha256sum -c SHA256SUMS` and `shasum -a 256 -c SHA256SUMS` in each. When no `.eml` was exported, check that `SHA256SUMS` is empty instead. Both extractions must hold the same bytes
   - Read the file with `archive/zip` and check the layout in [the contract](contracts/export-file.md#layout): `messages/<sha256>.eml` entries, then `SHA256SUMS`, then `manifest.json`; at most 10,002 entries; ASCII names; no directory entries; method 0; flag bit 3 clear; the creator is MS-DOS with no Unix mode. Walk the local headers from offset 0 and check that each holds the entry's CRC-32 and both sizes, so a streaming reader needs nothing else
   - Decode `manifest.json` strictly into a typed `Manifest` with every version 1 field in the contract, and check: every `.eml`'s SHA-256 equals its name, its `SHA256SUMS` line, and its manifest entry's `sha256` and `path`; `SHA256SUMS` lists exactly the `.eml` entries, in order; `counts` agree with the entries; `result` is `complete` exactly when `left_out` is 0. Return the entries' bytes in order and the manifest

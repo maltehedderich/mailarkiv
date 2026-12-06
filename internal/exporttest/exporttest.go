@@ -665,6 +665,9 @@ func checkManifest(m Manifest, emls []entry) error {
 			return fmt.Errorf("%s has status %q", where, message.Status)
 		}
 	}
+	if next != len(emls) {
+		return fmt.Errorf("the file has %d .eml entries, but the manifest lists %d as exported", len(emls), next)
+	}
 	return nil
 }
 

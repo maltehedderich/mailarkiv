@@ -331,6 +331,14 @@ func TestCheckRefusesWhatTheContractForbids(t *testing.T) {
 			want: "was left out but has path",
 		},
 		{
+			name: "an .eml the manifest calls left out",
+			draft: func(d *draft) {
+				d.message(1)["path"] = nil
+				d.message(1)["status"] = "left_out_original_damaged"
+			},
+			want: "the manifest lists 1 as exported",
+		},
+		{
 			name: "manifest entries in another order than the files",
 			draft: func(d *draft) {
 				messages := d.manifest["messages"].([]any)
