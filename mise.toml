@@ -31,6 +31,8 @@ description = "Install project dependencies from the lockfiles"
 run = [
   # mimalloc's C code in the static search program builds with musl-gcc.
   "{% if os() == 'linux' %}command -v musl-gcc >/dev/null || { echo 'Install musl-gcc: sudo apt-get install musl-tools' >&2; exit 1; }{% endif %}",
+  # Tests extract every export file with both tools. macOS has both.
+  "{% if os() == 'linux' %}command -v unzip >/dev/null && command -v bsdtar >/dev/null || { echo 'Install unzip and bsdtar: sudo apt-get install unzip libarchive-tools' >&2; exit 1; }{% endif %}",
   "cd frontend && bun install --frozen-lockfile && bunx playwright install chromium",
   "go mod download",
   "cd mailarkiv-search && cargo fetch --locked",

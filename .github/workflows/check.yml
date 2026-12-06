@@ -57,8 +57,10 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5
       # musl-tools gives musl-gcc, which builds the search program's C code.
-      - name: Install strace and musl-tools
-        run: sudo apt-get update && sudo apt-get install --yes strace musl-tools
+      # The tests extract export files with unzip and with bsdtar, from
+      # libarchive-tools. Every part runs `mise run setup`, which checks for both.
+      - name: Install strace, musl-tools, unzip, and bsdtar
+        run: sudo apt-get update && sudo apt-get install --yes strace musl-tools unzip libarchive-tools
       - name: Cache Go builds and modules
         uses: actions/cache@v6
         with:

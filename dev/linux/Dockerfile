@@ -4,11 +4,11 @@ FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1
 
 COPY --from=ghcr.io/jdx/mise:2026.11.14@sha256:7178a0bc7eb30d5090f81237fc0a7830f57e52126b9d8df656e24547437a1e53 /usr/local/bin/mise /usr/local/bin/mise
 
-# build-essential gives the C compiler that `go test -race` needs. strace and
-# musl-tools are the packages CI installs.
+# build-essential gives the C compiler that `go test -race` needs. strace,
+# musl-tools, unzip, and libarchive-tools are the packages CI installs.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        build-essential ca-certificates curl git musl-tools strace unzip xz-utils \
+        build-essential ca-certificates curl git libarchive-tools musl-tools strace unzip xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Chromium's system libraries, from the Playwright version the frontend locks.
