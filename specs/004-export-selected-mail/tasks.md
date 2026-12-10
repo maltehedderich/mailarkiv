@@ -223,19 +223,19 @@ Writing these tasks against the code at commit `a2d1237` exposed places where th
 
 > **NOTE: Write these tests first, and ensure they fail before implementation.**
 
-- [ ] T041 [P] [US1] Write `frontend/src/lib/selection/selection.test.ts` for every rule in [the data model's selection tables](data-model.md#selection), with a stubbed `sessionStorage`
+- [X] T041 [P] [US1] Write `frontend/src/lib/selection/selection.test.ts` for every rule in [the data model's selection tables](data-model.md#selection), with a stubbed `sessionStorage`
   - The scope is `{ kind: "list" }` or `{ kind: "search", query }`, where `query` is the search's words and filters as `readForm` gives them, without `page`. Two forms that differ only in field order or page have the same scope
   - A row's control adds or removes one row. The page control adds every row on the page, or removes them when all are selected. An addition that would pass 10,000 adds nothing and returns the reason "One export holds at most 10,000 messages"
   - Another page, opening a message and closing it, another screen, and reload keep the selection, read back from `sessionStorage`. A new scope empties it and takes the scope. Clear and sign-out empty it. Export changes nothing. `remove(ids)` drops the named IDs
   - `count` and `totalSize` match the stored map, and the stored JSON of 10,000 entries is under 300 KB
-- [ ] T042 [P] [US1] Write `frontend/tests/e2e/selection.spec.ts`: import 60 synthetic messages so the list has two pages. Select 3 rows on page 1 and 2 on page 2: the bar shows 5 and their total size, Clear, and Export (US1 scenario 1). Page 3 of the list, opening a message and closing it, Status and back, and a reload keep the 5. A search, a changed filter, Clear, and sign-out each empty it. After an export finishes, the 5 are still selected (US1 scenario 9, 10, and 12)
+- [X] T042 [P] [US1] Write `frontend/tests/e2e/selection.spec.ts`: import 60 synthetic messages so the list has two pages. Select 3 rows on page 1 and 2 on page 2: the bar shows 5 and their total size, Clear, and Export (US1 scenario 1). Page 3 of the list, opening a message and closing it, Status and back, and a reload keep the 5. A search, a changed filter, Clear, and sign-out each empty it. After an export finishes, the 5 are still selected (US1 scenario 9, 10, and 12)
 
 ### Implementation for User Story 1
 
-- [ ] T043 [US1] Extend `frontend/DESIGN.md` under Lists and rows: the page control in the list's heads, its mixed state, and how the bar says the limit was reached
-- [ ] T044 [US1] Change `frontend/src/lib/selection/selection.svelte.ts` to pass T041: the scope, `sessionStorage` under one key per tab, the limit, `selectPage`, `remove`, and the reason for a refused addition. Keep each rule in a function the test calls without a component
-- [ ] T045 [US1] Add the page control to `frontend/src/lib/components/MessageTable.svelte`. In `frontend/src/routes/(app)/+page.svelte`, set the scope from the shown list or search, so a new search or a switch between the list and a search empties the selection, and a snapshot restored on back keeps it. Show the limit's reason in `SelectionBar.svelte` and announce it
-- [ ] T046 [US1] Change the sign-out flow in `frontend/src/routes/(app)/+layout.svelte` to empty the selection beside `clearSignedIn`
+- [X] T043 [US1] Extend `frontend/DESIGN.md` under Lists and rows: the page control in the list's heads, its mixed state, and how the bar says the limit was reached
+- [X] T044 [US1] Change `frontend/src/lib/selection/selection.svelte.ts` to pass T041: the scope, `sessionStorage` under one key per tab, the limit, `selectPage`, `remove`, and the reason for a refused addition. Keep each rule in a function the test calls without a component
+- [X] T045 [US1] Add the page control to `frontend/src/lib/components/MessageTable.svelte`. In `frontend/src/routes/(app)/+page.svelte`, set the scope from the shown list or search, so a new search or a switch between the list and a search empties the selection, and a snapshot restored on back keeps it. Show the limit's reason in `SelectionBar.svelte` and announce it
+- [X] T046 [US1] Change the sign-out flow in `frontend/src/routes/(app)/+layout.svelte` to empty the selection beside `clearSignedIn`
 
 **Checkpoint**: `mise run check` passes. US1's acceptance scenarios 1 to 12 hold.
 

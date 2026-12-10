@@ -64,7 +64,11 @@
         type="checkbox"
         aria-label={selectionName(shown)}
         checked={selection.has(message.id)}
-        onchange={() => selection.toggle(message.id, message.size)}
+        onchange={(event) => {
+          selection.toggle(message.id, message.size);
+          // A refused addition changes nothing, so the box goes back.
+          event.currentTarget.checked = selection.has(message.id);
+        }}
       />
     </label>
   {/if}

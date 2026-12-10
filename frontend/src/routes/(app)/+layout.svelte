@@ -11,6 +11,7 @@
   import { getSession, signOut } from "#lib/api.js";
   import Logo from "#lib/components/Logo.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
+  import { selection } from "#lib/selection/selection.svelte.js";
   import { clearSignedIn, signInPath, watchSession } from "#lib/session.js";
 
   import type { LayoutProps } from "./$types";
@@ -76,8 +77,9 @@
     // A marked 401 means the session had already ended, so the browser is
     // signed out either way. Clearing the flag keeps the session-ended
     // message off this sign-in page. The push lets Back reach the list, whose
-    // load then opens sign-in again.
+    // load then opens sign-in again. The selection empties with the session.
     clearSignedIn();
+    selection.clear();
     await goto("/sign-in");
   }
 </script>

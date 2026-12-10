@@ -42,7 +42,11 @@
     type SearchForm as Form,
   } from "#lib/search/form.js";
   import { reachNote } from "#lib/search/outcome.js";
-  import { selection } from "#lib/selection/selection.svelte.js";
+  import {
+    LIST_SCOPE,
+    searchScope,
+    selection,
+  } from "#lib/selection/selection.svelte.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
@@ -166,11 +170,15 @@
       return;
     }
     nothingToSearch = reading.kind === "list";
+    // New words or filters, or the list again, start a new selection. The
+    // same search again keeps it.
     if (reading.kind !== "search") {
+      selection.switchTo(LIST_SCOPE);
       searches++;
       search = null;
       return;
     }
+    selection.switchTo(searchScope(reading.query));
     void runSearch(reading.query, null);
   }
 
@@ -182,6 +190,7 @@
   }
 
   function clearSearch() {
+    selection.switchTo(LIST_SCOPE);
     searches++;
     form = emptyForm();
     dayProblem = null;
@@ -254,14 +263,6 @@
     if (href !== null) await goto(href, { replace: true });
   }
 
-  /** The rows shown, or null while none have arrived. */
-  const shownItems = $derived.by(() => {
-    if (showingResults) {
-      return search?.result?.kind === "ok" ? search.result.value.items : null;
-    }
-    return list?.kind === "ok" ? list.value.items : null;
-  });
-
   /** Whether the list or the results show, even as skeleton rows. */
   const tableShown = $derived(
     showingResults
@@ -272,12 +273,15 @@
           !(list?.kind === "ok" && list.value.total === 0),
   );
 
-  // The selection holds only rows the page shows, so another page, a search,
-  // or the list again empties it. A refresh of the same rows keeps it.
+  // The selection reads as empty under another list or search than its own,
+  // and stays stored. A reload or Back shows the list before the snapshot
+  // restores the search, so only a submitted search or Clear empties it.
+  const shownScope = $derived(
+    showingResults && search !== null ? searchScope(search.query) : LIST_SCOPE,
+  );
   $effect(() => {
-    if (shownItems === null) return;
-    const ids = shownItems.map((message) => message.id);
-    untrack(() => selection.retain(ids));
+    const scope = shownScope;
+    untrack(() => selection.show(scope));
   });
 
   const wanted = $derived(wantedPage(data.pageParam));
