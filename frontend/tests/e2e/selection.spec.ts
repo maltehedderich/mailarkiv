@@ -78,14 +78,15 @@ function selected(page: Page) {
   return page.getByRole("status").filter({ hasText: /selected$|selected\s/ });
 }
 
-async function expectSelected(page: Page, count: number) {
+/** `size` is each message's, which is SIZE unless the test says otherwise. */
+async function expectSelected(page: Page, count: number, size = SIZE) {
   if (count === 0) {
     await expect(selected(page)).toHaveText("No messages selected");
     return;
   }
   const shown = new Intl.NumberFormat("en-US").format(count);
   await expect(selected(page)).toHaveText(
-    new RegExp(`^${shown} selected\\s*${formatSize(count * SIZE)}$`),
+    new RegExp(`^${shown} selected\\s*${formatSize(count * size)}$`),
   );
 }
 
@@ -314,4 +315,107 @@ test("an addition past 10,000 changes nothing, and the bar says why", async ({
   await expect(page.getByText(LIMIT_REASON)).toHaveCount(0);
   await box.check();
   await expectSelected(page, 1);
+});
+
+/** A customer's order, all of one size whatever the number. */
+function order(index: number): Buffer {
+  const number = String(index).padStart(3, "0");
+  return Buffer.from(
+    `From: kunde@example.test\r\nSubject: Order ${number}\r\n\r\nOrder ${number}.\r\n`,
+  );
+}
+
+test("Select all takes every result of a search, on pages not opened", async ({
+  page,
+}) => {
+  await signIn(page);
+  for (let index = 1; index <= 312; index++) {
+    const answer = await page.request.post(`${server.origin}/api/imports`, {
+      headers: { "MailArkiv-File-Name": `order-${index}.eml` },
+      data: order(index),
+    });
+    expect(answer.status()).toBe(201);
+  }
+  await importMany(page, 8);
+  await page.reload();
+
+  // A sender search, retried until every order is indexed.
+  const filters = page.getByRole("group", { name: "Filters" });
+  await filters.getByRole("button", { name: /^From(:|$)/ }).click();
+  const editor = page.getByRole("dialog", { name: "From filter" });
+  await editor.getByLabel("From", { exact: true }).fill("kunde");
+  await editor.getByRole("button", { name: "Apply" }).click();
+  await expect(async () => {
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(
+      page.getByText("312 messages match.", { exact: true }),
+    ).toBeVisible({ timeout: 1_000 });
+    await expect(page.getByText(/searched yet/)).toHaveCount(0);
+  }).toPass({ timeout: SEARCHABLE_WITHIN_MS });
+  await expect(rows(page, "Search results")).toHaveCount(50);
+  await check(page, [0], "Search results");
+
+  await page.getByRole("button", { name: "Select all 312 results" }).click();
+  const size = order(1).length;
+  await expectSelected(page, 312, size);
+  await expectChecked(page, [0, 49], "Search results");
+
+  // The last page was never opened, and its 12 rows are selected.
+  const next = pages(page).getByRole("button", { name: "Next page" });
+  for (let turn = 1; turn <= 6; turn++) await next.click();
+  await expect(pages(page)).toContainText("301–312 of 312");
+  await expect(rows(page, "Search results")).toHaveCount(12);
+  await expect(
+    page.getByRole("checkbox", { name: "Select this page" }),
+  ).toBeChecked();
+
+  // Clearing one row keeps every other result.
+  await boxes(page, "Search results").nth(3).uncheck();
+  await expectSelected(page, 311, size);
+  await expectChecked(page, [2, 4], "Search results");
+});
+
+test("Select all on the full list takes every message", async ({ page }) => {
+  await signIn(page);
+  await importMany(page, 60);
+  await page.reload();
+  await expect(pages(page)).toContainText("1–50 of 60");
+
+  await page.getByRole("button", { name: "Select all 60 messages" }).click();
+  await expectSelected(page, 60);
+  await pages(page).getByRole("link", { name: "Next page" }).click();
+  await expect(rows(page)).toHaveCount(10);
+  await expect(
+    page.getByRole("checkbox", { name: "Select this page" }),
+  ).toBeChecked();
+});
+
+test("without search, list rows can be selected and exported, and Select all offers no search", async ({
+  page,
+}) => {
+  await server.stop();
+  server = await startServer({ search: "missing" });
+  await server.createAccount(EMAIL, PASSWORD);
+  await signIn(page);
+  await importMany(page, 3);
+  await page.reload();
+
+  await page.getByLabel("Search messages").fill("message");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText(/^Search is unavailable\./)).toBeVisible();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(
+    page.getByRole("button", { name: /^Select all .*results?$/ }),
+  ).toHaveCount(0);
+
+  await check(page, [0, 2]);
+  await expectSelected(page, 2);
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  expect(await (await saved).failure()).toBeNull();
+  const toast = page
+    .getByRole("region", { name: "Notifications" })
+    .getByRole("listitem");
+  await expect(toast).toContainText("Sent");
+  await expect(toast).toContainText("The file holds 2 messages.");
 });

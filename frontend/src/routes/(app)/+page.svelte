@@ -26,6 +26,7 @@
   import MessageTable from "#lib/components/MessageTable.svelte";
   import ResultsHeader from "#lib/components/ResultsHeader.svelte";
   import SearchForm from "#lib/components/SearchForm.svelte";
+  import SelectAll from "#lib/components/SelectAll.svelte";
   import SelectionBar from "#lib/components/SelectionBar.svelte";
   import {
     pageHref,
@@ -42,6 +43,7 @@
     type SearchForm as Form,
   } from "#lib/search/form.js";
   import { reachNote } from "#lib/search/outcome.js";
+  import { NARROW_NOTE, selectAllOffer } from "#lib/selection/select-all.js";
   import {
     LIST_SCOPE,
     searchScope,
@@ -284,6 +286,27 @@
     untrack(() => selection.show(scope));
   });
 
+  // Select all takes the total the pager shows. While a search turns its
+  // page, the last page answered keeps it in place.
+  const offer = $derived.by(() => {
+    if (!tableShown) return selectAllOffer({ kind: "list", total: null });
+    if (showingResults && search !== null) {
+      const { query, result, shown } = search;
+      return selectAllOffer({
+        kind: "search",
+        query,
+        result:
+          result === null && shown !== null
+            ? { kind: "ok", value: shown }
+            : result,
+      });
+    }
+    return selectAllOffer({
+      kind: "list",
+      total: settled?.result.kind === "ok" ? settled.result.value.total : null,
+    });
+  });
+
   const wanted = $derived(wantedPage(data.pageParam));
 
   // SvelteKit announces the title after each navigation, and only when it
@@ -421,7 +444,11 @@
     title="Messages"
     pager={showingResults ? searchPager : pager}
     bind:heading
-  />
+  >
+    {#snippet actions()}
+      {#if offer.kind === "offered"}<SelectAll {offer} />{/if}
+    {/snippet}
+  </ListHeader>
 
   <div class="body">
     <SearchForm
@@ -441,6 +468,7 @@
         query={search?.query ?? null}
         {nothingToSearch}
         reach={search?.shown ? SEARCH_MAX_PAGE * search.shown.pageSize : null}
+        note={offer.kind === "narrow" ? NARROW_NOTE : null}
       />
     {/if}
     {#if tableShown}

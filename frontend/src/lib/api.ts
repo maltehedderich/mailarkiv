@@ -908,6 +908,117 @@ export async function searchMessages(
   );
 }
 
+/** A message Select all takes: its ID and size. */
+export interface SelectedMessage {
+  id: number;
+  size: number;
+}
+
+/** Select all found more messages than one export holds. */
+export type TooMany = { kind: "too_many"; total: number };
+
+export type ListSelection = ApiResult<SelectedMessage[]> | TooMany;
+
+export interface FoundMessages {
+  /** In list order. */
+  messages: SelectedMessage[];
+  /** Messages the search couldn't look at yet, so none of them is here. */
+  notIncluded: number;
+  /** The words had nothing to search for, so these are the list's. */
+  fullList: boolean;
+}
+
+export type SearchSelection =
+  | ApiResult<FoundMessages>
+  | TooMany
+  | Exclude<
+      SearchResult,
+      { kind: "ok" | "session_ended" | "unavailable" | "page_too_deep" }
+    >;
+
+/** Every message in the list, for Select all. */
+export async function selectAllMessages(
+  fetch: Fetch = globalThis.fetch,
+): Promise<ListSelection> {
+  const reply = await send(fetch, "GET", "/api/messages/ids");
+  if (reply.kind === "timed_out") return { kind: "unavailable" };
+  if (reply.kind !== "answer") return reply;
+  if (reply.status === 200) {
+    const messages = parseAll(
+      field(reply.body, "messages"),
+      parseSelectedMessage,
+    );
+    return messages === null
+      ? { kind: "unavailable" }
+      : { kind: "ok", value: messages };
+  }
+  return parseTooMany(reply.status, reply.body, ["too_many_messages"]);
+}
+
+/** Every message a search finds, for Select all. The page isn't sent. */
+export async function selectAllResults(
+  query: Omit<SearchQuery, "page">,
+  fetch: Fetch = globalThis.fetch,
+): Promise<SearchSelection> {
+  const reply = await send(fetch, "POST", "/api/search/ids", {
+    body: {
+      words: query.words,
+      from: query.from,
+      to: query.to,
+      subject: query.subject,
+      attachment: query.attachment,
+      list_date_from: query.listDateFrom,
+      list_date_before: query.listDateBefore,
+      has_attachments: query.hasAttachments,
+    },
+  });
+  if (reply.kind === "timed_out") return { kind: "unavailable" };
+  if (reply.kind !== "answer") return reply;
+  if (reply.status === 200) {
+    const messages = parseAll(
+      field(reply.body, "messages"),
+      parseSelectedMessage,
+    );
+    const notIncluded = field(reply.body, "not_included");
+    const fullList = field(reply.body, "full_list");
+    return messages === null ||
+      !isCount(notIncluded) ||
+      typeof fullList !== "boolean"
+      ? { kind: "unavailable" }
+      : { kind: "ok", value: { messages, notIncluded, fullList } };
+  }
+  if (reply.status === 409) {
+    // A search with nothing to search for answers as the list does.
+    return parseTooMany(reply.status, reply.body, [
+      "too_many_results",
+      "too_many_messages",
+    ]);
+  }
+  const refusal = parseSearchRefusal(reply.status, reply.body);
+  return refusal === null || refusal.kind === "page_too_deep"
+    ? { kind: "unavailable" }
+    : refusal;
+}
+
+function parseSelectedMessage(value: unknown): SelectedMessage | null {
+  const id = field(value, "id");
+  const size = field(value, "size");
+  return isCount(id) && isCount(size) ? { id, size } : null;
+}
+
+function parseTooMany(
+  status: number,
+  body: unknown,
+  errors: readonly string[],
+): TooMany | { kind: "unavailable" } {
+  const total = field(body, "total");
+  return status === 409 &&
+    errors.includes(String(field(body, "error"))) &&
+    isCount(total)
+    ? { kind: "too_many", total }
+    : { kind: "unavailable" };
+}
+
 /** Why a rebuild didn't start. */
 export type RebuildResult =
   | ApiResult<RunningRebuild>
@@ -1381,12 +1492,13 @@ type Reply =
   | TimedOut;
 
 /**
- * Sends a request that changes something. A timeout is told apart, because
- * after a sign-in's 150 seconds the screen says so. A 204's body is null.
+ * Sends a request that changes something, or a GET whose refusals carry a
+ * body. A timeout is told apart, because after a sign-in's 150 seconds the
+ * screen says so. A 204's body is null.
  */
 async function send(
   fetch: Fetch,
-  method: "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   { body, signsIn = false }: { body?: object; signsIn?: boolean } = {},
 ): Promise<Reply> {

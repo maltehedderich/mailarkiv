@@ -50,7 +50,10 @@ export class Selection {
     this.#shown === null || sameScope(this.#shown, this.#scope),
   );
 
-  /** Why the last addition was refused, a new object at each refusal. */
+  /**
+   * Why messages asked for aren't selected: a refused addition, or what
+   * Select all couldn't take. A new object each time, until the next change.
+   */
   refusal = $state.raw<{ reason: string } | null>(null);
 
   constructor(storage: () => Storage = () => sessionStorage) {
@@ -131,6 +134,32 @@ export class Selection {
     return this.#changed();
   }
 
+  /**
+   * Select all's answer for scope: every message it held when asked, which
+   * replace the selection. `reason` says what it couldn't take. An answer
+   * for a list or search no longer on screen changes nothing.
+   */
+  selectAll(
+    scope: Scope,
+    rows: readonly Row[],
+    reason: string | null = null,
+  ): void {
+    if (!this.#onScreen(scope)) return;
+    if (rows.length > MAX_SELECTED) {
+      this.#refuse();
+      return;
+    }
+    this.#take(scope);
+    for (const { id, size } of rows) this.#sizes.set(id, size);
+    this.#changed();
+    if (reason !== null) this.refusal = { reason };
+  }
+
+  /** Says why Select all for scope selected nothing, while it is on screen. */
+  refuseAll(scope: Scope, reason: string): void {
+    if (this.#onScreen(scope)) this.refusal = { reason };
+  }
+
   pageState(ids: readonly number[]): PageState {
     const selected = ids.filter((id) => this.has(id)).length;
     if (selected === 0) return "none";
@@ -147,6 +176,10 @@ export class Selection {
   clear(): void {
     this.#take(this.#shown ?? this.#scope);
     this.#changed();
+  }
+
+  #onScreen(scope: Scope): boolean {
+    return sameScope(this.#shown ?? this.#scope, scope);
   }
 
   /** A change on screen first replaces a selection made elsewhere. */

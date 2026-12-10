@@ -17,9 +17,9 @@ const (
 	maxSearchText = 1000
 )
 
-// searchRequest holds each field undecoded, so a field of the wrong type
-// breaks only its own rule. Every field is required.
-type searchRequest struct {
+// searchFields are a search's words and filters, each undecoded, so a field
+// of the wrong type breaks only its own rule. Every field is required.
+type searchFields struct {
 	Words          json.RawMessage `json:"words"`
 	From           json.RawMessage `json:"from"`
 	To             json.RawMessage `json:"to"`
@@ -28,12 +28,30 @@ type searchRequest struct {
 	ListDateFrom   json.RawMessage `json:"list_date_from"`
 	ListDateBefore json.RawMessage `json:"list_date_before"`
 	HasAttachments json.RawMessage `json:"has_attachments"`
-	Page           json.RawMessage `json:"page"`
+}
+
+// searchRequest is POST /api/search's body: the words and filters, and the
+// page.
+type searchRequest struct {
+	searchFields
+	Page json.RawMessage `json:"page"`
 }
 
 // parse checks every field and returns the search, or the names of the
 // fields that break their rules, in body order.
 func (request searchRequest) parse() (search.Query, []string) {
+	query, invalid := request.searchFields.parse()
+	page, ok := strictDecode[int](request.Page)
+	if !ok || page < 1 {
+		invalid = append(invalid, "page")
+	}
+	query.Page = page
+	return query, invalid
+}
+
+// parse checks every field and returns the search without a page, or the
+// names of the fields that break their rules, in body order.
+func (request searchFields) parse() (search.Query, []string) {
 	var query search.Query
 	var invalid []string
 	text := func(name string, raw json.RawMessage, into *string) {
@@ -62,11 +80,6 @@ func (request searchRequest) parse() (search.Query, []string) {
 		invalid = append(invalid, "has_attachments")
 	}
 	query.HasAttachments = hasAttachments
-	page, ok := strictDecode[int](request.Page)
-	if !ok || page < 1 {
-		invalid = append(invalid, "page")
-	}
-	query.Page = page
 	return query, invalid
 }
 
@@ -88,28 +101,8 @@ func searchMessages(s *server, w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := s.search.Search(r.Context(), query)
-	if unavailable, ok := errors.AsType[*search.UnavailableError](err); ok {
-		var next *string
-		if unavailable.NextStartAt != nil {
-			formatted := formatTime(*unavailable.NextStartAt)
-			next = &formatted
-		}
-		writeJSON(w, http.StatusServiceUnavailable, struct {
-			Error       string  `json:"error"`
-			Cause       string  `json:"cause"`
-			NextStartAt *string `json:"next_start_at"`
-		}{"search_unavailable", unavailable.Cause.String(), next})
-		return
-	}
-	switch {
-	case errors.Is(err, search.ErrTookTooLong):
-		writeError(w, http.StatusUnprocessableEntity, "search_took_too_long")
-		return
-	case errors.Is(err, search.ErrDidNotAnswer):
-		writeError(w, http.StatusServiceUnavailable, "search_did_not_answer")
-		return
-	case err != nil:
-		s.writeInternalError(w, r, err)
+	if err != nil {
+		s.writeSearchError(w, r, err)
 		return
 	}
 	items, err := s.encodeMessages(r.Context(), result.Rows)
@@ -126,6 +119,32 @@ func searchMessages(s *server, w http.ResponseWriter, r *http.Request) {
 		FullList        bool          `json:"full_list"`
 		MayBeIncomplete bool          `json:"may_be_incomplete"`
 	}{items, query.Page, archive.PageSize, result.Total, result.NotIncluded, result.FullList, result.MayBeIncomplete})
+}
+
+// writeSearchError answers a search that failed, the same way for every
+// route that searches.
+func (s *server) writeSearchError(w http.ResponseWriter, r *http.Request, err error) {
+	if unavailable, ok := errors.AsType[*search.UnavailableError](err); ok {
+		var next *string
+		if unavailable.NextStartAt != nil {
+			formatted := formatTime(*unavailable.NextStartAt)
+			next = &formatted
+		}
+		writeJSON(w, http.StatusServiceUnavailable, struct {
+			Error       string  `json:"error"`
+			Cause       string  `json:"cause"`
+			NextStartAt *string `json:"next_start_at"`
+		}{"search_unavailable", unavailable.Cause.String(), next})
+		return
+	}
+	switch {
+	case errors.Is(err, search.ErrTookTooLong):
+		writeError(w, http.StatusUnprocessableEntity, "search_took_too_long")
+	case errors.Is(err, search.ErrDidNotAnswer):
+		writeError(w, http.StatusServiceUnavailable, "search_did_not_answer")
+	default:
+		s.writeInternalError(w, r, err)
+	}
 }
 
 type rebuildJSON struct {

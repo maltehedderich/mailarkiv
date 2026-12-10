@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,8 +62,10 @@ func Routes() []Route {
 		{Method: http.MethodPost, Path: "/api/imports", Access: SignedIn, Handler: importFile},
 		{Method: http.MethodGet, Path: "/api/messages", Access: SignedIn, Handler: listMessages},
 		{Method: http.MethodGet, Path: "/api/processing-problems", Access: SignedIn, Handler: listProcessingProblems},
+		{Method: http.MethodGet, Path: "/api/messages/ids", Access: SignedIn, Handler: listMessageIDs},
 		{Method: http.MethodGet, Path: "/api/messages/{id}", Access: SignedIn, Handler: readHistory},
 		{Method: http.MethodPost, Path: "/api/search", Access: SignedIn, Handler: searchMessages},
+		{Method: http.MethodPost, Path: "/api/search/ids", Access: SignedIn, Handler: selectSearchResults},
 		{Method: http.MethodPost, Path: "/api/search/rebuild", Access: SignedIn, Handler: startRebuild},
 		{Method: http.MethodGet, Path: "/api/messages/{id}/original", Access: SignedIn, Handler: downloadOriginal, NoSession: redirectToSignIn},
 		{Method: http.MethodGet, Path: "/api/messages/{id}/content", Access: SignedIn, Handler: readContent},
@@ -104,6 +107,9 @@ type Deps struct {
 	// Processing reads originals for the message view.
 	Processing *processing.Viewer
 	Export     *export.Module
+	// selectLimit, if set, replaces the export's limit as the most messages
+	// Select all takes. Only tests set it.
+	selectLimit int
 }
 
 type server struct {
@@ -117,6 +123,9 @@ type server struct {
 	search     *search.Module
 	processing *processing.Viewer
 	exports    *export.Module
+	// selectLimit is the most messages Select all takes, so a selection
+	// never holds more than one export can.
+	selectLimit int
 }
 
 // New returns the server's handler.
@@ -125,19 +134,7 @@ func New(deps Deps) http.Handler {
 }
 
 func newHandler(deps Deps, routes []Route) http.Handler {
-	s := &server{
-		logger:     deps.Logger,
-		static:     Static(deps.Files),
-		identity:   deps.Identity,
-		archive:    deps.Archive,
-		status:     deps.Status,
-		labels:     deps.Labels,
-		collect:    deps.Collect,
-		search:     deps.Search,
-		processing: deps.Processing,
-		exports:    deps.Export,
-	}
-
+	s := newServer(deps)
 	mux := http.NewServeMux()
 	for _, route := range routes {
 		mux.Handle(route.pattern(), s.guard(route))
@@ -147,6 +144,22 @@ func newHandler(deps Deps, routes []Route) http.Handler {
 	mux.HandleFunc(apiPrefix, s.unknownAPI)
 
 	return withHeaders(withCrossOriginCheck(mux))
+}
+
+func newServer(deps Deps) *server {
+	return &server{
+		logger:      deps.Logger,
+		static:      Static(deps.Files),
+		identity:    deps.Identity,
+		archive:     deps.Archive,
+		status:      deps.Status,
+		labels:      deps.Labels,
+		collect:     deps.Collect,
+		search:      deps.Search,
+		processing:  deps.Processing,
+		exports:     deps.Export,
+		selectLimit: cmp.Or(deps.selectLimit, export.MaxMessages),
+	}
 }
 
 // guard applies the route's access rule before its handler runs. A handler that

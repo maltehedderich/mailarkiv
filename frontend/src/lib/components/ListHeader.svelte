@@ -1,19 +1,23 @@
 <script lang="ts">
-  import type { ComponentProps } from "svelte";
+  import type { ComponentProps, Snippet } from "svelte";
 
   import Pager from "./Pager.svelte";
 
-  // A list's header: its heading, and the pager once there is a page to show.
+  // A list's header: its heading, any actions on the whole list, and the
+  // pager once there is a page to show.
 
   let {
     title,
     pager,
+    actions,
     heading = $bindable(),
   }: {
     title: string;
     /** Without a label, the spoken range starts with the title. */
     pager:
       (Omit<ComponentProps<typeof Pager>, "label"> & { label?: string }) | null;
+    /** Before the pager, such as Select all, which takes its total. */
+    actions?: Snippet;
     /** Focused only when the content it heads was replaced. */
     heading?: HTMLHeadingElement;
   } = $props();
@@ -24,6 +28,7 @@
      next Next was then 2,100 px down at 1280 px wide, and 4,000 at 360. -->
 <header class="list-header">
   <h1 bind:this={heading} tabindex="-1">{title}</h1>
+  {@render actions?.()}
   {#if pager !== null}
     <Pager {...pager} label={pager.label ?? title} />
   {/if}
@@ -39,7 +44,6 @@
     z-index: 2;
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-16);
     height: var(--header-height);
     padding: 0 var(--header-inset);
@@ -53,7 +57,9 @@
     scroll-padding-top: var(--header-height);
   }
 
+  /* Pushes what follows to the end, the pager last. */
   h1 {
+    margin-inline-end: auto;
     font-size: var(--size-section);
     font-weight: var(--weight-strong);
     letter-spacing: var(--tracking-section);

@@ -23,6 +23,8 @@ import {
   removeSource,
   resumeSource,
   searchMessages,
+  selectAllMessages,
+  selectAllResults,
   SIGN_IN_TIMEOUT_MS,
   signIn,
   signOut,
@@ -3006,6 +3008,210 @@ describe("parseExport", () => {
 
   test("refuses a body without the export", () => {
     expect(parseExport(STARTED.export)).toBeNull();
+  });
+});
+
+describe("selectAllMessages", () => {
+  const messages = [
+    { id: 17, size: 18_234 },
+    { id: 12, size: 4_000 },
+  ];
+
+  test("reads every message's ID and size in list order", async () => {
+    const { fetch, calls } = answer(200, { messages });
+    expect(await selectAllMessages(fetch)).toEqual({
+      kind: "ok",
+      value: messages,
+    });
+    expect(calls[0].url).toBe("/api/messages/ids");
+    expect(calls[0].init?.method).toBe("GET");
+    expect(calls[0].init?.body).toBeUndefined();
+  });
+
+  test("reads an empty archive", async () => {
+    const { fetch } = answer(200, { messages: [] });
+    expect(await selectAllMessages(fetch)).toEqual({ kind: "ok", value: [] });
+  });
+
+  test("reads a list past the limit with its total", async () => {
+    const { fetch } = answer(409, {
+      error: "too_many_messages",
+      total: 12_811,
+    });
+    expect(await selectAllMessages(fetch)).toEqual({
+      kind: "too_many",
+      total: 12_811,
+    });
+  });
+
+  test("a marked 401 means the session ended", async () => {
+    const { fetch } = answer(401, { error: "no_session" });
+    expect(await selectAllMessages(fetch)).toEqual({ kind: "session_ended" });
+  });
+
+  test.each([
+    ["an unmarked 200", answer(200, { messages }, { marked: false }).fetch],
+    ["no messages", answer(200, {}).fetch],
+    ["a message without a size", answer(200, { messages: [{ id: 17 }] }).fetch],
+    [
+      "a size that isn't a count",
+      answer(200, { messages: [{ id: 17, size: -1 }] }).fetch,
+    ],
+    [
+      "a past-the-limit answer without its total",
+      answer(409, { error: "too_many_messages" }).fetch,
+    ],
+    [
+      "a search's past-the-limit answer",
+      answer(409, { error: "too_many_results", total: 12_811 }).fetch,
+    ],
+    ["a server error", answer(500, { error: "internal_error" }).fetch],
+    ["a network error", failing(networkError)],
+    ["a timeout", failing(timeout)],
+  ])("%s is unavailable", async (_name, fetch) => {
+    expect(await selectAllMessages(fetch)).toEqual({ kind: "unavailable" });
+  });
+});
+
+describe("selectAllResults", () => {
+  const query: SearchQuery = {
+    words: "quartals müller",
+    from: "anna@example.com",
+    to: "",
+    subject: "",
+    attachment: "",
+    listDateFrom: "2026-01-01T00:00:00.000+01:00",
+    listDateBefore: null,
+    hasAttachments: true,
+    page: 3,
+  };
+  const found = {
+    messages: [
+      { id: 17, size: 18_234 },
+      { id: 9, size: 2_048 },
+    ],
+    not_included: 3,
+    full_list: false,
+  };
+
+  // The words name people and topics, so they travel only in the body.
+  test("posts the search without its page, never in the address", async () => {
+    const { fetch, calls } = answer(200, found);
+    await selectAllResults(query, fetch);
+    expect(calls[0].url).toBe("/api/search/ids");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      words: "quartals müller",
+      from: "anna@example.com",
+      to: "",
+      subject: "",
+      attachment: "",
+      list_date_from: "2026-01-01T00:00:00.000+01:00",
+      list_date_before: null,
+      has_attachments: true,
+    });
+  });
+
+  test("reads every result's ID and size, and what isn't included", async () => {
+    const { fetch } = answer(200, found);
+    expect(await selectAllResults(query, fetch)).toEqual({
+      kind: "ok",
+      value: { messages: found.messages, notIncluded: 3, fullList: false },
+    });
+  });
+
+  test("reads the full list", async () => {
+    const { fetch } = answer(200, {
+      ...found,
+      not_included: 0,
+      full_list: true,
+    });
+    const result = await selectAllResults(query, fetch);
+    expect(result.kind === "ok" && result.value.fullList).toBe(true);
+  });
+
+  test.each([
+    ["results", "too_many_results"],
+    ["the full list", "too_many_messages"],
+  ])("reads %s past the limit with the total", async (_name, error) => {
+    const { fetch } = answer(409, { error, total: 10_312 });
+    expect(await selectAllResults(query, fetch)).toEqual({
+      kind: "too_many",
+      total: 10_312,
+    });
+  });
+
+  test.each([
+    [
+      "the fields that broke a rule",
+      400,
+      { error: "invalid_fields", fields: ["words"] },
+      { kind: "invalid_fields", fields: ["words"] },
+    ],
+    [
+      "a search that took too long",
+      422,
+      { error: "search_took_too_long" },
+      { kind: "search_took_too_long" },
+    ],
+    [
+      "search unavailable",
+      503,
+      {
+        error: "search_unavailable",
+        cause: "search_process_stopped",
+        next_start_at: "2026-11-06T15:51:00.000Z",
+      },
+      {
+        kind: "search_unavailable",
+        cause: "search_process_stopped",
+        nextStartAt: "2026-11-06T15:51:00.000Z",
+      },
+    ],
+    [
+      "a search the process didn't answer",
+      503,
+      { error: "search_did_not_answer" },
+      { kind: "search_did_not_answer" },
+    ],
+  ])("reads %s", async (_name, status, body, expected) => {
+    const { fetch } = answer(status, body);
+    expect(await selectAllResults(query, fetch)).toEqual(expected);
+  });
+
+  test("a marked 401 means the session ended", async () => {
+    const { fetch } = answer(401, { error: "no_session" });
+    expect(await selectAllResults(query, fetch)).toEqual({
+      kind: "session_ended",
+    });
+  });
+
+  test.each([
+    ["an unmarked 200", answer(200, found, { marked: false }).fetch],
+    ["a page too deep", answer(400, { error: "page_too_deep" }).fetch],
+    [
+      "results with no count left out",
+      answer(200, { ...found, not_included: undefined }).fetch,
+    ],
+    [
+      "results with no full list flag",
+      answer(200, { ...found, full_list: undefined }).fetch,
+    ],
+    [
+      "a broken message",
+      answer(200, { ...found, messages: [{ id: "17", size: 1 }] }).fetch,
+    ],
+    [
+      "a past-the-limit answer without its total",
+      answer(409, { error: "too_many_results" }).fetch,
+    ],
+    ["a server error", answer(500, { error: "internal_error" }).fetch],
+    ["a network error", failing(networkError)],
+    ["a timeout", failing(timeout)],
+  ])("%s is unavailable", async (_name, fetch) => {
+    expect(await selectAllResults(query, fetch)).toEqual({
+      kind: "unavailable",
+    });
   });
 });
 

@@ -12,6 +12,7 @@
     query = null,
     nothingToSearch = false,
     reach,
+    note = null,
   }: {
     /** The answer for the page asked for, or null while it loads. */
     result: SearchResult | null;
@@ -21,6 +22,8 @@
     nothingToSearch?: boolean;
     /** How many results the pages can show, or null before any answered. */
     reach: number | null;
+    /** Said last, such as how to make Select all available. */
+    note?: string | null;
   } = $props();
 
   // Worked out when the answer arrives, so "now" is the answer's time.
@@ -29,6 +32,11 @@
       ? WHOLE_LIST
       : searchOutcome(result, new Date(), { reach, query }),
   );
+  const next = $derived(
+    [outcome.next, note]
+      .filter((part) => part !== "" && part !== null)
+      .join(" "),
+  );
   const problem = $derived(
     !nothingToSearch && result !== null && result.kind !== "ok",
   );
@@ -36,7 +44,7 @@
 
 <p class="outcome" role="status">
   <span class="what" class:problem>{outcome.what}</span>
-  {#if outcome.next !== ""}<span class="next">{outcome.next}</span>{/if}
+  {#if next !== ""}<span class="next">{next}</span>{/if}
 </p>
 
 <style>

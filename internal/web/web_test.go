@@ -122,6 +122,9 @@ type harnessOptions struct {
 	// viewLimit and viewWait, if set, replace the 60 s limit and the 30 s
 	// wait.
 	viewLimit, viewWait time.Duration
+	// selectLimit, if set, replaces the most messages Select all takes, so
+	// a test can pass it with a few.
+	selectLimit int
 }
 
 func newHarness(t *testing.T, routes []Route) *harness {
@@ -136,6 +139,7 @@ func newHarnessWith(t *testing.T, routes []Route, options harnessOptions) *harne
 	deps.Collect = h.openCollector(t, options)
 	deps.Search = h.openSearch(t, options)
 	deps.Processing = h.openViewer(t, options)
+	deps.selectLimit = options.selectLimit
 	handler := newHandler(deps, routes)
 	if options.checkLimit > 0 {
 		handler = withDeadline(handler, options.checkLimit)

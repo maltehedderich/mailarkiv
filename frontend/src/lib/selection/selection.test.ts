@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SearchQuery } from "#lib/api.js";
+import type { Fetch, SearchPage, SearchQuery } from "#lib/api.js";
 import { emptyForm, readForm, type SearchForm } from "#lib/search/form.js";
+
+import {
+  NARROW_REASON,
+  NOT_INCLUDED_REASON,
+  selectAll,
+  selectAllOffer,
+} from "./select-all";
 
 import {
   LIMIT_REASON,
@@ -404,3 +411,224 @@ describe("storage", () => {
     expect(() => selection.clear()).not.toThrow();
   });
 });
+
+/** A fetch that gives one marked JSON answer. */
+function answering(status: number, body: unknown): Fetch {
+  return async () =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        "Content-Type": "application/json",
+        "MailArkiv-Response": "1",
+      },
+    });
+}
+
+function resultsOf(total: number): SearchPage {
+  return {
+    items: [],
+    page: 1,
+    pageSize: 50,
+    total,
+    notIncluded: 0,
+    fullList: false,
+    mayBeIncomplete: false,
+  };
+}
+
+describe("Select all", () => {
+  it("replaces the selection with every message of the answer", () => {
+    const scope = searchScope(searchFor({ from: "kunde" }));
+    const selection = new Selection();
+    selection.switchTo(scope);
+    selection.toggle(9_999, 1_000);
+
+    selection.selectAll(scope, rows(1, 312, 2_000));
+
+    expect(selection.count).toBe(312);
+    expect(selection.totalSize).toBe(624_000);
+    expect(selection.has(9_999)).toBe(false);
+    expect(selection.refusal).toBeNull();
+    expect(new Selection().ids).toEqual(rows(1, 312).map(({ id }) => id));
+  });
+
+  it("keeps every other message when one row is cleared", () => {
+    const selection = new Selection();
+    selection.show(LIST_SCOPE);
+    selection.selectAll(LIST_SCOPE, rows(1, 312));
+
+    selection.toggle(5, 1_000);
+
+    expect(selection.count).toBe(311);
+    expect(selection.has(5)).toBe(false);
+    expect(selection.has(6)).toBe(true);
+  });
+
+  it("changes nothing when the page shows another list or search by now", () => {
+    const scope = searchScope(searchFor({ from: "kunde" }));
+    const selection = new Selection();
+    selection.switchTo(scope);
+    selection.toggle(4, 1_000);
+
+    selection.switchTo(LIST_SCOPE);
+    selection.selectAll(scope, rows(1, 312));
+    selection.refuseAll(scope, NARROW_REASON);
+
+    expect(selection.scope).toEqual(LIST_SCOPE);
+    expect(selection.count).toBe(0);
+    expect(selection.refusal).toBeNull();
+  });
+
+  it("says that messages not included in the results yet aren't selected", async () => {
+    const scope = searchScope(searchFor({ from: "kunde" }));
+    const selection = new Selection();
+    selection.switchTo(scope);
+
+    const fetch = answering(200, {
+      messages: [
+        { id: 17, size: 18_234 },
+        { id: 12, size: 4_000 },
+      ],
+      not_included: 3,
+      full_list: false,
+    });
+    expect(await selectAll(selection, scope, fetch)).toBe("done");
+
+    expect(selection.ids).toEqual([17, 12]);
+    expect(selection.totalSize).toBe(22_234);
+    expect(NOT_INCLUDED_REASON).toBe(
+      "Messages not included in the results yet aren't selected.",
+    );
+    expect(selection.refusal?.reason).toBe(NOT_INCLUDED_REASON);
+
+    // The note goes with the next change.
+    selection.toggle(12, 4_000);
+    expect(selection.refusal).toBeNull();
+  });
+
+  it("says to narrow a search that found more than one export holds", async () => {
+    const scope = searchScope(searchFor({ from: "kunde" }));
+    const selection = new Selection();
+    selection.switchTo(scope);
+    selection.toggle(4, 1_000);
+
+    const fetch = answering(409, { error: "too_many_results", total: 10_312 });
+    expect(await selectAll(selection, scope, fetch)).toBe("done");
+
+    expect(NARROW_REASON).toBe("Narrow the search to 10,000 results or fewer.");
+    expect(selection.refusal?.reason).toBe(NARROW_REASON);
+    expect(selection.ids).toEqual([4]);
+  });
+
+  it("says one export's limit when the list has grown past it", async () => {
+    const selection = new Selection();
+    selection.show(LIST_SCOPE);
+
+    const fetch = answering(409, { error: "too_many_messages", total: 12_811 });
+    expect(await selectAll(selection, LIST_SCOPE, fetch)).toBe("done");
+
+    expect(selection.refusal?.reason).toBe(LIMIT_REASON);
+    expect(selection.count).toBe(0);
+  });
+
+  it("takes the list from a search with nothing to search for", async () => {
+    const scope = searchScope(searchFor({ words: "invoice" }));
+    const selection = new Selection();
+    selection.switchTo(scope);
+
+    const fetch = answering(200, {
+      messages: [{ id: 3, size: 900 }],
+      not_included: 0,
+      full_list: true,
+    });
+    await selectAll(selection, scope, fetch);
+
+    expect(selection.ids).toEqual([3]);
+    expect(selection.refusal).toBeNull();
+  });
+
+  it("says it didn't finish, and keeps the selection, when MailArkiv can't answer", async () => {
+    const scope = searchScope(searchFor({ from: "kunde" }));
+    const selection = new Selection();
+    selection.switchTo(scope);
+    selection.toggle(4, 1_000);
+
+    const fetch = answering(503, { error: "search_did_not_answer" });
+    expect(await selectAll(selection, scope, fetch)).toBe("done");
+
+    expect(selection.refusal?.reason).toBe(
+      "Select all didn't finish. Try again.",
+    );
+    expect(selection.ids).toEqual([4]);
+  });
+
+  it("reports an ended session and changes nothing", async () => {
+    const selection = new Selection();
+    selection.show(LIST_SCOPE);
+
+    const fetch = answering(401, { error: "no_session" });
+    expect(await selectAll(selection, LIST_SCOPE, fetch)).toBe("session_ended");
+    expect(selection.count).toBe(0);
+    expect(selection.refusal).toBeNull();
+  });
+});
+
+describe("what Select all offers", () => {
+  const query = searchFor({ from: "kunde" });
+
+  it("is offered for a list of 1 to 10,000 messages", () => {
+    expect(selectAllOffer({ kind: "list", total: 10_000 })).toEqual({
+      kind: "offered",
+      scope: LIST_SCOPE,
+      total: 10_000,
+    });
+    expect(selectAllOffer({ kind: "list", total: 1 }).kind).toBe("offered");
+  });
+
+  it("isn't offered for an empty list, one past 10,000, or one still loading", () => {
+    for (const total of [0, 10_001, null]) {
+      expect(selectAllOffer({ kind: "list", total }), String(total)).toEqual({
+        kind: "none",
+      });
+    }
+  });
+
+  it("is offered for a search with 1 to 10,000 results", () => {
+    expect(
+      selectAllOffer({ kind: "search", query, result: ok(resultsOf(312)) }),
+    ).toEqual({ kind: "offered", scope: searchScope(query), total: 312 });
+    expect(
+      selectAllOffer({ kind: "search", query, result: ok(resultsOf(10_000)) })
+        .kind,
+    ).toBe("offered");
+  });
+
+  it("asks to narrow a search past 10,000 results", () => {
+    expect(
+      selectAllOffer({ kind: "search", query, result: ok(resultsOf(10_001)) }),
+    ).toEqual({ kind: "narrow" });
+  });
+
+  it("isn't offered for a search that hasn't answered, found nothing, or can't run", () => {
+    for (const result of [
+      null,
+      ok(resultsOf(0)),
+      {
+        kind: "search_unavailable",
+        cause: "search_process_stopped",
+        nextStartAt: null,
+      } as const,
+      { kind: "search_took_too_long" } as const,
+      { kind: "unavailable" } as const,
+    ]) {
+      expect(
+        selectAllOffer({ kind: "search", query, result }),
+        JSON.stringify(result),
+      ).toEqual({ kind: "none" });
+    }
+  });
+});
+
+function ok(value: SearchPage) {
+  return { kind: "ok", value } as const;
+}
