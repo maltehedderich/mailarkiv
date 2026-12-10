@@ -199,7 +199,7 @@ func inspect(file []byte) ([]entry, Result, error) {
 
 	entries := make([]entry, len(reader.File))
 	for i, f := range reader.File {
-		data, err := readEntry(f)
+		data, err := readEntry(file, f)
 		if err != nil {
 			return nil, Result{}, err
 		}
@@ -350,18 +350,25 @@ func readLocalHeader(file []byte, offset int64) (localHeader, error) {
 	}, nil
 }
 
-// readEntry reads an entry whole. Go's reader checks its CRC-32 at the end.
-func readEntry(f *zip.File) ([]byte, error) {
+// readEntry returns a stored entry's bytes where they lie in file, so a
+// large entry isn't held twice. Go's reader reads the entry too, to check its
+// CRC-32. checkLocalHeaders has checked where the data starts and that it
+// is stored.
+func readEntry(file []byte, f *zip.File) ([]byte, error) {
 	reader, err := f.Open()
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", f.Name, err)
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(reader)
-	if err != nil {
+	if _, err := io.Copy(io.Discard, reader); err != nil {
 		return nil, fmt.Errorf("read %s: %w", f.Name, err)
 	}
-	return data, nil
+	offset, err := f.DataOffset()
+	if err != nil {
+		return nil, fmt.Errorf("find %s's data: %w", f.Name, err)
+	}
+	end := offset + int64(f.UncompressedSize64)
+	return file[offset:end:end], nil
 }
 
 // extract extracts the file with each tool, compares what it wrote with the
@@ -403,6 +410,22 @@ func extract(ctx context.Context, dir string, file []byte, entries []entry) erro
 	return nil
 }
 
+// fileSum hashes a file without holding it.
+func fileSum(path string) ([32]byte, error) {
+	var sum [32]byte
+	file, err := os.Open(path)
+	if err != nil {
+		return sum, err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return sum, err
+	}
+	hash.Sum(sum[:0])
+	return sum, nil
+}
+
 // compareTree checks that dir holds exactly one regular file per entry, with
 // the entry's bytes.
 func compareTree(dir string, entries []entry) error {
@@ -428,11 +451,11 @@ func compareTree(dir string, entries []entry) error {
 		if !known {
 			return fmt.Errorf("%s isn't an entry", name)
 		}
-		data, err := os.ReadFile(path)
+		got, err := fileSum(path)
 		if err != nil {
 			return err
 		}
-		if sha256.Sum256(data) != sum {
+		if got != sum {
 			return fmt.Errorf("%s's bytes differ from the entry's", name)
 		}
 		return nil

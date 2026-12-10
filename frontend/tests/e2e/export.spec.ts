@@ -10,6 +10,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { formatSize } from "../../src/lib/format/size";
 import { importRead } from "./support/archive";
 import { startServer, type TestServer } from "./support/server";
+import { openHistory } from "./support/view";
 
 // Selected rows export as one ZIP file that the browser saves itself, with
 // each message's original bytes and a checksum file a common tool checks.
@@ -151,4 +152,70 @@ test("exports three selected rows as a ZIP file the browser saves", async ({
   await expect(toast).toContainText(download.suggestedFilename());
   await expect(toast).toContainText(formatSize(size));
   await expect(toast).toContainText("The file holds 3 messages.");
+});
+
+interface ManifestImport {
+  kind: string;
+  recorded_at: string;
+  account_email: string;
+  file_name: string | null;
+}
+
+test("the manifest lists a message's imports oldest first, as the drawer does", async ({
+  page,
+}) => {
+  await signIn(page);
+  const [{ content }] = SAMPLES;
+  for (const [name, status] of [
+    ["first.eml", 201],
+    ["second.eml", 200],
+  ] as const) {
+    const answer = await page.request.post(`${server.origin}/api/imports`, {
+      headers: { "MailArkiv-File-Name": encodeURIComponent(name) },
+      data: content,
+    });
+    expect(answer.status(), name).toBe(status);
+  }
+  await page.reload();
+  const rows = page.getByRole("list", { name: "Messages" });
+  await expect(rows.getByRole("listitem")).toHaveCount(1);
+
+  await rows.getByRole("checkbox").check();
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const download = await saved;
+  const file = join(work, download.suggestedFilename());
+  await download.saveAs(file);
+  const out = join(work, "out");
+  await run("unzip", ["-q", file, "-d", out]);
+  const manifest = JSON.parse(
+    await readFile(join(out, "manifest.json"), "utf8"),
+  ) as { messages: { sha256: string; history: ManifestImport[] }[] };
+  expect(manifest.messages).toHaveLength(1);
+  const [message] = manifest.messages;
+  expect(message.sha256).toBe(sha256(content));
+
+  // The drawer lists newest first, so its entries read backwards are the
+  // manifest's.
+  const drawer = await openHistory(
+    page,
+    rows.getByRole("link", { name: /^Open / }),
+  );
+  const entries = drawer.getByRole("listitem");
+  await expect(entries).toHaveCount(2);
+  const shown = [];
+  for (const entry of await entries.all()) {
+    shown.push({
+      kind: "import",
+      recorded_at: await entry.locator("time").getAttribute("datetime"),
+      account_email: EMAIL,
+      file_name: (await entry.locator(".name").textContent())?.trim(),
+    });
+  }
+  shown.reverse();
+  expect(shown.map(({ file_name }) => file_name)).toEqual([
+    "first.eml",
+    "second.eml",
+  ]);
+  expect(message.history).toEqual(shown);
 });

@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
@@ -268,6 +270,67 @@ func TestStartRefuses(t *testing.T) {
 	}
 }
 
+// A label that isn't UTF-8 would reach the manifest changed, so Start refuses
+// the export. Its error, which the server logs, names the field and not the
+// value.
+func TestStartRefusesALabelThatIsntUTF8(t *testing.T) {
+	const marker = "MARKER-EXP-4c1a"
+	for _, field := range []struct{ table, column string }{
+		{"imap_folder", "name"},
+		{"imap_source", "name"},
+		{"imap_source", "host"},
+		{"imap_source", "user_name"},
+	} {
+		t.Run(field.table+"."+field.column, func(t *testing.T) {
+			f := newFixture(t)
+			session := f.session(t, "admin@example.test")
+			id := f.collectMail(t, mail("collected"))
+			if _, err := f.db.Writer.Exec("UPDATE "+field.table+" SET "+field.column+" = CAST(? AS TEXT)",
+				[]byte(marker+"\xff")); err != nil {
+				t.Fatal(err)
+			}
+
+			e, err := f.module.Start(context.Background(), session, []int64{id})
+
+			_, unknown := errors.AsType[*archive.UnknownMessagesError](err)
+			_, unavailable := errors.AsType[*UnavailableError](err)
+			if err == nil || unknown || unavailable {
+				t.Fatalf("Start = %v, %v; want an internal error", e, err)
+			}
+			if message := err.Error(); strings.Contains(message, marker) || strings.ContainsRune(message, utf8.RuneError) {
+				t.Errorf("error %q holds the value", message)
+			}
+			if n := len(f.module.exports); n != 0 {
+				t.Errorf("the module holds %d exports, want 0", n)
+			}
+		})
+	}
+}
+
+// collectMail stores body as collected from a source's INBOX, adding the
+// source the first time.
+func (f *fixture) collectMail(t *testing.T, body []byte) int64 {
+	t.Helper()
+	for _, statement := range []string{
+		`INSERT OR IGNORE INTO imap_source (id, name, host, port, security, user_name, user_key, sealed_password, created_at)
+		 VALUES (1, 'Anna', 'imap.example.test', 993, 'tls', 'anna@example.test', 'anna@example.test', x'00', 0)`,
+		`INSERT OR IGNORE INTO imap_folder (id, source_id, name, chosen) VALUES (1, 1, 'INBOX', 1)`,
+	} {
+		if _, err := f.db.Writer.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := f.archive.StoreCollected(context.Background(), bytes.NewReader(body), archive.CollectedMeta{SourceID: 1, FolderID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, ok := result.(archive.Stored)
+	if !ok {
+		t.Fatalf("collect = %#v, want Stored", result)
+	}
+	return stored.Message.ID
+}
+
 // removeOriginal deletes a stored original by its content hash.
 func (f *fixture) removeOriginal(t *testing.T, hash string) {
 	t.Helper()
@@ -392,8 +455,15 @@ func TestSend(t *testing.T) {
 		path := "messages/" + hashOf(bodies[k]) + ".eml"
 		if message.MessageID != ids[k] || message.SHA256 != hashOf(bodies[k]) || message.Size != int64(len(bodies[k])) ||
 			message.Path == nil || *message.Path != path || message.Status != "exported" ||
-			!message.FirstArchivedAt.Equal(firstArchived) || len(message.History) != 0 {
+			!message.FirstArchivedAt.Equal(firstArchived) {
 			t.Errorf("manifest message %d = %+v, want message %d at %s, exported, first archived at %v", i, message, ids[k], path, firstArchived)
+		}
+		// importMail imports once, without a file name.
+		if history := message.History; len(history) != 1 || history[0].Kind != "import" ||
+			!history[0].RecordedAt.Equal(firstArchived) || history[0].AccountEmail != "admin@example.test" ||
+			history[0].FileName != nil || history[0].Source != nil {
+			t.Errorf("manifest message %d's history = %+v, want one import by admin@example.test at %v without a file name",
+				i, history, firstArchived)
 		}
 	}
 

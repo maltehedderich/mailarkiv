@@ -1,10 +1,13 @@
 package web
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +46,82 @@ func (h *harness) startExport(t *testing.T, session func(*http.Request), ids ...
 		t.Fatalf("body isn't JSON: %q: %v", body, err)
 	}
 	return answer.Export
+}
+
+// fetchExport fetches a started export's file. The answer has no length, so
+// it goes to disk first and is read back at its size: growing a buffer to
+// hold a 150,000,000-byte message would allocate several times that.
+func (h *harness) fetchExport(t *testing.T, session func(*http.Request), started exportView) []byte {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodGet, h.server.URL+started.FileAddress, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session(request)
+	response, err := testClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("GET %s = %d %s, want 200", started.FileAddress, response.StatusCode, body)
+	}
+	saved, err := os.CreateTemp(t.TempDir(), "export-*.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(saved.Name())
+	defer saved.Close()
+	if _, err := io.Copy(saved, response.Body); err != nil {
+		t.Fatalf("read the export file: %v", err)
+	}
+	file, err := os.ReadFile(saved.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// zipEntry returns one entry of an export file, as stored.
+func zipEntry(t *testing.T, file []byte, name string) []byte {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(file), int64(len(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := reader.Open(name)
+	if err != nil {
+		t.Fatalf("open %s: %v", name, err)
+	}
+	defer opened.Close()
+	data, err := io.ReadAll(opened)
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return data
+}
+
+// messageIDs returns the ID of each listed message by its content hash. The
+// archive must fit on the list's first page.
+func (h *harness) messageIDs(t *testing.T, session func(*http.Request)) map[string]int64 {
+	t.Helper()
+	response, body := h.do(t, http.MethodGet, "/api/messages", session)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/messages = %d %s", response.StatusCode, body)
+	}
+	var page listedPage
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != len(page.Items) {
+		t.Fatalf("the archive holds %d messages, more than one page", page.Total)
+	}
+	ids := map[string]int64{}
+	for _, item := range page.Items {
+		ids[item.ContentHash] = item.ID
+	}
+	return ids
 }
 
 // assertRefusal checks an error answer that carries nothing for the browser

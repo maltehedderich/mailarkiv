@@ -500,8 +500,13 @@ func (h *harness) addOverHTTP(t *testing.T, session func(*http.Request), body ma
 // sync.
 func (h *harness) waitUntilWaiting(t *testing.T, session func(*http.Request), id int64) {
 	t.Helper()
+	h.waitUntilWaitingWithin(t, session, id, 10*time.Second)
+}
+
+func (h *harness) waitUntilWaitingWithin(t *testing.T, session func(*http.Request), id int64, limit time.Duration) {
+	t.Helper()
 	path := "/api/sources/" + strconv.FormatInt(id, 10)
-	waitFor(t, "a successful sync", func() bool {
+	waitWithin(t, "a successful sync", limit, func() bool {
 		response, body := h.do(t, http.MethodGet, path, session)
 		return response.StatusCode == http.StatusOK && strings.Contains(body, `"state":"waiting"`) &&
 			!strings.Contains(body, `"last_success":null`)

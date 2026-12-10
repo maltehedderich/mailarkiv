@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 
@@ -333,6 +334,9 @@ func (s *session) writeFaulted(m faulted, options *imap.FetchOptions) error {
 	}
 
 	var response bytes.Buffer
+	// literal follows response on the wire. It isn't copied in, so a large
+	// body is held once.
+	var literal []byte
 	fmt.Fprintf(&response, "* %d FETCH (%s", seqNums[0], strings.Join(items, " "))
 	if body {
 		if len(items) > 0 {
@@ -341,7 +345,7 @@ func (s *session) writeFaulted(m faulted, options *imap.FetchOptions) error {
 		switch m.fault.Body {
 		case BodyServed:
 			fmt.Fprintf(&response, "BODY[] {%d}\r\n", len(m.message.body))
-			response.Write(m.message.body)
+			literal = m.message.body
 		case BodyNil:
 			response.WriteString("BODY[] NIL")
 		case BodyEmpty:
@@ -363,8 +367,8 @@ func (s *session) writeFaulted(m faulted, options *imap.FetchOptions) error {
 			return errors.New("imaptest: the literal was stalled")
 		}
 	}
-	response.WriteString(")\r\n")
-	_, err = s.conn.NetConn().Write(response.Bytes())
+	buffers := net.Buffers{response.Bytes(), literal, []byte(")\r\n")}
+	_, err = buffers.WriteTo(s.conn.NetConn())
 	return err
 }
 

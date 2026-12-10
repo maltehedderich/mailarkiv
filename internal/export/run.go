@@ -28,7 +28,7 @@ type Conn interface {
 // answer.
 func (m *Module) Send(ctx context.Context, e *Export, conn Conn) error {
 	e.mu.Lock()
-	items, state := e.items, e.state
+	items, history, state := e.items, e.history, e.state
 	e.mu.Unlock()
 	if state != Sending {
 		return fmt.Errorf("send export %s in state %s: it wasn't claimed", e.ID, state)
@@ -37,11 +37,11 @@ func (m *Module) Send(ctx context.Context, e *Export, conn Conn) error {
 	out := &progressWriter{conn: conn, export: e}
 	z := newZipWriter(out, e.StartedAt)
 	messages := make([]manifestMessage, 0, len(items))
-	for _, item := range items {
+	for i, item := range items {
 		if err := m.sendOriginal(ctx, z, out, item); err != nil {
 			return m.stop(ctx, e, out, err)
 		}
-		messages = append(messages, exportedMessage(item))
+		messages = append(messages, exportedMessage(item, history[i]))
 		e.mu.Lock()
 		e.done++
 		e.exported++
@@ -98,16 +98,17 @@ func (m *Module) stop(ctx context.Context, e *Export, out *progressWriter, cause
 	return fmt.Errorf("export %s stopped with %s: %w", e.ID, reason, cause)
 }
 
-// end moves the export to a final state and drops its snapshot.
+// end moves the export to a final state and drops its snapshot and history.
 func (e *Export) end(state State, reason Reason) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.state = state
 	e.reason = reason
 	e.items = nil
+	e.history = nil
 }
 
-func exportedMessage(item archive.Item) manifestMessage {
+func exportedMessage(item archive.Item, history []historyEntry) manifestMessage {
 	path := emlPath(item.ContentHash)
 	return manifestMessage{
 		Path:            &path,
@@ -116,7 +117,7 @@ func exportedMessage(item archive.Item) manifestMessage {
 		MessageID:       item.MessageID,
 		FirstArchivedAt: manifestTime(item.FirstArchivedAt),
 		Status:          "exported",
-		History:         []historyEntry{},
+		History:         history,
 	}
 }
 

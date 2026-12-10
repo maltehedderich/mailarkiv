@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
@@ -150,8 +151,11 @@ type Export struct {
 	StartedAt time.Time
 
 	mu sync.Mutex
-	// items is the snapshot, in list order, until the export ends.
+	// items is the snapshot, in list order, and history[i] is items[i]'s
+	// history as the manifest writes it. Both are dropped when the export
+	// ends.
 	items     []archive.Item
+	history   [][]historyEntry
 	selected  int
 	state     State
 	done      int
@@ -223,6 +227,10 @@ func (m *Module) Start(ctx context.Context, session identity.Session, ids []int6
 	if err != nil {
 		return nil, err
 	}
+	history, err := m.readHistory(ctx, items)
+	if err != nil {
+		return nil, err
+	}
 	unavailable, err := m.config.Archive.CheckStored(ctx, items)
 	if err != nil {
 		return nil, fmt.Errorf("check the stored originals: %w", err)
@@ -237,6 +245,7 @@ func (m *Module) Start(ctx context.Context, session identity.Session, ids []int6
 		SessionKey:   session.Key,
 		StartedAt:    m.config.Now().UTC().Truncate(time.Millisecond),
 		items:        items,
+		history:      history,
 		selected:     len(items),
 		state:        Waiting,
 	}
@@ -250,6 +259,48 @@ func (m *Module) Start(ctx context.Context, session identity.Session, ids []int6
 	}
 	m.exports[e.ID] = e
 	return e, nil
+}
+
+// readHistory writes each item's history as the manifest will, with the
+// labels of every folder the entries name read in one call. The manifest
+// keeps each label exactly, and JSON would replace bytes that aren't UTF-8,
+// so such a label refuses the export. The error names the folder and the
+// field, never the value, because the server logs it.
+func (m *Module) readHistory(ctx context.Context, items []archive.Item) ([][]historyEntry, error) {
+	var folderIDs []int64
+	seen := map[int64]bool{}
+	for _, item := range items {
+		for _, entry := range item.History {
+			if collected, ok := entry.(archive.CollectionEntry); ok && !seen[collected.FolderID] {
+				seen[collected.FolderID] = true
+				folderIDs = append(folderIDs, collected.FolderID)
+			}
+		}
+	}
+	labels, err := m.config.Labels.Labels(ctx, folderIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id, label := range labels {
+		for _, field := range []struct{ name, value string }{
+			{"folder name", label.Folder},
+			{"source name", label.Source.Name},
+			{"host", label.Source.Host},
+			{"user name", label.Source.UserName},
+		} {
+			if !utf8.ValidString(field.value) {
+				return nil, fmt.Errorf("folder %d has a %s that isn't valid UTF-8", id, field.name)
+			}
+		}
+	}
+
+	history := make([][]historyEntry, len(items))
+	for i, item := range items {
+		if history[i], err = writeHistory(item.History, labels); err != nil {
+			return nil, fmt.Errorf("message %d: %w", item.MessageID, err)
+		}
+	}
+	return history, nil
 }
 
 func newID() string {

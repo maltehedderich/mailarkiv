@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 )
@@ -73,8 +75,7 @@ func TestSnapshotSortsIntoListOrder(t *testing.T) {
 			if !item.FirstArchivedAt.Equal(want.FirstArchivedAt) || item.FirstArchivedAt.Location() != time.UTC {
 				t.Errorf("item %d FirstArchivedAt = %v, want %v in UTC", item.MessageID, item.FirstArchivedAt, want.FirstArchivedAt)
 			}
-			item.FirstArchivedAt = want.FirstArchivedAt
-			if item != want {
+			if item.MessageID != want.MessageID || item.ContentHash != want.ContentHash || item.Size != want.Size {
 				t.Errorf("item %d = %+v, want %+v", i, item, want)
 			}
 		}
@@ -118,6 +119,156 @@ func TestSnapshotTakesTenThousandIDs(t *testing.T) {
 	}
 	if len(unknown.IDs) != 9_997 || !slices.Equal(unknown.IDs, wantUnknown) {
 		t.Fatalf("unknown IDs = %d, want the 9,997 unknown ones in the order given", len(unknown.IDs))
+	}
+}
+
+// describeEntry spells out every field of an entry, so two lists of entries
+// compare as strings and a failure shows both.
+func describeEntry(entry Entry) string {
+	switch entry := entry.(type) {
+	case ImportEntry:
+		fileName := "<none>"
+		if entry.FileName != nil {
+			fileName = fmt.Sprintf("%q", *entry.FileName)
+		}
+		return fmt.Sprintf("import at %s by %q as %s", entry.ObservedAt.Format(time.RFC3339Nano), entry.AccountEmail, fileName)
+	case CollectionEntry:
+		receivedAt := "<none>"
+		if entry.ReceivedAt != nil {
+			receivedAt = entry.ReceivedAt.Format(time.RFC3339Nano)
+		}
+		return fmt.Sprintf("collection at %s from source %d folder %d, received %s",
+			entry.ObservedAt.Format(time.RFC3339Nano), entry.SourceID, entry.FolderID, receivedAt)
+	default:
+		return fmt.Sprintf("unknown entry %T", entry)
+	}
+}
+
+func describeEntries(entries []Entry) []string {
+	described := make([]string, len(entries))
+	for i, entry := range entries {
+		described[i] = describeEntry(entry)
+	}
+	return described
+}
+
+// Each item carries every entry for its bytes, imports and collections alike,
+// in the order they were recorded. The recorded times run backwards here, so
+// only the entries' order of recording gives the expected order.
+func TestSnapshotReadsHistory(t *testing.T) {
+	f := newFixture(t)
+	f.addSources(t)
+	shared := []byte("Subject: shared\r\n\r\nBody\r\n")
+	alone := []byte("Subject: alone\r\n\r\nBody\r\n")
+	recorded := func(seconds int) time.Time { return time.UnixMilli(5_000_000_000_000 - int64(seconds)*1000).UTC() }
+	step := 0
+	// backdate gives the entry just recorded a time before every earlier one.
+	backdate := func() time.Time {
+		t.Helper()
+		step++
+		at := recorded(step)
+		if _, err := f.db.Writer.Exec("UPDATE source_observation SET observed_at = ? WHERE id = (SELECT MAX(id) FROM source_observation)",
+			at.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+
+	first, ok := f.importBytes(t, shared, name("q3.eml")).(Stored)
+	if !ok {
+		t.Fatalf("import = %#v, want Stored", first)
+	}
+	sharedID := first.Message.ID
+	importedAt := backdate()
+	f.collectBytes(t, shared, CollectedMeta{SourceID: 1, FolderID: 2, ReceivedAt: receivedAt(received)})
+	collectedAt := backdate()
+	second, ok := f.importBytes(t, alone, nil).(Stored)
+	if !ok {
+		t.Fatalf("import = %#v, want Stored", second)
+	}
+	aloneID := second.Message.ID
+	aloneAt := backdate()
+	f.importBytes(t, shared, nil)
+	reimportedAt := backdate()
+	f.collectBytes(t, shared, CollectedMeta{SourceID: 2, FolderID: 3})
+	otherSourceAt := backdate()
+
+	items, err := f.archive.Snapshot(context.Background(), []int64{aloneID, sharedID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[int64][]Entry{
+		sharedID: {
+			ImportEntry{ObservedAt: importedAt, AccountEmail: account, FileName: name("q3.eml")},
+			CollectionEntry{ObservedAt: collectedAt, SourceID: 1, FolderID: 2, ReceivedAt: receivedAt(received)},
+			ImportEntry{ObservedAt: reimportedAt, AccountEmail: account},
+			CollectionEntry{ObservedAt: otherSourceAt, SourceID: 2, FolderID: 3},
+		},
+		aloneID: {
+			ImportEntry{ObservedAt: aloneAt, AccountEmail: account},
+		},
+	}
+	if len(items) != 2 {
+		t.Fatalf("Snapshot returned %d items, want 2", len(items))
+	}
+	for _, item := range items {
+		got, want := describeEntries(item.History), describeEntries(want[item.MessageID])
+		if !slices.Equal(got, want) {
+			t.Errorf("message %d's history =\n%s\nwant\n%s", item.MessageID, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		for _, entry := range item.History {
+			if at := entryTime(entry); at.Location() != time.UTC {
+				t.Errorf("message %d has an entry at %v, want UTC", item.MessageID, at)
+			}
+		}
+	}
+}
+
+func entryTime(entry Entry) time.Time {
+	switch entry := entry.(type) {
+	case ImportEntry:
+		return entry.ObservedAt
+	case CollectionEntry:
+		return entry.ObservedAt
+	}
+	return time.Time{}
+}
+
+// The manifest writes each recorded string exactly, and JSON would replace
+// bytes that aren't UTF-8. So the snapshot refuses such a string and names
+// where it is, without its value.
+func TestSnapshotRefusesInvalidUTF8(t *testing.T) {
+	const invalid = "q3\xff.eml"
+	for _, field := range []string{"file_name", "account_email"} {
+		t.Run(field, func(t *testing.T) {
+			f := newFixture(t)
+			stored, ok := f.importBytes(t, []byte("Subject: odd\r\n\r\nBody\r\n"), name("q3.eml")).(Stored)
+			if !ok {
+				t.Fatalf("import = %#v, want Stored", stored)
+			}
+			id := stored.Message.ID
+			if _, err := f.db.Writer.Exec("UPDATE source_observation SET "+field+" = CAST(? AS TEXT) WHERE message_id = ?",
+				[]byte(invalid), id); err != nil {
+				t.Fatal(err)
+			}
+
+			items, err := f.archive.Snapshot(context.Background(), []int64{id})
+
+			if err == nil {
+				t.Fatalf("Snapshot = %+v, want an error", items)
+			}
+			if items != nil {
+				t.Errorf("Snapshot returned %d items with its error, want none", len(items))
+			}
+			message := err.Error()
+			if !strings.Contains(message, fmt.Sprintf("message %d", id)) || !strings.Contains(message, field) {
+				t.Errorf("error %q doesn't name message %d and %s", message, id, field)
+			}
+			if strings.Contains(message, "q3") || strings.ContainsRune(message, utf8.RuneError) {
+				t.Errorf("error %q holds the value", message)
+			}
+		})
 	}
 }
 

@@ -1,0 +1,70 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+)
+
+// The manifest names the build that wrote it, as Go recorded it in the
+// binary: a tag, a pseudo-version with the commit, or (devel).
+func TestManifestVersion(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	server := startServer(t, dataDir)
+	token := signInOverHTTP(t, server.baseURL, adminAddress)
+	attempt := tryImport(server.baseURL, token, faultMail("versioned"))
+	if attempt.err != nil || attempt.status != http.StatusCreated {
+		t.Fatalf("import = %d %s, %v; want 201", attempt.status, attempt.body, attempt.err)
+	}
+	id := parseImportAnswer(t, attempt.body).Message.ID
+
+	response, body := server.request(http.MethodPost, "/api/exports", fmt.Sprintf(`{"message_ids":[%d]}`, id), token)
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/exports = %d %s, want 201", response.StatusCode, body)
+	}
+	var started struct {
+		Export struct {
+			FileAddress string `json:"file_address"`
+		} `json:"export"`
+	}
+	if err := json.Unmarshal([]byte(body), &started); err != nil {
+		t.Fatalf("the answer isn't JSON: %q: %v", body, err)
+	}
+	response, file := server.request(http.MethodGet, started.Export.FileAddress, "", token)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s = %d %s, want 200", started.Export.FileAddress, response.StatusCode, file)
+	}
+	result := exporttest.Check(t, []byte(file))
+
+	if got, want := result.Manifest.MailarkivVersion, moduleVersion(t, serverBinary); got != want {
+		t.Errorf("mailarkiv_version = %q, want %q, which go version -m prints", got, want)
+	}
+	if code := server.stop(syscall.SIGTERM); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+}
+
+// moduleVersion reads the main module's version from the binary, as
+// `go version -m` prints it.
+func moduleVersion(t *testing.T, binary string) string {
+	t.Helper()
+	output, err := exec.Command("go", "version", "-m", binary).Output()
+	if err != nil {
+		t.Fatalf("go version -m: %v", err)
+	}
+	for line := range strings.SplitSeq(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && fields[0] == "mod" && fields[1] == "github.com/maltehedderich/mailarkiv" {
+			return fields[2]
+		}
+	}
+	t.Fatalf("go version -m printed no line for the main module:\n%s", output)
+	return ""
+}
