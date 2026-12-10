@@ -3235,14 +3235,73 @@ describe("startExport", () => {
     [400, "bad_message_id"],
     [400, "repeated_message_id"],
     [409, "unknown_message"],
-    [409, "originals_unavailable"],
   ] as const)("reads %d %s as refused", async (status, error) => {
-    const { fetch } = answer(status, { error, messages: [] });
+    const { fetch } = answer(status, { error });
     expect(await startExport([17], fetch)).toEqual({
       kind: "refused",
       code: error,
     });
   });
+
+  // The rows are the list's, so the page names each message as its row does.
+  const missingRow = {
+    id: 17,
+    content_hash: HASH,
+    size: 31,
+    processing: "not_processed",
+    list_date: "2026-11-06T15:50:52.123Z",
+    list_date_is_archive_time: true,
+    sender: null,
+    subject: null,
+    has_attachments: false,
+    observation_count: 1,
+    latest: {
+      source_type: "manual_import",
+      observed_at: "2026-11-06T15:50:52.123Z",
+      account_email: "admin@example.test",
+      file_name: "lost.eml",
+    },
+  };
+  const damagedRow = { ...missingRow, id: 12, size: 44 };
+
+  test("reads 409 originals_unavailable with each failed message's row, in list order", async () => {
+    const { fetch } = answer(409, {
+      error: "originals_unavailable",
+      messages: [
+        { reason: "stored_original_missing", row: missingRow },
+        { reason: "stored_original_damaged", row: damagedRow },
+      ],
+    });
+    expect(await startExport([12, 17, 9], fetch)).toEqual({
+      kind: "originals_unavailable",
+      messages: [
+        { reason: "stored_original_missing", row: parseMessage(missingRow) },
+        { reason: "stored_original_damaged", row: parseMessage(damagedRow) },
+      ],
+    });
+  });
+
+  test.each([
+    ["no messages", []],
+    [
+      "an unknown reason",
+      [{ reason: "stored_original_lost", row: missingRow }],
+    ],
+    [
+      "a broken row",
+      [{ reason: "stored_original_missing", row: { ...missingRow, id: "17" } }],
+    ],
+    ["no row", [{ reason: "stored_original_missing" }]],
+  ])(
+    "reads 409 originals_unavailable with %s as unavailable",
+    async (_name, messages) => {
+      const { fetch } = answer(409, {
+        error: "originals_unavailable",
+        messages,
+      });
+      expect(await startExport([17], fetch)).toEqual({ kind: "unavailable" });
+    },
+  );
 
   test.each([
     [
@@ -3304,7 +3363,7 @@ describe("readExport", () => {
       },
     });
     expect(calls[0].url).toBe("/api/exports/5Vq0cXJ3m1o4b2s9n8k7aA");
-    expect(calls[0].init?.method).toBeUndefined();
+    expect(calls[0].init?.method).toBe("GET");
   });
 
   test.each([
@@ -3328,6 +3387,24 @@ describe("readExport", () => {
       answer(500, { error: "internal_error" }).fetch,
       "unavailable",
     ],
+    // MailArkiv keeps exports in memory, so after a restart it holds none.
+    ["a marked 404", answer(404, { error: "not_found" }).fetch, "not_found"],
+    [
+      "an unmarked 404",
+      answer(404, { error: "not_found" }, { marked: false }).fetch,
+      "unavailable",
+    ],
+    [
+      "a 404 with another error",
+      answer(404, { error: "no_route" }).fetch,
+      "unavailable",
+    ],
+    [
+      "a 502 from a proxy",
+      answer(502, { error: "bad_gateway" }, { marked: false }).fetch,
+      "unavailable",
+    ],
+    ["a timeout", failing(timeout), "unavailable"],
     ["a network error", failing(networkError), "unavailable"],
   ] as const)("reads %s as %s", async (_name, fetch, kind) => {
     expect(await readExport("5Vq0cXJ3m1o4b2s9n8k7aA", fetch)).toEqual({

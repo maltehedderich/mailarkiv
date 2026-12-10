@@ -2,17 +2,10 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
 
-  import type { ExportRecord } from "#lib/api.js";
-  import { pollExport } from "#lib/export/poll.js";
-  import { startExport } from "#lib/export/start.js";
+  import { exportMessages } from "#lib/export/follow.js";
   import { formatSize } from "#lib/format/size.js";
   import { selection } from "#lib/selection/selection.svelte.js";
   import { signInPath } from "#lib/session.js";
-  import {
-    dismissToast,
-    EXPORT_NOT_STARTED_KEY,
-    showToast,
-  } from "#lib/toasts/store.svelte.js";
 
   // The selection's count and size, with Clear and Export. It stays above the
   // list while nothing is selected, with both buttons off, so the rows never
@@ -39,35 +32,10 @@
   async function exportSelection() {
     if (starting || selection.count === 0) return;
     starting = true;
-    dismissToast(EXPORT_NOT_STARTED_KEY);
-    const result = await startExport(selection.ids);
-    starting = false;
-    switch (result.kind) {
-      case "started":
-        follow(result.export);
-        return;
-      case "session_ended":
-        await goto(signInPath(page.url));
-        return;
-      case "refused":
-        showToast({ kind: "export_not_started", reason: result.code });
-        return;
-      case "unavailable":
-        showToast({ kind: "export_not_started", reason: "unavailable" });
-    }
-  }
-
-  // The toast follows the export on every screen, because it lives outside
-  // this page. An answer it can't use leaves the last state shown.
-  function follow(record: ExportRecord) {
-    showToast({ kind: "export", export: record });
-    pollExport(record, (result) => {
-      if (result.kind === "ok") {
-        showToast({ kind: "export", export: result.value });
-      } else if (result.kind === "session_ended") {
-        void goto(signInPath(page.url));
-      }
+    await exportMessages(selection.ids, () => {
+      void goto(signInPath(page.url));
     });
+    starting = false;
   }
 </script>
 

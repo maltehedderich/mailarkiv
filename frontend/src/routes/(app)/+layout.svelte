@@ -5,12 +5,19 @@
   import LogOutIcon from "~icons/lucide/log-out";
   import MailIcon from "~icons/lucide/mail";
 
+  import { onMount } from "svelte";
+
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
 
   import { getSession, signOut } from "#lib/api.js";
   import Logo from "#lib/components/Logo.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
+  import {
+    forgetExports,
+    restoreExports,
+    stopFollowing,
+  } from "#lib/export/follow.js";
   import { selection } from "#lib/selection/selection.svelte.js";
   import { clearSignedIn, signInPath, watchSession } from "#lib/session.js";
 
@@ -29,6 +36,10 @@
   // before sign-in opens. A failed load keeps the last known deadline and
   // the listeners that check the session when the tab is shown again.
   let ended = $state(false);
+  function sessionEnded() {
+    ended = true;
+    void goto(signInPath(page.url), { replace: true });
+  }
   let stopWatching: (() => void) | undefined;
   $effect(() => {
     if (data.session.kind !== "ok") return;
@@ -36,13 +47,17 @@
     stopWatching = watchSession(
       data.session.value.expiresIn,
       () => getSession(),
-      () => {
-        ended = true;
-        void goto(signInPath(page.url), { replace: true });
-      },
+      sessionEnded,
     );
   });
   $effect(() => () => stopWatching?.());
+
+  // The exports this tab started show on every screen, and after a reload or
+  // the next sign-in. Sign-in is outside this layout, so polling stops there.
+  onMount(() => {
+    restoreExports(sessionEnded);
+    return stopFollowing;
+  });
 
   // Separators, as the pager shows totals.
   const numbers = new Intl.NumberFormat("en-US");
@@ -77,9 +92,11 @@
     // A marked 401 means the session had already ended, so the browser is
     // signed out either way. Clearing the flag keeps the session-ended
     // message off this sign-in page. The push lets Back reach the list, whose
-    // load then opens sign-in again. The selection empties with the session.
+    // load then opens sign-in again. The selection and the exports empty
+    // with the session.
     clearSignedIn();
     selection.clear();
+    forgetExports();
     await goto("/sign-in");
   }
 </script>

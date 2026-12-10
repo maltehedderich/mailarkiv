@@ -243,7 +243,15 @@ An export has one toast from Export until its outcome is dismissed, updated in p
 
 - Sending: a neutral dot, `Sending`, the file's name, and `2 of 5 messages sent.` It has no button, because the browser's download list cancels the transfer and the outcome must stay until it is read.
 - Sent: an ok dot, `Sent`, the file's name and size, `The file holds 5 messages.`, and in `--text-3` that the browser's download list shows when the file is saved. Dismiss appears with the outcome.
+- Incomplete: a warn dot, `Incomplete`, the file's name and size, how many messages were left out and why, such as `2 messages left out, because their stored originals are damaged.`, and `The manifest lists them.`
+- Stopped: a bad dot, `Stopped`, the file's name, why, then `The file is incomplete and can't be used.`, and `Export again.` A failed read adds that the server log says more.
+- Not started after 60 seconds: a bad dot, `Not started`, the file's name, `The browser didn't start the download within 60 seconds. Nothing was sent.`, and `Export again.`
+- MailArkiv restarted: when a read finds no such export, MailArkiv lost it in a restart, so the toast shows Stopped with `MailArkiv restarted.` and gets Dismiss.
+- Can't reach MailArkiv: the last state stays, with `MailArkiv can't be reached, so the export's progress can't be shown. Trying again.` in `--text-3`. Reads back off to 1, 2, 5, then every 10 seconds, and the toast never shows Sent or Incomplete until MailArkiv says so.
 - A press that starts nothing shows `Not started` with what happened and the next step, and no file name, because there is no file. The next press replaces it.
+- Failed originals: the same `Not started` toast says how many selected messages' stored originals are missing or damaged, then names each message as its row does: the sender in medium weight and the subject, or the entry's name, with `Stored original missing` or `Stored original damaged` under it in `--state-bad-text` at label size. The restore step follows in `--text-3`, then a default button, `Export the other 5 messages`, which drops the named messages from the selection and starts a new export. When no selected message passed, there is no button. Two messages show before the list scrolls in its own box, which then takes focus so a keyboard can scroll it. That keeps the whole toast, with its button, inside the stack's half of a 360 by 640 screen.
+
+The tab keeps its exports in `sessionStorage`, so a reload shows their toasts again and goes on reading the running ones. Dismiss drops one, and sign-out drops them all. A tab whose session ended elsewhere keeps them, and shows how they ended after the next sign-in.
 
 ### Failed loads and live data
 

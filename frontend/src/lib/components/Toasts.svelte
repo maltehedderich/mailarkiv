@@ -3,14 +3,20 @@
 
   import { page } from "$app/state";
 
+  import EntryName from "#lib/components/EntryName.svelte";
   import FileName from "#lib/components/FileName.svelte";
+  import Sender from "#lib/components/Sender.svelte";
+  import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { isRunning } from "#lib/export/poll.js";
+  import { exports } from "#lib/export/store.svelte.js";
+  import { rowDisplay } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
   import { historyHref } from "#lib/history.js";
   import {
     dismissToast,
     toastsIn,
     type Place,
+    type Toast,
   } from "#lib/toasts/store.svelte.js";
   import { toastWords } from "#lib/toasts/words.js";
 
@@ -23,6 +29,10 @@
 
   /** Space kept between the stack and a focused control. */
   const GAP = 8;
+
+  /** Failed messages that show before their list scrolls. Keep it in step
+      with the list's max-height. */
+  const FAILED_SHOWN = 2;
 
   /** The state line, which describes the toast's button. */
   const stateId = (key: string) => `toast-${place}-${key}`;
@@ -45,7 +55,7 @@
     }
   });
 
-  function dismiss(key: string, button: HTMLElement) {
+  function dismiss(key: string, toast: Toast, button: HTMLElement) {
     // Focus would fall to the page with the toast, so it moves on purpose: to
     // the toast below, the one above, or the region.
     const item = button.closest("li");
@@ -56,6 +66,7 @@
       (neighbour?.querySelector<HTMLElement>("button, a") ?? region).focus();
     }
     dismissToast(key);
+    if (toast.kind === "export") exports.drop(toast.export.id);
   }
 
   // WCAG 2.4.11: the stack must not hide a focused control. --toast-room tells
@@ -103,7 +114,10 @@
       {@const words = toastWords(toast)}
       {@const cancellable =
         toast.kind === "downloading" || toast.kind === "download_waiting"}
-      {@const running = toast.kind === "export" && isRunning(toast.export)}
+      {@const running =
+        toast.kind === "export" &&
+        toast.note !== "restarted" &&
+        isRunning(toast.export)}
       <li class="toast" data-toast-key={key}>
         <span class="dot {words.tone}"></span>
         <div class="text">
@@ -121,8 +135,50 @@
           {#if words.what !== undefined}
             <p class="what">{words.what}</p>
           {/if}
+          {#if words.failed !== undefined}
+            <!-- Named as their rows are. A long list scrolls in its own box,
+                 so the offer below stays in reach, and then takes focus, so a
+                 keyboard can scroll it (WCAG 2.1.1). -->
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <ul
+              class="failed"
+              aria-label="Messages not exported"
+              tabindex={words.failed.length > FAILED_SHOWN ? 0 : undefined}
+            >
+              {#each words.failed as { message, reason } (message.id)}
+                {@const shown = rowDisplay(message)}
+                <li>
+                  {#if shown.kind === "capture"}
+                    <span class="line strong"
+                      ><EntryName entry={shown.entry} /></span
+                    >
+                  {:else}
+                    <span class="line strong"
+                      ><Sender shown={shown.sender} /></span
+                    >
+                    <span class="line"
+                      >{#if shown.subject.kind === "missing"}<span
+                          class="missing">{shown.subject.text}</span
+                        >{:else}<UntrustedText
+                          split={shown.subject.subject}
+                        />{/if}</span
+                    >
+                  {/if}
+                  <span class="reason">{reason}</span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
           {#if words.next !== undefined}
             <p class="next">{words.next}</p>
+          {/if}
+          {#if words.offer !== undefined && toast.kind === "export_unavailable"}
+            <button
+              class="button offer"
+              type="button"
+              aria-describedby={stateId(key)}
+              onclick={toast.offer}>{words.offer}</button
+            >
           {/if}
           {#if words.fraction !== undefined}
             {@const percent = Math.floor(words.fraction * 100)}
@@ -168,7 +224,7 @@
                 toast.kind === "download_waiting"
               )
                 toast.cancel();
-              else dismiss(key, event.currentTarget);
+              else dismiss(key, toast, event.currentTarget);
             }}
           >
             {#if cancellable}Cancel{:else}<CloseIcon />{/if}
@@ -348,8 +404,52 @@
     color: var(--text-3);
   }
 
-  .text a {
+  .text a,
+  .offer {
     margin-top: var(--space-4);
+  }
+
+  /* Each message on its own lines: what its row shows, then why. Two of the
+     tallest fit, so the whole toast fits half of a 360 by 640 screen with
+     the offer in view. Past FAILED_SHOWN the list scrolls and takes focus,
+     so a keyboard scrolls it too. */
+  .failed {
+    display: grid;
+    gap: var(--space-8);
+    width: 100%;
+    max-height: calc(
+      2 * (2 * var(--leading-body) + var(--leading-label)) + var(--space-8)
+    );
+    margin: var(--space-4) 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+
+  .failed li {
+    display: grid;
+    min-width: 0;
+  }
+
+  /* As the row shows it: the sender, or the entry's name, in medium. */
+  .failed .line {
+    display: flex;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .failed .strong {
+    font-weight: var(--weight-medium);
+  }
+
+  .failed .missing {
+    color: var(--text-3);
+  }
+
+  .failed .reason {
+    color: var(--state-bad-text);
+    font-size: var(--size-label);
+    line-height: var(--leading-label);
   }
 
   .progress {

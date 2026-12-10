@@ -139,9 +139,18 @@ func Check(t testing.TB, file []byte) Result {
 // CheckCut fails the test unless unzip, bsdtar, and Go's zip reader all
 // refuse partial, a file cut short. It walks the local headers from the start,
 // as a streaming reader would, and reports which entries are complete.
+//
+// A file cut inside the central directory holds every entry whole. bsdtar
+// then reads the entries from the start, stops at the central directory, and
+// lists and extracts them all, so CheckCut doesn't ask bsdtar to refuse it.
+// That is the known gap Result.Manifest reports.
 func CheckCut(t testing.TB, partial []byte) CutResult {
 	t.Helper()
 	requireTools(t)
+	result, err := walkCut(partial)
+	if err != nil {
+		t.Fatalf("the cut file breaks its contract: %v", err)
+	}
 	if _, err := zip.NewReader(bytes.NewReader(partial), int64(len(partial))); err == nil {
 		t.Error("Go's zip reader opened the cut file")
 	}
@@ -149,14 +158,14 @@ func CheckCut(t testing.TB, partial []byte) CutResult {
 	if err := os.WriteFile(path, partial, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range [][]string{{"unzip", "-t", path}, {"bsdtar", "-tf", path}} {
+	commands := [][]string{{"unzip", "-t", path}}
+	if !result.Manifest {
+		commands = append(commands, []string{"bsdtar", "-tf", path})
+	}
+	for _, command := range commands {
 		if err := run(t.Context(), "", command...); err == nil {
 			t.Errorf("%s accepted the cut file", strings.Join(command, " "))
 		}
-	}
-	result, err := walkCut(partial)
-	if err != nil {
-		t.Fatalf("the cut file breaks its contract: %v", err)
 	}
 	return result
 }

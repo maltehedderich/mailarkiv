@@ -1,0 +1,95 @@
+package web
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+)
+
+// A client that leaves partway through gets a file every ZIP tool refuses,
+// wherever it leaves. Only a cut inside the central directory leaves a
+// complete manifest.json behind, a known gap: the manifest comes before the
+// central directory, so a streaming reader could trust it.
+func TestCutFileHasNoManifest(t *testing.T) {
+	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
+	h.createAccount(t, "admin@example.test")
+	admin := h.signIn(t, "admin@example.test")
+	// Enough messages that the manifest and the central directory each hold
+	// far more than the small buffers, so the server is still sending when
+	// the client leaves in either.
+	ids := make([]int64, 1_000)
+	for i := range ids {
+		result, err := h.archive.Import(context.Background(), bytes.NewReader(mail(fmt.Sprintf("cut %d", i))),
+			archive.ImportMeta{AccountEmail: "admin@example.test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = result.(archive.Stored).Message.ID
+	}
+
+	reference := h.fetchExport(t, admin, h.startExport(t, admin, ids...))
+	reader, err := zip.NewReader(bytes.NewReader(reference), int64(len(reference)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends := make(map[string]int64, len(reader.File))
+	for _, f := range reader.File {
+		start, err := f.DataOffset()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ends[f.Name] = start + int64(f.CompressedSize64)
+	}
+	names := make([]string, len(reader.File))
+	for i, f := range reader.File {
+		names[i] = f.Name
+	}
+	middle := reader.File[len(reader.File)/2]
+	middleStart, _ := middle.DataOffset()
+	manifest := reader.File[len(reader.File)-1]
+	manifestStart, _ := manifest.DataOffset()
+	// Without data descriptors, the central directory follows the last
+	// entry's data.
+	directoryStart := ends["manifest.json"]
+	if manifest.Name != "manifest.json" || manifest.CompressedSize64 <= 32<<10 || int64(len(reference))-directoryStart <= 32<<10 {
+		t.Fatalf("the manifest holds %d bytes and the central directory %d; want each over 32 KiB",
+			manifest.CompressedSize64, int64(len(reference))-directoryStart)
+	}
+
+	cuts := []struct {
+		name string
+		at   int64
+		// entries is what the cut file holds whole.
+		entries []string
+	}{
+		{"inside an .eml", middleStart + int64(middle.CompressedSize64)/2, names[:len(names)/2]},
+		{"at an entry's last byte", ends[middle.Name], names[:len(names)/2+1]},
+		{"inside manifest.json", manifestStart + int64(manifest.CompressedSize64)/2, names[:len(names)-1]},
+		{"inside the central directory", directoryStart + (int64(len(reference))-directoryStart)/4, names},
+	}
+	for _, cut := range cuts {
+		t.Run(cut.name, func(t *testing.T) {
+			started := h.startExport(t, admin, ids...)
+			response := h.openExport(t, smallBufferClient(), admin, started)
+
+			partial := readSome(t, response.Body, int(cut.at))
+			response.Body.Close()
+
+			assertOutcome(t, h.waitForEnd(t, admin, started.ID), "stopped", "transfer_broke")
+			result := exporttest.CheckCut(t, partial)
+			if !slices.Equal(result.Entries, cut.entries) {
+				t.Errorf("the cut file holds %d whole entries, want %d", len(result.Entries), len(cut.entries))
+			}
+			if wantManifest := cut.name == "inside the central directory"; result.Manifest != wantManifest {
+				t.Errorf("the cut file has a complete manifest.json: %t, want %t", result.Manifest, wantManifest)
+			}
+			h.assertNoFailures(t, admin)
+		})
+	}
+}

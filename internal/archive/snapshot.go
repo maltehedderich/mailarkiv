@@ -166,9 +166,10 @@ func scanIDs(rows *sql.Rows, err error) ([]int64, error) {
 }
 
 // CheckStored finds the items whose stored original is gone or has the wrong
-// size, in the items' order. It only looks at each file's size, so it is
-// quick for any selection, and a file that kept its size but changed is found
-// later, when the export hashes it.
+// size, in the items' order, and records a failure event for each, as
+// OpenVerified does. It only looks at each file's size, so it is quick for
+// any selection, and a file that kept its size but changed is found later,
+// when the export hashes it.
 func (a *Archive) CheckStored(ctx context.Context, items []Item) ([]Unavailable, error) {
 	var unavailable []Unavailable
 	for _, item := range items {
@@ -176,12 +177,17 @@ func (a *Archive) CheckStored(ctx context.Context, items []Item) ([]Unavailable,
 			return nil, err
 		}
 		info, err := os.Stat(a.blobPath(item.ContentHash))
+		var category opstatus.Category
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			unavailable = append(unavailable, Unavailable{MessageID: item.MessageID, Category: opstatus.StoredOriginalMissing})
+			category = opstatus.StoredOriginalMissing
 		case err != nil || !info.Mode().IsRegular() || info.Size() != item.Size:
-			unavailable = append(unavailable, Unavailable{MessageID: item.MessageID, Category: opstatus.StoredOriginalDamaged})
+			category = opstatus.StoredOriginalDamaged
+		default:
+			continue
 		}
+		a.recordFailedRead(category, item.MessageID, item.ContentHash)
+		unavailable = append(unavailable, Unavailable{MessageID: item.MessageID, Category: category})
 	}
 	return unavailable, nil
 }

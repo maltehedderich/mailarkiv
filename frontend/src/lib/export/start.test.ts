@@ -94,11 +94,48 @@ describe("startExport", () => {
   test.each([
     [400, "too_many_messages"],
     [409, "unknown_message"],
-    [409, "originals_unavailable"],
   ] as const)("answers %d %s as refused", async (status, error) => {
     expect(await startExport([17], answer(status, { error }))).toEqual({
       kind: "refused",
       code: error,
+    });
+    expect(steps).toEqual([]);
+  });
+
+  test("answers failed originals with their rows, and fetches nothing", async () => {
+    const row = {
+      id: 12,
+      content_hash: "a".repeat(64),
+      size: 2_000_000,
+      processing: "not_processed",
+      list_date: "2026-11-06T15:50:52.123Z",
+      list_date_is_archive_time: true,
+      sender: null,
+      subject: null,
+      has_attachments: false,
+      observation_count: 1,
+      latest: {
+        source_type: "manual_import",
+        observed_at: "2026-11-06T15:50:52.123Z",
+        account_email: "admin@example.test",
+        file_name: "lost.eml",
+      },
+    };
+    const result = await startExport(
+      [17, 12],
+      answer(409, {
+        error: "originals_unavailable",
+        messages: [{ reason: "stored_original_missing", row }],
+      }),
+    );
+    expect(result).toEqual({
+      kind: "originals_unavailable",
+      messages: [
+        {
+          reason: "stored_original_missing",
+          row: expect.objectContaining({ id: 12, size: 2_000_000 }),
+        },
+      ],
     });
     expect(steps).toEqual([]);
   });

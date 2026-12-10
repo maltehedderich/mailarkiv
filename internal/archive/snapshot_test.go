@@ -299,6 +299,9 @@ func TestCheckStored(t *testing.T) {
 		if err != nil || len(unavailable) != 0 {
 			t.Fatalf("CheckStored = %+v, %v; want nothing", unavailable, err)
 		}
+		if failures := f.status.Snapshot().Failures; len(failures) != 0 {
+			t.Errorf("failures = %+v, want none", failures)
+		}
 	})
 
 	if err := os.Remove(blob("removed")); err != nil {
@@ -324,6 +327,28 @@ func TestCheckStored(t *testing.T) {
 		}
 		if !slices.Equal(unavailable, want) {
 			t.Fatalf("CheckStored = %+v, want %+v", unavailable, want)
+		}
+
+		// One failure event per failed original, in the same order, each with
+		// the message's ID and content hash, as a single download records it.
+		failures := f.status.Snapshot().Failures
+		wantEvents := []struct {
+			category opstatus.Category
+			id       int64
+			hash     string
+		}{
+			{opstatus.StoredOriginalDamaged, ids[2], hashOf(bodies["grown"])},
+			{opstatus.StoredOriginalMissing, ids[1], hashOf(bodies["removed"])},
+		}
+		if len(failures) != len(wantEvents) {
+			t.Fatalf("failures = %+v, want %d", failures, len(wantEvents))
+		}
+		for i, want := range wantEvents {
+			got := failures[i]
+			if got.Category != want.category || got.MessageID == nil || *got.MessageID != want.id ||
+				got.ContentHash == nil || *got.ContentHash != want.hash || got.Repeats != 1 {
+				t.Errorf("failure %d = %+v, want %s for message %d with hash %s", i, got, want.category, want.id, want.hash)
+			}
 		}
 	})
 }

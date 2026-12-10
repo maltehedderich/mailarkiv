@@ -1,19 +1,17 @@
 import {
   startExport as postExport,
   type ExportRecord,
-  type ExportRefusal,
   type Fetch,
+  type StartExportResult,
 } from "#lib/api.js";
 
 export type StartResult =
   | { kind: "started"; export: ExportRecord }
-  | { kind: "refused"; code: ExportRefusal }
-  | { kind: "session_ended" }
-  | { kind: "unavailable" };
+  | Exclude<StartExportResult, { kind: "ok" }>;
 
 /**
- * Starts an export and, once MailArkiv accepts the selection, has the browser
- * fetch the file. The browser saves it as it arrives, so the page holds none
+ * Starts an export and, once MailArkiv accepts the selection and every
+ * original passed its check, has the browser fetch the file. The browser saves it as it arrives, so the page holds none
  * of it, and the download shows in the browser's own list.
  */
 export async function startExport(

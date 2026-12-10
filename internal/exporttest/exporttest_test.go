@@ -413,15 +413,12 @@ func TestCheckCut(t *testing.T) {
 		})
 	}
 
-	// Only a cut after manifest.json leaves it whole. The outside tools'
-	// answer to this cut is checked where exports are cut over a socket.
+	// Only a cut after manifest.json leaves it whole, the known gap. unzip
+	// and Go's reader still refuse the file.
 	t.Run("inside the central directory", func(t *testing.T) {
-		result, err := walkCut(file[:manifestEnd+10])
-		if err != nil {
-			t.Fatal(err)
-		}
+		result := CheckCut(t, file[:manifestEnd+10])
 		if !slices.Equal(result.Entries, names) || !result.Manifest {
-			t.Fatalf("walkCut = %+v, want every entry and the manifest", result)
+			t.Fatalf("CheckCut = %+v, want every entry and the manifest", result)
 		}
 	})
 }

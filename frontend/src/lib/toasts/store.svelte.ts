@@ -1,6 +1,6 @@
-import type { ExportRecord } from "#lib/api.js";
+import type { ExportRecord, FailedOriginal } from "#lib/api.js";
 import type { DownloadFailure } from "#lib/download/original.js";
-import type { NotStarted } from "#lib/export/words.js";
+import type { ExportNote, NotStarted } from "#lib/export/words.js";
 import type { ImportResult } from "#lib/import/classify.js";
 
 // Results stay until dismissed or replaced by a newer toast with the same
@@ -37,9 +37,18 @@ export type Toast =
       reason: DownloadFailure;
     }
   /** An export from its start until its outcome is dismissed. */
-  | { kind: "export"; export: ExportRecord }
+  | { kind: "export"; export: ExportRecord; note: ExportNote | null }
   /** A selection MailArkiv refused, or a start it didn't answer. */
-  | { kind: "export_not_started"; reason: NotStarted };
+  | { kind: "export_not_started"; reason: NotStarted }
+  /** Selected messages whose stored originals failed the check. */
+  | {
+      kind: "export_unavailable";
+      messages: FailedOriginal[];
+      /** The selected messages that passed. */
+      others: number;
+      /** Drops the failed messages from the selection and exports the rest. */
+      offer: () => void;
+    };
 
 /**
  * Drawers and the message sheet are modal dialogs, which make the rest of the
@@ -86,6 +95,7 @@ function keyOf(toast: Toast): string {
     case "export":
       return exportKey(toast.export.id);
     case "export_not_started":
+    case "export_unavailable":
       return EXPORT_NOT_STARTED_KEY;
     default:
       return downloadKey(toast.messageId);

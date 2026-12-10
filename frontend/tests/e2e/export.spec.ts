@@ -1,6 +1,13 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -9,6 +16,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { formatSize } from "../../src/lib/format/size";
 import { importRead } from "./support/archive";
+import { startExportGate } from "./support/exportgate";
 import { startServer, type TestServer } from "./support/server";
 import { openHistory } from "./support/view";
 
@@ -84,9 +92,9 @@ test.afterEach(async () => {
   await rm(work, { recursive: true, force: true });
 });
 
-async function signIn(page: Page) {
+async function signIn(page: Page, origin = server.origin) {
   await server.createAccount(EMAIL, PASSWORD);
-  await page.goto(server.origin);
+  await page.goto(origin);
   await page.getByLabel("Email address").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -218,4 +226,134 @@ test("the manifest lists a message's imports oldest first, as the drawer does", 
     "second.eml",
   ]);
   expect(message.history).toEqual(shown);
+});
+
+/** Where the server keeps the original with this hash. */
+function blobPath(hash: string) {
+  return join(
+    server.dataDir,
+    "blobs",
+    hash.slice(0, 2),
+    hash.slice(2, 4),
+    hash,
+  );
+}
+
+test("a missing original stops the export before the download, and the offer exports the others", async ({
+  page,
+}) => {
+  await signIn(page);
+  await importRead(page, server, SAMPLES);
+  await page.reload();
+  const rows = page.getByRole("list", { name: "Messages" });
+  await expect(rows.getByRole("listitem")).toHaveCount(SAMPLES.length);
+  await page.getByRole("checkbox", { name: "Select this page" }).check();
+  const [missing] = SAMPLES;
+  await rm(blobPath(sha256(missing.content)));
+
+  let downloads = 0;
+  page.on("download", () => (downloads += 1));
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const notice = toasts(page)
+    .getByRole("listitem")
+    .filter({ hasText: "Not started" });
+  await expect(notice).toContainText(
+    "Nothing was exported. 1 selected message's stored original is missing or damaged:",
+  );
+  const named = notice
+    .getByRole("list", { name: "Messages not exported" })
+    .getByRole("listitem");
+  await expect(named).toHaveCount(1);
+  await expect(named).toContainText("Valid");
+  await expect(named).toContainText("Stored original missing");
+  expect(downloads).toBe(0);
+
+  const others = SAMPLES.length - 1;
+  const saved = page.waitForEvent("download");
+  await notice
+    .getByRole("button", { name: `Export the other ${others} messages` })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "selected" }),
+  ).toHaveText(new RegExp(`^${others} selected\\s`));
+  const download = await saved;
+  const file = join(work, download.suggestedFilename());
+  await download.saveAs(file);
+  expect(await download.failure()).toBeNull();
+
+  const out = join(work, "out");
+  await run("unzip", ["-q", file, "-d", out]);
+  const names = await readdir(join(out, "messages"));
+  expect(names).toHaveLength(others);
+  expect(names).not.toContain(`${sha256(missing.content)}.eml`);
+  const sent = toasts(page).getByRole("listitem").filter({ hasText: "Sent" });
+  await expect(sent).toContainText(`The file holds ${others} messages.`);
+  await expect(notice).toHaveCount(0);
+});
+
+test("an original damaged after the start is left out, and the toast shows Incomplete", async ({
+  page,
+}) => {
+  const gate = await startExportGate(server.origin);
+  try {
+    await signIn(page, gate.origin);
+    await importRead(page, server, SAMPLES);
+    await page.reload();
+    const rows = page.getByRole("list", { name: "Messages" });
+    await expect(rows.getByRole("listitem")).toHaveCount(SAMPLES.length);
+    await page.getByRole("checkbox", { name: "Select this page" }).check();
+
+    // The start checks sizes, so the same size passes it, and the hash check
+    // during the export finds the change.
+    gate.holdFile();
+    const saved = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    await expect.poll(() => gate.files).toBe(1);
+    const damaged = SAMPLES[1];
+    const hash = sha256(damaged.content);
+    const bytes = await readFile(blobPath(hash));
+    bytes[bytes.length - 1] ^= 0xff;
+    await writeFile(blobPath(hash), bytes);
+    gate.releaseFile();
+
+    const download = await saved;
+    const file = join(work, download.suggestedFilename());
+    await download.saveAs(file);
+    expect(await download.failure()).toBeNull();
+
+    const out = join(work, "out");
+    await run("unzip", ["-q", file, "-d", out]);
+    const manifest = JSON.parse(
+      await readFile(join(out, "manifest.json"), "utf8"),
+    ) as {
+      result: string;
+      counts: { selected: number; exported: number; left_out: number };
+      messages: { sha256: string; path: string | null; status: string }[];
+    };
+    expect(manifest.result).toBe("incomplete");
+    expect(manifest.counts).toEqual({
+      selected: SAMPLES.length,
+      exported: SAMPLES.length - 1,
+      left_out: 1,
+    });
+    expect(
+      manifest.messages.filter(({ status }) => status !== "exported"),
+    ).toEqual([
+      expect.objectContaining({
+        sha256: hash,
+        path: null,
+        status: "left_out_original_damaged",
+      }),
+    ]);
+    await run("sha256sum", ["-c", "--strict", "SHA256SUMS"], { cwd: out });
+
+    const outcome = toasts(page).getByRole("listitem");
+    await expect(outcome).toContainText("Incomplete");
+    await expect(outcome).toContainText(
+      "1 message left out, because its stored original is damaged.",
+    );
+    await expect(outcome).toContainText("The manifest lists them.");
+  } finally {
+    await gate.close();
+  }
 });

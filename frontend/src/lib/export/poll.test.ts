@@ -155,9 +155,80 @@ describe("pollExport", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(reads).toHaveLength(2);
     expect(reported).toEqual([
-      { kind: "unavailable" },
+      { kind: "unreachable" },
       { kind: "ok", value: expect.objectContaining({ state: "sent" }) },
     ]);
+  });
+
+  test("waits 1, 2, 5, then 10 s while MailArkiv can't be reached, and 1 s again once it answers", async () => {
+    const answers: ("down" | "unmarked" | [number, unknown])[] = [
+      "down",
+      "unmarked",
+      "down",
+      "down",
+      "down",
+      [200, body({ state: "sending", done: 1 })],
+      "down",
+      [200, body({ state: "sent", done: 3, exported: 3 })],
+    ];
+    const started = Date.now();
+    const readAt: number[] = [];
+    const fetch: Fetch = async () => {
+      readAt.push(Date.now() - started);
+      const answer = answers[readAt.length - 1];
+      if (answer === "down") throw new TypeError("Failed to fetch");
+      // A proxy's error page: an answer, but not MailArkiv's.
+      if (answer === "unmarked")
+        return new Response("Bad gateway", { status: 502 });
+      return new Response(JSON.stringify(answer[1]), {
+        status: answer[0],
+        headers: { [MARKER]: "1" },
+      });
+    };
+    const reported: { kind: string }[] = [];
+    pollExport(WAITING, (result) => reported.push(result), fetch);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(readAt).toEqual([
+      1_000, 2_000, 4_000, 9_000, 19_000, 29_000, 30_000, 31_000,
+    ]);
+    expect(reported.map(({ kind }) => kind)).toEqual([
+      "unreachable",
+      "unreachable",
+      "unreachable",
+      "unreachable",
+      "unreachable",
+      "ok",
+      "unreachable",
+      "ok",
+    ]);
+  });
+
+  test("never reports an outcome without an answer saying so", async () => {
+    const fetch: Fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+    const reported: unknown[] = [];
+    pollExport(
+      { ...WAITING, state: "sending", done: 3 },
+      (result) => reported.push(result),
+      fetch,
+    );
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reported.length).toBeGreaterThan(50);
+    expect(new Set(reported.map((result) => JSON.stringify(result)))).toEqual(
+      new Set([JSON.stringify({ kind: "unreachable" })]),
+    );
+  });
+
+  // MailArkiv keeps exports in memory, so a 404 for this tab's own export
+  // means it restarted, which ended the transfer.
+  test("reports a restart after a 404 and stops", async () => {
+    const { fetch, reads } = server([404, { error: "not_found" }]);
+    const reported: unknown[] = [];
+    pollExport(WAITING, (result) => reported.push(result), fetch);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads).toHaveLength(1);
+    expect(reported).toEqual([{ kind: "restarted" }]);
   });
 
   test("waits for each answer before the next second starts", async () => {

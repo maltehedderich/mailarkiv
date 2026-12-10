@@ -54,3 +54,17 @@ export async function importRead(
   }
   return ids;
 }
+
+/**
+ * A synthetic plain-text message of exactly size bytes, different for each
+ * index, so it is archived as its own message.
+ */
+export function largeMail(index: number, size: number): MailFile {
+  const head = Buffer.from(
+    `From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Large ${index} MARKER-EXP-4c1a\r\nDate: Fri, 06 Nov 2026 15:${String(index).padStart(2, "0")}:00 +0000\r\nMessage-ID: <large-${index}@example.test>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n`,
+  );
+  const line = Buffer.from(`${`Line of message ${index}. `.repeat(3)}\r\n`);
+  const content = Buffer.alloc(size, line);
+  head.copy(content);
+  return { name: `large-${index}.eml`, content };
+}

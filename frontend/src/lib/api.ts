@@ -1140,8 +1140,18 @@ const EXPORT_CONFLICT = ["unknown_message", "originals_unavailable"] as const;
 export type ExportRefusal =
   (typeof EXPORT_BAD_REQUEST)[number] | (typeof EXPORT_CONFLICT)[number];
 
+/** A message whose stored original failed the check before the download. */
+export interface FailedOriginal {
+  reason: UnavailableReason;
+  /** The message as the list shows it. */
+  row: Message;
+}
+
 export type StartExportResult =
-  ApiResult<ExportRecord> | { kind: "refused"; code: ExportRefusal };
+  | ApiResult<ExportRecord>
+  | { kind: "refused"; code: Exclude<ExportRefusal, "originals_unavailable"> }
+  /** In list order. */
+  | { kind: "originals_unavailable"; messages: FailedOriginal[] };
 
 /** Checks a selection and starts its export. The file comes separately. */
 export async function startExport(
@@ -1159,21 +1169,52 @@ export async function startExport(
     return value === null ? { kind: "unavailable" } : { kind: "ok", value };
   }
   const error = field(reply.body, "error");
+  if (reply.status === 409 && error === "originals_unavailable") {
+    const messages = parseAll(field(reply.body, "messages"), parseFailed);
+    return messages === null || messages.length === 0
+      ? { kind: "unavailable" }
+      : { kind: "originals_unavailable", messages };
+  }
   if (
     (reply.status === 400 && isOneOf(error, EXPORT_BAD_REQUEST)) ||
-    (reply.status === 409 && isOneOf(error, EXPORT_CONFLICT))
+    (reply.status === 409 && error === "unknown_message")
   ) {
     return { kind: "refused", code: error };
   }
   return { kind: "unavailable" };
 }
 
+function parseFailed(value: unknown): FailedOriginal | null {
+  const reason = field(value, "reason");
+  const row = parseMessage(field(value, "row"));
+  return isOneOf(reason, UNAVAILABLE_REASONS) && row !== null
+    ? { reason, row }
+    : null;
+}
+
+export type ReadExportResult =
+  | ApiResult<ExportRecord>
+  /** MailArkiv holds no such export: it restarted since the start. */
+  | { kind: "not_found" };
+
 /** Reads an export's state. */
 export async function readExport(
   id: string,
   fetch: Fetch = globalThis.fetch,
-): Promise<ApiResult<ExportRecord>> {
-  return getJSON(fetch, `/api/exports/${encodeURIComponent(id)}`, parseExport);
+): Promise<ReadExportResult> {
+  const reply = await send(
+    fetch,
+    "GET",
+    `/api/exports/${encodeURIComponent(id)}`,
+  );
+  if (reply.kind !== "answer") {
+    return reply.kind === "timed_out" ? { kind: "unavailable" } : reply;
+  }
+  if (reply.status === 404 && field(reply.body, "error") === "not_found") {
+    return { kind: "not_found" };
+  }
+  const value = reply.status === 200 ? parseExport(reply.body) : null;
+  return value === null ? { kind: "unavailable" } : { kind: "ok", value };
 }
 
 /** Reads `{ "export": … }`, the answer to a start or a read. */

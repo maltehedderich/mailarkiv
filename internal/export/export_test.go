@@ -6,9 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -56,12 +56,27 @@ type fixture struct {
 	module   *Module
 	archive  *archive.Archive
 	identity *identity.Identity
+	status   *opstatus.Status
 	db       *sqlitedb.DB
-	clock    *clock
-	dataDir  string
+	// clock is nil when the fixture runs on time.Now, as in a synctest
+	// bubble.
+	clock   *clock
+	dataDir string
+	log     *lockedBuffer
 }
 
+// newFixture runs on a clock the test moves by hand.
 func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	c := &clock{now: clockStart}
+	f := newFixtureAt(t, c.Now)
+	f.clock = c
+	return f
+}
+
+// newFixtureAt runs on now. Inside a synctest bubble, time.Now is the
+// bubble's clock, which the module's timers share.
+func newFixtureAt(t *testing.T, now func() time.Time) *fixture {
 	t.Helper()
 	dataDir := filepath.Join(t.TempDir(), "data")
 	if err := os.Mkdir(dataDir, 0o700); err != nil {
@@ -73,20 +88,57 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 
-	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	c := &clock{now: clockStart}
-	status := opstatus.New(logger, c.Now)
-	a, err := archive.Open(dataDir, db, status, logger, c.Now)
+	log := &lockedBuffer{}
+	logger := slog.New(slog.NewJSONHandler(log, nil))
+	status := opstatus.New(logger, now)
+	a, err := archive.Open(dataDir, db, status, logger, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := identity.New(db, c.Now)
-	module := New(Config{Archive: a, Labels: collect.NewLabeler(db), Identity: id, Logger: logger, Now: c.Now})
-	return &fixture{module: module, archive: a, identity: id, db: db, clock: c, dataDir: dataDir}
+	id := identity.New(db, now)
+	module := New(Config{Archive: a, Labels: collect.NewLabeler(db), Identity: id, Logger: logger, Now: now})
+	return &fixture{module: module, archive: a, identity: id, status: status, db: db, dataDir: dataDir, log: log}
+}
+
+// lockedBuffer collects the log, which several goroutines write.
+type lockedBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+// lines returns the log lines with this message, decoded.
+func (b *lockedBuffer) lines(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var found []map[string]any
+	for line := range strings.Lines(b.buffer.String()) {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line isn't JSON: %q: %v", line, err)
+		}
+		if entry["msg"] == msg {
+			found = append(found, entry)
+		}
+	}
+	return found
 }
 
 // session creates the account if needed and signs in once more.
 func (f *fixture) session(t *testing.T, address string) identity.Session {
+	t.Helper()
+	session, _ := f.signIn(t, address)
+	return session
+}
+
+// signIn is session with the token, which signing out needs.
+func (f *fixture) signIn(t *testing.T, address string) (identity.Session, string) {
 	t.Helper()
 	ctx := context.Background()
 	if err := f.identity.CreateAccount(ctx, address, password); err != nil && !errors.Is(err, identity.ErrAccountExists) {
@@ -100,7 +152,25 @@ func (f *fixture) session(t *testing.T, address string) identity.Session {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return session
+	return session, token
+}
+
+// claim claims a started export for the session that started it.
+func (f *fixture) claim(t *testing.T, e *Export, session identity.Session) *Export {
+	t.Helper()
+	claimed, err := f.module.Claim(e.ID, session.Key)
+	if err != nil {
+		t.Fatalf("Claim(%s): %v", e.ID, err)
+	}
+	return claimed
+}
+
+// assertNoFailures fails the test if any failure event was recorded.
+func (f *fixture) assertNoFailures(t *testing.T) {
+	t.Helper()
+	if failures := f.status.Snapshot().Failures; len(failures) != 0 {
+		t.Errorf("failures = %+v, want none", failures)
+	}
 }
 
 func (f *fixture) importMail(t *testing.T, body []byte) int64 {

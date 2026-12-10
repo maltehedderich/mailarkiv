@@ -81,7 +81,7 @@ The server can't tell a dropped connection from a cancelled download: both fail 
 | Inside an `.eml` entry | Client closes at the entry's middle: `transfer_broke` | `export-mid-entry=hang`, then SIGTERM: `server_stopped`. `export-mid-entry=kill`: no end line | Sign-out while the entry is written: the file ends after that entry, `session_ended` |
 | Between entries | Client closes at an entry's last byte | `export-before-entry=hang`, then SIGTERM | Sign-out between two entries |
 | Inside `manifest.json` | Client closes at the manifest's middle | `export-mid-manifest=hang`, then SIGTERM | Sign-out while `SHA256SUMS` is written: the file ends before the manifest |
-| Inside the central directory | Client closes there. The partial file holds a complete manifest and `unzip -t`, `bsdtar`, and Go's reader refuse it | Not tested: no point there | Not reachable: the session is checked before entries only |
+| Inside the central directory | Client closes there. The partial file holds a complete manifest. `unzip -t` and Go's reader refuse it; `bsdtar` reads every entry from the start and accepts it, the known gap | Not tested: no point there | Not reachable: the session is checked before entries only |
 
 The session is checked before each entry, so this cause always cuts at an entry's edge ([research](research.md#stopping)). `export-cut.spec.ts` runs one row per cause in Chromium, plus a cancel from the download list, and checks the download's failure and the toast.
 
@@ -188,7 +188,7 @@ Each step ends in behavior that tests can check and merges to `main` with `mise 
 ## Remaining risks
 
 - The end-to-end suite runs Chromium only. Whether Firefox and Safari start a download that follows a check, and whether they mark a chunked transfer without its last chunk as failed, isn't known. Not started after 60 s and the manifest's place are the backstops.
-- A cut inside the ZIP's central directory, about 130 bytes per message, leaves a complete `manifest.json` in a file that `unzip`, `bsdtar`, and the built-in tools refuse. A reader that extracts entry by entry could still pull out the manifest. The operator guide says a file that doesn't open is incomplete.
+- A cut inside the ZIP's central directory, about 130 bytes per message, leaves a complete `manifest.json` in a file that `unzip` and Go's reader refuse. `bsdtar`, and any reader that extracts entry by entry, pulls out every entry and the manifest. The operator guide says a file that doesn't open is incomplete.
 - Go writes the final chunk after the handler returns. A connection that breaks in that moment shows Sent while the browser marks the download failed.
 - A reverse proxy that buffers the answer makes progress run ahead of what the browser saved, and one that ends a cut answer cleanly would let the browser mark a cut file as saved. The manifest's place still shows it.
 - A server that crashes, instead of stopping, logs no `export ended` line for its running exports. After the restart, the page shows Stopped.

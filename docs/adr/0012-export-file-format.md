@@ -38,7 +38,7 @@ manifest.json             always last
 
 **Version rule:** a change keeps every version 1 field readable as written, or raises `format_version`. Readers ignore fields they don't know, so adding a field doesn't raise the version.
 
-**A complete file:** the ZIP opens, `manifest.json` is present and valid JSON, and its `result` is `complete`. Because the manifest comes last, a file cut before its last byte has no complete manifest. A file cut after it lacks the ZIP's end records, which `unzip`, `bsdtar`, and the built-in tools of Windows and macOS read first.
+**A complete file:** the ZIP opens, `manifest.json` is present and valid JSON, and its `result` is `complete`. Because the manifest comes last, a file cut before its last byte has no complete manifest. A file cut after it lacks the ZIP's end records, which `unzip` and Go's reader read first. `bsdtar` and other readers that go entry by entry from the start don't need them.
 
 We rejected:
 
@@ -51,7 +51,7 @@ We rejected:
 ## Consequences
 
 - The file is as large as its originals together, plus headers and about 130 bytes of central directory per message.
-- A cut inside the central directory leaves a complete `manifest.json` in a file that `unzip`, `bsdtar`, and the built-in tools refuse. A reader that extracts entry by entry from the start could still pull out the manifest. The operator guide says a ZIP file that doesn't open is incomplete, whatever it holds.
+- A cut inside the central directory leaves a complete `manifest.json` in a file that `unzip` and Go's reader refuse. `bsdtar` reads entries from the start, stops at the central directory, and extracts every entry, the manifest included, as any reader that extracts entry by entry would. The operator guide says a ZIP file that doesn't open is incomplete, whatever it holds.
 - Each original is read twice: once to check its hash and compute its CRC-32, and once to send it. The second read normally comes from the page cache.
 - Entry times are UTC in the MS-DOS field, which has no time zone. Windows shows them as local time.
 - The manifest isn't signed. It can't show that nobody changed the file after it left MailArkiv.

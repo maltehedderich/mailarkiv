@@ -22,6 +22,8 @@ type zipWriter struct {
 	zip      *zip.Writer
 	modified time.Time
 	sums     bytes.Buffer
+	// entries counts the entries started.
+	entries int
 }
 
 // newZipWriter dates every entry at startedAt.
@@ -30,10 +32,10 @@ func newZipWriter(w io.Writer, startedAt time.Time) *zipWriter {
 }
 
 // addOriginal writes an original as messages/<hash>.eml and adds its line to
-// SHA256SUMS.
-func (z *zipWriter) addOriginal(hash string, size int64, crc uint32, body io.Reader) error {
+// SHA256SUMS. halfway runs once half of the bytes are written.
+func (z *zipWriter) addOriginal(hash string, size int64, crc uint32, body io.Reader, halfway func() error) error {
 	name := emlPath(hash)
-	if err := z.add(name, size, crc, body); err != nil {
+	if err := z.add(name, size, crc, body, halfway); err != nil {
 		return err
 	}
 	fmt.Fprintf(&z.sums, "%s  %s\n", hash, name)
@@ -44,22 +46,30 @@ func (z *zipWriter) addOriginal(hash string, size int64, crc uint32, body io.Rea
 // hash alone, so no recorded text can form a path.
 func emlPath(hash string) string { return "messages/" + hash + ".eml" }
 
-// finish writes SHA256SUMS, then the manifest, then the central directory.
-func (z *zipWriter) finish(manifest []byte) error {
-	for _, entry := range []struct {
-		name string
-		data []byte
-	}{{"SHA256SUMS", z.sums.Bytes()}, {"manifest.json", manifest}} {
-		err := z.add(entry.name, int64(len(entry.data)), crc32.ChecksumIEEE(entry.data), bytes.NewReader(entry.data))
-		if err != nil {
-			return err
-		}
-	}
-	return z.zip.Close()
+// addSums writes SHA256SUMS, with a line for each original written.
+func (z *zipWriter) addSums() error {
+	return z.addBytes("SHA256SUMS", z.sums.Bytes(), nil)
 }
 
-// add writes one entry of size bytes from body.
-func (z *zipWriter) add(name string, size int64, crc uint32, body io.Reader) error {
+// addManifest writes manifest.json, which must be the last entry.
+// halfway runs once half of it is written.
+func (z *zipWriter) addManifest(manifest []byte, halfway func() error) error {
+	return z.addBytes("manifest.json", manifest, halfway)
+}
+
+func (z *zipWriter) addBytes(name string, data []byte, halfway func() error) error {
+	return z.add(name, int64(len(data)), crc32.ChecksumIEEE(data), bytes.NewReader(data), halfway)
+}
+
+// close writes the central directory and the end records.
+func (z *zipWriter) close() error { return z.zip.Close() }
+
+// flush hands what the writer holds to the connection.
+func (z *zipWriter) flush() error { return z.zip.Flush() }
+
+// add writes one entry of size bytes from body. A nil halfway is skipped.
+func (z *zipWriter) add(name string, size int64, crc uint32, body io.Reader, halfway func() error) error {
+	z.entries++
 	header := &zip.FileHeader{
 		Name:               name,
 		Method:             zip.Store,
@@ -78,7 +88,17 @@ func (z *zipWriter) add(name string, size int64, crc uint32, body io.Reader) err
 	if err != nil {
 		return err
 	}
-	_, err = io.CopyN(w, body, size)
+	if halfway == nil {
+		_, err = io.CopyN(w, body, size)
+		return err
+	}
+	if _, err := io.CopyN(w, body, size/2); err != nil {
+		return err
+	}
+	if err := halfway(); err != nil {
+		return err
+	}
+	_, err = io.CopyN(w, body, size-size/2)
 	return err
 }
 

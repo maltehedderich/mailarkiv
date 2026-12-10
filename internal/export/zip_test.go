@@ -145,12 +145,12 @@ func TestZipProperties(t *testing.T) {
 	var file bytes.Buffer
 	z := newZipWriter(&file, startedAt.In(time.FixedZone("CET", 3600)))
 	for _, original := range originals {
-		err := z.addOriginal(hexHash(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original))
+		err := z.addOriginal(hexHash(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := z.finish(manifest); err != nil {
+	if err := finishZip(z, manifest); err != nil {
 		t.Fatal(err)
 	}
 
@@ -238,10 +238,10 @@ func TestZipChecksumLines(t *testing.T) {
 	var file bytes.Buffer
 	z := newZipWriter(&file, startedAt)
 	original := []byte("Subject: only\r\n\r\nBody\r\n")
-	if err := z.addOriginal(hexHash(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original)); err != nil {
+	if err := z.addOriginal(hexHash(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := z.finish([]byte("{}\n")); err != nil {
+	if err := finishZip(z, []byte("{}\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -312,4 +312,16 @@ func TestManifestEncoding(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("manifest =\n%s\nwant\n%s", got, want)
 	}
+}
+
+// finishZip writes the closing entries and the central directory, as Send
+// does without its checks between them.
+func finishZip(z *zipWriter, manifest []byte) error {
+	if err := z.addSums(); err != nil {
+		return err
+	}
+	if err := z.addManifest(manifest, nil); err != nil {
+		return err
+	}
+	return z.close()
 }

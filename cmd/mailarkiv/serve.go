@@ -236,7 +236,7 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Search:     searcher,
 		Processing: processing.NewViewer(originals, interactive, logger),
 		Export:     exports,
-	}), collector, tasks)
+	}), collector, tasks, exports.Stop)
 }
 
 // background runs tasks, each on its own goroutine, until stop.
@@ -265,7 +265,7 @@ func (b *background) stop() {
 // progress the grace period. The collector and then the background tasks
 // start once the port is bound, so a slow search process doesn't delay
 // serving. All of them stop during the grace period.
-func listenAndServe(logger *slog.Logger, listen string, handler http.Handler, collector *collect.Collector, tasks []func(context.Context)) int {
+func listenAndServe(logger *slog.Logger, listen string, handler http.Handler, collector *collect.Collector, tasks []func(context.Context), onShutdown func()) int {
 	listener, err := net.Listen("tcp", listen)
 	if err != nil {
 		return startupFailed(logger, causePort, err)
@@ -282,6 +282,9 @@ func listenAndServe(logger *slog.Logger, listen string, handler http.Handler, co
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
+	// Shutdown doesn't end the context of a request in progress, so a request
+	// that waits on a slow reader needs onShutdown to end it within the grace.
+	server.RegisterOnShutdown(onShutdown)
 
 	signals, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()

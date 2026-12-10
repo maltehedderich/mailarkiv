@@ -127,10 +127,19 @@ type Config struct {
 
 // Module holds the export records. It is safe for concurrent use.
 type Module struct {
-	config  Config
+	config Config
+
 	mu      sync.Mutex
 	exports map[string]*Export
+	// finished holds the IDs of finished exports, oldest first. Only the
+	// newest KeptFinished stay.
+	finished []string
+	// stopping is set by Stop. No export starts after it.
+	stopping bool
 }
+
+// errStopping refuses a start once the server is shutting down.
+var errStopping = errors.New("the server is stopping")
 
 func New(config Config) *Module {
 	return &Module{config: config, exports: map[string]*Export{}}
@@ -164,7 +173,17 @@ type Export struct {
 	bytesSent int64
 	// reason is set only in Stopped and NotStarted.
 	reason Reason
+	// timer ends the export as NotStarted unless the browser claims it in
+	// time.
+	timer *time.Timer
+	// conn and cancel are the run's, set once Send starts, so Stop can end a
+	// run that waits on a write.
+	conn   Conn
+	cancel context.CancelFunc
 }
+
+// final reports whether the export has reached its outcome.
+func (s State) final() bool { return s != Waiting && s != Sending }
 
 // FileName is the name the browser saves the file under.
 func (e *Export) FileName() string {
@@ -190,6 +209,11 @@ type View struct {
 func (e *Export) View() View {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.view()
+}
+
+// view needs e.mu held.
+func (e *Export) view() View {
 	return View{
 		ID:        e.ID,
 		FileName:  e.FileName(),
@@ -218,7 +242,8 @@ func (m *Module) View(id string) (View, bool) {
 // Start reads the selection and checks that every original is in place. ids
 // must not repeat. It returns *archive.UnknownMessagesError when an ID names
 // no message, and *UnavailableError when an original is missing or has
-// another size. Either way no export starts.
+// another size. Either way no export starts. The browser has FileWindow to
+// claim the export, or it ends as NotStarted.
 func (m *Module) Start(ctx context.Context, session identity.Session, ids []int64) (*Export, error) {
 	if len(ids) == 0 || len(ids) > MaxMessages {
 		return nil, fmt.Errorf("an export takes 1 to %d messages, not %d", MaxMessages, len(ids))
@@ -236,6 +261,7 @@ func (m *Module) Start(ctx context.Context, session identity.Session, ids []int6
 		return nil, fmt.Errorf("check the stored originals: %w", err)
 	}
 	if len(unavailable) > 0 {
+		m.logRefused(ctx, session.Account.ID, len(items), unavailable)
 		return nil, &UnavailableError{Messages: unavailable}
 	}
 
@@ -251,6 +277,9 @@ func (m *Module) Start(ctx context.Context, session identity.Session, ids []int6
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.stopping {
+		return nil, errStopping
+	}
 	for {
 		e.ID = newID()
 		if _, taken := m.exports[e.ID]; !taken {
@@ -258,6 +287,13 @@ func (m *Module) Start(ctx context.Context, session identity.Session, ids []int6
 		}
 	}
 	m.exports[e.ID] = e
+	// Logged under m.mu, so Stop can't log this export's end first.
+	m.logStarted(ctx, e)
+	e.mu.Lock()
+	e.timer = time.AfterFunc(FileWindow, func() {
+		m.finish(e, Waiting, NotStarted, BrowserDidNotFetch)
+	})
+	e.mu.Unlock()
 	return e, nil
 }
 
@@ -327,5 +363,72 @@ func (m *Module) Claim(id string, key identity.SessionKey) (*Export, error) {
 		return nil, ErrNotClaimable
 	}
 	e.state = Sending
+	e.timer.Stop()
 	return e, nil
+}
+
+// finish moves e from the state from to its outcome, logs the end line, and
+// drops the snapshot. It does nothing, and returns false, when e has left
+// from, so every export ends and logs once, whichever of the run, the timer,
+// and Stop gets there first.
+func (m *Module) finish(e *Export, from, state State, reason Reason) bool {
+	e.mu.Lock()
+	if e.state != from {
+		e.mu.Unlock()
+		return false
+	}
+	e.state, e.reason = state, reason
+	e.items, e.history = nil, nil
+	e.timer.Stop()
+	view := e.view()
+	e.mu.Unlock()
+
+	m.logEnded(e, view)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.finished = append(m.finished, e.ID)
+	if len(m.finished) > KeptFinished {
+		delete(m.exports, m.finished[0])
+		m.finished = slices.Delete(m.finished, 0, 1)
+	}
+	return true
+}
+
+// Stop ends every export that hasn't reached its outcome as Stopped with
+// StopServerStopped, and no export starts after it. A run waiting on a write
+// fails at once, because its write deadline moves to now and its next write
+// can't move it back. The server calls Stop as it shuts down, because a
+// request in progress doesn't see its context end then.
+func (m *Module) Stop() {
+	m.mu.Lock()
+	m.stopping = true
+	running := make([]*Export, 0, len(m.exports))
+	for _, e := range m.exports {
+		running = append(running, e)
+	}
+	m.mu.Unlock()
+
+	for _, e := range running {
+		if m.finish(e, Waiting, Stopped, StopServerStopped) {
+			continue
+		}
+		if m.finish(e, Sending, Stopped, StopServerStopped) {
+			e.abort()
+		}
+	}
+}
+
+// abort ends the run of a stopped export: its context ends, and a write it
+// waits on fails at once.
+func (e *Export) abort() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cancel != nil {
+		e.cancel()
+	}
+	if e.conn != nil {
+		// A connection that can't take a deadline is already broken, and the
+		// run's next write reports that.
+		_ = e.conn.SetWriteDeadline(time.Now())
+	}
 }
