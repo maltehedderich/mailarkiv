@@ -11,8 +11,9 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/exporttest"
 )
 
-// The manifest names the build that wrote it, as Go recorded it in the
-// binary: a tag, a pseudo-version with the commit, or (devel).
+// Built without a release version, the manifest names the build that wrote it
+// as Go recorded it in the binary: a tag, a pseudo-version with the commit, or
+// (devel).
 func TestManifestVersion(t *testing.T) {
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)

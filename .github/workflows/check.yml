@@ -91,13 +91,54 @@ jobs:
         run: bunx playwright install-deps chromium
       - run: mise run ${{ matrix.tasks }}
 
+  # Builds the release image for both platforms the release workflow
+  # publishes, and runs it the way the operator guide does, so main stays
+  # releasable. The version is a placeholder the smoke test must find.
+  image:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      MAILARKIV_VERSION: check-${{ github.sha }}
+      # The smoke test needs only the runner's Docker, bash, and curl.
+      MISE_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: mailarkiv:dev
+          build-args: VERSION=${{ env.MAILARKIV_VERSION }}
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
+          cache-to: type=gha,scope=image-${{ matrix.arch }},mode=max
+      # No cache: its key ignores install, so this job would save an empty
+      # tool cache under the key the parts restore.
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
+          cache: false
+      - run: mise run image:test
+
   # The main branch ruleset requires a check named check.
   check:
-    needs: part
+    needs: [part, image]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every part to pass
+      - name: Require every part and both images to pass
         env:
-          RESULT: ${{ needs.part.result }}
-        run: test "$RESULT" = success
+          PART: ${{ needs.part.result }}
+          IMAGE: ${{ needs.image.result }}
+        run: test "$PART" = success && test "$IMAGE" = success

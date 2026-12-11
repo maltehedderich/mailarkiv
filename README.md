@@ -4,13 +4,13 @@ A self-hosted email archive for Linux, designed to help you keep, find, and expo
 
 MailArkiv is for individuals, small businesses, and IT teams who want a searchable archive with little infrastructure to maintain.
 
-> **Status:** Slices 1 to 4 of 7 work: sign in, import one `.eml` file at a time, collect mail from IMAP mailboxes, list messages by sender, subject, and date, search them by words, sender, recipient, subject, attachment name, and date, read each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, save attachments, download the exact original, and export up to 10,000 selected messages as one ZIP file with their original bytes, a `SHA256SUMS` file, and a manifest of where each came from. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. There are no release packages yet, so you build from source. The features below describe the intended first release.
+> **Status:** Slices 1 to 4 of 7 work: sign in, import one `.eml` file at a time, collect mail from IMAP mailboxes, list messages by sender, subject, and date, search them by words, sender, recipient, subject, attachment name, and date, read each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, save attachments, download the exact original, and export up to 10,000 selected messages as one ZIP file with their original bytes, a `SHA256SUMS` file, and a manifest of where each came from. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Releases are published as a [container image](docs/OPERATIONS.md#run-the-container-image), and you can also build from source. The features below describe the intended first release.
 
 To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a source**.
 
 ## Start here
 
-- To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the build, accounts, HTTPS, the export file, and what this version doesn't promise.
+- To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the container image, the build from source, accounts, HTTPS, the export file, and what this version doesn't promise.
 - To work on it, install [mise](https://mise.jdx.dev), and on Linux `musl-tools`, `unzip`, and `libarchive-tools`, then run `mise trust`, `mise install`, `mise run setup`, `mise run hooks:setup`, and `mise run check`. [AGENTS.md](AGENTS.md) lists every check.
 - Read the [product scope](docs/PRODUCT.md) for user journeys, first-release requirements, and candidates for later releases.
 - Read the [architecture principles](docs/ARCHITECTURE.md) for the design, storage model, and reliability rules.
@@ -39,9 +39,9 @@ in `.data/dovecot-password`. The mail container must be running separately.
 - See collection failures and indexing delays, check stored messages for corruption, and back up and restore the archive.
 - Permanently delete a message when someone asks you to erase their data.
 
-## Planned deployment
+## Deployment
 
-The planned distribution is a Linux binary or a single application container with a built-in web interface and local storage. It should require no separate database or search server to operate.
+MailArkiv runs as a single application container, `ghcr.io/maltehedderich/mailarkiv`, for Linux on amd64 and arm64. The web interface is built in, the archive lives in a local volume, and it needs no separate database or search server. Releases are named by year and month, such as `2026.12.0`. To run without containers, build the two static binaries from source as the [operator guide](docs/OPERATIONS.md#build-from-source) describes.
 
 ## Scope
 

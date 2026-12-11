@@ -1,22 +1,84 @@
 # Operator guide
 
-This guide is for the person who runs MailArkiv on a server. It covers building it, running it, managing accounts, putting it behind HTTPS, and what this version does and doesn't promise.
+This guide is for the person who runs MailArkiv on a server. It covers running the container image or building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
 MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are done. MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, and exports selected messages as a ZIP file with a manifest. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Deletion and backup come in later slices. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
 - Linux on amd64 or arm64.
-- `git` and [mise](https://mise.jdx.dev). mise installs Go, Rust, bun, and Node for the build.
-- `musl-gcc`, which builds the search program. On Debian or Ubuntu, run `sudo apt-get install musl-tools`.
-- `unzip` and `bsdtar`, which the tests run on export files. On Debian or Ubuntu, run `sudo apt-get install unzip libarchive-tools`.
+- Docker with Compose, to run the [container image](#run-the-container-image). To [build from source](#build-from-source) instead:
+  - `git` and [mise](https://mise.jdx.dev). mise installs Go, Rust, bun, and Node for the build.
+  - `musl-gcc`, which builds the search program. On Debian or Ubuntu, run `sudo apt-get install musl-tools`.
+  - `unzip` and `bsdtar`, which the tests run on export files. On Debian or Ubuntu, run `sudo apt-get install unzip libarchive-tools`.
 - A local filesystem for the archive that honors flush requests. See [Storage](#storage).
 - HTTPS through a reverse proxy, unless people only use MailArkiv on the server itself. See [HTTPS and the reverse proxy](#https-and-the-reverse-proxy).
 - For up to 5,000,000 messages, 4 cores and 8 GiB of memory. See [Supported size](#supported-size).
 
-## Build
+## Run the container image
 
-There are no release packages yet. Build from source:
+Each release publishes an image for Linux on amd64 and arm64:
+
+- `ghcr.io/maltehedderich/mailarkiv:2026.12.0` is one release. Versions are `YEAR.MONTH.N`, where N counts that month's releases from 0, so `2026.12.1` follows `2026.12.0`, and `2027.1.0` starts January.
+- `ghcr.io/maltehedderich/mailarkiv:latest` is the newest release.
+
+Name a version in your setup, so that MailArkiv changes only when you change it.
+
+The image holds the server and the search program, and nothing else: no shell and no package manager. It runs as user 65532, not root, and keeps everything it writes in two volumes:
+
+| Path             | Holds                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `/data`          | The data directory: the catalog, the originals, and the search index                                 |
+| `/etc/mailarkiv` | The [key](#the-key) for IMAP collection, which must sit outside the data directory. Back it up apart |
+
+Create the first account and the key. The first command asks for the password twice, and both create their volume:
+
+```sh
+docker run --rm -it -v mailarkiv-data:/data \
+  ghcr.io/maltehedderich/mailarkiv:2026.12.0 account create --data-dir /data admin@example.test
+docker run --rm -v mailarkiv-data:/data -v mailarkiv-key:/etc/mailarkiv \
+  ghcr.io/maltehedderich/mailarkiv:2026.12.0 key create --data-dir /data /etc/mailarkiv/mailarkiv.key
+```
+
+Then run the server with Compose. A `compose.yaml`:
+
+```yaml
+services:
+  mailarkiv:
+    image: ghcr.io/maltehedderich/mailarkiv:2026.12.0
+    command: serve --data-dir /data --listen :8080 --key-file /etc/mailarkiv/mailarkiv.key
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - mailarkiv-data:/data
+      - mailarkiv-key:/etc/mailarkiv
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  mailarkiv-data:
+    external: true
+  mailarkiv-key:
+    external: true
+```
+
+```sh
+docker compose up -d
+docker compose logs mailarkiv
+```
+
+- **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [built from source](#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](#https-and-the-reverse-proxy). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
+- **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to its two volumes and needs no capabilities.
+- **Accounts:** while the server runs, `docker compose exec mailarkiv mailarkiv account set-password --data-dir /data EMAIL` sets a password, and `account create` works the same way. See [Accounts and passwords](#accounts-and-passwords).
+- **Directories instead of volumes:** a host directory mounted at `/data` or `/etc/mailarkiv` must belong to user 65532: `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/data /srv/mailarkiv/key`. With another owner, `serve` exits with `startup failed`, cause `lock`, and `permission denied` in `error`, because it can't create its lock file. `account create` refuses with "Run this as the user that owns the data directory."
+- **Stopping:** `docker compose stop` sends SIGTERM, and the server stops [as described below](#run-it-as-a-service) within Docker's 10 seconds.
+- **Upgrading:** change the version in `compose.yaml`, then run `docker compose pull` and `docker compose up -d`. A newer version can update the catalog's tables at its first start. An older version then refuses to start on that catalog, with `startup failed` and cause `catalog`, so going back to the old tag doesn't work after such an upgrade.
+
+## Build from source
+
+Build from source to run MailArkiv without containers:
 
 ```sh
 git clone https://github.com/maltehedderich/mailarkiv.git
@@ -102,17 +164,17 @@ At each start, `serve`:
 5. Runs recovery. See [Recovery](#recovery).
 6. Creates `index/` if it's missing, and removes any index directory the catalog doesn't name.
 7. Starts the parse workers. See [Processing](#processing).
-8. Starts listening.
+8. Starts listening, and logs `listening` with the address in `addr` and the release in `version`, such as `2026.12.0`. A build from source without a release version logs what Go recorded, as for [`mailarkiv_version`](#manifestjson).
 9. Starts processing and the search process in the background, so a slow or failing search process doesn't delay serving.
 
 If a step fails, the server exits with code 1 and logs `startup failed` with a `cause`:
 
-| `cause`   | What failed                                                                |
-| --------- | -------------------------------------------------------------------------- |
-| `storage` | The data directory, `tmp/`, or `blobs/` can't be created, written, or read |
-| `catalog` | The catalog can't be opened, or a newer version of MailArkiv wrote it      |
-| `lock`    | Another server holds the lock on this data directory                       |
-| `port`    | The listen address is taken or not valid                                   |
+| `cause`   | What failed                                                                             |
+| --------- | --------------------------------------------------------------------------------------- |
+| `storage` | The data directory, `tmp/`, or `blobs/` can't be created, written, or read              |
+| `catalog` | The catalog can't be opened, or a newer version of MailArkiv wrote it                   |
+| `lock`    | Another server holds the lock on this data directory, or the lock file can't be created |
+| `port`    | The listen address is taken or not valid                                                |
 
 Code 2 means the arguments were wrong, and the usage text follows.
 
@@ -333,7 +395,7 @@ The manifest is UTF-8 JSON, indented with two spaces. This guide describes forma
 {
   "format": "mailarkiv-export",
   "format_version": 1,
-  "mailarkiv_version": "v0.4.0",
+  "mailarkiv_version": "2026.12.0",
   "export_id": "5Vq0cXJ3m1o4b2s9n8k7aA",
   "started_at": "2026-12-06T14:03:22.418Z",
   "exported_by": "admin@example.test",
@@ -381,17 +443,17 @@ The manifest is UTF-8 JSON, indented with two spaces. This guide describes forma
 }
 ```
 
-| Field               | Meaning                                                                                                                                                    |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `format`            | Always `mailarkiv-export`                                                                                                                                  |
-| `format_version`    | `1`                                                                                                                                                        |
-| `mailarkiv_version` | The server's build: a tag such as `v0.4.0`, a Go pseudo-version with the commit, which ends in `+dirty` for a build with uncommitted changes, or `(devel)` |
-| `export_id`         | The ID the log uses for this export                                                                                                                        |
-| `started_at`        | When the export started. The manifest describes the archive as it was then                                                                                 |
-| `exported_by`       | The exporting administrator's email address                                                                                                                |
-| `result`            | `complete` when every selected message is in the file, otherwise `incomplete`                                                                              |
-| `counts`            | `selected`, from 1 to 10,000; `exported`, the `.eml` files in the ZIP; and `left_out`, the difference                                                      |
-| `messages`          | One entry per selected message, in the list's order                                                                                                        |
+| Field               | Meaning                                                                                                                                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`            | Always `mailarkiv-export`                                                                                                                                                                                                    |
+| `format_version`    | `1`                                                                                                                                                                                                                          |
+| `mailarkiv_version` | The server's release, such as `2026.12.0`. A build from source without a release version gives what Go recorded: a pseudo-version with the commit, which ends in `+dirty` for a build with uncommitted changes, or `(devel)` |
+| `export_id`         | The ID the log uses for this export                                                                                                                                                                                          |
+| `started_at`        | When the export started. The manifest describes the archive as it was then                                                                                                                                                   |
+| `exported_by`       | The exporting administrator's email address                                                                                                                                                                                  |
+| `result`            | `complete` when every selected message is in the file, otherwise `incomplete`                                                                                                                                                |
+| `counts`            | `selected`, from 1 to 10,000; `exported`, the `.eml` files in the ZIP; and `left_out`, the difference                                                                                                                        |
+| `messages`          | One entry per selected message, in the list's order                                                                                                                                                                          |
 
 Each entry in `messages`:
 
