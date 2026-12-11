@@ -123,8 +123,8 @@ Restore the original with `truncate -s -1 <path>` afterward.
 
 ## 5. An original damaged during the export
 
-1. In the browser's developer tools, limit the network to a slow preset, so a 200-message export takes about a minute.
-2. Select 200 messages and press Export. While the toast shows Sending, change one byte in the original of the selected message lowest in the list, which the export reaches last: `printf y | dd of=<path> bs=1 seek=100 conv=notrunc`.
+1. In the browser's developer tools, limit the network to a slow preset, so a 200-message export takes about a minute. Under Playwright, the DevTools protocol's throttling didn't reach the download. A rate-limited TCP proxy in front of the server did. Then use messages of about 200 KB, because the server's send buffer holds several megabytes before the transfer slows.
+2. Select 200 messages and press Export. While the toast shows Sending, change one byte in the original of the selected message lowest in the list, which the export reaches last: `printf Q | dd of=<path> bs=1 seek=100 conv=notrunc`. Check that `sha256sum <path>` changed, because that byte may already have been `Q`.
 
 Expected:
 
@@ -153,7 +153,7 @@ A browser that stops reading for 60 seconds is covered by `TestExportStalls` and
 
 ## 7. The browser doesn't start the download
 
-1. In Chromium's developer tools, open Network request blocking and block `*/api/exports/*/file`.
+1. In Chromium's developer tools, open Network request blocking and block `*/api/exports/*/file`. Under Playwright, the DevTools protocol's blocking didn't stop the download. Cancelling the click on the page's hidden `a[download]` link did.
 2. Press Export and wait 61 seconds.
 
 Expected: the toast shows Not started and says the browser didn't start the download. The log has `outcome=not_started reason=browser_did_not_fetch`.

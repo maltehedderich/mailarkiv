@@ -192,11 +192,14 @@ Each step ends in behavior that tests can check and merges to `main` with `mise 
 - A cut inside the ZIP's central directory, about 130 bytes per message, leaves a complete `manifest.json` in a file that `unzip` and Go's reader refuse. `bsdtar`, and any reader that extracts entry by entry, pulls out every entry and the manifest. The operator guide says a file that doesn't open is incomplete.
 - Go writes the final chunk after the handler returns. A connection that breaks in that moment shows Sent while the browser marks the download failed.
 - A reverse proxy that buffers the answer makes progress run ahead of what the browser saved, and one that ends a cut answer cleanly would let the browser mark a cut file as saved. The manifest's place still shows it.
+- Progress and Sent count what MailArkiv handed to the network, and the server's send buffer runs ahead of the browser even without a proxy. Linux grows it up to `tcp_wmem`'s limit, 32 MiB on the quickstart host. In quickstart scenario 6, a 4.4 MB export showed Sent 4 seconds after Export while the browser, at 75 KB/s, was still receiving it. Cancelling the download then left the toast at Sent and the download marked failed. The operator guide says so.
 - A server that crashes, instead of stopping, logs no `export ended` line for its running exports. After the restart, the page shows Stopped.
 - A poll that gets 404 after 1,000 newer exports have finished shows MailArkiv restarted, though it didn't.
 - A list of more than about 5,000 left-out IDs makes an `export ended` line longer than journald's 48 KB, which splits it. Each ID also has its own failure event line.
 - Entry times are in UTC in the MS-DOS field, which Windows shows as local time.
-- The screen reader pass reads Chromium's accessibility tree, as in Slice 3. No real screen reader has read the new controls.
+- The screen reader pass reads Chromium's accessibility tree, as in Slice 3. No real screen reader has read the new controls. The toasts sit in a polite live region, and Sending's count changes about once a second, so a screen reader may read every count.
+- A session that ends some other way than this tab's Sign out, through expiry, a password change, or Sign out in another tab, leaves this tab's selection and export toasts for its next sign-in. Another administrator signing in on that tab sees them. In quickstart scenario 6, after Sign out in a second tab, signing in again and repeating the search showed the 200 messages still selected. The selection holds only message IDs and sizes.
+- Under Playwright, Chromium's network throttling and request blocking through the DevTools protocol didn't reach the download. Quickstart scenarios 5 to 7 ran through a rate-limited TCP proxy and a blocked click on the page's hidden download link instead. Whether the developer tools' own throttling reaches it wasn't checked.
 - As in earlier slices, no check cuts power.
 
 ## Complexity Tracking
