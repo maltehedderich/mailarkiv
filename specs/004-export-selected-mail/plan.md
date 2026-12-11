@@ -188,6 +188,7 @@ Each step ends in behavior that tests can check and merges to `main` with `mise 
 ## Remaining risks
 
 - The end-to-end suite runs Chromium only. Whether Firefox and Safari start a download that follows a check, and whether they mark a chunked transfer without its last chunk as failed, isn't known. Not started after 60 s and the manifest's place are the backstops.
+- Only Linux has opened a file over 4 GiB. `unzip` and `bsdtar` extracted the 4.5 GB file of quickstart scenario 10, and every sum matched. Whether Windows 11's Extract All and macOS's Archive Utility read its ZIP64 records isn't known.
 - A cut inside the ZIP's central directory, about 130 bytes per message, leaves a complete `manifest.json` in a file that `unzip` and Go's reader refuse. `bsdtar`, and any reader that extracts entry by entry, pulls out every entry and the manifest. The operator guide says a file that doesn't open is incomplete.
 - Go writes the final chunk after the handler returns. A connection that breaks in that moment shows Sent while the browser marks the download failed.
 - A reverse proxy that buffers the answer makes progress run ahead of what the browser saved, and one that ends a cut answer cleanly would let the browser mark a cut file as saved. The manifest's place still shows it.
