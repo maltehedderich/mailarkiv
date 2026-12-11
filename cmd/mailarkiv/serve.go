@@ -19,6 +19,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/frontend"
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
+	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
@@ -215,17 +216,27 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		tasks = append(tasks, searcher.Run)
 	}
 
+	accounts := identity.New(db, time.Now)
+	labels := collect.NewLabeler(db)
+	exports := export.New(export.Config{
+		Archive:  originals,
+		Labels:   labels,
+		Identity: accounts,
+		Logger:   logger,
+		Now:      time.Now,
+	})
 	return listenAndServe(logger, options.listen, web.New(web.Deps{
 		Files:      files,
 		Logger:     logger,
-		Identity:   identity.New(db, time.Now),
+		Identity:   accounts,
 		Archive:    originals,
 		Status:     status,
-		Labels:     collect.NewLabeler(db),
+		Labels:     labels,
 		Collect:    collector,
 		Search:     searcher,
 		Processing: processing.NewViewer(originals, interactive, logger),
-	}), collector, tasks)
+		Export:     exports,
+	}), collector, tasks, exports.Stop)
 }
 
 // background runs tasks, each on its own goroutine, until stop.
@@ -254,7 +265,7 @@ func (b *background) stop() {
 // progress the grace period. The collector and then the background tasks
 // start once the port is bound, so a slow search process doesn't delay
 // serving. All of them stop during the grace period.
-func listenAndServe(logger *slog.Logger, listen string, handler http.Handler, collector *collect.Collector, tasks []func(context.Context)) int {
+func listenAndServe(logger *slog.Logger, listen string, handler http.Handler, collector *collect.Collector, tasks []func(context.Context), onShutdown func()) int {
 	listener, err := net.Listen("tcp", listen)
 	if err != nil {
 		return startupFailed(logger, causePort, err)
@@ -271,6 +282,9 @@ func listenAndServe(logger *slog.Logger, listen string, handler http.Handler, co
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
+	// Shutdown doesn't end the context of a request in progress, so a request
+	// that waits on a slow reader needs onShutdown to end it within the grace.
+	server.RegisterOnShutdown(onShutdown)
 
 	signals, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()

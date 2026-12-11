@@ -12,12 +12,20 @@
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { startDownload } from "#lib/download/start.js";
   import { entryName } from "#lib/format/entry.js";
-  import { rowDisplay } from "#lib/format/row.js";
+  import { rowDisplay, selectionName } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
   import { formatListDate, formatTime } from "#lib/format/time.js";
   import { sheetHref } from "#lib/list/pages.js";
+  import { selection } from "#lib/selection/selection.svelte.js";
 
-  let { message }: { message: Message } = $props();
+  let {
+    message,
+    selectable = false,
+  }: {
+    message: Message;
+    /** Starts the row with a control that selects it for export. */
+    selectable?: boolean;
+  } = $props();
 
   // The list's own address with the message open in the sheet over it, so a
   // new tab opens both.
@@ -47,7 +55,23 @@
 </script>
 
 <!-- One row of the message list. The parent <ul> sets the columns. -->
-<li class:open class:marked>
+<li class:open class:marked class:selectable>
+  {#if selectable}
+    <!-- The label is the hit area, above the row's link, so a click here
+         selects the row and doesn't open it. -->
+    <label class="select">
+      <input
+        type="checkbox"
+        aria-label={selectionName(shown)}
+        checked={selection.has(message.id)}
+        onchange={(event) => {
+          selection.toggle(message.id, message.size);
+          // A refused addition changes nothing, so the box goes back.
+          event.currentTarget.checked = selection.has(message.id);
+        }}
+      />
+    </label>
+  {/if}
   {#if shown.kind === "summary"}
     <span class="sender"><Sender shown={shown.sender} /></span>
   {/if}
@@ -180,32 +204,56 @@
   }
 
   /* Placed by column, because a row processing hasn't read has no sender
-     cell. */
+     cell. Columns count from the end, so they hold whether or not the list
+     starts with the selection column. */
   .sender {
-    grid-column: 1;
+    grid-column: -6 / -5;
   }
 
   .title,
   .state {
-    grid-column: 2;
+    grid-column: -5 / -4;
   }
 
   .date {
-    grid-column: 3;
+    grid-column: -4 / -3;
   }
 
   .size {
-    grid-column: 4;
+    grid-column: -3 / -2;
   }
 
   .download {
-    grid-column: 5;
+    grid-column: -2 / -1;
   }
 
   /* The entry's name takes the sender's place, and the state the
      subject's. */
   .title.entry {
+    grid-column: -6 / -5;
+  }
+
+  /* The box sits on the column's start, and its hit area, a control's
+     height, reaches into the row's padding and the gap after it. Above the
+     link's ::after, so a hover or click here stays with the box. */
+  .select {
     grid-column: 1;
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: var(--control-height);
+    height: var(--control-height);
+    margin-inline: calc((var(--check-size) - var(--control-height)) / 2);
+    cursor: pointer;
+  }
+
+  .select input {
+    width: var(--check-size);
+    height: var(--check-size);
+    margin: 0;
+    accent-color: var(--text-1);
+    cursor: pointer;
   }
 
   .sender,
@@ -382,30 +430,34 @@
     .sender,
     .title.entry {
       grid-row: 1;
-      grid-column: 1;
+      grid-column: -4 / -3;
     }
 
     .title,
     .state {
       grid-row: 2;
-      grid-column: 1;
+      grid-column: -4 / -3;
     }
 
     .date {
       grid-row: 1;
-      grid-column: 2;
+      grid-column: -3 / -2;
       justify-content: flex-end;
     }
 
     .size {
       grid-row: 2;
-      grid-column: 2;
+      grid-column: -3 / -2;
       line-height: var(--leading-label);
     }
 
+    .select,
     .download {
       grid-row: 1 / 3;
-      grid-column: 3;
+    }
+
+    .download {
+      grid-column: -2 / -1;
     }
   }
 
@@ -424,8 +476,29 @@
       border-radius: 0;
     }
 
+    /* The box starts the row, beside all three lines. */
+    li.selectable {
+      grid-template-columns:
+        var(--check-size) minmax(0, 1fr) auto
+        var(--control-height-touch);
+      grid-template-areas:
+        "select sender sender sender"
+        "select subject subject download"
+        "select date size download";
+    }
+
     li:not(:last-child) {
       border-bottom: 1px solid var(--line);
+    }
+
+    /* Level with the sender's line, with a touch control's hit area. */
+    .select {
+      grid-area: select;
+      align-self: start;
+      width: var(--control-height-touch);
+      height: var(--control-height-touch);
+      margin: calc((var(--leading-body) - var(--control-height-touch)) / 2)
+        calc((var(--check-size) - var(--control-height-touch)) / 2) 0;
     }
 
     .sender,

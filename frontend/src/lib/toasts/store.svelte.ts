@@ -1,4 +1,6 @@
+import type { ExportRecord, FailedOriginal } from "#lib/api.js";
 import type { DownloadFailure } from "#lib/download/original.js";
+import type { ExportNote, NotStarted } from "#lib/export/words.js";
 import type { ImportResult } from "#lib/import/classify.js";
 
 // Results stay until dismissed or replaced by a newer toast with the same
@@ -33,6 +35,19 @@ export type Toast =
       messageId: number;
       fileName: string | null;
       reason: DownloadFailure;
+    }
+  /** An export from its start until its outcome is dismissed. */
+  | { kind: "export"; export: ExportRecord; note: ExportNote | null }
+  /** A selection MailArkiv refused, or a start it didn't answer. */
+  | { kind: "export_not_started"; reason: NotStarted }
+  /** Selected messages whose stored originals failed the check. */
+  | {
+      kind: "export_unavailable";
+      messages: FailedOriginal[];
+      /** The selected messages that passed. */
+      others: number;
+      /** Drops the failed messages from the selection and exports the rest. */
+      offer: () => void;
     };
 
 /**
@@ -65,8 +80,26 @@ function topmost(): Place {
   return modals.at(-1) ?? "page";
 }
 
+/** One toast per export, updated as it runs. */
+export function exportKey(id: string): string {
+  return `export-${id}`;
+}
+
+/** One at a time, so a new press replaces the last refusal. */
+export const EXPORT_NOT_STARTED_KEY = "export-not-started";
+
 function keyOf(toast: Toast): string {
-  return toast.kind === "import" ? IMPORT_KEY : downloadKey(toast.messageId);
+  switch (toast.kind) {
+    case "import":
+      return IMPORT_KEY;
+    case "export":
+      return exportKey(toast.export.id);
+    case "export_not_started":
+    case "export_unavailable":
+      return EXPORT_NOT_STARTED_KEY;
+    default:
+      return downloadKey(toast.messageId);
+  }
 }
 
 /** Shows a toast, in place of any with the same key. */

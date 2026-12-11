@@ -212,6 +212,23 @@ The sidebar lists Messages, Sources, Import, and Status, in that order, each wit
 - A control that filters or searches a list sits right above it, with its outcome line between them. Other boxes go above the control.
 - An empty list says so in `--text-3`. Where the list is how something gets added, its place holds a `--fill-1` box with a heading, what the thing is, and the view's one primary button, as the empty Sources list does.
 
+#### Selection
+
+Messages and search results can be selected for export. See [`MessageRow.svelte`](src/lib/components/MessageRow.svelte) and [`SelectionBar.svelte`](src/lib/components/SelectionBar.svelte).
+
+- Each row starts with a native checkbox of `--check-size` in `accent-color: --text-1`, in a column of its own, with its box on the header's edge. Its label is the hit area, `--control-height` square, or `--control-height-touch` at 720 px and below, and it sits above the row's link, so a click there selects the row and never opens it. It is the row's first keyboard stop, named by the sender and subject, or by the entry's name where the row shows one. Focus takes the global ring and lights the row in `--fill-1`, as the row's other stops do.
+- A checked row keeps its fills. The checked box alone marks it, because the row's fills already mean hover, pressed, and open.
+- Folded rows keep the box beside both lines. Stacked rows at 720 px and below keep it beside all three, level with the sender's line.
+- The list's heads start with the page control, a box like the rows' in the same column, named `Select this page`. It is checked when every row on the page is selected, mixed when some are, and empty when none are. A press while it is empty or mixed selects every row on the page, and a press while it is checked clears them. While rows load it stays in place and is off. Where the heads fold away, at 1040 px and below, the heads row keeps the box with `Select this page` beside it in `--text-3` at label size, so the control never depends on the column names.
+- The selection belongs to one list or one search. It lasts across pages, the message sheet, other screens, and reloads, and empties when the words or filters change or the view switches between the list and a search.
+- The selection bar sits between the outcome line and the list whenever rows show. It reads `3 selected` in `--text-1` with the total size after it in `--text-3`, then Clear and Export at the end. With nothing selected it reads `No messages selected`, and both buttons are off, so the rows never move when the first is selected. Export is primary only while something is selected, and reads `Starting…` while MailArkiv checks the selection.
+- Once something is selected, the bar sticks under the list's header on a `--panel` fill that covers the gutters, and the page's top scroll padding grows by its height, so a focused row never hides behind it. At 360 px the count, size, Clear, and Export share one line.
+- Clear is named `Clear selection` for screen readers, apart from the search's Clear. It moves focus to the view's heading, because it goes off as the selection empties.
+- Select all sits in the list's header, before the pager whose total it takes. It is a ghost button that reads `Select all`, named `Select all 312 results` or `Select all 60 messages` for screen readers, and reads `Selecting…` at the width of its longer label while MailArkiv answers. It shows only while the list or a search's results hold 1 to 10,000 messages, and replaces the selection with every one of them, pages not opened included. Mail archived afterward doesn't join it.
+- A search past 10,000 results has no Select all, and its outcome line ends with `To select all, narrow the search to 10,000 results or fewer.` The full list past 10,000 has none either, and says nothing, because the search form right above it is how to narrow it.
+- What Select all couldn't take goes on the bar's second line: messages the results don't include yet, a search that grew past 10,000 before the answer, or an answer that didn't come.
+- A selection holds at most 10,000 messages. An addition that would pass that changes nothing: the box stays as it was, and the bar grows a second line, `One export holds at most 10,000 messages.` in `--text-2` at label size, in its own polite status, so it is heard again at each refused try. The line goes with the next change to the selection, and the page's top scroll padding grows by its height while it shows.
+
 ### State marks
 
 A state is a dot of `--dot-size` beside a state word: `--state-ok`, `--state-warn`, `--state-bad`, or neutral `--text-4`. The word carries the meaning. Where states stack in a column, the dot hangs in the gutter so the words start on one edge; at narrow widths it sits inline.
@@ -221,6 +238,20 @@ Status groups and outcome toasts share one order: the dot and state word, the su
 ### Toasts
 
 Toasts sit in a polite live region on `--raised` with `--shadow-pop` and stay until dismissed or replaced, never on a timer. While a modal drawer or the message sheet is open they render inside the topmost one, because everything behind it is `inert`, and move down a layer when it closes. Dismissing one moves focus to the next toast or the region, never to `<body>`.
+
+An export has one toast from Export until its outcome is dismissed, updated in place as the page reads the export's state, on every screen. Its words live in [`src/lib/export/words.ts`](src/lib/export/words.ts).
+
+- Sending: a neutral dot, `Sending`, the file's name, and `2 of 5 messages sent.` It has no button, because the browser's download list cancels the transfer and the outcome must stay until it is read.
+- Sent: an ok dot, `Sent`, the file's name and size, `The file holds 5 messages.`, and in `--text-3` that the browser's download list shows when the file is saved. Dismiss appears with the outcome.
+- Incomplete: a warn dot, `Incomplete`, the file's name and size, how many messages were left out and why, such as `2 messages left out, because their stored originals are damaged.`, and `The manifest lists them.`
+- Stopped: a bad dot, `Stopped`, the file's name, why, then `The file is incomplete and can't be used.`, and `Export again.` A failed read adds that the server log says more.
+- Not started after 60 seconds: a bad dot, `Not started`, the file's name, `The browser didn't start the download within 60 seconds. Nothing was sent.`, and `Export again.`
+- MailArkiv restarted: when a read finds no such export, MailArkiv lost it in a restart, so the toast shows Stopped with `MailArkiv restarted.` and gets Dismiss.
+- Can't reach MailArkiv: the last state stays, with `MailArkiv can't be reached, so the export's progress can't be shown. Trying again.` in `--text-3`. Reads back off to 1, 2, 5, then every 10 seconds, and the toast never shows Sent or Incomplete until MailArkiv says so.
+- A press that starts nothing shows `Not started` with what happened and the next step, and no file name, because there is no file. The next press replaces it.
+- Failed originals: the same `Not started` toast says how many selected messages' stored originals are missing or damaged, then names each message as its row does: the sender in medium weight and the subject, or the entry's name, with `Stored original missing` or `Stored original damaged` under it in `--state-bad-text` at label size. The restore step follows in `--text-3`, then a default button, `Export the other 5 messages`, which drops the named messages from the selection and starts a new export. When no selected message passed, there is no button. Two messages show before the list scrolls in its own box, which then takes focus so a keyboard can scroll it. That keeps the whole toast, with its button, inside the stack's half of a 360 by 640 screen.
+
+The tab keeps its exports in `sessionStorage`, so a reload shows their toasts again and goes on reading the running ones. Dismiss drops one, and sign-out drops them all. A tab whose session ended elsewhere keeps them, and shows how they ended after the next sign-in.
 
 ### Failed loads and live data
 

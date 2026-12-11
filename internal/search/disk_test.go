@@ -88,12 +88,26 @@ func TestDiskValues(t *testing.T) {
 		t.Errorf("free space read every %s, want 30 s", m.diskCheckEvery)
 	}
 
-	// The reader is statfs on the index directory.
+	// The reader is statfs on the index directory. Other tests write to the
+	// same disk, so the comparison counts only when free space held still
+	// around the read.
 	dir := t.TempDir()
-	free, err := statfsFree(dir)
-	var stat syscall.Statfs_t
-	if statErr := syscall.Statfs(dir, &stat); err != nil || statErr != nil || free != int64(stat.Bavail)*int64(stat.Bsize) {
-		t.Errorf("statfsFree gave %d, %v; want %d", free, err, int64(stat.Bavail)*int64(stat.Bsize))
+	statFree := func() int64 {
+		var stat syscall.Statfs_t
+		if err := syscall.Statfs(dir, &stat); err != nil {
+			t.Fatal(err)
+		}
+		return int64(stat.Bavail) * int64(stat.Bsize)
+	}
+	for attempt := 1; ; attempt++ {
+		before := statFree()
+		free, err := statfsFree(dir)
+		if after := statFree(); before == after || attempt == 20 {
+			if err != nil || free != before || before != after {
+				t.Errorf("statfsFree gave %d, %v; want %d (then %d)", free, err, before, after)
+			}
+			break
+		}
 	}
 
 	// A reading comes before each batch.

@@ -68,9 +68,14 @@ type Account struct {
 	Email string
 }
 
+// SessionKey is the SHA-256 of a session's token, which is the session
+// table's key. It names a session without the token.
+type SessionKey [sha256.Size]byte
+
 // Session is an unexpired session.
 type Session struct {
 	Account Account
+	Key     SessionKey
 	// ExpiresIn is the time left at lookup. It is always positive.
 	ExpiresIn time.Duration
 }
@@ -266,6 +271,7 @@ func (id *Identity) LookupSession(ctx context.Context, token string) (Session, e
 	if err != nil {
 		return Session{}, fmt.Errorf("read the session: %w", err)
 	}
+	session.Key = tokenHash
 	session.ExpiresIn = time.UnixMilli(expiresAt).Sub(now)
 	return session, nil
 }

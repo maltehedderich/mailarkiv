@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
 
   import {
     afterNavigate,
@@ -26,6 +26,8 @@
   import MessageTable from "#lib/components/MessageTable.svelte";
   import ResultsHeader from "#lib/components/ResultsHeader.svelte";
   import SearchForm from "#lib/components/SearchForm.svelte";
+  import SelectAll from "#lib/components/SelectAll.svelte";
+  import SelectionBar from "#lib/components/SelectionBar.svelte";
   import {
     pageHref,
     pastTheEndHref,
@@ -41,6 +43,12 @@
     type SearchForm as Form,
   } from "#lib/search/form.js";
   import { reachNote } from "#lib/search/outcome.js";
+  import { NARROW_NOTE, selectAllOffer } from "#lib/selection/select-all.js";
+  import {
+    LIST_SCOPE,
+    searchScope,
+    selection,
+  } from "#lib/selection/selection.svelte.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
@@ -164,11 +172,15 @@
       return;
     }
     nothingToSearch = reading.kind === "list";
+    // New words or filters, or the list again, start a new selection. The
+    // same search again keeps it.
     if (reading.kind !== "search") {
+      selection.switchTo(LIST_SCOPE);
       searches++;
       search = null;
       return;
     }
+    selection.switchTo(searchScope(reading.query));
     void runSearch(reading.query, null);
   }
 
@@ -180,6 +192,7 @@
   }
 
   function clearSearch() {
+    selection.switchTo(LIST_SCOPE);
     searches++;
     form = emptyForm();
     dayProblem = null;
@@ -251,6 +264,48 @@
     const href = pastTheEndHref(page.url, value);
     if (href !== null) await goto(href, { replace: true });
   }
+
+  /** Whether the list or the results show, even as skeleton rows. */
+  const tableShown = $derived(
+    showingResults
+      ? !search?.result ||
+          (search.result.kind === "ok" && search.result.value.items.length > 0)
+      : data.session.kind === "ok" &&
+          list?.kind !== "unavailable" &&
+          !(list?.kind === "ok" && list.value.total === 0),
+  );
+
+  // The selection reads as empty under another list or search than its own,
+  // and stays stored. A reload or Back shows the list before the snapshot
+  // restores the search, so only a submitted search or Clear empties it.
+  const shownScope = $derived(
+    showingResults && search !== null ? searchScope(search.query) : LIST_SCOPE,
+  );
+  $effect(() => {
+    const scope = shownScope;
+    untrack(() => selection.show(scope));
+  });
+
+  // Select all takes the total the pager shows. While a search turns its
+  // page, the last page answered keeps it in place.
+  const offer = $derived.by(() => {
+    if (!tableShown) return selectAllOffer({ kind: "list", total: null });
+    if (showingResults && search !== null) {
+      const { query, result, shown } = search;
+      return selectAllOffer({
+        kind: "search",
+        query,
+        result:
+          result === null && shown !== null
+            ? { kind: "ok", value: shown }
+            : result,
+      });
+    }
+    return selectAllOffer({
+      kind: "list",
+      total: settled?.result.kind === "ok" ? settled.result.value.total : null,
+    });
+  });
 
   const wanted = $derived(wantedPage(data.pageParam));
 
@@ -389,7 +444,11 @@
     title="Messages"
     pager={showingResults ? searchPager : pager}
     bind:heading
-  />
+  >
+    {#snippet actions()}
+      {#if offer.kind === "offered"}<SelectAll {offer} />{/if}
+    {/snippet}
+  </ListHeader>
 
   <div class="body">
     <SearchForm
@@ -409,15 +468,20 @@
         query={search?.query ?? null}
         {nothingToSearch}
         reach={search?.shown ? SEARCH_MAX_PAGE * search.shown.pageSize : null}
+        note={offer.kind === "narrow" ? NARROW_NOTE : null}
       />
+    {/if}
+    {#if tableShown}
+      <SelectionBar oncleared={() => heading?.focus()} />
     {/if}
     {#if showingResults}
       {#if !search?.result}
-        <MessageTable items={null} label="Search results" />
+        <MessageTable items={null} label="Search results" selectable />
       {:else if search.result.kind === "ok" && search.result.value.items.length > 0}
         <MessageTable
           items={search.result.value.items}
           label="Search results"
+          selectable
         />
       {/if}
     {:else if data.session.kind !== "ok" || list?.kind === "unavailable"}
@@ -433,6 +497,7 @@
           ? list.value.items
           : null}
         label="Messages"
+        selectable
       />
     {/if}
   </div>

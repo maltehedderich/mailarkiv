@@ -14,16 +14,21 @@ import {
   listMessages,
   listProcessingProblems,
   listSources,
+  parseExport,
   parseMessage,
   pauseSource,
   previewAddress,
+  readExport,
   readSource,
   removeSource,
   resumeSource,
   searchMessages,
+  selectAllMessages,
+  selectAllResults,
   SIGN_IN_TIMEOUT_MS,
   signIn,
   signOut,
+  startExport,
   startRebuild,
   syncSource,
   type Fetch,
@@ -2906,5 +2911,504 @@ describe("view addresses", () => {
     expect(attachmentAddress(17, "1.2")).toBe(
       "/api/messages/17/attachments/1.2",
     );
+  });
+});
+
+// The contract's 201 body.
+const STARTED = {
+  export: {
+    id: "5Vq0cXJ3m1o4b2s9n8k7aA",
+    file_name: "mailarkiv-export-20261206T140322Z.zip",
+    file_address: "/api/exports/5Vq0cXJ3m1o4b2s9n8k7aA/file",
+    started_at: "2026-12-06T14:03:22.418Z",
+    state: "waiting",
+    selected: 3,
+    done: 0,
+    exported: 0,
+    left_out: [],
+    bytes_sent: 0,
+    reason: null,
+  },
+};
+
+const STARTED_RECORD = {
+  id: "5Vq0cXJ3m1o4b2s9n8k7aA",
+  fileName: "mailarkiv-export-20261206T140322Z.zip",
+  fileAddress: "/api/exports/5Vq0cXJ3m1o4b2s9n8k7aA/file",
+  startedAt: "2026-12-06T14:03:22.418Z",
+  state: "waiting",
+  selected: 3,
+  done: 0,
+  exported: 0,
+  leftOut: [],
+  bytesSent: 0,
+  reason: null,
+};
+
+function exportWith(change: Record<string, unknown>) {
+  return { export: { ...STARTED.export, ...change } };
+}
+
+describe("parseExport", () => {
+  test("reads the contract's 201 body", () => {
+    expect(parseExport(STARTED)).toEqual(STARTED_RECORD);
+  });
+
+  test("reads each state with the reason it carries", () => {
+    expect(
+      parseExport(
+        exportWith({
+          state: "incomplete",
+          done: 3,
+          exported: 2,
+          left_out: [{ id: 12, reason: "stored_original_damaged" }],
+          bytes_sent: 41_872,
+        }),
+      ),
+    ).toMatchObject({
+      state: "incomplete",
+      reason: null,
+      leftOut: [{ id: 12, reason: "stored_original_damaged" }],
+      bytesSent: 41_872,
+    });
+    expect(
+      parseExport(exportWith({ state: "stopped", reason: "no_progress" })),
+    ).toMatchObject({ state: "stopped", reason: "no_progress" });
+    expect(
+      parseExport(
+        exportWith({ state: "not_started", reason: "browser_did_not_fetch" }),
+      ),
+    ).toMatchObject({ state: "not_started", reason: "browser_did_not_fetch" });
+  });
+
+  test.each([
+    ["an unknown state", { state: "paused" }],
+    ["an unknown stop reason", { state: "stopped", reason: "too_slow" }],
+    ["a stop without its reason", { state: "stopped", reason: null }],
+    [
+      "a stop reason on Not started",
+      { state: "not_started", reason: "transfer_broke" },
+    ],
+    ["a reason on Sent", { state: "sent", reason: "transfer_broke" }],
+    [
+      "an unknown left-out reason",
+      { left_out: [{ id: 12, reason: "stored_original_lost" }] },
+    ],
+    ["a file address of another route", { file_address: "/api/exports/x" }],
+    [
+      "a file address on another host",
+      { file_address: "https://example.test/api/exports/x/file" },
+    ],
+    ["an ID that isn't base64url", { id: "../x" }],
+    ["a count that isn't whole", { done: 1.5 }],
+    ["a start time that isn't a time", { started_at: "yesterday" }],
+  ])("refuses %s", (_name, change) => {
+    expect(parseExport(exportWith(change))).toBeNull();
+  });
+
+  test("refuses a body without the export", () => {
+    expect(parseExport(STARTED.export)).toBeNull();
+  });
+});
+
+describe("selectAllMessages", () => {
+  const messages = [
+    { id: 17, size: 18_234 },
+    { id: 12, size: 4_000 },
+  ];
+
+  test("reads every message's ID and size in list order", async () => {
+    const { fetch, calls } = answer(200, { messages });
+    expect(await selectAllMessages(fetch)).toEqual({
+      kind: "ok",
+      value: messages,
+    });
+    expect(calls[0].url).toBe("/api/messages/ids");
+    expect(calls[0].init?.method).toBe("GET");
+    expect(calls[0].init?.body).toBeUndefined();
+  });
+
+  test("reads an empty archive", async () => {
+    const { fetch } = answer(200, { messages: [] });
+    expect(await selectAllMessages(fetch)).toEqual({ kind: "ok", value: [] });
+  });
+
+  test("reads a list past the limit with its total", async () => {
+    const { fetch } = answer(409, {
+      error: "too_many_messages",
+      total: 12_811,
+    });
+    expect(await selectAllMessages(fetch)).toEqual({
+      kind: "too_many",
+      total: 12_811,
+    });
+  });
+
+  test("a marked 401 means the session ended", async () => {
+    const { fetch } = answer(401, { error: "no_session" });
+    expect(await selectAllMessages(fetch)).toEqual({ kind: "session_ended" });
+  });
+
+  test.each([
+    ["an unmarked 200", answer(200, { messages }, { marked: false }).fetch],
+    ["no messages", answer(200, {}).fetch],
+    ["a message without a size", answer(200, { messages: [{ id: 17 }] }).fetch],
+    [
+      "a size that isn't a count",
+      answer(200, { messages: [{ id: 17, size: -1 }] }).fetch,
+    ],
+    [
+      "a past-the-limit answer without its total",
+      answer(409, { error: "too_many_messages" }).fetch,
+    ],
+    [
+      "a search's past-the-limit answer",
+      answer(409, { error: "too_many_results", total: 12_811 }).fetch,
+    ],
+    ["a server error", answer(500, { error: "internal_error" }).fetch],
+    ["a network error", failing(networkError)],
+    ["a timeout", failing(timeout)],
+  ])("%s is unavailable", async (_name, fetch) => {
+    expect(await selectAllMessages(fetch)).toEqual({ kind: "unavailable" });
+  });
+});
+
+describe("selectAllResults", () => {
+  const query: SearchQuery = {
+    words: "quartals müller",
+    from: "anna@example.com",
+    to: "",
+    subject: "",
+    attachment: "",
+    listDateFrom: "2026-01-01T00:00:00.000+01:00",
+    listDateBefore: null,
+    hasAttachments: true,
+    page: 3,
+  };
+  const found = {
+    messages: [
+      { id: 17, size: 18_234 },
+      { id: 9, size: 2_048 },
+    ],
+    not_included: 3,
+    full_list: false,
+  };
+
+  // The words name people and topics, so they travel only in the body.
+  test("posts the search without its page, never in the address", async () => {
+    const { fetch, calls } = answer(200, found);
+    await selectAllResults(query, fetch);
+    expect(calls[0].url).toBe("/api/search/ids");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      words: "quartals müller",
+      from: "anna@example.com",
+      to: "",
+      subject: "",
+      attachment: "",
+      list_date_from: "2026-01-01T00:00:00.000+01:00",
+      list_date_before: null,
+      has_attachments: true,
+    });
+  });
+
+  test("reads every result's ID and size, and what isn't included", async () => {
+    const { fetch } = answer(200, found);
+    expect(await selectAllResults(query, fetch)).toEqual({
+      kind: "ok",
+      value: { messages: found.messages, notIncluded: 3, fullList: false },
+    });
+  });
+
+  test("reads the full list", async () => {
+    const { fetch } = answer(200, {
+      ...found,
+      not_included: 0,
+      full_list: true,
+    });
+    const result = await selectAllResults(query, fetch);
+    expect(result.kind === "ok" && result.value.fullList).toBe(true);
+  });
+
+  test.each([
+    ["results", "too_many_results"],
+    ["the full list", "too_many_messages"],
+  ])("reads %s past the limit with the total", async (_name, error) => {
+    const { fetch } = answer(409, { error, total: 10_312 });
+    expect(await selectAllResults(query, fetch)).toEqual({
+      kind: "too_many",
+      total: 10_312,
+    });
+  });
+
+  test.each([
+    [
+      "the fields that broke a rule",
+      400,
+      { error: "invalid_fields", fields: ["words"] },
+      { kind: "invalid_fields", fields: ["words"] },
+    ],
+    [
+      "a search that took too long",
+      422,
+      { error: "search_took_too_long" },
+      { kind: "search_took_too_long" },
+    ],
+    [
+      "search unavailable",
+      503,
+      {
+        error: "search_unavailable",
+        cause: "search_process_stopped",
+        next_start_at: "2026-11-06T15:51:00.000Z",
+      },
+      {
+        kind: "search_unavailable",
+        cause: "search_process_stopped",
+        nextStartAt: "2026-11-06T15:51:00.000Z",
+      },
+    ],
+    [
+      "a search the process didn't answer",
+      503,
+      { error: "search_did_not_answer" },
+      { kind: "search_did_not_answer" },
+    ],
+  ])("reads %s", async (_name, status, body, expected) => {
+    const { fetch } = answer(status, body);
+    expect(await selectAllResults(query, fetch)).toEqual(expected);
+  });
+
+  test("a marked 401 means the session ended", async () => {
+    const { fetch } = answer(401, { error: "no_session" });
+    expect(await selectAllResults(query, fetch)).toEqual({
+      kind: "session_ended",
+    });
+  });
+
+  test.each([
+    ["an unmarked 200", answer(200, found, { marked: false }).fetch],
+    ["a page too deep", answer(400, { error: "page_too_deep" }).fetch],
+    [
+      "results with no count left out",
+      answer(200, { ...found, not_included: undefined }).fetch,
+    ],
+    [
+      "results with no full list flag",
+      answer(200, { ...found, full_list: undefined }).fetch,
+    ],
+    [
+      "a broken message",
+      answer(200, { ...found, messages: [{ id: "17", size: 1 }] }).fetch,
+    ],
+    [
+      "a past-the-limit answer without its total",
+      answer(409, { error: "too_many_results" }).fetch,
+    ],
+    ["a server error", answer(500, { error: "internal_error" }).fetch],
+    ["a network error", failing(networkError)],
+    ["a timeout", failing(timeout)],
+  ])("%s is unavailable", async (_name, fetch) => {
+    expect(await selectAllResults(query, fetch)).toEqual({
+      kind: "unavailable",
+    });
+  });
+});
+
+describe("startExport", () => {
+  test("sends the IDs and reads the started export", async () => {
+    const { fetch, calls } = answer(201, STARTED);
+    expect(await startExport([17, 12, 9], fetch)).toEqual({
+      kind: "ok",
+      value: STARTED_RECORD,
+    });
+    expect(calls[0].url).toBe("/api/exports");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      message_ids: [17, 12, 9],
+    });
+  });
+
+  test.each([
+    [400, "no_messages"],
+    [400, "too_many_messages"],
+    [400, "bad_message_id"],
+    [400, "repeated_message_id"],
+    [409, "unknown_message"],
+  ] as const)("reads %d %s as refused", async (status, error) => {
+    const { fetch } = answer(status, { error });
+    expect(await startExport([17], fetch)).toEqual({
+      kind: "refused",
+      code: error,
+    });
+  });
+
+  // The rows are the list's, so the page names each message as its row does.
+  const missingRow = {
+    id: 17,
+    content_hash: HASH,
+    size: 31,
+    processing: "not_processed",
+    list_date: "2026-11-06T15:50:52.123Z",
+    list_date_is_archive_time: true,
+    sender: null,
+    subject: null,
+    has_attachments: false,
+    observation_count: 1,
+    latest: {
+      source_type: "manual_import",
+      observed_at: "2026-11-06T15:50:52.123Z",
+      account_email: "admin@example.test",
+      file_name: "lost.eml",
+    },
+  };
+  const damagedRow = { ...missingRow, id: 12, size: 44 };
+
+  test("reads 409 originals_unavailable with each failed message's row, in list order", async () => {
+    const { fetch } = answer(409, {
+      error: "originals_unavailable",
+      messages: [
+        { reason: "stored_original_missing", row: missingRow },
+        { reason: "stored_original_damaged", row: damagedRow },
+      ],
+    });
+    expect(await startExport([12, 17, 9], fetch)).toEqual({
+      kind: "originals_unavailable",
+      messages: [
+        { reason: "stored_original_missing", row: parseMessage(missingRow) },
+        { reason: "stored_original_damaged", row: parseMessage(damagedRow) },
+      ],
+    });
+  });
+
+  test.each([
+    ["no messages", []],
+    [
+      "an unknown reason",
+      [{ reason: "stored_original_lost", row: missingRow }],
+    ],
+    [
+      "a broken row",
+      [{ reason: "stored_original_missing", row: { ...missingRow, id: "17" } }],
+    ],
+    ["no row", [{ reason: "stored_original_missing" }]],
+  ])(
+    "reads 409 originals_unavailable with %s as unavailable",
+    async (_name, messages) => {
+      const { fetch } = answer(409, {
+        error: "originals_unavailable",
+        messages,
+      });
+      expect(await startExport([17], fetch)).toEqual({ kind: "unavailable" });
+    },
+  );
+
+  test.each([
+    [
+      "a marked 401",
+      answer(401, { error: "no_session" }).fetch,
+      "session_ended",
+    ],
+    [
+      "an unmarked 201",
+      answer(201, STARTED, { marked: false }).fetch,
+      "unavailable",
+    ],
+    [
+      "a 201 without the export",
+      answer(201, { export: null }).fetch,
+      "unavailable",
+    ],
+    [
+      "an error the interface doesn't know",
+      answer(409, { error: "export_running" }).fetch,
+      "unavailable",
+    ],
+    [
+      "a known error with another status",
+      answer(409, { error: "no_messages" }).fetch,
+      "unavailable",
+    ],
+    [
+      "a 403 from another site",
+      answer(403, { error: "cross_origin" }).fetch,
+      "unavailable",
+    ],
+    [
+      "a server error",
+      answer(500, { error: "internal_error" }).fetch,
+      "unavailable",
+    ],
+    ["a timeout", failing(timeout), "unavailable"],
+    ["a network error", failing(networkError), "unavailable"],
+  ] as const)("reads %s as %s", async (_name, fetch, kind) => {
+    expect(await startExport([17], fetch)).toEqual({ kind });
+  });
+});
+
+describe("readExport", () => {
+  test("reads the export's state at its address", async () => {
+    const { fetch, calls } = answer(
+      200,
+      exportWith({ state: "sent", done: 3, exported: 3, bytes_sent: 41_872 }),
+    );
+    expect(await readExport("5Vq0cXJ3m1o4b2s9n8k7aA", fetch)).toEqual({
+      kind: "ok",
+      value: {
+        ...STARTED_RECORD,
+        state: "sent",
+        done: 3,
+        exported: 3,
+        bytesSent: 41_872,
+      },
+    });
+    expect(calls[0].url).toBe("/api/exports/5Vq0cXJ3m1o4b2s9n8k7aA");
+    expect(calls[0].init?.method).toBe("GET");
+  });
+
+  test.each([
+    [
+      "a marked 401",
+      answer(401, { error: "no_session" }).fetch,
+      "session_ended",
+    ],
+    [
+      "an unmarked 200",
+      answer(200, STARTED, { marked: false }).fetch,
+      "unavailable",
+    ],
+    [
+      "an unknown state",
+      answer(200, exportWith({ state: "paused" })).fetch,
+      "unavailable",
+    ],
+    [
+      "a server error",
+      answer(500, { error: "internal_error" }).fetch,
+      "unavailable",
+    ],
+    // MailArkiv keeps exports in memory, so after a restart it holds none.
+    ["a marked 404", answer(404, { error: "not_found" }).fetch, "not_found"],
+    [
+      "an unmarked 404",
+      answer(404, { error: "not_found" }, { marked: false }).fetch,
+      "unavailable",
+    ],
+    [
+      "a 404 with another error",
+      answer(404, { error: "no_route" }).fetch,
+      "unavailable",
+    ],
+    [
+      "a 502 from a proxy",
+      answer(502, { error: "bad_gateway" }, { marked: false }).fetch,
+      "unavailable",
+    ],
+    ["a timeout", failing(timeout), "unavailable"],
+    ["a network error", failing(networkError), "unavailable"],
+  ] as const)("reads %s as %s", async (_name, fetch, kind) => {
+    expect(await readExport("5Vq0cXJ3m1o4b2s9n8k7aA", fetch)).toEqual({
+      kind,
+    });
   });
 });

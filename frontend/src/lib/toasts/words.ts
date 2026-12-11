@@ -1,4 +1,10 @@
+import type { Message } from "#lib/api.js";
 import type { DownloadFailure } from "#lib/download/original.js";
+import {
+  exportWords,
+  notStartedWords,
+  unavailableWords,
+} from "#lib/export/words.js";
 import { entryName } from "#lib/format/entry.js";
 import type {
   FailedReason,
@@ -16,8 +22,11 @@ export interface ToastWords {
   tone: Tone;
   /** The state word, such as "Archived". */
   word: string;
-  /** The file name, shown as untrusted text. Null is "(no file name)". */
-  name: string | null;
+  /**
+   * The file name, shown as untrusted text. Null is "(no file name)", and a
+   * toast about no file leaves it out.
+   */
+  name?: string | null;
   /** The stored size, after the name. */
   size?: number;
   /** What happened, in `--text-2`. */
@@ -28,6 +37,10 @@ export interface ToastWords {
   historyId?: number;
   /** A running download's progress, from 0 to 1. */
   fraction?: number;
+  /** Messages the toast names, each as its row does, with why. */
+  failed?: { message: Message; reason: string }[];
+  /** The label of the toast's action, such as exporting the others. */
+  offer?: string;
 }
 
 type Outcome = ImportResult["outcome"];
@@ -139,6 +152,26 @@ export function toastWords(toast: Toast): ToastWords {
         name: toast.fileName,
         what,
         next,
+      };
+    }
+    case "export":
+      return {
+        ...exportWords(toast.export, toast.note),
+        name: toast.export.fileName,
+      };
+    case "export_not_started":
+      return notStartedWords(toast.reason);
+    case "export_unavailable": {
+      const { reasons, ...words } = unavailableWords(
+        toast.messages,
+        toast.others,
+      );
+      return {
+        ...words,
+        failed: toast.messages.map(({ row }, index) => ({
+          message: row,
+          reason: reasons[index],
+        })),
       };
     }
   }

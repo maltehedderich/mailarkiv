@@ -908,6 +908,117 @@ export async function searchMessages(
   );
 }
 
+/** A message Select all takes: its ID and size. */
+export interface SelectedMessage {
+  id: number;
+  size: number;
+}
+
+/** Select all found more messages than one export holds. */
+export type TooMany = { kind: "too_many"; total: number };
+
+export type ListSelection = ApiResult<SelectedMessage[]> | TooMany;
+
+export interface FoundMessages {
+  /** In list order. */
+  messages: SelectedMessage[];
+  /** Messages the search couldn't look at yet, so none of them is here. */
+  notIncluded: number;
+  /** The words had nothing to search for, so these are the list's. */
+  fullList: boolean;
+}
+
+export type SearchSelection =
+  | ApiResult<FoundMessages>
+  | TooMany
+  | Exclude<
+      SearchResult,
+      { kind: "ok" | "session_ended" | "unavailable" | "page_too_deep" }
+    >;
+
+/** Every message in the list, for Select all. */
+export async function selectAllMessages(
+  fetch: Fetch = globalThis.fetch,
+): Promise<ListSelection> {
+  const reply = await send(fetch, "GET", "/api/messages/ids");
+  if (reply.kind === "timed_out") return { kind: "unavailable" };
+  if (reply.kind !== "answer") return reply;
+  if (reply.status === 200) {
+    const messages = parseAll(
+      field(reply.body, "messages"),
+      parseSelectedMessage,
+    );
+    return messages === null
+      ? { kind: "unavailable" }
+      : { kind: "ok", value: messages };
+  }
+  return parseTooMany(reply.status, reply.body, ["too_many_messages"]);
+}
+
+/** Every message a search finds, for Select all. The page isn't sent. */
+export async function selectAllResults(
+  query: Omit<SearchQuery, "page">,
+  fetch: Fetch = globalThis.fetch,
+): Promise<SearchSelection> {
+  const reply = await send(fetch, "POST", "/api/search/ids", {
+    body: {
+      words: query.words,
+      from: query.from,
+      to: query.to,
+      subject: query.subject,
+      attachment: query.attachment,
+      list_date_from: query.listDateFrom,
+      list_date_before: query.listDateBefore,
+      has_attachments: query.hasAttachments,
+    },
+  });
+  if (reply.kind === "timed_out") return { kind: "unavailable" };
+  if (reply.kind !== "answer") return reply;
+  if (reply.status === 200) {
+    const messages = parseAll(
+      field(reply.body, "messages"),
+      parseSelectedMessage,
+    );
+    const notIncluded = field(reply.body, "not_included");
+    const fullList = field(reply.body, "full_list");
+    return messages === null ||
+      !isCount(notIncluded) ||
+      typeof fullList !== "boolean"
+      ? { kind: "unavailable" }
+      : { kind: "ok", value: { messages, notIncluded, fullList } };
+  }
+  if (reply.status === 409) {
+    // A search with nothing to search for answers as the list does.
+    return parseTooMany(reply.status, reply.body, [
+      "too_many_results",
+      "too_many_messages",
+    ]);
+  }
+  const refusal = parseSearchRefusal(reply.status, reply.body);
+  return refusal === null || refusal.kind === "page_too_deep"
+    ? { kind: "unavailable" }
+    : refusal;
+}
+
+function parseSelectedMessage(value: unknown): SelectedMessage | null {
+  const id = field(value, "id");
+  const size = field(value, "size");
+  return isCount(id) && isCount(size) ? { id, size } : null;
+}
+
+function parseTooMany(
+  status: number,
+  body: unknown,
+  errors: readonly string[],
+): TooMany | { kind: "unavailable" } {
+  const total = field(body, "total");
+  return status === 409 &&
+    errors.includes(String(field(body, "error"))) &&
+    isCount(total)
+    ? { kind: "too_many", total }
+    : { kind: "unavailable" };
+}
+
 /** Why a rebuild didn't start. */
 export type RebuildResult =
   | ApiResult<RunningRebuild>
@@ -948,6 +1059,222 @@ export async function startRebuild(
     return { kind: error };
   }
   return { kind: "unavailable" };
+}
+
+/** An export's state, as the server names it. */
+export const EXPORT_STATES = [
+  "waiting",
+  "sending",
+  "sent",
+  "incomplete",
+  "stopped",
+  "not_started",
+] as const;
+
+export type ExportState = (typeof EXPORT_STATES)[number];
+
+/** Why an export stopped. */
+export const STOP_REASONS = [
+  "transfer_broke",
+  "no_progress",
+  "session_ended",
+  "server_stopped",
+  "read_failed",
+] as const;
+
+export type StopReason = (typeof STOP_REASONS)[number];
+
+/** Why an export never started sending. */
+export const NOT_STARTED_REASONS = ["browser_did_not_fetch"] as const;
+
+export type NotStartedReason = (typeof NOT_STARTED_REASONS)[number];
+
+/** Why a message's stored original can't go in an export. */
+export const UNAVAILABLE_REASONS = [
+  "stored_original_missing",
+  "stored_original_damaged",
+] as const;
+
+export type UnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
+
+/** States that carry no reason. */
+const STATES_WITHOUT_REASON = [
+  "waiting",
+  "sending",
+  "sent",
+  "incomplete",
+] as const;
+
+/**
+ * One export as the server holds it. Only Stopped and Not started carry a
+ * reason.
+ */
+export type ExportRecord = {
+  id: string;
+  fileName: string;
+  /** The file's route, which the page clicks once. */
+  fileAddress: string;
+  startedAt: string;
+  selected: number;
+  /** Messages written or left out so far. */
+  done: number;
+  exported: number;
+  /** In list order. */
+  leftOut: { id: number; reason: UnavailableReason }[];
+  bytesSent: number;
+} & (
+  | { state: (typeof STATES_WITHOUT_REASON)[number]; reason: null }
+  | { state: "stopped"; reason: StopReason }
+  | { state: "not_started"; reason: NotStartedReason }
+);
+
+/** Errors the server gives a selection it refuses, by their status. */
+const EXPORT_BAD_REQUEST = [
+  "no_messages",
+  "too_many_messages",
+  "bad_message_id",
+  "repeated_message_id",
+] as const;
+const EXPORT_CONFLICT = ["unknown_message", "originals_unavailable"] as const;
+
+export type ExportRefusal =
+  (typeof EXPORT_BAD_REQUEST)[number] | (typeof EXPORT_CONFLICT)[number];
+
+/** A message whose stored original failed the check before the download. */
+export interface FailedOriginal {
+  reason: UnavailableReason;
+  /** The message as the list shows it. */
+  row: Message;
+}
+
+export type StartExportResult =
+  | ApiResult<ExportRecord>
+  | { kind: "refused"; code: Exclude<ExportRefusal, "originals_unavailable"> }
+  /** In list order. */
+  | { kind: "originals_unavailable"; messages: FailedOriginal[] };
+
+/** Checks a selection and starts its export. The file comes separately. */
+export async function startExport(
+  ids: readonly number[],
+  fetch: Fetch = globalThis.fetch,
+): Promise<StartExportResult> {
+  const reply = await send(fetch, "POST", "/api/exports", {
+    body: { message_ids: ids },
+  });
+  if (reply.kind !== "answer") {
+    return reply.kind === "timed_out" ? { kind: "unavailable" } : reply;
+  }
+  if (reply.status === 201) {
+    const value = parseExport(reply.body);
+    return value === null ? { kind: "unavailable" } : { kind: "ok", value };
+  }
+  const error = field(reply.body, "error");
+  if (reply.status === 409 && error === "originals_unavailable") {
+    const messages = parseAll(field(reply.body, "messages"), parseFailed);
+    return messages === null || messages.length === 0
+      ? { kind: "unavailable" }
+      : { kind: "originals_unavailable", messages };
+  }
+  if (
+    (reply.status === 400 && isOneOf(error, EXPORT_BAD_REQUEST)) ||
+    (reply.status === 409 && error === "unknown_message")
+  ) {
+    return { kind: "refused", code: error };
+  }
+  return { kind: "unavailable" };
+}
+
+function parseFailed(value: unknown): FailedOriginal | null {
+  const reason = field(value, "reason");
+  const row = parseMessage(field(value, "row"));
+  return isOneOf(reason, UNAVAILABLE_REASONS) && row !== null
+    ? { reason, row }
+    : null;
+}
+
+export type ReadExportResult =
+  | ApiResult<ExportRecord>
+  /** MailArkiv holds no such export: it restarted since the start. */
+  | { kind: "not_found" };
+
+/** Reads an export's state. */
+export async function readExport(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ReadExportResult> {
+  const reply = await send(
+    fetch,
+    "GET",
+    `/api/exports/${encodeURIComponent(id)}`,
+  );
+  if (reply.kind !== "answer") {
+    return reply.kind === "timed_out" ? { kind: "unavailable" } : reply;
+  }
+  if (reply.status === 404 && field(reply.body, "error") === "not_found") {
+    return { kind: "not_found" };
+  }
+  const value = reply.status === 200 ? parseExport(reply.body) : null;
+  return value === null ? { kind: "unavailable" } : { kind: "ok", value };
+}
+
+/** Reads `{ "export": … }`, the answer to a start or a read. */
+export function parseExport(body: unknown): ExportRecord | null {
+  const value = field(body, "export");
+  const id = field(value, "id");
+  const fileName = field(value, "file_name");
+  const fileAddress = field(value, "file_address");
+  const startedAt = field(value, "started_at");
+  const selected = field(value, "selected");
+  const done = field(value, "done");
+  const exported = field(value, "exported");
+  const leftOut = parseAll(field(value, "left_out"), parseLeftOut);
+  const bytesSent = field(value, "bytes_sent");
+  // The page clicks the file address, so it must be this export's own route.
+  if (
+    typeof id !== "string" ||
+    !/^[A-Za-z0-9_-]+$/.test(id) ||
+    fileAddress !== `/api/exports/${id}/file` ||
+    typeof fileName !== "string" ||
+    !isTime(startedAt) ||
+    !isCount(selected) ||
+    !isCount(done) ||
+    !isCount(exported) ||
+    leftOut === null ||
+    !isCount(bytesSent)
+  ) {
+    return null;
+  }
+  const record = {
+    id,
+    fileName,
+    fileAddress,
+    startedAt,
+    selected,
+    done,
+    exported,
+    leftOut,
+    bytesSent,
+  };
+  const state = field(value, "state");
+  const reason = field(value, "reason");
+  if (isOneOf(state, STATES_WITHOUT_REASON) && reason === null) {
+    return { ...record, state, reason };
+  }
+  if (state === "stopped" && isOneOf(reason, STOP_REASONS)) {
+    return { ...record, state, reason };
+  }
+  if (state === "not_started" && isOneOf(reason, NOT_STARTED_REASONS)) {
+    return { ...record, state, reason };
+  }
+  return null;
+}
+
+function parseLeftOut(value: unknown): ExportRecord["leftOut"][number] | null {
+  const id = field(value, "id");
+  const reason = field(value, "reason");
+  return isCount(id) && isOneOf(reason, UNAVAILABLE_REASONS)
+    ? { id, reason }
+    : null;
 }
 
 /** Reads the status screen's data. */
@@ -1206,12 +1533,13 @@ type Reply =
   | TimedOut;
 
 /**
- * Sends a request that changes something. A timeout is told apart, because
- * after a sign-in's 150 seconds the screen says so. A 204's body is null.
+ * Sends a request that changes something, or a GET whose refusals carry a
+ * body. A timeout is told apart, because after a sign-in's 150 seconds the
+ * screen says so. A 204's body is null.
  */
 async function send(
   fetch: Fetch,
-  method: "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   { body, signsIn = false }: { body?: object; signsIn?: boolean } = {},
 ): Promise<Reply> {

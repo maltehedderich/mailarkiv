@@ -34,7 +34,7 @@ afterEach(() => {
 
 function cancel(id: number) {
   const toast = toastsIn("page").find(
-    ({ toast }) => toast.kind !== "import" && toast.messageId === id,
+    ({ toast }) => "messageId" in toast && toast.messageId === id,
   )?.toast;
   if (toast?.kind !== "downloading" && toast?.kind !== "download_waiting") {
     throw new Error(`No cancellable download for ${id}`);

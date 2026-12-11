@@ -233,7 +233,7 @@ test("a body word finds its message, and no address holds the word", async ({
   await expect(messageSheet(page)).toBeHidden();
   await expect(results(page).getByRole("listitem")).toHaveCount(1);
 
-  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(field(page, "Search messages")).toHaveValue("");
   await expect(
     page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
@@ -253,7 +253,7 @@ test("Search and Clear stay in place through a search", async ({ page }) => {
   const running = await start();
   await signIn(page, running);
   const search = page.getByRole("button", { name: "Search" });
-  const clear = page.getByRole("button", { name: "Clear" });
+  const clear = page.getByRole("button", { name: "Clear", exact: true });
   const places = async () => [
     await search.boundingBox(),
     await clear.boundingBox(),
@@ -475,7 +475,9 @@ test("Escape closes a filter's editor without applying it", async ({
   await expect(editor(page, "From")).toBeHidden();
   await expect(from).toHaveAccessibleName("From");
   await expect(from).toBeFocused();
-  await expect(page.getByRole("button", { name: "Clear" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Clear", exact: true }),
+  ).toBeDisabled();
 
   await from.click();
   await expect(input).toHaveValue("");
@@ -520,7 +522,9 @@ test("words with nothing to search for show the whole list and its pager", async
   // Nothing typed leaves the list as Clear does, with no line.
   await page.getByRole("button", { name: "Search" }).click();
   await expect(page.locator(".outcome")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Clear" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Clear", exact: true }),
+  ).toBeDisabled();
 
   await page.getByLabel("Search messages").fill("!!!");
   await page.getByRole("button", { name: "Search" }).click();
@@ -616,7 +620,7 @@ for (const width of [1280, 360]) {
     const order: [string, Locator][] = [
       ["Search messages", field(page, "Search messages")],
       ["Search", page.getByRole("button", { name: "Search", exact: true })],
-      ["Clear", page.getByRole("button", { name: "Clear" })],
+      ["Clear", page.getByRole("button", { name: "Clear", exact: true })],
       ["From", chip(page, "From")],
       ["To", chip(page, "To")],
       ["Subject", chip(page, "Subject")],
@@ -763,7 +767,7 @@ test("each filter finds exactly its messages, newest first", async ({
 
   for (const { name, words, filter, days, hasAttachments, expected } of cases) {
     await test.step(name, async () => {
-      await page.getByRole("button", { name: "Clear" }).click();
+      await page.getByRole("button", { name: "Clear", exact: true }).click();
       await expect(field(page, "Search messages")).toHaveValue("");
       await expect(chip(page, "Date")).toHaveAccessibleName("Date");
       if (words !== undefined) {
@@ -786,7 +790,7 @@ test("each filter finds exactly its messages, newest first", async ({
   // The editor stays open at the day to change, and the chip stays unset.
   await test.step("a last day before the first day sends nothing", async () => {
     const sent = searchRequests(page);
-    await page.getByRole("button", { name: "Clear" }).click();
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
     await setDays(page, "2026-03-30", "2026-03-29");
     const lastDay = editor(page, "Date").getByLabel("Last day", {
       exact: true,
@@ -801,7 +805,9 @@ test("each filter finds exactly its messages, newest first", async ({
     await page.keyboard.press("Escape");
     await expect(editor(page, "Date")).toBeHidden();
     // The refused days never reached the form, so it is empty again.
-    await expect(page.getByRole("button", { name: "Clear" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Clear", exact: true }),
+    ).toBeDisabled();
   });
 
   await test.step("a form with nothing to search for shows the list", async () => {
@@ -981,7 +987,7 @@ test("without the search program, search says why and the list still works", asy
     ),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(
     page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
   ).toHaveCount(1);

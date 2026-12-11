@@ -2,13 +2,14 @@
 
 This guide is for the person who runs MailArkiv on a server. It covers building it, running it, managing accounts, putting it behind HTTPS, and what this version does and doesn't promise.
 
-MailArkiv is built in seven slices toward its first release. Slices 1 to 3 are done. MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, and downloads the exact original bytes. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Deletion and backup come in later slices. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are done. MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, and exports selected messages as a ZIP file with a manifest. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Deletion and backup come in later slices. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
 - Linux on amd64 or arm64.
 - `git` and [mise](https://mise.jdx.dev). mise installs Go, Rust, bun, and Node for the build.
 - `musl-gcc`, which builds the search program. On Debian or Ubuntu, run `sudo apt-get install musl-tools`.
+- `unzip` and `bsdtar`, which the tests run on export files. On Debian or Ubuntu, run `sudo apt-get install unzip libarchive-tools`.
 - A local filesystem for the archive that honors flush requests. See [Storage](#storage).
 - HTTPS through a reverse proxy, unless people only use MailArkiv on the server itself. See [HTTPS and the reverse proxy](#https-and-the-reverse-proxy).
 - For up to 5,000,000 messages, 4 cores and 8 GiB of memory. See [Supported size](#supported-size).
@@ -26,7 +27,7 @@ mise run setup
 mise run build
 ```
 
-`mise run setup` stops with an install hint when `musl-gcc` is missing, and also downloads Chromium for the browser tests. The build writes two static binaries:
+`mise run setup` stops with an install hint when `musl-gcc`, `unzip`, or `bsdtar` is missing, and also downloads Chromium for the browser tests. The build writes two static binaries:
 
 - `bin/mailarkiv`, the server, with the web interface inside it.
 - `bin/mailarkiv-search`, the search program, which the server starts and supervises.
@@ -278,6 +279,211 @@ The offer comes from scanning `img`, `srcset`, `background`, and CSS `url(` refe
 
 Each attachment shows its name, type, size, and whether its encoding is damaged. **Save** always downloads the decoded bytes. The browser never displays an attachment, even when someone opens its address directly. The saved name drops control characters, bidirectional characters, `/`, and `\`. It's `attachment-<position>` when the part has no name, and an attached message gets `.eml`. A damaged attachment saves the bytes that could be decoded. MailArkiv doesn't read attachment contents.
 
+## Exports
+
+An export saves selected messages as one ZIP file, with each original's exact bytes, a checksum file, and a manifest of where each message came from.
+
+### Exporting
+
+Select rows in the list or in search results, then press **Export**. The browser saves the file into its own download list, and the page stays where it is.
+
+- One export holds 1 to 10,000 messages. The page refuses a selection past 10,000 and says why.
+- **Select all** takes every message of the list, or every result of a search, when there are 10,000 or fewer. It takes the messages that match at that moment. A search with more results says to narrow it. Messages that search results can't include yet aren't selected, and the page says so.
+- The selection belongs to one list or search in one tab. It lasts across pages, opening a message, other screens, and a reload. Clear, a changed search, and signing out empty it. Exporting doesn't.
+- The file goes only to the session that started the export, once, and only if the browser asks for it within 60 seconds. MailArkiv writes the file as it sends it and keeps no copy.
+
+Before the download starts, MailArkiv checks that each selected original exists with its recorded size. If any doesn't, nothing downloads. The page names those messages with Stored original missing or Stored original damaged, and offers to export the others. Each failed original also shows on the status screen, as it does for a download.
+
+A notification follows the export on every screen, and after a reload, until you dismiss it:
+
+| State       | What it means                                                                                                                                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sending     | MailArkiv is sending the file. The notification counts the messages sent                                                                                                                                                     |
+| Sent        | MailArkiv sent the whole file with every selected message. The browser's download list shows when the file is saved                                                                                                          |
+| Incomplete  | MailArkiv sent the whole file, but left out messages whose originals failed their check during the export. The manifest names them, and the status screen lists each failed original                                         |
+| Stopped     | The transfer broke off: the connection dropped, the download was cancelled, it made no progress for 60 seconds, the session ended, the server stopped, or an original couldn't be read. The file can't be used. Export again |
+| Not started | Nothing was sent: the selection was refused, an original failed the check before the download, or the browser didn't ask for the file within 60 seconds                                                                      |
+
+When the page can't reach MailArkiv, it says it can't show the progress and keeps trying. A notification that shows Stopped because MailArkiv restarted says so.
+
+The browser's download list is the record of what was saved. A download marked failed there is an incomplete file, whatever the notification says. The notification counts what MailArkiv has handed to the network, so it runs ahead of what the browser saved: by what the server's network buffers hold, which reached about 10 MB in tests on Linux, and by whatever a reverse proxy that buffers answers holds. On a slow connection, Sent can show before the download finishes.
+
+### The file
+
+The file is named `mailarkiv-export-<YYYYMMDD>T<HHMMSS>Z.zip`, from the export's start time in UTC, such as `mailarkiv-export-20261206T140322Z.zip`. Its entries come in this order:
+
+```text
+messages/<sha256>.eml     one per exported message, in the list's order
+SHA256SUMS
+manifest.json             always last
+```
+
+- The list's order is newest first by list date, then first archive time, then MailArkiv message ID.
+- `<sha256>` is the original's SHA-256 in lowercase hex, which is also its content hash in MailArkiv. A message appears at most once. Each `.eml` file holds the stored original's bytes, unchanged.
+- Entries are stored without compression, have ASCII names, and carry no Unix permissions. There are no directory entries. Each entry's modified time is the export's start time in UTC, so some tools show it shifted by your time zone.
+- A file over 4 GiB uses ZIP64. `unzip` and `bsdtar` on Linux open a 4.5 GB export. Windows 11's Extract All and macOS's Archive Utility haven't been tested with one.
+
+`SHA256SUMS` has one line per `.eml` file, in the same order: the hash, two spaces, and the path. A message that was left out has no line.
+
+### `manifest.json`
+
+The manifest is UTF-8 JSON, indented with two spaces. This guide describes format version 1. A later version keeps every field below readable as written here, or raises `format_version`. A reader must ignore fields it doesn't know.
+
+```json
+{
+  "format": "mailarkiv-export",
+  "format_version": 1,
+  "mailarkiv_version": "v0.4.0",
+  "export_id": "5Vq0cXJ3m1o4b2s9n8k7aA",
+  "started_at": "2026-12-06T14:03:22.418Z",
+  "exported_by": "admin@example.test",
+  "result": "incomplete",
+  "counts": { "selected": 2, "exported": 1, "left_out": 1 },
+  "messages": [
+    {
+      "path": "messages/ea9449bf….eml",
+      "sha256": "ea9449bf…",
+      "size": 18234,
+      "message_id": 17,
+      "first_archived_at": "2026-11-02T08:15:01.002Z",
+      "status": "exported",
+      "history": [
+        {
+          "kind": "import",
+          "recorded_at": "2026-11-02T08:15:01.002Z",
+          "account_email": "admin@example.test",
+          "file_name": "q3.eml"
+        },
+        {
+          "kind": "collection",
+          "recorded_at": "2026-11-03T06:00:12.250Z",
+          "source": {
+            "name": "Anna's mailbox",
+            "server": "imap.example.com",
+            "user_name": "anna",
+            "removed": false
+          },
+          "folder": "INBOX",
+          "received_at": "2026-11-02T08:14:55.000Z"
+        }
+      ]
+    },
+    {
+      "path": null,
+      "sha256": "0b1c2d3e…",
+      "size": 9001,
+      "message_id": 12,
+      "first_archived_at": "2026-10-28T17:40:09.511Z",
+      "status": "left_out_original_damaged",
+      "history": [ … ]
+    }
+  ]
+}
+```
+
+| Field               | Meaning                                                                                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`            | Always `mailarkiv-export`                                                                                                                                  |
+| `format_version`    | `1`                                                                                                                                                        |
+| `mailarkiv_version` | The server's build: a tag such as `v0.4.0`, a Go pseudo-version with the commit, which ends in `+dirty` for a build with uncommitted changes, or `(devel)` |
+| `export_id`         | The ID the log uses for this export                                                                                                                        |
+| `started_at`        | When the export started. The manifest describes the archive as it was then                                                                                 |
+| `exported_by`       | The exporting administrator's email address                                                                                                                |
+| `result`            | `complete` when every selected message is in the file, otherwise `incomplete`                                                                              |
+| `counts`            | `selected`, from 1 to 10,000; `exported`, the `.eml` files in the ZIP; and `left_out`, the difference                                                      |
+| `messages`          | One entry per selected message, in the list's order                                                                                                        |
+
+Each entry in `messages`:
+
+| Field               | Meaning                                                                                                                                                  |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | The file's path in the ZIP, or null when it was left out                                                                                                 |
+| `sha256`            | The original's SHA-256, lowercase hex                                                                                                                    |
+| `size`              | The original's size in bytes                                                                                                                             |
+| `message_id`        | MailArkiv's internal message ID, as the log and the status screen use it                                                                                 |
+| `first_archived_at` | When MailArkiv first archived these bytes                                                                                                                |
+| `status`            | `exported`; `left_out_original_missing` when the stored original was gone; `left_out_original_damaged` when it couldn't be read or didn't match its hash |
+| `history`           | Every import and collection of these bytes up to `started_at`, oldest first. The message's history drawer shows the same entries, newest first           |
+
+Each entry in `history` has `kind`, `import` or `collection`, and `recorded_at`, when MailArkiv recorded it. An import adds:
+
+| Field           | Meaning                                                   |
+| --------------- | --------------------------------------------------------- |
+| `account_email` | The importing administrator's address                     |
+| `file_name`     | The file name the browser sent, or null when it sent none |
+
+A collection adds:
+
+| Field              | Meaning                                                                       |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `source.name`      | The source's name when the export started                                     |
+| `source.server`    | The mail server's host name                                                   |
+| `source.user_name` | The user name MailArkiv signs in with                                         |
+| `source.removed`   | True when the source was removed before the export started. Its names stay    |
+| `folder`           | The IMAP folder's name                                                        |
+| `received_at`      | When the mail server says it received the message, or null when it didn't say |
+
+Times are UTC with milliseconds and a `Z`, such as `2026-12-06T14:03:22.418Z`. Strings are the recorded values exactly. MailArkiv doesn't shorten, clean, or mark them as its screens do.
+
+### Checking an export
+
+Extract the file, then check every `.eml` file against `SHA256SUMS` in the extracted folder. Each command prints `OK` for each file, or names the ones that fail.
+
+On Linux:
+
+```sh
+unzip -q mailarkiv-export-20261206T140322Z.zip -d export
+cd export && sha256sum -c SHA256SUMS
+```
+
+On macOS, open the file in Finder, which extracts it, then run `shasum -a 256 -c SHA256SUMS` in the extracted folder.
+
+On Windows 11, choose Extract All in File Explorer, then run this in PowerShell in the extracted folder. It prints nothing when every file matches:
+
+```powershell
+Get-Content SHA256SUMS | ForEach-Object {
+  $hash, $path = $_ -split '  ', 2
+  if ((Get-FileHash -Algorithm SHA256 $path).Hash.ToLower() -ne $hash) { "FAILED $path" }
+}
+```
+
+When every message was left out, `SHA256SUMS` is empty, and `sha256sum` and `shasum` say they found no checksum lines.
+
+### An incomplete export
+
+An export is complete only when all three hold:
+
+1. The ZIP file opens. Test it with `unzip -t`. A file cut short anywhere lacks the ZIP's end records, so `unzip` refuses it. A file cut after `manifest.json`, in the ZIP's closing directory, still holds a complete manifest, and tools that read entry by entry, such as `bsdtar`, extract it without complaint. A file that `unzip -t` refuses is incomplete, whatever another tool extracts.
+2. `manifest.json` is there and is valid JSON. A file cut before its last byte has none, or one cut short.
+3. `result` is `complete`.
+
+A file that fails 1 or 2 can't be used. Export again. A file that passes both with `result` `incomplete` holds every message whose `status` is `exported`, and names the others.
+
+### What an export guarantees
+
+The `.eml` files are the originals' bytes as archived, and their hashes are the ones MailArkiv checked them against as it wrote the file. The manifest isn't signed, so it can't show that nobody changed the file after it left MailArkiv. Keep your own record of the file's hash if you need to show that later.
+
+An export holds the mail in it. Store, send, and delete it with the same care as the archive.
+
+The manifest's names come from importers, mail servers, and IMAP folders. They can hold any character, including control and bidirectional characters, HTML, and `../`. Treat them as untrusted text, and never use one as a path or run it as code. They never form a path inside the ZIP.
+
+### Importing an exported message again
+
+Import an `.eml` file from an export on the Import screen like any other. Its bytes and content hash are unchanged, so the same MailArkiv answers Already archived and adds the import to the message's history. Another MailArkiv archives it under the same content hash, with a history that starts at that import. The manifest's history doesn't carry over.
+
+### In the log
+
+Every export logs two lines, without addresses, names, subjects, file names, or search words:
+
+| `msg`            | Fields                                                                                                               |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `export started` | `export_id`, `account_id`, `selected`                                                                                |
+| `export ended`   | `export_id`, `account_id`, `selected`, `exported`, `left_out`, `bytes_sent`, `outcome`, `reason`, and `left_out_ids` |
+
+`outcome` is `sent`, `incomplete`, `stopped`, or `not_started`. `reason` is set for `stopped`, as `transfer_broke`, `no_progress`, `session_ended`, `server_stopped`, or `read_failed`, and for `not_started`, as `browser_did_not_fetch` or `originals_unavailable`. `left_out_ids` lists the internal IDs of the messages left out. A selection the server refuses, such as one past 10,000 messages or with an unknown message, starts no export and logs nothing. A server that crashes logs no `export ended` line for the exports it was sending.
+
+A broken transfer doesn't count as a failure. An original that fails its check does: it logs `stored_original_missing` or `stored_original_damaged` with its `message_id`, and shows on the status screen.
+
 ## The search index
 
 The index lives in `<data-dir>/index/`, one directory per index. It holds the words of every message's subject, addresses, bodies, and attachment names, so it needs the same protection as the rest of the data directory. The server creates it readable only by its user.
@@ -470,7 +676,7 @@ If the proxy runs on another machine, set `--listen` to an address that only the
 
 ## Browsers
 
-MailArkiv has been tested in Chromium. Firefox and Safari haven't been checked yet. That includes the preview's isolation: each browser implements the sandbox and the content policy on its own.
+MailArkiv has been tested in Chromium. Firefox and Safari haven't been checked yet. That includes the preview's isolation: each browser implements the sandbox and the content policy on its own. It also includes exports: whether they start the download after Export, and mark a broken-off transfer as failed, isn't known. The manifest's place at the end of the file still shows a cut file.
 
 Safari may refuse the session cookie over plain HTTP on `localhost`. If signing in there brings you back to the sign-in page, use HTTPS or another browser.
 
@@ -484,6 +690,7 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 - **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.
 - **No search of attachment contents** or of attached messages' contents.
 - **No second reading of a message.** Each message is processed once. A later version that reads mail better won't reread messages already processed.
+- **No signed exports.** An export's manifest can't prove that nobody changed the file after it left MailArkiv. See [What an export guarantees](#what-an-export-guarantees).
 - **No check of who sent a message.** Rows show the From address, and it can be forged as easily as the name. MailArkiv doesn't read SPF, DKIM, or DMARC results.
 
 You provide HTTPS and a local filesystem that honors flush requests. The durability promise depends on both.

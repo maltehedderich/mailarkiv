@@ -45,7 +45,7 @@ Each module exposes a declared interface and keeps its implementation private. A
 8. **Network and jobs:** Every network call has a timeout. Define failure, retry, and recovery behavior at network and asynchronous boundaries. Retried operations must be idempotent wherever duplicates would be harmful.
 9. **Deletion:** An administrator can permanently delete a message. One SQLite transaction removes all its source observations, records the pending removal, and writes an audit entry holding no message content. The index document and blob go next, and an interrupted delete resumes at startup. Backups keep their copy until rotation expires it, and a source that delivers the same bytes again archives them again.
 10. **Backup:** Snapshot SQLite with `VACUUM INTO`, then copy the blobs. Skip the index and rebuild it after restore. The snapshot can't reference a blob added later, and verification after restore catches a delete that ran during the backup.
-11. **Export:** Export a ZIP of byte-exact `.eml` files with a manifest of SHA-256 hashes and source metadata. mbox escapes `From ` lines, so it can't keep the bytes exact.
+11. **Export:** Export a ZIP of byte-exact `.eml` files with a manifest of SHA-256 hashes and source metadata. mbox escapes `From ` lines, so it can't keep the bytes exact. Entries are stored, not compressed, and named by their content hash, and `manifest.json` comes last, so a file cut short has no complete manifest ([ADR 0012](adr/0012-export-file-format.md)). The file goes to the browser's own download while the server writes it ([ADR 0011](adr/0011-exports-use-the-browser-download.md)).
 
 ## Search index
 

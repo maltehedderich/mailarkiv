@@ -26,6 +26,7 @@ var allowedImports = map[string][]string{
 		"frontend",
 		"internal/archive",
 		"internal/collect",
+		"internal/export",
 		"internal/fault",
 		"internal/identity",
 		"internal/opstatus",
@@ -38,6 +39,7 @@ var allowedImports = map[string][]string{
 	"internal/web": {
 		"internal/archive",
 		"internal/collect",
+		"internal/export",
 		"internal/identity",
 		"internal/opstatus",
 		"internal/fault",
@@ -53,6 +55,8 @@ var allowedImports = map[string][]string{
 		"internal/passwordkey",
 	},
 	"internal/processing": {"internal/archive", "internal/mailparse", "internal/fault"},
+	// The manifest needs history from archive and labels from collect.
+	"internal/export": {"internal/archive", "internal/collect", "internal/identity", "internal/fault"},
 	"internal/search": {
 		"internal/archive",
 		"internal/processing",
@@ -74,6 +78,8 @@ var allowedImports = map[string][]string{
 	// The image host double, under the same rule as the IMAP one.
 	"internal/imagetest":               {},
 	"internal/imagetest/cmd/imagehost": {"internal/imagetest"},
+	// Checks export files with unzip and bsdtar. Only test files import it.
+	"internal/exporttest": {},
 	// The sizing tool, which nothing imports. It signs in through identity,
 	// because a rebuild names the account that started it.
 	"internal/sizing/cmd/sizing": {
@@ -194,7 +200,7 @@ func TestModuleRules(t *testing.T) {
 	for _, module := range []string{
 		"cmd/mailarkiv", "internal/web", "internal/sqlitedb", "internal/opstatus",
 		"internal/collect", "internal/passwordkey", "internal/imaptest",
-		"internal/imaptest/cmd/imaptestserver", "internal/processing",
+		"internal/imaptest/cmd/imaptestserver", "internal/processing", "internal/exporttest",
 	} {
 		if !visited[module] {
 			t.Errorf("the walk didn't reach %s, only %v", module, visited)
@@ -288,6 +294,26 @@ func TestCheckerCatchesEachImportRule(t *testing.T) {
 		{"internal/sizing/cmd/sizing", "internal/web"},
 		{"internal/sizing/cmd/sizing", "internal/mailparse"},
 		{"internal/sizing/cmd/sizing", "internal/imagetest"},
+		{"internal/archive", "internal/export"},
+		{"internal/collect", "internal/export"},
+		{"internal/identity", "internal/export"},
+		{"internal/processing", "internal/export"},
+		{"internal/search", "internal/export"},
+		{"internal/opstatus", "internal/export"},
+		{"internal/sqlitedb", "internal/export"},
+		{"internal/fault", "internal/export"},
+		{"internal/sizing/cmd/sizing", "internal/export"},
+		{"internal/export", "internal/web"},
+		{"internal/export", "internal/sqlitedb"},
+		{"internal/export", "internal/search"},
+		{"internal/export", "internal/processing"},
+		{"internal/export", "internal/opstatus"},
+		{"internal/export", "internal/exporttest"},
+		{"internal/export", "frontend"},
+		{"internal/web", "internal/exporttest"},
+		{"cmd/mailarkiv", "internal/exporttest"},
+		{"internal/exporttest", "internal/archive"},
+		{"internal/exporttest", "internal/export"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.module+" imports "+tt.target, func(t *testing.T) {
@@ -355,6 +381,12 @@ func TestCheckerAllowsTheDeclaredImports(t *testing.T) {
 		{"internal/sizing/cmd/sizing", "internal/search"},
 		{"internal/sizing/cmd/sizing", "internal/opstatus"},
 		{"internal/sizing/cmd/sizing", "internal/sqlitedb"},
+		{"internal/export", "internal/archive"},
+		{"internal/export", "internal/collect"},
+		{"internal/export", "internal/identity"},
+		{"internal/export", "internal/fault"},
+		{"internal/web", "internal/export"},
+		{"cmd/mailarkiv", "internal/export"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.module+" imports "+tt.target, func(t *testing.T) {
@@ -381,7 +413,7 @@ func TestCheckerCatchesAWriteToEachTable(t *testing.T) {
 	for table, owner := range tableOwners {
 		for _, statement := range statements {
 			sql := fmt.Sprintf(statement, table)
-			for _, module := range append([]string{"internal/web", "cmd/mailarkiv", "internal/sqlitedb"}, otherOwners(owner)...) {
+			for _, module := range append([]string{"internal/web", "cmd/mailarkiv", "internal/sqlitedb", "internal/export"}, otherOwners(owner)...) {
 				t.Run(module+" "+sql, func(t *testing.T) {
 					problems := checkFile(module, parseSource(t, usingSQL(sql)))
 					if len(problems) != 1 {
@@ -429,6 +461,26 @@ func TestOnlyTheirCommandsMayImportTheDoubles(t *testing.T) {
 				t.Errorf("%s may import %s", module, target)
 			}
 		}
+	}
+}
+
+// Exports leave through the web routes alone, and the ZIP checks stay out of
+// what ships.
+func TestOnlyTheWebAndTheServerMayImportExport(t *testing.T) {
+	for module, allowed := range allowedImports {
+		if slices.Contains(allowed, "internal/export") && module != "internal/web" && module != "cmd/mailarkiv" {
+			t.Errorf("%s may import internal/export", module)
+		}
+		if slices.Contains(allowed, "internal/exporttest") {
+			t.Errorf("%s may import internal/exporttest", module)
+		}
+	}
+	if !slices.Contains(allowedImports["internal/web"], "internal/export") ||
+		!slices.Contains(allowedImports["cmd/mailarkiv"], "internal/export") {
+		t.Error("internal/web and cmd/mailarkiv must be allowed to import internal/export")
+	}
+	if allowed, known := allowedImports["internal/exporttest"]; !known || len(allowed) != 0 {
+		t.Errorf("internal/exporttest's rule = %v, %t, want no module", allowed, known)
 	}
 }
 

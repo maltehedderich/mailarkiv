@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { Message, Processing } from "#lib/api.js";
 
-import { PROBLEMS_NOTE, rowDisplay } from "./row";
+import { PROBLEMS_NOTE, rowDisplay, selectionName } from "./row";
 
 // A row shows what processing read, or, before it has or when it couldn't,
 // the message's capture data and its state. Placeholders for a missing
@@ -163,5 +163,42 @@ describe("rowDisplay", () => {
       }),
     );
     expect(shown).toMatchObject({ kind: "capture", label: "(no file name)" });
+  });
+});
+
+describe("selectionName", () => {
+  test("names a read row by its sender and subject", () => {
+    expect(selectionName(rowDisplay(message("processed")))).toBe(
+      "Anna Schmidt, Quartalsbericht Q3",
+    );
+  });
+
+  test("uses the address when the sender has no name", () => {
+    const shown = rowDisplay(
+      message("processed", {
+        sender: { name: null, address: "anna@example.com", more: 2 },
+      }),
+    );
+    expect(selectionName(shown)).toBe("anna@example.com, Quartalsbericht Q3");
+  });
+
+  test("names placeholders as the row shows them", () => {
+    const shown = rowDisplay(
+      message("processed", { sender: null, subject: null }),
+    );
+    expect(selectionName(shown)).toBe("(no sender), (no subject)");
+  });
+
+  test("names a row processing hasn't read by its entry", () => {
+    expect(selectionName(rowDisplay(message("not_processed")))).toBe("q3.eml");
+  });
+
+  test("keeps codes in place", () => {
+    const shown = rowDisplay(
+      message("processed", {
+        sender: { name: "Anna‮", address: null, more: 0 },
+      }),
+    );
+    expect(selectionName(shown)).toBe("AnnaU+202E, Quartalsbericht Q3");
   });
 });

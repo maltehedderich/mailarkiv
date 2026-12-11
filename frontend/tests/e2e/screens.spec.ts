@@ -1,10 +1,16 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import {
+  encodeSelection,
+  LIMIT_REASON,
+  LIST_SCOPE,
+  SELECTION_KEY,
+} from "../../src/lib/selection/rules";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
 import {
@@ -324,6 +330,105 @@ test("search to a saved attachment works by keyboard", async ({ page }) => {
   await expect(result).toBeFocused();
 });
 
+/** Fails unless the focused element draws a ring of at least 2 px. */
+async function expectFocusShown(page: Page, control: string) {
+  const shown = await page.evaluate(() => {
+    const element = document.activeElement;
+    if (element === null || !element.matches(":focus-visible")) return false;
+    // A row's link draws its ring on ::after, around the whole row.
+    return [null, "::after"].some((pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      return (
+        style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2
+      );
+    });
+  });
+  expect(shown, `${control} shows focus`).toBe(true);
+}
+
+/** Imports count small messages through the API, newest last. */
+async function importMany(page: Page, count: number) {
+  for (let index = 1; index <= count; index++) {
+    await importQuietly(
+      page,
+      `message-${index}.eml`,
+      Buffer.from(`Subject: Message ${index}\r\n\r\nBody ${index}.\r\n`),
+    );
+  }
+}
+
+/** The selection bar's line, which screen readers hear as it changes. */
+function selectionCount(page: Page) {
+  return page.getByRole("status").filter({ hasText: /selected/ });
+}
+
+function exportToast(page: Page) {
+  return page
+    .getByRole("region", { name: "Notifications" })
+    .getByRole("listitem");
+}
+
+// Rows on two pages, Export, and the outcome's Dismiss, by keyboard alone.
+// Each control comes after the last one in Tab order and shows its focus.
+test("selection and export work by keyboard", async ({ page }) => {
+  await signIn(page);
+  await importMany(page, 51);
+  await page.reload();
+  const boxes = page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("checkbox");
+  await expect(boxes).toHaveCount(50);
+  await expect(selectionCount(page)).toHaveText("No messages selected");
+
+  for (const [index, count] of [
+    [0, "1 selected"],
+    [1, "2 selected"],
+  ] as const) {
+    await tabTo(page, boxes.nth(index));
+    await expectFocusShown(page, `row ${index + 1}'s box`);
+    await page.keyboard.press("Space");
+    await expect(boxes.nth(index)).toBeChecked();
+    await expect(selectionCount(page)).toContainText(count);
+  }
+
+  // The pager sits in the list's header, above the rows.
+  const next = page
+    .getByRole("navigation", { name: "Pages" })
+    .getByRole("link", { name: "Next page" });
+  await tabTo(page, next, "Shift+Tab");
+  await expectFocusShown(page, "Next page");
+  await page.keyboard.press("Enter");
+  await expect(boxes).toHaveCount(1);
+  await tabTo(page, boxes.first());
+  await expectFocusShown(page, "page 2's box");
+  await page.keyboard.press("Space");
+  await expect(selectionCount(page)).toContainText("3 selected");
+
+  // The bar sits above the rows.
+  const exportButton = page.getByRole("button", {
+    name: "Export",
+    exact: true,
+  });
+  await tabTo(page, exportButton, "Shift+Tab");
+  await expectFocusShown(page, "Export");
+  const saved = page.waitForEvent("download");
+  await page.keyboard.press("Enter");
+  expect(await (await saved).failure()).toBeNull();
+  await expect(exportToast(page)).toContainText("Sent");
+  await expect(exportToast(page)).toContainText("The file holds 3 messages.");
+
+  const dismiss = exportToast(page).getByRole("button", { name: "Dismiss" });
+  await tabTo(page, dismiss);
+  await expectFocusShown(page, "the toast's Dismiss");
+  await page.keyboard.press("Enter");
+  await expect(exportToast(page)).toHaveCount(0);
+  expect(
+    await page.evaluate(() => document.activeElement === document.body),
+  ).toBe(false);
+  // Export leaves the selection as it was.
+  await expect(selectionCount(page)).toContainText("3 selected");
+});
+
 /**
  * Opens every screen in turn and runs check on each: sign-in and its error,
  * the list with an import result, the import box with a choice and with a
@@ -431,7 +536,7 @@ async function visitEveryScreen(
   await closeSheet(page).click();
   await expect(sheet).toBeHidden();
   await expect(results(page).getByRole("listitem")).toHaveCount(1);
-  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(results(page)).toHaveCount(0);
 
   // Search left no message out, so processing has read the problem message.
@@ -556,6 +661,228 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
       await page.setViewportSize({ width, height: 800 });
       await visitEveryScreen(page, async (screen) => {
+        await expectNoSidewaysScroll(page, screen);
+        await expectNoAxeViolations(page, screen);
+      });
+    });
+  }
+}
+
+/** What the page's reads of an export's state get instead of MailArkiv's answer. */
+type StateAnswer =
+  | { kind: "record"; changes: Record<string, unknown> }
+  | { kind: "unreachable" }
+  | { kind: "restarted" };
+
+/**
+ * Shows each selection and export screen in turn and runs check on each:
+ * the list with a selection and Select all, the bar with the limit's reason,
+ * search results with a selection, and the export toast in every state. A
+ * real export ends Sent at once, and the other final states need a cut, a
+ * damaged original, or 60 seconds, so the page's state reads get MailArkiv's
+ * record with its state changed. Each state reaches the live region that
+ * screen readers hear.
+ */
+async function visitExportScreens(
+  page: Page,
+  check: (screen: string) => Promise<void>,
+) {
+  await signIn(page);
+  await importQuietly(page, "report.eml", REPORT);
+  await importQuietly(
+    page,
+    LONG_NAME,
+    Buffer.from("Subject: Long\r\n\r\nName.\r\n"),
+  );
+  await importQuietly(page, "short.eml", CONTENT);
+  await waitUntilSearchable(page, REPORT_WORD);
+  await page.reload();
+  const boxes = page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("checkbox");
+  // Newest first: short.eml, then the long name, then the report.
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await expect(selectionCount(page)).toContainText("2 selected");
+  await expect(
+    page.getByRole("button", { name: "Select all 3 messages" }),
+  ).toBeVisible();
+  await check("the list with a selection");
+
+  // 10,000 IDs that name no message, in this tab's storage, so one more row
+  // is refused.
+  const full = encodeSelection({
+    scope: LIST_SCOPE,
+    sizes: new Map(
+      Array.from({ length: 10_000 }, (_, index) => [1_000_000 + index, 100]),
+    ),
+  });
+  await page.evaluate(
+    ([key, value]) => sessionStorage.setItem(key, value),
+    [SELECTION_KEY, full],
+  );
+  await page.reload();
+  await boxes.first().click();
+  await expect(
+    page.getByRole("status").filter({ hasText: LIMIT_REASON }),
+  ).toHaveText(LIMIT_REASON);
+  await check("the bar with the limit's reason");
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await expect(selectionCount(page)).toHaveText("No messages selected");
+
+  await words(page).fill(REPORT_WORD);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await results(page).getByRole("checkbox").first().check();
+  await expect(selectionCount(page)).toContainText("1 selected");
+  await expect(
+    page.getByRole("button", { name: "Select all 1 result" }),
+  ).toBeVisible();
+  await check("search results with a selection");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(results(page)).toHaveCount(0);
+
+  let answer: StateAnswer = {
+    kind: "record",
+    changes: { state: "sending", done: 1, exported: 1 },
+  };
+  await page.route(
+    (url) => /^\/api\/exports\/[^/]+$/.test(url.pathname),
+    async (route) => {
+      if (answer.kind === "unreachable") {
+        await route.fulfill({ status: 502, body: "Bad gateway" });
+        return;
+      }
+      if (answer.kind === "restarted") {
+        await route.fulfill({
+          status: 404,
+          headers: { "MailArkiv-Response": "1" },
+          json: { error: "not_found" },
+        });
+        return;
+      }
+      const real = await route.fetch();
+      const { export: record } = (await real.json()) as {
+        export: Record<string, unknown>;
+      };
+      await route.fulfill({
+        response: real,
+        json: { export: { ...record, ...answer.changes } },
+      });
+    },
+  );
+  const live = page
+    .getByRole("region", { name: "Notifications" })
+    .locator("[aria-live=polite]");
+  const exportButton = page.getByRole("button", {
+    name: "Export",
+    exact: true,
+  });
+  async function dismiss() {
+    await exportToast(page).getByRole("button", { name: "Dismiss" }).click();
+    await expect(exportToast(page)).toHaveCount(0);
+  }
+
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await exportButton.click();
+  await expect(live).toContainText("Sending");
+  await expect(live).toContainText("1 of 2 messages sent.");
+  await check("the export toast while sending");
+
+  answer = { kind: "unreachable" };
+  await expect(live).toContainText("MailArkiv can't be reached");
+  await check("the export toast when MailArkiv can't be reached");
+
+  // The poll backs off to 5 seconds while MailArkiv can't be reached.
+  answer = { kind: "record", changes: { state: "sent" } };
+  await expect(live).toContainText("Sent", { timeout: 15_000 });
+  await check("the export toast when sent");
+  await dismiss();
+
+  const finals: [string, StateAnswer, string][] = [
+    [
+      "incomplete",
+      {
+        kind: "record",
+        changes: {
+          state: "incomplete",
+          done: 2,
+          exported: 1,
+          left_out: [{ id: 1, reason: "stored_original_damaged" }],
+        },
+      },
+      "Incomplete",
+    ],
+    [
+      "stopped",
+      {
+        kind: "record",
+        changes: { state: "stopped", reason: "transfer_broke" },
+      },
+      "The transfer broke off.",
+    ],
+    [
+      "not started",
+      {
+        kind: "record",
+        changes: {
+          state: "not_started",
+          reason: "browser_did_not_fetch",
+          done: 0,
+          exported: 0,
+          bytes_sent: 0,
+        },
+      },
+      "The browser didn't start the download",
+    ],
+    ["after a restart", { kind: "restarted" }, "MailArkiv restarted."],
+  ];
+  for (const [state, next, said] of finals) {
+    answer = next;
+    await exportButton.click();
+    await expect(live).toContainText(said);
+    await check(`the export toast when ${state}`);
+    await dismiss();
+  }
+
+  await page.route("**/api/exports", (route) =>
+    route.fulfill({
+      status: 409,
+      headers: { "MailArkiv-Response": "1" },
+      json: { error: "unknown_message" },
+    }),
+  );
+  await exportButton.click();
+  await expect(live).toContainText(
+    "A selected message is no longer in the archive.",
+  );
+  await check("the export toast when MailArkiv refused the selection");
+  await dismiss();
+  await page.unroute("**/api/exports");
+
+  // short.eml's stored original goes missing, so the check before the
+  // download names it and offers the other message.
+  await rm(
+    join(server.dataDir, "blobs", HASH.slice(0, 2), HASH.slice(2, 4), HASH),
+  );
+  await exportButton.click();
+  await expect(live).toContainText("Stored original missing");
+  await expect(
+    exportToast(page).getByRole("button", { name: "Export the other message" }),
+  ).toBeVisible();
+  await check("the export toast for a missing original");
+  await dismiss();
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of [1280, 360]) {
+    test(`selection and every export state meet WCAG 2.2 AA in the ${colorScheme} theme at ${width} px`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width, height: 800 });
+      await visitExportScreens(page, async (screen) => {
         await expectNoSidewaysScroll(page, screen);
         await expectNoAxeViolations(page, screen);
       });
@@ -728,16 +1055,17 @@ test("at 1440 px the Messages list is 1120 px wide and its header lines up", asy
     const arrows = document.querySelectorAll("header .arrows svg");
     return {
       title: document.querySelector("h1")!.getBoundingClientRect().left,
-      text: row.querySelector(".sender")!.getBoundingClientRect().left,
+      // The row starts with its selection box. Its label reaches past it.
+      start: row.querySelector("input")!.getBoundingClientRect().left,
       // The arrow's glyph sits on the edge, and its button reaches past it.
       lastArrow: arrows[arrows.length - 1].getBoundingClientRect().right,
       end: row.querySelector(".download")!.getBoundingClientRect().right,
     };
   });
-  expect(edges.title).toBeCloseTo(edges.text, 0);
+  expect(edges.title).toBeCloseTo(edges.start, 0);
   expect(edges.lastArrow).toBeCloseTo(edges.end, 0);
   // The column is 1120 px less the body's padding on each side.
-  expect(edges.end - edges.text).toBeCloseTo(1120 - 2 * 24, 0);
+  expect(edges.end - edges.start).toBeCloseTo(1120 - 2 * 24, 0);
 
   // Every other view keeps the narrower column, with its title on its edge.
   await page.goto(`${server.origin}/status`);
@@ -754,10 +1082,10 @@ test("at 1440 px the Messages list is 1120 px wide and its header lines up", asy
   expect(status.width).toBeCloseTo(880 - 2 * 24, 0);
 });
 
-// At 720 px and below a row stacks. The sender, or the name before
-// processing, keeps the whole width, and the download sits beside the two
-// lines under it. On a line of its own, the download made each row 97 px tall
-// at 360 px.
+// At 720 px and below a row stacks. Beside the selection box, the sender, or
+// the name before processing, keeps the whole width, and the download sits
+// beside the two lines under it. On a line of its own, the download made each
+// row 97 px tall at 360 px.
 test("at 360 px a stacked row gives its first line the whole width", async ({
   page,
 }) => {
@@ -776,7 +1104,7 @@ test("at 360 px a stacked row gives its first line the whole width", async ({
     };
     return {
       row: item.getBoundingClientRect().height,
-      first: box(item.firstElementChild!),
+      first: box(item.querySelector(".select")!.nextElementSibling!),
       time: box(item.querySelector("time")!),
       download: box(item.querySelector("button")!),
     };

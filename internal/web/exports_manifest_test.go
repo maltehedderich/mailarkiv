@@ -1,0 +1,405 @@
+package web
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+)
+
+// drawerEntry is a history entry as GET /api/messages/{id} writes it.
+type drawerEntry struct {
+	SourceType   string  `json:"source_type"`
+	ObservedAt   string  `json:"observed_at"`
+	AccountEmail string  `json:"account_email"`
+	FileName     *string `json:"file_name"`
+	Source       *struct {
+		Name     string `json:"name"`
+		Host     string `json:"host"`
+		UserName string `json:"user_name"`
+		Removed  bool   `json:"removed"`
+	} `json:"source"`
+	Folder     string  `json:"folder"`
+	ReceivedAt *string `json:"received_at"`
+}
+
+// drawerHistory reads a message's history as the drawer shows it, newest
+// first.
+func (h *harness) drawerHistory(t *testing.T, session func(*http.Request), id int64) []drawerEntry {
+	t.Helper()
+	response, body := h.do(t, http.MethodGet, "/api/messages/"+strconv.FormatInt(id, 10), session)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/messages/%d = %d %s", id, response.StatusCode, body)
+	}
+	var answer struct {
+		Observations []drawerEntry `json:"observations"`
+	}
+	if err := json.Unmarshal([]byte(body), &answer); err != nil {
+		t.Fatal(err)
+	}
+	return answer.Observations
+}
+
+func quoted(s *string) string {
+	if s == nil {
+		return "null"
+	}
+	return strconv.Quote(*s)
+}
+
+// orNull writes a time the drawer sent, or null.
+func orNull(s *string) string {
+	if s == nil {
+		return "null"
+	}
+	return *s
+}
+
+func timeOrNull(t *time.Time) string {
+	if t == nil {
+		return "null"
+	}
+	return formatTime(*t)
+}
+
+// manifestLine writes every field of a manifest history entry, in the
+// drawer's spelling of times.
+func manifestLine(entry exporttest.HistoryEntry) string {
+	switch {
+	case entry.Kind == "import":
+		return fmt.Sprintf("import recorded_at=%s account_email=%q file_name=%s",
+			formatTime(entry.RecordedAt), entry.AccountEmail, quoted(entry.FileName))
+	case entry.Kind == "collection" && entry.Source != nil:
+		return fmt.Sprintf("collection recorded_at=%s source.name=%q source.server=%q source.user_name=%q source.removed=%t folder=%q received_at=%s",
+			formatTime(entry.RecordedAt), entry.Source.Name, entry.Source.Server, entry.Source.UserName, entry.Source.Removed,
+			entry.Folder, timeOrNull(entry.ReceivedAt))
+	default:
+		return fmt.Sprintf("an entry of kind %q", entry.Kind)
+	}
+}
+
+// drawerLine writes a drawer entry as manifestLine writes the manifest's.
+func drawerLine(entry drawerEntry) string {
+	switch {
+	case entry.SourceType == "manual_import":
+		return fmt.Sprintf("import recorded_at=%s account_email=%q file_name=%s",
+			entry.ObservedAt, entry.AccountEmail, quoted(entry.FileName))
+	case entry.SourceType == "imap_collection" && entry.Source != nil:
+		return fmt.Sprintf("collection recorded_at=%s source.name=%q source.server=%q source.user_name=%q source.removed=%t folder=%q received_at=%s",
+			entry.ObservedAt, entry.Source.Name, entry.Source.Host, entry.Source.UserName, entry.Source.Removed,
+			entry.Folder, orNull(entry.ReceivedAt))
+	default:
+		return fmt.Sprintf("an entry of source type %q", entry.SourceType)
+	}
+}
+
+// summary names an entry by what the test did to make it.
+func summary(entry exporttest.HistoryEntry) string {
+	if entry.Kind == "import" {
+		return fmt.Sprintf("%s import by %s as %s", formatTime(entry.RecordedAt), entry.AccountEmail, quoted(entry.FileName))
+	}
+	if entry.Source == nil {
+		return "a collection without a source"
+	}
+	removed := ""
+	if entry.Source.Removed {
+		removed = " (removed)"
+	}
+	return fmt.Sprintf("%s collection from %s%s, %s, %s, received %s", formatTime(entry.RecordedAt),
+		entry.Source.Name, removed, entry.Source.UserName, entry.Folder, timeOrNull(entry.ReceivedAt))
+}
+
+func manifestByID(t *testing.T, manifest exporttest.Manifest) map[int64]exporttest.Message {
+	t.Helper()
+	byID := map[int64]exporttest.Message{}
+	for _, message := range manifest.Messages {
+		byID[message.MessageID] = message
+	}
+	return byID
+}
+
+// The manifest lists every import and collection of each message, oldest
+// first, with the values the history drawer shows.
+func TestManifestHistory(t *testing.T) {
+	const officeUser = "office@example.test"
+	anna := newMailbox(t)
+	if err := anna.AddFolder("Archiv"); err != nil {
+		t.Fatal(err)
+	}
+	office, err := imaptest.New(imaptest.Options{Security: imaptest.ImplicitTLS, User: officeUser, Password: mailboxPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := office.Close(); err != nil {
+			t.Errorf("close the double: %v", err)
+		}
+	})
+	roots := x509.NewCertPool()
+	for _, double := range []*imaptest.Server{anna, office} {
+		if !roots.AppendCertsFromPEM(double.CAPEM()) {
+			t.Fatal("the double's CA isn't PEM")
+		}
+	}
+	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: roots, start: true})
+	h.createAccount(t, "admin@example.test")
+	h.createAccount(t, "second@example.test")
+	admin := h.signIn(t, "admin@example.test")
+	second := h.signIn(t, "second@example.test")
+
+	repeated := mail("imported twice and collected")
+	nameless := mail("imported without a file name")
+	importedOnly := mail("imported only")
+	spread := mail("collected from two sources and two folders")
+	undated := mail("collected without a received time")
+	// INTERNALDATE carries whole seconds.
+	day := testNow.Truncate(time.Second)
+	inboxAt, archivAt, officeAt := day.Add(-72*time.Hour), day.Add(-48*time.Hour), day.Add(-24*time.Hour)
+
+	repeatedID := h.importMail(t, admin, repeated, "q3.eml")
+	h.clock.Advance(time.Minute)
+	response, body := h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(nameless), second)
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("import without a name = %d %s", response.StatusCode, body)
+	}
+	namelessID := messageID(t, body)
+	h.clock.Advance(time.Minute)
+	importedOnlyID := h.importMail(t, second, importedOnly, "only.eml")
+
+	for _, message := range []struct {
+		double   *imaptest.Server
+		folder   string
+		content  []byte
+		received time.Time
+	}{
+		{anna, "INBOX", repeated, inboxAt},
+		{anna, "INBOX", spread, inboxAt},
+		{anna, "Archiv", spread, archivAt},
+		{office, "INBOX", spread, officeAt},
+	} {
+		if _, err := message.double.AddMessage(message.folder, message.content, message.received); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uid, err := anna.AddMessage("INBOX", undated, inboxAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := anna.SetFault("INBOX", uid, imaptest.Fault{NoInternalDate: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	h.clock.Advance(time.Minute)
+	h.addOverHTTP(t, admin, sourceBody(t, anna))
+	h.clock.Advance(time.Minute)
+	officeBody := sourceBody(t, office)
+	officeBody["name"] = "Office"
+	officeBody["user_name"] = officeUser
+	officeBody["folders"] = []string{"INBOX"}
+	officeID := h.addOverHTTP(t, admin, officeBody)
+	h.clock.Advance(time.Minute)
+	h.importMail(t, admin, repeated, "q3 final.eml")
+	h.clock.Advance(time.Minute)
+	response, body = h.do(t, http.MethodDelete, "/api/sources/"+strconv.FormatInt(officeID, 10), admin)
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("remove the office source = %d %s", response.StatusCode, body)
+	}
+
+	byHash := h.messageIDs(t, admin)
+	spreadID, undatedID := byHash[hashOf(spread)], byHash[hashOf(undated)]
+	ids := []int64{repeatedID, namelessID, importedOnlyID, spreadID, undatedID}
+	file := h.fetchExport(t, admin, h.startExport(t, admin, ids...))
+	result := exporttest.Check(t, file)
+	byID := manifestByID(t, result.Manifest)
+
+	// What the steps above recorded, oldest first.
+	minute := func(n int) string { return formatTime(testNow.Add(time.Duration(n) * time.Minute)) }
+	anna1 := fmt.Sprintf("collection from Anna, %s", mailboxUser)
+	want := map[int64][]string{
+		repeatedID: {
+			minute(0) + ` import by admin@example.test as "q3.eml"`,
+			minute(3) + " " + anna1 + ", INBOX, received " + formatTime(inboxAt),
+			minute(5) + ` import by admin@example.test as "q3 final.eml"`,
+		},
+		namelessID:     {minute(1) + " import by second@example.test as null"},
+		importedOnlyID: {minute(2) + ` import by second@example.test as "only.eml"`},
+		spreadID: {
+			// Collection takes INBOX and Archiv in an order the contract
+			// doesn't fix, so these two are compared sorted.
+			minute(3) + " " + anna1 + ", Archiv, received " + formatTime(archivAt),
+			minute(3) + " " + anna1 + ", INBOX, received " + formatTime(inboxAt),
+			minute(4) + " collection from Office (removed), " + officeUser + ", INBOX, received " + formatTime(officeAt),
+		},
+		undatedID: {minute(3) + " " + anna1 + ", INBOX, received null"},
+	}
+
+	for _, id := range ids {
+		message, ok := byID[id]
+		if !ok {
+			t.Errorf("the manifest has no entry for message %d", id)
+			continue
+		}
+		got := make([]string, len(message.History))
+		for i, entry := range message.History {
+			got[i] = summary(entry)
+		}
+		if id == spreadID && len(got) == 3 {
+			slices.Sort(got[:2])
+		}
+		if !slices.Equal(got, want[id]) {
+			t.Errorf("message %d's history is\n%s\nwant\n%s", id, strings.Join(got, "\n"), strings.Join(want[id], "\n"))
+		}
+
+		drawer := h.drawerHistory(t, admin, id)
+		slices.Reverse(drawer)
+		fromDrawer := make([]string, len(drawer))
+		for i, entry := range drawer {
+			fromDrawer[i] = drawerLine(entry)
+		}
+		fromManifest := make([]string, len(message.History))
+		for i, entry := range message.History {
+			fromManifest[i] = manifestLine(entry)
+		}
+		if !slices.Equal(fromManifest, fromDrawer) {
+			t.Errorf("message %d's manifest history is\n%s\nwant the drawer's, oldest first\n%s",
+				id, strings.Join(fromManifest, "\n"), strings.Join(fromDrawer, "\n"))
+		}
+	}
+}
+
+// The manifest describes the archive as it was when the export started. An
+// import and a rename between the start and the file request don't reach it.
+func TestManifestSnapshot(t *testing.T) {
+	double := newMailbox(t)
+	content := mail("collected before the export")
+	// INTERNALDATE carries whole seconds.
+	received := testNow.Add(-time.Hour).Truncate(time.Second)
+	if _, err := double.AddMessage("INBOX", content, received); err != nil {
+		t.Fatal(err)
+	}
+	h, admin := started(t, double)
+	body := sourceBody(t, double)
+	body["folders"] = []string{"INBOX"}
+	sourceID := h.addOverHTTP(t, admin, body)
+	id := h.messageIDs(t, admin)[hashOf(content)]
+
+	export := h.startExport(t, admin, id)
+	// Less than the window for the file request.
+	h.clock.Advance(10 * time.Second)
+	h.importMail(t, admin, content, "after the start.eml")
+	response, answer := h.send(t, http.MethodPatch, "/api/sources/"+strconv.FormatInt(sourceID, 10),
+		strings.NewReader(`{"name":"Anna renamed"}`), admin)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("rename = %d %s", response.StatusCode, answer)
+	}
+	if drawer := h.drawerHistory(t, admin, id); len(drawer) != 2 || drawer[1].Source == nil || drawer[1].Source.Name != "Anna renamed" {
+		t.Fatalf("the drawer shows %+v, want the new import and the new name", drawer)
+	}
+
+	result := exporttest.Check(t, h.fetchExport(t, admin, export))
+
+	history := result.Manifest.Messages[0].History
+	want := fmt.Sprintf("%s collection from Anna, %s, INBOX, received %s",
+		formatTime(testNow), mailboxUser, formatTime(received))
+	if len(history) != 1 || summary(history[0]) != want {
+		got := make([]string, len(history))
+		for i, entry := range history {
+			got[i] = summary(entry)
+		}
+		t.Errorf("history is\n%s\nwant only\n%s", strings.Join(got, "\n"), want)
+	}
+}
+
+// Names come from importers, mail servers, and folders, and may hold
+// anything. The manifest keeps each recorded value exactly, leaves HTML
+// characters unescaped, and never makes a path from one.
+func TestManifestExactValues(t *testing.T) {
+	const hostile = "\x1b[31m\u202e<b>&amp;</b>../../etc/passwd"
+	fileName := "q3 " + hostile + ".eml"
+	sourceName := "Anna " + hostile
+	userName := "anna" + hostile
+	folder := "INBOX/" + hostile
+
+	h := newHarness(t, Routes())
+	h.createAccount(t, "admin@example.test")
+	admin := h.signIn(t, "admin@example.test")
+	content := mail("hostile names")
+	id := h.importMail(t, admin, content, url.PathEscape(fileName))
+
+	inserted, err := h.db.Writer.Exec(`
+INSERT INTO imap_source (name, host, port, security, user_name, user_key, sealed_password, created_at)
+VALUES (?, 'imap.example.test', 993, 'tls', ?, ?, X'00', ?)`, sourceName, userName, userName, testNow.UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceID, err := inserted.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inserted, err = h.db.Writer.Exec("INSERT INTO imap_folder (source_id, name, chosen) VALUES (?, ?, 1)", sourceID, folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderID, err := inserted.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := h.archive.StoreCollected(context.Background(), bytes.NewReader(content),
+		archive.CollectedMeta{SourceID: sourceID, FolderID: folderID})
+	if stored, ok := result.(archive.Stored); err != nil || !ok || stored.Message.ID != id {
+		t.Fatalf("StoreCollected = %#v, %v; want message %d stored", result, err, id)
+	}
+
+	file := h.fetchExport(t, admin, h.startExport(t, admin, id))
+	checked := exporttest.Check(t, file)
+
+	history := checked.Manifest.Messages[0].History
+	if len(history) != 2 || history[0].Kind != "import" || history[1].Kind != "collection" || history[1].Source == nil {
+		t.Fatalf("history = %+v, want an import, then a collection", history)
+	}
+	values := []struct{ field, got, want string }{
+		{"file_name", quoted(history[0].FileName), strconv.Quote(fileName)},
+		{"source.name", history[1].Source.Name, sourceName},
+		{"source.user_name", history[1].Source.UserName, userName},
+		{"folder", history[1].Folder, folder},
+	}
+	for _, value := range values {
+		if value.got != value.want {
+			t.Errorf("%s = %q, want %q", value.field, value.got, value.want)
+		}
+	}
+
+	raw := string(zipEntry(t, file, "manifest.json"))
+	if !strings.Contains(raw, "<b>&amp;</b>") {
+		t.Errorf("manifest.json doesn't hold <b>&amp;</b> as written:\n%s", raw)
+	}
+	for _, escaped := range []string{`\u003c`, `\u003e`, `\u0026`} {
+		if strings.Contains(raw, escaped) {
+			t.Errorf("manifest.json escapes an HTML character as %s", escaped)
+		}
+	}
+	reader, err := zip.NewReader(bytes.NewReader(file), int64(len(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range reader.File {
+		for _, part := range []string{"\x1b", "\u202e", "<", "&", "..", "passwd", "q3", "Anna", "INBOX"} {
+			if strings.Contains(f.Name, part) {
+				t.Errorf("the entry %q holds %q from a recorded name", f.Name, part)
+			}
+		}
+	}
+}

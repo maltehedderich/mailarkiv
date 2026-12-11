@@ -69,3 +69,17 @@ export function rowDisplay(message: Message): RowDisplay {
       };
   }
 }
+
+/**
+ * What a row's selection control is named by: its sender and subject, or the
+ * entry's name for a row processing hasn't read. Codes stay in place.
+ */
+export function selectionName(shown: RowDisplay): string {
+  if (shown.kind === "capture") return shown.label;
+  const { sender } = shown;
+  const from =
+    sender.kind === "missing"
+      ? sender.text
+      : (sender.name?.text ?? sender.address?.text ?? "");
+  return `${from}, ${shown.label}`;
+}

@@ -1,0 +1,187 @@
+package web
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+)
+
+// An export carries each original byte for byte, whether or not it is
+// well-formed mail, whether it was imported or collected, and whether or not
+// processing could read it. Each exported file imports again as the same
+// message.
+func TestExportRoundTrip(t *testing.T) {
+	t.Run("imported", func(t *testing.T) {
+		h := newHarness(t, Routes())
+		h.createAccount(t, "admin@example.test")
+		admin := h.signIn(t, "admin@example.test")
+		inputs := map[string][]byte{}
+		var ids []int64
+		for _, sample := range roundTripSamples {
+			ids = append(ids, h.importMail(t, admin, sample.content, sample.name+".eml"))
+			inputs[hashOf(sample.content)] = sample.content
+		}
+		large := sha256.New()
+		stored := importForRoundTrip(t, h, admin, io.TeeReader(newGenerated(maxImport), large), maxImport)
+		ids = append(ids, stored.Message.ID)
+		// The harness runs no processing, so every message but this one is
+		// Not processed yet. This one couldn't be read.
+		h.recordProcessed(t, ids[0], unreadable())
+		_, list := h.do(t, http.MethodGet, "/api/messages", admin)
+		if strings.Count(list, `"processing":"unreadable"`) != 1 || strings.Count(list, `"processing":"not_processed"`) != len(ids)-1 {
+			t.Fatalf("GET /api/messages = %s, want one message unreadable and the rest not processed", list)
+		}
+
+		assertExportRoundTrip(t, h, admin, ids, inputs, hex.EncodeToString(large.Sum(nil)))
+	})
+
+	t.Run("collected", func(t *testing.T) {
+		double := newMailbox(t)
+		inputs := map[string][]byte{}
+		for _, sample := range roundTripSamples {
+			// The in-memory server would rewrite some samples' headers.
+			if _, err := double.AddRawMessage("INBOX", sample.content, testNow); err != nil {
+				t.Fatal(err)
+			}
+			inputs[hashOf(sample.content)] = sample.content
+		}
+		largeHash := addGenerated(t, double, maxImport)
+		h, admin := started(t, double)
+		body := sourceBody(t, double)
+		body["folders"] = []string{"INBOX"}
+		response, answer := h.send(t, http.MethodPost, "/api/sources", bytes.NewReader(encode(t, body)), admin)
+		if response.StatusCode != http.StatusCreated {
+			t.Fatalf("POST /api/sources = %d %s, want 201", response.StatusCode, answer)
+		}
+		h.waitUntilWaitingWithin(t, admin, createdID(t, answer), 2*time.Minute)
+
+		byHash := h.messageIDs(t, admin)
+		if len(byHash) != len(inputs)+1 {
+			t.Fatalf("the source collected %d messages, want %d", len(byHash), len(inputs)+1)
+		}
+		var ids []int64
+		for _, id := range byHash {
+			ids = append(ids, id)
+		}
+		assertExportRoundTrip(t, h, admin, ids, inputs, largeHash)
+	})
+}
+
+// addGenerated adds a generated message of size bytes to the double's INBOX
+// and returns its hash. The double keeps its own copy.
+func addGenerated(t *testing.T, double *imaptest.Server, size int64) string {
+	t.Helper()
+	body := make([]byte, size)
+	if _, err := io.ReadFull(newGenerated(size), body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := double.AddRawMessage("INBOX", body, testNow); err != nil {
+		t.Fatal(err)
+	}
+	return hashOf(body)
+}
+
+// assertExportRoundTrip exports ids: one message for each input, by its hash,
+// and one generated message of maxImport bytes whose hash is largeHash.
+func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request), ids []int64, inputs map[string][]byte, largeHash string) {
+	t.Helper()
+	var hashes []string
+	var sums []byte
+
+	// Each file is checked in its own subtest, so its extractions leave the
+	// temporary folder, which may be in memory, before the next.
+	t.Run("export", func(t *testing.T) {
+		file := h.fetchExport(t, session, h.startExport(t, session, ids...))
+		result := exporttest.Check(t, file)
+		sums = zipEntry(t, file, "SHA256SUMS")
+		if len(result.Messages) != len(ids) {
+			t.Fatalf("the file holds %d messages, want %d", len(result.Messages), len(ids))
+		}
+		left := hashSet(inputs)
+		left[largeHash] = true
+		for i, exported := range result.Messages {
+			hash := hashOf(exported)
+			entry := result.Manifest.Messages[i]
+			if entry.SHA256 != hash || entry.Path == nil || *entry.Path != "messages/"+hash+".eml" {
+				t.Errorf("manifest entry %d names %s at %v, but the file holds bytes whose SHA-256 is %s", i, entry.SHA256, entry.Path, hash)
+			}
+			switch input, ok := inputs[hash]; {
+			case ok && !bytes.Equal(exported, input):
+				t.Errorf("messages/%s.eml differs from its input", hash)
+			case !ok && hash != largeHash:
+				t.Errorf("messages/%s.eml matches no input", hash)
+			case hash == largeHash && int64(len(exported)) != maxImport:
+				t.Errorf("the generated message has %d bytes, want %d", len(exported), maxImport)
+			}
+			delete(left, hash)
+			hashes = append(hashes, hash)
+		}
+		if len(left) != 0 {
+			t.Errorf("%d inputs are missing from the file", len(left))
+		}
+
+		other := newHarness(t, Routes())
+		other.createAccount(t, "admin@example.test")
+		otherAdmin := other.signIn(t, "admin@example.test")
+		for i, exported := range result.Messages {
+			again := importAnswerOf(t, h, session, exported)
+			if again.Outcome != "already_archived" || again.Message.ID != result.Manifest.Messages[i].MessageID {
+				t.Errorf("importing messages/%s.eml again = %+v, want already_archived as message %d",
+					hashes[i], again, result.Manifest.Messages[i].MessageID)
+			}
+			elsewhere := importAnswerOf(t, other, otherAdmin, exported)
+			if elsewhere.Outcome != "archived" || elsewhere.Message.ContentHash != hashes[i] {
+				t.Errorf("importing messages/%s.eml into a new installation = %+v, want archived with the same hash", hashes[i], elsewhere)
+			}
+		}
+	})
+
+	t.Run("export again in reverse order", func(t *testing.T) {
+		reversed := slices.Clone(ids)
+		slices.Reverse(reversed)
+		file := h.fetchExport(t, session, h.startExport(t, session, reversed...))
+		result := exporttest.Check(t, file)
+		again := make([]string, len(result.Messages))
+		for i, exported := range result.Messages {
+			again[i] = hashOf(exported)
+		}
+		if !slices.Equal(again, hashes) {
+			t.Errorf("the second file holds\n%v\nwant the first's order\n%v", again, hashes)
+		}
+		if got := zipEntry(t, file, "SHA256SUMS"); !bytes.Equal(got, sums) {
+			t.Errorf("the second SHA256SUMS is\n%s\nwant the first's\n%s", got, sums)
+		}
+	})
+}
+
+func hashSet(inputs map[string][]byte) map[string]bool {
+	keys := make(map[string]bool, len(inputs))
+	for hash := range inputs {
+		keys[hash] = true
+	}
+	return keys
+}
+
+// importAnswerOf imports content through the route and returns its answer.
+func importAnswerOf(t *testing.T, h *harness, session func(*http.Request), content []byte) storedResponse {
+	t.Helper()
+	response, body := h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(content), both(session, withFileName("exported.eml")))
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated {
+		t.Fatalf("import = %d %s", response.StatusCode, body)
+	}
+	var answer storedResponse
+	if err := json.Unmarshal([]byte(body), &answer); err != nil {
+		t.Fatalf("body isn't JSON: %q: %v", body, err)
+	}
+	return answer
+}

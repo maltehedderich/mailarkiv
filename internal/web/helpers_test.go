@@ -277,10 +277,16 @@ func (h *harness) tempFileCount(t *testing.T) int {
 // waitFor polls until the condition holds, and fails the test at the deadline.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	waitWithin(t, what, 10*time.Second, condition)
+}
+
+// waitWithin is waitFor with its own limit, for work that moves 150 MB.
+func waitWithin(t *testing.T, what string, limit time.Duration, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for !condition() {
 		if time.Now().After(deadline) {
-			t.Fatalf("%s didn't happen within 10 seconds", what)
+			t.Fatalf("%s didn't happen within %v", what, limit)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

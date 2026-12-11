@@ -111,6 +111,11 @@ test("Back preserves edits until confirmed and Forward opens a fresh drawer", as
   );
   await page.goBack();
   await confirmation.getByRole("button", { name: "Discard source" }).click();
+  // The address changes before the Back navigation's load ends. Forward in
+  // that gap cancels it, so the drawer never closes and nothing resets.
+  await expect(
+    page.getByRole("dialog", { name: /^Add a source/ }),
+  ).toBeHidden();
   await expect(page).toHaveURL(`${server.origin}/sources`);
   await page.goForward();
   const host = page.getByLabel("Server", { exact: true });

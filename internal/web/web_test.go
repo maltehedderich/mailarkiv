@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,11 +18,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
+	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
@@ -84,6 +87,7 @@ type harness struct {
 	clock     *fakeClock
 	collector *collect.Collector
 	search    *search.Module
+	exports   *export.Module
 	// stopProcessing stops processing early, when a search program runs.
 	stopProcessing func()
 	// startSearch starts the search module when the options held it.
@@ -121,6 +125,13 @@ type harnessOptions struct {
 	// viewLimit and viewWait, if set, replace the 60 s limit and the 30 s
 	// wait.
 	viewLimit, viewWait time.Duration
+	// selectLimit, if set, replaces the most messages Select all takes, so
+	// a test can pass it with a few.
+	selectLimit int
+	// smallBuffers gives each accepted connection an 8 KiB send buffer, so a
+	// client that stops reading holds the server's writes after little data.
+	// smallBufferClient is the client side.
+	smallBuffers bool
 }
 
 func newHarness(t *testing.T, routes []Route) *harness {
@@ -135,13 +146,52 @@ func newHarnessWith(t *testing.T, routes []Route, options harnessOptions) *harne
 	deps.Collect = h.openCollector(t, options)
 	deps.Search = h.openSearch(t, options)
 	deps.Processing = h.openViewer(t, options)
+	deps.selectLimit = options.selectLimit
 	handler := newHandler(deps, routes)
 	if options.checkLimit > 0 {
 		handler = withDeadline(handler, options.checkLimit)
 	}
-	h.server = httptest.NewServer(handler)
+	h.server = httptest.NewUnstartedServer(handler)
+	if options.smallBuffers {
+		h.server.Listener = smallBufferListener{h.server.Listener}
+	}
+	h.server.Start()
 	t.Cleanup(h.server.Close)
 	return h
+}
+
+// smallBuffer is the socket buffer size for tests that need a stopped reader
+// to hold the writer after little data.
+const smallBuffer = 8 << 10
+
+type smallBufferListener struct{ net.Listener }
+
+func (l smallBufferListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.(*net.TCPConn).SetWriteBuffer(smallBuffer); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// smallBufferClient is a client whose connections get an 8 KiB receive
+// buffer before they connect, so the window offered stays small too.
+func smallBufferClient() *http.Client {
+	dialer := &net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
+		var setErr error
+		err := raw.Control(func(fd uintptr) {
+			setErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, smallBuffer)
+		})
+		return errors.Join(err, setErr)
+	}}
+	return &http.Client{
+		Timeout:   2 * time.Minute,
+		Transport: &http.Transport{DialContext: dialer.DialContext, DisableKeepAlives: true},
+	}
 }
 
 func withDeadline(next http.Handler, limit time.Duration) http.Handler {
@@ -266,13 +316,18 @@ func (h *harness) deps(t *testing.T) Deps {
 	}
 	h.archive = files
 	h.status = status
+	labels := collect.NewLabeler(db)
+	h.exports = export.New(export.Config{
+		Archive: files, Labels: labels, Identity: h.identity, Logger: logger, Now: now,
+	})
 	return Deps{
 		Files:    staticFiles(),
 		Logger:   logger,
 		Identity: h.identity,
 		Archive:  files,
 		Status:   status,
-		Labels:   collect.NewLabeler(db),
+		Labels:   labels,
+		Export:   h.exports,
 	}
 }
 
@@ -621,7 +676,8 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 		if route.Method == http.MethodGet {
 			continue
 		}
-		method, path := route.Method, routePath(route, id, sourceID)
+		// GET routes are skipped, so no path needs an export's ID.
+		method, path := route.Method, routePath(route, id, sourceID, "")
 		if method == "" {
 			// The static files' route takes every method, and only GET and HEAD
 			// are served.
@@ -637,7 +693,7 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 					change = both(session, forgery.change)
 				}
 				t.Run(name, func(t *testing.T) {
-					forged := requestBody(t, route, double.Addr())
+					forged := requestBody(t, route, id, double.Addr())
 					if path == "/api/session" && method == http.MethodPost {
 						forged = strings.NewReader(`{"email":"admin@example.test","password":"correct horse battery"}`)
 					}
