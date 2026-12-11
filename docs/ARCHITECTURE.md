@@ -27,11 +27,13 @@ Each module exposes a declared interface and keeps its implementation private. A
 ## Non-negotiable data model concepts
 
 - **Raw message:** The exact RFC 5322/MIME bytes as received, with a content hash. Do not rewrite the source file to normalize headers or encodings.
-- **Source observation:** Where and when that message was seen (journal envelope/recipients, mailbox and source ID, or import). One raw blob may have multiple observations.
-- **Derived content:** Parsed fields, extracted text, previews, and search documents. Safe to regenerate.
+- **Source observation:** Where and when that message was seen (SMTP envelope sender and recipients, mailbox and source ID, or import). One raw blob may have multiple observations.
+- **Derived content:** Parsed fields, extracted text, previews, and search documents. For a journal report, also the original message inside it and the report's envelope recipients. Safe to regenerate.
 - **Processing status:** Explicit, typed capture and processing states with defined transitions. Record retry attempts separately so retry history does not obscure the current state.
 
 `Message-ID` is useful for display and correlation, **not** a reliable unique identifier. Deduplicate identical raw bytes without discarding distinct source observations or their source context. Any future cross-organization deduplication needs explicit isolation analysis.
+
+A journal report is the raw message. Exchange Server, Exchange Online, and AWS WorkMail send the same envelope format, [MS-XJRNL](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d): a text part listing the envelope sender and recipients, Bcc included, and the original attached unaltered as `message/rfc822`. Processing, not capture, reads both, so every source gets the same result and a report that fails to parse can't affect the captured bytes. The list, preview, and search show the original. Download and export return the report.
 
 ## Reliability rules
 
@@ -85,6 +87,7 @@ Keep module contracts clear. Generalized interfaces, options, and extension poin
 - Require authentication for archived content. Enforce authorization server-side on every operation and deny by default, including direct API requests. Limit administration and source ingestion separately, and give credentials only the permissions they need.
 - The first release has local administrator accounts only, and each one sees the whole archive. Source observations already record the source, so per-source access can come later with an index rebuild.
 - Parse untrusted API and protocol input into precise types at the boundary. Treat email headers, HTML, attachments, and filenames as untrusted content. Preserve raw bytes even when content parsing fails.
+- Unwrap a journal report only when it came from an import, SMTP journal capture, or an IMAP source an administrator marked as a journal mailbox. An ordinary mailbox receives mail from anyone, and the original attached to a crafted report never passed the SPF, DKIM, and DMARC checks the receiving server ran, while its envelope can list invented Bcc recipients.
 - Serve HTML previews from their own endpoint with CSP `sandbox` and `default-src 'none'`, and show them in a sandboxed iframe. The browser then blocks scripts and remote content, so the first release needs no HTML sanitizer library. The CSP may allow three more things and nothing else:
   - Inline styles.
   - `data:` images, so the server can replace `cid:` references with the message's own embedded images. The CSP, not that rewrite, keeps the preview off the network, so a rewrite bug can hide an image but can't cause a request.

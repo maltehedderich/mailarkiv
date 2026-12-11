@@ -1,6 +1,6 @@
 # ADR 0003: Choose SMTP, IMAP, and MIME libraries
 
-**Status:** Adopted, 2026-11-06
+**Status:** Adopted, 2026-11-06. Amended 2026-12-11: journal reports no longer keep Microsoft 365 out of the first release.
 
 ## Context
 
@@ -39,8 +39,12 @@ At the `golang.org/x/net` version enmime asks for, v0.55.0, `govulncheck` report
 
 `go-imap/v2` is still a beta, and its API can change. We pin the exact version and accept the risk, since the alternative is a branch with no recent changes.
 
-IMAP login is password-only in the first release. Microsoft 365 needs OAuth 2.0 for IMAP and sends journal mail as reports with the original attached, so it stays out of the first release ([#9](https://github.com/maltehedderich/mailarkiv/issues/9)).
+IMAP login is password-only in the first release. Microsoft 365 needs OAuth 2.0 for IMAP and sends journal mail as reports with the original attached, so it stays out of the first release ([#9](https://github.com/maltehedderich/mailarkiv/issues/9)). The [amendment](#amendment-2026-12-11) removes the second reason.
 
 Raise the `x/net` pin when enmime's own version catches up, and drop it once enmime requires a fixed version.
 
 Revisit `go-imap` when v2 reaches a stable release, and `enmime` if it stops being maintained or fails on real malformed mail.
+
+## Amendment, 2026-12-11
+
+The first release will show a journal report as the original message attached to it ([#32](https://github.com/maltehedderich/mailarkiv/issues/32)). Exchange Server, Exchange Online, and AWS WorkMail share the report format, so Microsoft 365 journal reports need only SMTP journal capture. Collecting Microsoft 365 mailboxes still needs OAuth 2.0 for IMAP and stays out of the first release.
