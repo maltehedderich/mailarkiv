@@ -10,6 +10,8 @@
 
 **Alerts and security updates** are on in the repository settings. An alert arrives on the day an advisory is published for a dependency on `main`. A security update opens a pull request with the fixed version, one per advisory, with no cooldown. The repository is public, so the dependency graph they need is always on. That graph reads every module in `go.mod`, every crate in `Cargo.lock`, and the workflow's actions. From the frontend it reads only the packages `package.json` names, not the indirect ones in `bun.lock`, so only `bun audit` in `mise run audit` checks those.
 
+**Weekly audit:** `.github/workflows/audit.yml` runs `mise run audit` on `main` every Monday at 05:17 UTC, against that week's advisories. It catches what alerts miss: indirect frontend packages, and the Go standard library, which the dependency graph doesn't list. It can also be started from the Actions tab, and it runs on pull requests that change the workflow, because scheduled runs use only the copy on `main`. GitHub emails a failed scheduled run to whoever last changed its `cron` line.
+
 **Version updates** come from `.github/dependabot.yml`:
 
 | Ecosystem | Directory | Schedule | Group |
@@ -40,7 +42,8 @@ We rejected **Renovate**. It reads `mise.toml` and would cover the tools too. Bu
 
 - Before the change, `gh api repos/maltehedderich/mailarkiv/vulnerability-alerts` answered "Vulnerability alerts are disabled", and `dependabot_security_updates` was `disabled`. After `gh api -X PUT` on `vulnerability-alerts` and `automated-security-fixes`, `automated-security-fixes` returns `{"enabled":true,"paused":false}`.
 - `uvx check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml` passes. The same check rejects a misspelled `cooldown` key and an unknown ecosystem, so it checks both.
-- The repository's SBOM from `gh api repos/maltehedderich/mailarkiv/dependency-graph/sbom` lists 34 Go modules, every entry in `go.mod`; 146 crates from `Cargo.lock`; 3 actions; and 17 npm packages, the 17 that `frontend/package.json` names. deepmerge, which `audit` ignores as GHSA-gcqx-w48m-w2h4, is an indirect frontend package and isn't listed.
+- The repository's SBOM from `gh api repos/maltehedderich/mailarkiv/dependency-graph/sbom` lists 34 Go modules, every entry in `go.mod`; 146 crates from `Cargo.lock`; 3 actions; and 17 npm packages, the 17 that `frontend/package.json` names. deepmerge, which `audit` ignores as GHSA-gcqx-w48m-w2h4, is an indirect frontend package and isn't listed. No package in it stands for the Go standard library.
+- `uvx check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/audit.yml` passes. On this branch, `govulncheck ./...` and `bun audit` found no vulnerabilities, and `cargo audit` found none in 147 crates.
 - In dependabot-core, the Docker updater replaces image references only on lines that start with `FROM`. Group `update-types` compare the version's major, minor, and patch numbers.
 
 ## Consequences
@@ -49,6 +52,8 @@ Dependabot runs its own Go, Rust, and Bun, not the versions mise pins. If its Bu
 
 Dependabot alerts match versions, while `govulncheck` reports only vulnerable code that MailArkiv calls. Some Go alerts will concern code MailArkiv never calls. Dismiss those with that reason.
 
-An advisory for an indirect frontend package still surfaces only when a pull request runs `audit`.
+An advisory for an indirect frontend package or the Go standard library raises no alert. It surfaces in the next Monday audit, or sooner if a pull request runs `audit` first.
+
+GitHub turns off scheduled workflows in a public repository after 60 days without activity. If `main` stays that quiet, turn `audit` back on in the Actions tab. Failure emails then go to whoever turned it back on.
 
 The tools in `mise.toml` fall behind unless someone updates them. If that becomes a problem, Renovate is the option that reads `mise.toml`.
