@@ -1,0 +1,92 @@
+# Version updates. ADR 0014 explains each setting.
+#
+# Every ecosystem waits 7 days after a release before proposing it, so a
+# hijacked release is usually caught first. Minor and patch updates share one
+# pull request per ecosystem, so they start CI's six jobs once; major updates
+# come one per pull request. Security updates are on in the repository
+# settings: they open when an advisory is published, one per advisory, and
+# skip the cooldown.
+#
+# Dependabot can't read mise.toml, so the tools pinned there and the mise image
+# that dev/linux/Dockerfile copies are updated by hand.
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      go:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directory: /mailarkiv-search
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      cargo:
+        patterns: ["*"]
+        # A new Tantivy can change the index on disk, and ADR 0007 records the
+        # version and the checks behind it, so each one comes alone.
+        exclude-patterns: [tantivy]
+        update-types: [minor, patch]
+
+  - package-ecosystem: bun
+    directory: /frontend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      frontend:
+        update-types: [minor, patch]
+    ignore:
+      # mise pins Node 26. Move the types with Node, by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
+    # The workflow names actions by major tag, such as actions/checkout@v7, so
+    # only major updates arrive. They share one pull request.
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Monthly: CI doesn't build this image, so each pull request starts six jobs
+  # that never use it. `mise run linux:build` does.
+  - package-ecosystem: docker
+    directory: /dev/linux
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    ignore:
+      # The container matches CI's ubuntu-24.04 runners. Move both together, by
+      # hand. New digests of 24.04 still arrive.
+      - dependency-name: ubuntu
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

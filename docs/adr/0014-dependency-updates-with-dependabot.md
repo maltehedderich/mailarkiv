@@ -1,0 +1,54 @@
+# ADR 0014: Update dependencies with Dependabot
+
+**Status:** Adopted, 2026-12-11
+
+## Context
+
+`mise run audit` runs only on pull requests and on pushes to `main`. When an advisory is published for a dependency already on `main`, nobody hears about it until the next pull request fails `check` for a reason unrelated to that pull request. Version updates happened only when someone thought of them. The constitution asks for versions with no known vulnerabilities, pinned.
+
+## Decision
+
+**Alerts and security updates** are on in the repository settings. An alert arrives on the day an advisory is published for a dependency on `main`. A security update opens a pull request with the fixed version, one per advisory, with no cooldown. The repository is public, so the dependency graph they need is always on. That graph reads every module in `go.mod`, every crate in `Cargo.lock`, and the workflow's actions. From the frontend it reads only the packages `package.json` names, not the indirect ones in `bun.lock`, so only `bun audit` in `mise run audit` checks those.
+
+**Version updates** come from `.github/dependabot.yml`:
+
+| Ecosystem | Directory | Schedule | Group |
+| --------- | --------- | -------- | ----- |
+| `gomod` | `/` | weekly | `go`: minor and patch |
+| `cargo` | `/mailarkiv-search` | weekly | `cargo`: minor and patch, without `tantivy` |
+| `bun` | `/frontend` | weekly | `frontend`: minor and patch |
+| `github-actions` | `/` | weekly | `actions`: every update |
+| `docker` | `/dev/linux` | monthly | none |
+
+- **Groups:** each pull request starts CI's six jobs, so minor and patch updates share one pull request per ecosystem. Major updates come one per pull request, because they are the ones that break.
+- **Cooldown:** 7 days for every ecosystem, instead of Dependabot's default of 3. A hijacked release is usually caught and pulled within that time, before Dependabot proposes it. Security updates ignore the cooldown.
+- **Commit messages:** `build(deps): …`, `build(deps-dev): …` for the frontend's development dependencies, and `ci(deps): …` for actions, so they follow Conventional Commits with a scope.
+
+**Exceptions:**
+
+- **Tantivy** stays out of the `cargo` group, so each new version gets its own pull request. A new Tantivy can change the index on disk, and [ADR 0007](0007-tantivy-search-process.md) records the version and the checks behind it.
+- **`@types/node`** gets no major updates, because `mise.toml` pins Node 26. The types move with Node, by hand.
+- **`ubuntu`** gets no major or minor updates, because `dev/linux/Dockerfile` matches CI's `ubuntu-24.04` runners and the two move together, by hand. New digests of 24.04 still arrive.
+- **Actions:** the workflow names them by major tag, such as `actions/checkout@v7`, so only major updates ever arrive. They share one pull request.
+- **Docker** runs monthly. CI doesn't build the image, so each pull request starts six jobs that never use it. `mise run linux:build` builds it.
+
+**Not covered:** Dependabot can't read `mise.toml` or `mise.lock`. Its maintainers have put mise support on hold until a mise maintainer backs it ([dependabot-core#14500](https://github.com/dependabot/dependabot-core/pull/14500)). Go, Rust, Bun, Node, staticcheck, govulncheck, cargo-audit, and prek stay manual. So does the mise image in `dev/linux/Dockerfile`: Dependabot rewrites only `FROM` lines, and that image comes in through `COPY --from=`.
+
+We rejected **Renovate**. It reads `mise.toml` and would cover the tools too. But it would be a second app with write access to the repository, while alerts and security updates come from Dependabot either way.
+
+## Checks on 2026-12-11
+
+- Before the change, `gh api repos/maltehedderich/mailarkiv/vulnerability-alerts` answered "Vulnerability alerts are disabled", and `dependabot_security_updates` was `disabled`. After `gh api -X PUT` on `vulnerability-alerts` and `automated-security-fixes`, `automated-security-fixes` returns `{"enabled":true,"paused":false}`.
+- `uvx check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml` passes. The same check rejects a misspelled `cooldown` key and an unknown ecosystem, so it checks both.
+- The repository's SBOM from `gh api repos/maltehedderich/mailarkiv/dependency-graph/sbom` lists 34 Go modules, every entry in `go.mod`; 146 crates from `Cargo.lock`; 3 actions; and 17 npm packages, the 17 that `frontend/package.json` names. deepmerge, which `audit` ignores as GHSA-gcqx-w48m-w2h4, is an indirect frontend package and isn't listed.
+- In dependabot-core, the Docker updater replaces image references only on lines that start with `FROM`. Group `update-types` compare the version's major, minor, and patch numbers.
+
+## Consequences
+
+Dependabot runs its own Go, Rust, and Bun, not the versions mise pins. If its Bun writes `bun.lock` in a different format than Bun 1.4, `bun install --frozen-lockfile` fails on its pull requests. Check the first pull request from each ecosystem.
+
+Dependabot alerts match versions, while `govulncheck` reports only vulnerable code that MailArkiv calls. Some Go alerts will concern code MailArkiv never calls. Dismiss those with that reason.
+
+An advisory for an indirect frontend package still surfaces only when a pull request runs `audit`.
+
+The tools in `mise.toml` fall behind unless someone updates them. If that becomes a problem, Renovate is the option that reads `mise.toml`.
