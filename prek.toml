@@ -1,0 +1,34 @@
+# Hooks that `mise run hooks:setup` installs. Pre-commit hooks see only staged
+# content: prek stashes unstaged changes while they run.
+default_install_hook_types = ["pre-commit", "pre-push"]
+default_stages = ["pre-commit"]
+# Test fixtures are exact bytes: malformed/cut-off.eml has no final newline on
+# purpose, and testdata/fuzz holds Go's fuzz corpus.
+exclude = '(^|/)testdata/|\.eml$'
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  # These three declare their own stages, which default_stages doesn't
+  # override. At pre-push the fixers would rewrite committed files.
+  { id = "trailing-whitespace", stages = ["pre-commit"] },
+  { id = "end-of-file-fixer", stages = ["pre-commit"] },
+  { id = "check-added-large-files", stages = ["pre-commit"] },
+  { id = "mixed-line-ending", args = ["--fix=lf"] },
+  # Without the flag it looks only during a merge or rebase, and misses markers
+  # that `git stash pop` leaves.
+  { id = "check-merge-conflict", args = ["--assume-in-merge"] },
+  { id = "check-yaml" },
+  { id = "check-toml" },
+  { id = "check-json" },
+  # Developed on case-insensitive macOS, run on Linux.
+  { id = "check-case-conflict" },
+  { id = "detect-private-key" },
+]
+
+[[repos]]
+repo = "local"
+hooks = [
+  { id = "format", name = "mise run format", entry = "mise run format", language = "system", pass_filenames = false, files = '\.(go|rs)$|^frontend/' },
+  { id = "lint", name = "mise run lint ::: typecheck", entry = "mise run lint ::: typecheck", language = "system", pass_filenames = false, stages = ["pre-push"] },
+]
