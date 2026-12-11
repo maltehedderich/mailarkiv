@@ -132,12 +132,16 @@ type importRun struct {
 }
 
 func (r *importRun) tarEntries(ctx context.Context) *Stop {
-	entries := tar.NewReader(r.file.stream)
+	stream := &tarStream{r: r.file.stream}
+	entries := tar.NewReader(stream)
 	for {
 		if ctx.Err() != nil {
 			return &Stop{Reason: Interrupted}
 		}
 		header, err := entries.Next()
+		if errors.Is(err, io.EOF) && stream.cutInBlock() {
+			return &Stop{Reason: ArchiveDamaged, Err: io.ErrUnexpectedEOF}
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}

@@ -178,9 +178,13 @@ func (f *File) Check() error {
 	if f.gzip == nil || f.checked {
 		return nil
 	}
-	entries := tar.NewReader(f.stream)
+	stream := &tarStream{r: f.stream}
+	entries := tar.NewReader(stream)
 	for {
 		_, err := entries.Next()
+		if errors.Is(err, io.EOF) && stream.cutInBlock() {
+			return damagedUnlessRead(io.ErrUnexpectedEOF)
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -204,6 +208,31 @@ func (f *File) Check() error {
 	f.stream = bufio.NewReaderSize(f.gzip, streamBufferSize)
 	f.checked = true
 	return nil
+}
+
+// tarStream counts the bytes a tar reader takes. Go's tar reader reports
+// io.EOF, the archive's end, for a stream that ends inside the padding after
+// an entry's data, which only a cut file does. A stream that ends where a
+// header would start counts as the end: some writers leave out the zero
+// blocks that end a tar, and GNU tar and libarchive accept that too.
+type tarStream struct {
+	r      io.Reader
+	offset int64
+	ended  bool
+}
+
+func (s *tarStream) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	s.offset += int64(n)
+	if errors.Is(err, io.EOF) {
+		s.ended = true
+	}
+	return n, err
+}
+
+// cutInBlock reports whether the stream ended partway through a tar block.
+func (s *tarStream) cutInBlock() bool {
+	return s.ended && s.offset%tarBlockSize != 0
 }
 
 // damagedUnlessRead keeps an error reading the file and wraps anything else

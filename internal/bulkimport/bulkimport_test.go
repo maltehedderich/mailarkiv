@@ -491,6 +491,7 @@ func damagedTarGz(t *testing.T) (bodies [][]byte, plain []byte, offsets []int, d
 		"cut inside a header":       gzipCut(t, plain, offsets[2]+100),
 		"cut inside an entry":       gzipCut(t, plain, offsets[2]+512+100),
 		"tar cut inside an entry":   gzipped(t, plain[:offsets[2]+512+100]),
+		"tar cut inside padding":    gzipped(t, plain[:offsets[2]-10]),
 		"cut before the trailer":    whole[:len(whole)-8],
 		"cut inside the trailer":    whole[:len(whole)-3],
 		"wrong checksum":            wrongChecksum,
@@ -583,6 +584,9 @@ func TestDamagedTarStops(t *testing.T) {
 	}{
 		{"cut inside a header", plain[:offsets[2]+100], ""},
 		{"cut inside an entry", plain[:offsets[2]+512+100], "m/3.eml"},
+		// Go's tar reader takes a stream that ends inside the padding after
+		// an entry's data for the archive's end.
+		{"cut inside the padding after an entry", plain[:offsets[2]-10], ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -603,6 +607,28 @@ func TestDamagedTarStops(t *testing.T) {
 			again := f.importFile(t, writeArchive(t, "mail.tar", plain))
 			assertNoStop(t, again)
 			assertCounts(t, again, Counts{Imported: 2, Duplicates: 2})
+		})
+	}
+}
+
+// Some writers leave out the two zero blocks that end a tar, so a tar that
+// ends where a header would start finishes, as GNU tar and libarchive read it.
+// A tar cut exactly there reads the same.
+func TestTarWithoutEndBlocksFinishes(t *testing.T) {
+	bodies, plain, offsets, _ := damagedTarGz(t)
+	for name, content := range map[string][]byte{
+		"mail.tar":    plain[:offsets[2]],
+		"mail.tar.gz": gzipped(t, plain[:offsets[2]]),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			report := f.importFile(t, writeArchive(t, name, content))
+			assertNoStop(t, report)
+			assertCounts(t, report, Counts{Imported: 2})
+			messages := f.messages(t)
+			for i, body := range bodies[:2] {
+				f.assertImportedOnce(t, messages, body, name, fmt.Sprintf("m/%d.eml", i+1))
+			}
 		})
 	}
 }
