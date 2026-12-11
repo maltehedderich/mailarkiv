@@ -111,7 +111,7 @@ function stateWords(record: ExportRecord): ExportWords {
         word: "Incomplete",
         size: record.bytesSent,
         what: `${messages(left)} left out, because ${left === 1 ? "its stored original is" : "their stored originals are"} ${reasons.size === 1 ? FAILED[[...reasons][0]] : "missing or damaged"}.`,
-        next: "The manifest lists them.",
+        next: `The manifest lists ${left === 1 ? "it" : "them"}.`,
       };
     }
     case "stopped": {

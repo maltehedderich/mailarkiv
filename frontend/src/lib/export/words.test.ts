@@ -59,6 +59,7 @@ describe("exportWords", () => {
       "one missing original",
       [{ id: 9, reason: "stored_original_missing" }],
       "1 message left out, because its stored original is missing.",
+      "The manifest lists it.",
     ],
     [
       "two damaged originals",
@@ -67,6 +68,7 @@ describe("exportWords", () => {
         { id: 4, reason: "stored_original_damaged" },
       ],
       "2 messages left out, because their stored originals are damaged.",
+      "The manifest lists them.",
     ],
     [
       "both reasons",
@@ -76,10 +78,11 @@ describe("exportWords", () => {
         { id: 2, reason: "stored_original_missing" },
       ],
       "3 messages left out, because their stored originals are missing or damaged.",
+      "The manifest lists them.",
     ],
   ] as const)(
     "Incomplete says how many were left out and why: %s",
-    (_name, leftOut, what) => {
+    (_name, leftOut, what, next) => {
       expect(
         exportWords({
           ...RUNNING,
@@ -94,7 +97,7 @@ describe("exportWords", () => {
         word: "Incomplete",
         size: 812_000_000,
         what,
-        next: "The manifest lists them.",
+        next,
       });
     },
   );

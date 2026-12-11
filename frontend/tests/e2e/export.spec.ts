@@ -352,7 +352,7 @@ test("an original damaged after the start is left out, and the toast shows Incom
     await expect(outcome).toContainText(
       "1 message left out, because its stored original is damaged.",
     );
-    await expect(outcome).toContainText("The manifest lists them.");
+    await expect(outcome).toContainText("The manifest lists it.");
   } finally {
     await gate.close();
   }
