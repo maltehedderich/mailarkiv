@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -501,6 +503,336 @@ func TestMigrateSlice2Catalog(t *testing.T) {
 		}
 		if stored.Message.ID <= sequence {
 			t.Errorf("new message ID = %d, want above %d", stored.Message.ID, sequence)
+		}
+	})
+}
+
+// slice3Message is a message row as a Slice 3 binary leaves it. A message
+// that isn't not_processed has a summary with subject, and one processed
+// with problems also has a problem.
+type slice3Message struct {
+	body          []byte
+	firstArchived int64
+	listDate      int64
+	state         string
+	processedSeq  *int64
+	subject       string
+}
+
+// buildSlice3Catalog writes the catalog a Slice 3 binary leaves behind: the
+// first three migrations, user_version 3, and rows written by hand.
+func buildSlice3Catalog(t *testing.T, dataDir string, messages map[int64]slice3Message, entries []slice2Entry) {
+	t.Helper()
+	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := raw.Exec(query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	for _, file := range []string{"0001_initial.sql", "0002_imap_collection.sql", "0003_search_preview.sql"} {
+		schema, err := os.ReadFile(filepath.Join("..", "sqlitedb", "migrations", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(schema))
+	}
+	exec("PRAGMA user_version = 3")
+
+	exec(`INSERT INTO imap_source (id, name, host, port, security, user_name, user_key, sealed_password, created_at)
+		VALUES (1, 'Anna', 'imap.example.test', 993, 'tls', 'anna@example.test', 'anna@example.test', x'00', 0)`)
+	exec(`INSERT INTO imap_folder (id, source_id, name, chosen, uid_validity, last_uid)
+		VALUES (1, 1, 'INBOX', 1, 7, 2), (2, 1, 'Archiv', 1, 7, 1)`)
+
+	for id, m := range messages {
+		exec(`INSERT INTO message (id, content_hash, size, first_archived_at, list_date, processing_state, processed_seq)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, id, hashOf(m.body), len(m.body), m.firstArchived, m.listDate, m.state, m.processedSeq)
+		if m.state != "not_processed" {
+			exec(`INSERT INTO message_summary (message_id, sender_address, more_senders, subject, has_attachments)
+				VALUES (?, 'sender@example.test', 0, ?, 0)`, id, m.subject)
+		}
+		if m.state == "processed_with_problems" {
+			exec(`INSERT INTO message_problem (message_id, position, kind) VALUES (?, '', 'malformed_header')`, id)
+		}
+		path := filepath.Join(dataDir, filepath.FromSlash(blobPath(hashOf(m.body))))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, m.body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	latest := map[int64]int64{}
+	collected := map[int64]bool{}
+	for _, entry := range entries {
+		latest[entry.messageID] = max(latest[entry.messageID], entry.id)
+		if entry.sourceID != 0 {
+			collected[entry.messageID] = true
+			exec(`INSERT INTO source_observation (id, message_id, source_type, observed_at, imap_source_id, imap_folder_id, received_at)
+				VALUES (?, ?, 'imap_collection', ?, ?, ?, ?)`,
+				entry.id, entry.messageID, entry.observedAt, entry.sourceID, entry.folderID, entry.receivedAt)
+			continue
+		}
+		exec(`INSERT INTO source_observation (id, message_id, source_type, observed_at, account_email, file_name)
+			VALUES (?, ?, 'manual_import', ?, ?, ?)`,
+			entry.id, entry.messageID, entry.observedAt, entry.accountEmail, entry.fileName)
+	}
+	for messageID, observationID := range latest {
+		exec("UPDATE message SET latest_observation_id = ? WHERE id = ?", observationID, messageID)
+	}
+	exec("INSERT INTO collected_message_count (imap_source_id, messages) VALUES (1, ?)", len(collected))
+}
+
+// row is the source_observation row the entry was written as.
+func (e slice2Entry) row() observation {
+	o := observation{id: e.id, messageID: e.messageID, observedAt: e.observedAt}
+	if e.sourceID == 0 {
+		o.sourceType = "manual_import"
+		o.accountEmail = valid(e.accountEmail)
+		if e.fileName != nil {
+			o.fileName = valid(*e.fileName)
+		}
+		return o
+	}
+	o.sourceType = "imap_collection"
+	o.sourceID = sql.NullInt64{Int64: e.sourceID, Valid: true}
+	o.folderID = sql.NullInt64{Int64: e.folderID, Valid: true}
+	if e.receivedAt != nil {
+		o.receivedAt = sql.NullInt64{Int64: *e.receivedAt, Valid: true}
+	}
+	return o
+}
+
+// Migration 0004 rebuilds source_observation again, which message
+// references. Every entry must keep its ID and values, so each message's
+// latest entry, list row, and history stay the same.
+func TestMigrateSlice3Catalog(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	seq := func(n int64) *int64 { return &n }
+	messages := map[int64]slice3Message{
+		1: {body: []byte("From: anna@example.test\r\nSubject: Invoice\r\n\r\nInvoice\r\n"),
+			firstArchived: 1_000, listDate: 10_000, state: "processed", processedSeq: seq(1), subject: "Invoice"},
+		2: {body: []byte("From: ben@example.test\r\nSubject: Notes\r\n\r\nNotes\r\n"),
+			firstArchived: 4_000, listDate: 8_000, state: "processed_with_problems", processedSeq: seq(2), subject: "Notes"},
+		3: {body: []byte("From: cara@example.test\r\nSubject: Report\r\n\r\nReport\r\n"),
+			firstArchived: 2_000, listDate: 2_000, state: "not_processed"},
+	}
+	received := int64(500)
+	// Message 1 has two imports and a collection in each folder, message 2
+	// only a collection, and message 3 only an import. ID 6 is missing, as
+	// after a row deleted by hand, so a copy that renumbers would show.
+	entries := []slice2Entry{
+		{id: 1, messageID: 1, observedAt: 1_000, accountEmail: "admin@example.test", fileName: name("invoice.eml")},
+		{id: 2, messageID: 3, observedAt: 2_000, accountEmail: "admin@example.test"},
+		{id: 3, messageID: 1, observedAt: 3_000, sourceID: 1, folderID: 1, receivedAt: &received},
+		{id: 4, messageID: 2, observedAt: 4_000, sourceID: 1, folderID: 1},
+		{id: 5, messageID: 1, observedAt: 5_000, sourceID: 1, folderID: 2},
+		{id: 7, messageID: 1, observedAt: 7_000, accountEmail: "other@example.test", fileName: name("invoice-again.eml")},
+	}
+	buildSlice3Catalog(t, dataDir, messages, entries)
+
+	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatalf("sqlitedb.Open on a Slice 3 catalog: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	clock := func() time.Time { return testNow }
+	archive, err := Open(dataDir, db, opstatus.New(logger, clock), logger, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latestID := func(t *testing.T, messageID int64) int64 {
+		t.Helper()
+		var id int64
+		if err := db.Reader.QueryRow("SELECT latest_observation_id FROM message WHERE id = ?", messageID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	t.Run("every entry keeps its ID and values", func(t *testing.T) {
+		got := readObservations(t, db.Reader)
+		if len(got) != len(entries) {
+			t.Fatalf("observations = %+v, want %d", got, len(entries))
+		}
+		for i, entry := range entries {
+			if want := entry.row(); got[i] != want {
+				t.Errorf("observation %d = %+v, want %+v", i, got[i], want)
+			}
+		}
+	})
+
+	t.Run("latest entries point at the same rows", func(t *testing.T) {
+		for messageID, want := range map[int64]int64{1: 7, 2: 4, 3: 2} {
+			if latest := latestID(t, messageID); latest != want {
+				t.Errorf("message %d latest_observation_id = %d, want %d", messageID, latest, want)
+			}
+		}
+	})
+
+	t.Run("processing state is unchanged", func(t *testing.T) {
+		for id, m := range messages {
+			var firstArchived, listDate int64
+			var state string
+			var processedSeq sql.NullInt64
+			err := db.Reader.QueryRow(
+				"SELECT first_archived_at, list_date, processing_state, processed_seq FROM message WHERE id = ?", id).
+				Scan(&firstArchived, &listDate, &state, &processedSeq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantSeq := sql.NullInt64{}
+			if m.processedSeq != nil {
+				wantSeq = sql.NullInt64{Int64: *m.processedSeq, Valid: true}
+			}
+			if firstArchived != m.firstArchived || listDate != m.listDate || state != m.state || processedSeq != wantSeq {
+				t.Errorf("message %d: %d, %d, %s, %v; want %d, %d, %s, %v",
+					id, firstArchived, listDate, state, processedSeq, m.firstArchived, m.listDate, m.state, wantSeq)
+			}
+		}
+	})
+
+	t.Run("the list holds every message in list date order", func(t *testing.T) {
+		page, err := archive.List(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []Message{
+			{ID: 1, ContentHash: hashOf(messages[1].body), Size: int64(len(messages[1].body)), ObservationCount: 4,
+				Latest: entries[5].want(), Processing: Processed},
+			{ID: 2, ContentHash: hashOf(messages[2].body), Size: int64(len(messages[2].body)), ObservationCount: 1,
+				Latest: entries[3].want(), Processing: ProcessedWithProblems},
+			{ID: 3, ContentHash: hashOf(messages[3].body), Size: int64(len(messages[3].body)), ObservationCount: 1,
+				Latest: entries[1].want(), Processing: NotProcessed},
+		}
+		if page.Total != 3 || len(page.Items) != len(want) {
+			t.Fatalf("page = %+v, want 3 items and a total of 3", page)
+		}
+		for i := range want {
+			got := page.Items[i]
+			if !equalMessages(got, want[i]) || got.Processing != want[i].Processing {
+				t.Errorf("item %d = %+v, want %+v", i, got, want[i])
+			}
+			wantSubject := messages[want[i].ID].subject
+			if (got.Summary == nil) != (wantSubject == "") ||
+				(got.Summary != nil && (got.Summary.Subject == nil || *got.Summary.Subject != wantSubject)) {
+				t.Errorf("item %d summary = %+v, want the subject %q", i, got.Summary, wantSubject)
+			}
+		}
+	})
+
+	t.Run("history keeps every entry", func(t *testing.T) {
+		for messageID := range messages {
+			history, err := archive.History(ctx, messageID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []Entry
+			for i := len(entries) - 1; i >= 0; i-- {
+				if entries[i].messageID == messageID {
+					want = append(want, entries[i].want())
+				}
+			}
+			if len(history.Entries) != len(want) {
+				t.Fatalf("message %d has %d entries, want %d", messageID, len(history.Entries), len(want))
+			}
+			for i := range want {
+				if !sameEntry(history.Entries[i], want[i]) {
+					t.Errorf("message %d entry %d = %+v, want %+v", messageID, i, history.Entries[i], want[i])
+				}
+			}
+		}
+	})
+
+	t.Run("the indexes", func(t *testing.T) {
+		type index struct {
+			unique, partial bool
+			columns         string
+		}
+		want := map[string]index{
+			"source_observation_by_message":      {false, false, "message_id, id"},
+			"source_observation_once_per_folder": {true, true, "imap_folder_id, message_id"},
+			"source_observation_by_source":       {false, true, "imap_source_id, message_id"},
+			"source_observation_once_per_label":  {true, true, "source_label, message_id"},
+		}
+		got := map[string]index{}
+		rows, err := db.Reader.Query(`SELECT l.name, l."unique", l.partial, group_concat(i.name, ', ')
+			FROM pragma_index_list('source_observation') l, pragma_index_info(l.name) i
+			GROUP BY l.name`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			var found index
+			if err := rows.Scan(&name, &found.unique, &found.partial, &found.columns); err != nil {
+				t.Fatal(err)
+			}
+			got[name] = found
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("indexes = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("references hold", func(t *testing.T) {
+		rows, err := db.Reader.Query("PRAGMA foreign_key_check")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		if rows.Next() {
+			t.Error("foreign_key_check found a broken reference")
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = db.Writer.Exec(`INSERT INTO source_observation (message_id, source_type, observed_at, account_email)
+			VALUES (999, 'manual_import', 1, 'admin@example.test')`)
+		if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+			t.Errorf("an entry for message 999 gave %v, want a foreign key error", err)
+		}
+		// message's reference must name the rebuilt table.
+		_, err = db.Writer.Exec("UPDATE message SET latest_observation_id = 999 WHERE id = 1")
+		if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+			t.Errorf("a latest entry that doesn't exist gave %v, want a foreign key error", err)
+		}
+	})
+
+	t.Run("an archive import adds its entry", func(t *testing.T) {
+		meta := ArchiveImportMeta{SourceLabel: mailArchiva, ArchiveName: exportName, EntryPath: "ab/cd/1234.eml"}
+		result, err := archive.StoreArchiveEntry(ctx, bytes.NewReader(messages[1].body), meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ArchiveImportEntry{ObservedAt: testNow, SourceLabel: mailArchiva, ArchiveName: exportName, EntryPath: "ab/cd/1234.eml"}
+		stored, ok := result.(Stored)
+		if !ok || stored.Outcome != AlreadyArchived || stored.Message.ID != 1 ||
+			stored.Message.ObservationCount != 5 || !sameEntry(stored.Message.Latest, want) {
+			t.Fatalf("result = %#v, want Stored with AlreadyArchived for message 1, five entries, the latest the archive's", result)
+		}
+		if latest := latestID(t, 1); latest <= 7 {
+			t.Errorf("latest_observation_id = %d, want a new entry above 7", latest)
+		}
+
+		again, err := archive.StoreArchiveEntry(ctx, bytes.NewReader(messages[1].body), meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored, ok := again.(Stored); !ok || stored.Message.ObservationCount != 5 {
+			t.Errorf("storing again = %#v, want Stored with five entries", again)
 		}
 	})
 }
