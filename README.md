@@ -11,7 +11,7 @@ To collect from IMAP, start the server with its [password key](docs/OPERATIONS.m
 ## Start here
 
 - To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the build, accounts, HTTPS, the export file, and what this version doesn't promise.
-- To work on it, install [mise](https://mise.jdx.dev), and on Linux `musl-tools`, `unzip`, and `libarchive-tools`, then run `mise trust`, `mise install`, `mise run setup`, and `mise run check`. [AGENTS.md](AGENTS.md) lists every check.
+- To work on it, install [mise](https://mise.jdx.dev), and on Linux `musl-tools`, `unzip`, and `libarchive-tools`, then run `mise trust`, `mise install`, `mise run setup`, `mise run hooks:setup`, and `mise run check`. [AGENTS.md](AGENTS.md) lists every check.
 - Read the [product scope](docs/PRODUCT.md) for user journeys, first-release requirements, and candidates for later releases.
 - Read the [architecture principles](docs/ARCHITECTURE.md) for the design, storage model, and reliability rules.
 - Read the [architecture decision records](docs/adr/) for adopted dependencies and their versions.

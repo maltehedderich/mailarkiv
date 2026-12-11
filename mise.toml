@@ -11,6 +11,7 @@ node = "26"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
 rust = { version = "1.100.0", targets = "x86_64-unknown-linux-musl,aarch64-unknown-linux-musl", profile = "minimal", components = "rustfmt,clippy" }
 "cargo:cargo-audit" = "0.23.0"
+prek = "0.6"
 
 [vars]
 # The search program is a static musl binary on Linux. On macOS, where
@@ -37,6 +38,13 @@ run = [
   "go mod download",
   "cd mailarkiv-search && cargo fetch --locked",
 ]
+
+# Separate from setup, which CI and the Linux container also run. The hooks
+# start prek through mise, so they find the project's tools even when a Git
+# client runs outside a mise-activated shell.
+[tasks."hooks:setup"]
+description = "Install the Git hooks that run prek before each commit and push"
+run = "prek install --hook-command 'mise exec -- prek'"
 
 [tasks."frontend:build"]
 description = "Build the web interface"
