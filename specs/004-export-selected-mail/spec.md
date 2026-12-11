@@ -34,7 +34,7 @@ An administrator selects messages in the message list or in search results and e
 | Limiting exports to the sources an administrator may see                                        | Future (#7)            |
 | Audit entries for exports, and signed or externally anchored manifests                          | Future (#10)           |
 | PST and mbox import                                                                             | Future (#12)           |
-| Importing an export, or several `.eml` files, in one step                                       | No issue owns this yet |
+| Importing an export, or several `.eml` files, in one step                                       | Feature 005 (#31)      |
 | More than 10,000 messages in one export, and resuming a broken transfer                         | No issue owns this yet |
 | Exports kept on the server for later, scheduled, or sent anywhere but the browser               | No issue owns this yet |
 | A list of subjects, senders, and dates in the export, or file names made from them              | No issue owns this yet |
