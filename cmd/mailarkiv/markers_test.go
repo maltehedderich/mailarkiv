@@ -20,7 +20,9 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
+	"github.com/maltehedderich/mailarkiv/internal/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
 // Each marker sits in one place that mail content or an address could leak
@@ -110,9 +112,7 @@ func importFailing(n, status int) func(t *testing.T, server *serverProcess, toke
 // token.
 func TestNoMarkersInLogOrStatus(t *testing.T) {
 	dataDir := t.TempDir()
-	if code, _, stderr := runAccount(t, accountPassword+"\n", "account", "create", "--data-dir", dataDir, markerAccount); code != 0 {
-		t.Fatalf("account create = %d: %s", code, stderr)
-	}
+	createMarkerAccount(t, dataDir)
 
 	// The faults setting is fixed for a process, and one setting can't force
 	// both storage categories at the same point, so each run gets its own
@@ -211,6 +211,15 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 
 	t.Run("collection", testCollectionMarkers)
 	t.Run("search", testSearchMarkers)
+	t.Run("export", testExportMarkers)
+}
+
+// createMarkerAccount creates the account whose address is a marker.
+func createMarkerAccount(t *testing.T, dataDir string) {
+	t.Helper()
+	if code, _, stderr := runAccount(t, accountPassword+"\n", "account", "create", "--data-dir", dataDir, markerAccount); code != 0 {
+		t.Fatalf("account create = %d: %s", code, stderr)
+	}
 }
 
 // forceStoredOriginalFailures imports two marker messages, deletes the first's
@@ -702,9 +711,7 @@ type markerDir struct {
 func newMarkerDir(t *testing.T) *markerDir {
 	t.Helper()
 	d := &markerDir{dataDir: t.TempDir()}
-	if code, _, stderr := runAccount(t, accountPassword+"\n", "account", "create", "--data-dir", d.dataDir, markerAccount); code != 0 {
-		t.Fatalf("account create = %d: %s", code, stderr)
-	}
+	createMarkerAccount(t, d.dataDir)
 	return d
 }
 
@@ -960,4 +967,235 @@ func testSearchMarkers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// markerServer is a mail server's host name. The double's certificate names
+// only localhost and 127.0.0.1, so the test records this name in the catalog
+// after the source is removed, and nothing dials it.
+const markerServer = "servermarkerg5b2.example.test"
+
+// Exports that end sent, incomplete, stopped, and not started log internal
+// IDs, counts, and closed words alone, and the status shows only the failure
+// events they record. The manifest holds every marker the archive recorded,
+// so each was within the export's reach. A Select all on a marker search
+// logs nothing of the search either.
+func testExportMarkers(t *testing.T) {
+	m := newMarkerMailbox(t)
+	createMarkerAccount(t, m.dataDir)
+	first := m.start(t, m.keyPath, "")
+	firstToken := signInOverHTTP(t, first.baseURL, markerAccount)
+	sourceID := first.addSource(firstToken, sourceRequestFor(t, m.double, markerSourceName,
+		markerIMAPAddress, markerIMAPPassword, "INBOX", markerFolder))
+	first.waitForSuccessAfter(firstToken, sourceID, "")
+	listed, _ := first.messages(firstToken)
+	var collected []int64
+	for _, message := range listed {
+		collected = append(collected, message.ID)
+	}
+	if len(collected) != 3 {
+		t.Fatalf("collected %d messages, want 3", len(collected))
+	}
+	imported := make([]int64, 3)
+	for i := range imported {
+		attempt := importNamed(t, first.baseURL, firstToken, markerMail(i+1))
+		if attempt.err != nil || attempt.status != http.StatusCreated {
+			t.Fatalf("the import = %d %s %v, want 201", attempt.status, attempt.body, attempt.err)
+		}
+		imported[i] = parseImportAnswer(t, attempt.body).Message.ID
+	}
+	// A removed source keeps its names and never syncs again.
+	if response, body := first.request(http.MethodDelete, fmt.Sprintf("/api/sources/%d", sourceID), "", firstToken); response.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /api/sources/%d = %d %s, want 204", sourceID, response.StatusCode, body)
+	}
+	stopFirst(t, first)
+	setSourceHost(t, m.dataDir, sourceID, markerServer)
+
+	server := m.start(t, m.keyPath, "")
+	token := signInOverHTTP(t, server.baseURL, markerAccount)
+	if status, _ := attemptSignIn(server, markerSignIn, markerWrongPass); status != http.StatusUnauthorized {
+		t.Fatalf("a failed sign-in = %d, want 401", status)
+	}
+	server.waitForAllIndexed(token, markerSubject, 6)
+
+	sentID, address := startExport(t, server, token, append(slices.Clone(collected), imported[0]))
+	sent := exporttest.Check(t, fetchExport(t, server, token, address))
+	assertManifestHoldsMarkers(t, sent.Manifest)
+	server.assertExportState(token, sentID, "sent")
+
+	// The original goes missing before the check, so nothing starts.
+	if err := os.Remove(blobPath(m.dataDir, contentHash(markerMail(2)))); err != nil {
+		t.Fatal(err)
+	}
+	if response, body := server.request(http.MethodPost, "/api/exports", exportBody(t, imported[1:2]), token); response.StatusCode != http.StatusConflict ||
+		!strings.Contains(body, `"error":"originals_unavailable"`) {
+		t.Fatalf("POST /api/exports = %d %s, want 409 originals_unavailable", response.StatusCode, body)
+	}
+
+	// The original changes after the check, so the run leaves it out.
+	incompleteID, address := startExport(t, server, token, []int64{imported[2], imported[0]})
+	appendByte(t, blobPath(m.dataDir, contentHash(markerMail(3))))
+	if incomplete := exporttest.Check(t, fetchExport(t, server, token, address)); incomplete.Manifest.Result != "incomplete" {
+		t.Errorf("result = %q, want incomplete", incomplete.Manifest.Result)
+	}
+	server.assertExportState(token, incompleteID, "incomplete")
+
+	words := fmt.Sprintf(`{"words":%q,"from":"","to":"","subject":"","attachment":"",`+
+		`"list_date_from":null,"list_date_before":null,"has_attachments":false}`, markerSubject)
+	if found := server.selectAll(token, words); found != 6 {
+		t.Errorf("Select all on %q took %d messages, want 6", markerSubject, found)
+	}
+	fields := fmt.Sprintf(`{"words":%q,"from":%q,"to":%q,"subject":%q,"attachment":%q,`+
+		`"list_date_from":null,"list_date_before":null,"has_attachments":false}`,
+		markerSearchWords, markerSearchFrom, markerSearchTo, markerSearchSubject, markerSearchAttachment)
+	if found := server.selectAll(token, fields); found != 0 {
+		t.Errorf("Select all on the search markers took %d messages, want 0", found)
+	}
+
+	// A reader that stopped holds this export until the shutdown stops it.
+	const size = 4 << 20
+	filler := make([][]byte, sendBufferLimit(t)/size+2)
+	for i := range filler {
+		filler[i] = exportMail(i, size)
+	}
+	stoppedID, address := startExport(t, server, token, append(importAll(t, server, token, filler), imported[0]))
+	download := startDownload(t, server, token, address, 8<<10)
+	download.run(64 << 10)
+	waitForSending(t, server, token, stoppedID)
+
+	response, statusBody := server.request(http.MethodGet, "/api/status", "", token)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/status = %d %s, want 200", response.StatusCode, statusBody)
+	}
+	var status statusAnswer
+	if err := json.Unmarshal([]byte(statusBody), &status); err != nil {
+		t.Fatalf("the status isn't JSON: %q: %v", statusBody, err)
+	}
+	events := map[string]int64{}
+	for _, failure := range status.Failures {
+		if failure.MessageID != nil {
+			events[failure.Category] = *failure.MessageID
+		}
+	}
+	wantEvents := map[string]int64{"stored_original_missing": imported[1], "stored_original_damaged": imported[2]}
+	if len(status.Failures) != 2 || !maps.Equal(events, wantEvents) {
+		t.Errorf("status failures = %s, want %v by message ID", statusBody, wantEvents)
+	}
+	server.assertProblemCount(token, status)
+
+	if code := server.stop(syscall.SIGTERM); code != 0 {
+		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
+	}
+	download.resume()
+	download.cut(t)
+
+	stderr := first.stderr() + "\n" + server.stderr()
+	// The refused export has no record, so its ID is in the log alone.
+	refused := 0
+	ended := map[string]string{}
+	for _, entry := range logEntries(t, stderr) {
+		if entry["msg"] != "export ended" {
+			continue
+		}
+		outcome := strings.TrimSpace(fmt.Sprint(entry["outcome"], " ", entry["reason"]))
+		if outcome == "not_started originals_unavailable" {
+			refused++
+			continue
+		}
+		id, _ := entry["export_id"].(string)
+		ended[id] = outcome
+	}
+	wantEnded := map[string]string{sentID: "sent", incompleteID: "incomplete", stoppedID: "stopped server_stopped"}
+	if refused != 1 || !maps.Equal(ended, wantEnded) {
+		t.Errorf("export ended lines = %v and %d refused, want %v and 1:\n%s", ended, refused, wantEnded, stderr)
+	}
+
+	secrets := slices.Concat(markers, collectionMarkers, searchMarkers,
+		[]string{markerSourceName, markerServer, accountPassword, firstToken, token})
+	for _, secret := range secrets {
+		if strings.Contains(strings.ToLower(stderr), strings.ToLower(secret)) {
+			t.Errorf("the log holds %q:\n%s", secret, stderr)
+		}
+		if strings.Contains(strings.ToLower(statusBody), strings.ToLower(secret)) {
+			t.Errorf("the status holds %q: %s", secret, statusBody)
+		}
+	}
+}
+
+// setSourceHost records host as the source's mail server.
+func setSourceHost(t *testing.T, dataDir string, id int64, host string) {
+	t.Helper()
+	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Writer.Exec("UPDATE imap_source SET host = ? WHERE id = ?", host, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// appendByte changes an original's size and hash.
+func appendByte(t *testing.T, path string) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertManifestHoldsMarkers checks that the manifest carries the account,
+// the import's file name, and the removed source's names and folder, exactly
+// as recorded.
+func assertManifestHoldsMarkers(t *testing.T, manifest exporttest.Manifest) {
+	t.Helper()
+	if manifest.ExportedBy != markerAccount {
+		t.Errorf("exported_by = %q, want %q", manifest.ExportedBy, markerAccount)
+	}
+	var named, folder bool
+	var source *exporttest.Source
+	for _, message := range manifest.Messages {
+		for _, entry := range message.History {
+			switch entry.Kind {
+			case "import":
+				named = named || entry.FileName != nil && *entry.FileName == markerFileNameFull && entry.AccountEmail == markerAccount
+			case "collection":
+				source = entry.Source
+				folder = folder || entry.Folder == markerFolder
+			}
+		}
+	}
+	want := exporttest.Source{Name: markerSourceName, Server: markerServer, UserName: markerIMAPAddress, Removed: true}
+	if !named || !folder || source == nil || *source != want {
+		t.Errorf("the manifest lacks a marker: file name %t, folder %t, source %+v, want %+v", named, folder, source, want)
+	}
+}
+
+// assertExportState reads the export's state.
+func (p *serverProcess) assertExportState(token, id, want string) {
+	p.t.Helper()
+	response, body := p.request(http.MethodGet, "/api/exports/"+id, "", token)
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, `"state":"`+want+`"`) {
+		p.t.Errorf("GET /api/exports/%s = %d %s, want %s", id, response.StatusCode, body, want)
+	}
+}
+
+// selectAll posts fields to /api/search/ids and returns how many messages it
+// took.
+func (p *serverProcess) selectAll(token, fields string) int {
+	p.t.Helper()
+	response, body := p.request(http.MethodPost, "/api/search/ids", fields, token)
+	var answer struct {
+		Messages    []struct{} `json:"messages"`
+		NotIncluded int        `json:"not_included"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || answer.NotIncluded != 0 {
+		p.t.Fatalf("POST /api/search/ids = %d %s, want 200 with nothing left out", response.StatusCode, body)
+	}
+	return len(answer.Messages)
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -23,25 +22,8 @@ func TestManifestVersion(t *testing.T) {
 	if attempt.err != nil || attempt.status != http.StatusCreated {
 		t.Fatalf("import = %d %s, %v; want 201", attempt.status, attempt.body, attempt.err)
 	}
-	id := parseImportAnswer(t, attempt.body).Message.ID
-
-	response, body := server.request(http.MethodPost, "/api/exports", fmt.Sprintf(`{"message_ids":[%d]}`, id), token)
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /api/exports = %d %s, want 201", response.StatusCode, body)
-	}
-	var started struct {
-		Export struct {
-			FileAddress string `json:"file_address"`
-		} `json:"export"`
-	}
-	if err := json.Unmarshal([]byte(body), &started); err != nil {
-		t.Fatalf("the answer isn't JSON: %q: %v", body, err)
-	}
-	response, file := server.request(http.MethodGet, started.Export.FileAddress, "", token)
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("GET %s = %d %s, want 200", started.Export.FileAddress, response.StatusCode, file)
-	}
-	result := exporttest.Check(t, []byte(file))
+	_, address := startExport(t, server, token, []int64{parseImportAnswer(t, attempt.body).Message.ID})
+	result := exporttest.Check(t, fetchExport(t, server, token, address))
 
 	if got, want := result.Manifest.MailarkivVersion, moduleVersion(t, serverBinary); got != want {
 		t.Errorf("mailarkiv_version = %q, want %q, which go version -m prints", got, want)
@@ -49,6 +31,45 @@ func TestManifestVersion(t *testing.T) {
 	if code := server.stop(syscall.SIGTERM); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
+}
+
+// exportBody is a POST /api/exports body for ids.
+func exportBody(t *testing.T, ids []int64) string {
+	t.Helper()
+	body, err := json.Marshal(map[string][]int64{"message_ids": ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// startExport starts an export of ids and returns its ID and file address.
+func startExport(t *testing.T, server *serverProcess, token string, ids []int64) (id, address string) {
+	t.Helper()
+	response, body := server.request(http.MethodPost, "/api/exports", exportBody(t, ids), token)
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/exports = %d %s, want 201", response.StatusCode, body)
+	}
+	var started struct {
+		Export struct {
+			ID          string `json:"id"`
+			FileAddress string `json:"file_address"`
+		} `json:"export"`
+	}
+	if err := json.Unmarshal([]byte(body), &started); err != nil {
+		t.Fatalf("the answer isn't JSON: %q: %v", body, err)
+	}
+	return started.Export.ID, started.Export.FileAddress
+}
+
+// fetchExport downloads a whole export file.
+func fetchExport(t *testing.T, server *serverProcess, token, address string) []byte {
+	t.Helper()
+	response, file := server.request(http.MethodGet, address, "", token)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s = %d %s, want 200", address, response.StatusCode, file)
+	}
+	return []byte(file)
 }
 
 // moduleVersion reads the main module's version from the binary, as

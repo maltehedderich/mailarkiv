@@ -58,28 +58,21 @@ func sendBufferLimit(t *testing.T) int {
 // returns the export's ID and file address.
 func startCutExport(t *testing.T, server *serverProcess, token string, mails [][]byte) (string, string) {
 	t.Helper()
-	ids := make([]string, len(mails))
+	return startExport(t, server, token, importAll(t, server, token, mails))
+}
+
+// importAll imports each message and returns their IDs.
+func importAll(t *testing.T, server *serverProcess, token string, mails [][]byte) []int64 {
+	t.Helper()
+	ids := make([]int64, len(mails))
 	for i, content := range mails {
 		attempt := tryImport(server.baseURL, token, content)
 		if attempt.err != nil || attempt.status != http.StatusCreated {
 			t.Fatalf("import = %d %s, %v; want 201", attempt.status, attempt.body, attempt.err)
 		}
-		ids[i] = fmt.Sprint(parseImportAnswer(t, attempt.body).Message.ID)
+		ids[i] = parseImportAnswer(t, attempt.body).Message.ID
 	}
-	response, body := server.request(http.MethodPost, "/api/exports", `{"message_ids":[`+strings.Join(ids, ",")+`]}`, token)
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /api/exports = %d %s, want 201", response.StatusCode, body)
-	}
-	var started struct {
-		Export struct {
-			ID          string `json:"id"`
-			FileAddress string `json:"file_address"`
-		} `json:"export"`
-	}
-	if err := json.Unmarshal([]byte(body), &started); err != nil {
-		t.Fatalf("the answer isn't JSON: %q: %v", body, err)
-	}
-	return started.Export.ID, started.Export.FileAddress
+	return ids
 }
 
 // download reads an export's file on its own goroutine.
