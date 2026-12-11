@@ -1,0 +1,143 @@
+name: release
+
+# Publishes the container image under the next calendar version, such as
+# 2026.12.0, from the Actions tab on main. It builds both platforms, tests the
+# pushed image on each, and only then moves latest and creates the git tag and
+# the GitHub Release. See docs/adr/0014-container-image-and-calendar-versions.md.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs at once would pick the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - name: Require main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Run release on main, not $GITHUB_REF."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # YYYY.M.N, where N counts this month's releases from 0. Tags without a
+      # leading v, so Go's version stamping ignores them.
+      - name: Work out the next version
+        id: next
+        run: |
+          prefix="$(date -u +%Y).$(date -u +%-m)"
+          last=-1
+          for tag in $(git tag --list "$prefix.*"); do
+            n="${tag#"$prefix".}"
+            if [[ "$n" =~ ^[0-9]+$ ]] && ((n > last)); then
+              last=$n
+            fi
+          done
+          echo "version=$prefix.$((last + 1))" >> "$GITHUB_OUTPUT"
+
+  # Docker's reusable workflow builds each platform on its own runner, as
+  # ADR 0010 requires, and signs provenance and an SBOM. The image is pushed
+  # under its version only; latest waits for the tests.
+  build:
+    needs: version
+    uses: docker/github-builder/.github/workflows/build.yml@v1
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    with:
+      output: image
+      push: true
+      platforms: linux/amd64,linux/arm64
+      runner: |
+        default=ubuntu-24.04
+        linux/arm64=ubuntu-24.04-arm
+      build-args: VERSION=${{ needs.version.outputs.version }}
+      cache: true
+      sbom: true
+      meta-images: ghcr.io/${{ github.repository }}
+      meta-tags: type=raw,value=${{ needs.version.outputs.version }}
+      set-meta-labels: true
+      set-meta-annotations: true
+      # GitHub can't name the Elastic License, so these replace its
+      # NOASSERTION.
+      meta-labels: org.opencontainers.image.licenses=Elastic-2.0
+      meta-annotations: org.opencontainers.image.licenses=Elastic-2.0
+    secrets:
+      registry-auths: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+  # The exact image that was pushed, by digest, on each platform.
+  test:
+    name: test (${{ matrix.arch }})
+    needs: [version, build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}@${{ needs.build.outputs.digest }}
+      MAILARKIV_VERSION: ${{ needs.version.outputs.version }}
+      # The smoke test needs only the runner's Docker, bash, and curl.
+      MISE_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
+          cache: false
+      - run: mise run image:test "$IMAGE"
+
+  publish:
+    needs: [version, build, test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      IMAGE: ghcr.io/${{ github.repository }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move latest to the tested image
+        run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
+      # Creates the git tag on the commit the image was built from.
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes

@@ -52,11 +52,13 @@ dir = "frontend"
 run = "bun run build"
 
 # CGO_ENABLED=0 stays on this task only, because `go test -race` needs cgo.
+# MAILARKIV_VERSION, such as 2026.12.0, names a release build. Without it the
+# binary reports the version Go stamps.
 [tasks."server:build"]
 description = "Build the server binary with the embedded interface"
 depends = ["frontend:build"]
 env = { CGO_ENABLED = "0" }
-run = "go build -o bin/mailarkiv ./cmd/mailarkiv"
+run = 'go build -ldflags "-X github.com/maltehedderich/mailarkiv/internal/buildinfo.release=${MAILARKIV_VERSION:-}" -o bin/mailarkiv ./cmd/mailarkiv'
 
 # The server looks for the search program beside its own executable. The new
 # binary replaces the old one instead of being copied over it: macOS kills a
@@ -213,6 +215,18 @@ description = "Open a shell on Linux in a container, from macOS"
 depends = ["linux:build"]
 interactive = true
 run = "{{vars.linux_run}} --interactive --tty mailarkiv-linux bash"
+
+# Outside check, because Linux development needs no Docker. CI builds and
+# tests the image in its own job, and the release workflow publishes it.
+[tasks."image:build"]
+description = "Build the release container image as mailarkiv:dev"
+run = 'docker build --tag mailarkiv:dev --build-arg VERSION="${MAILARKIV_VERSION:-}" .'
+
+# MAILARKIV_VERSION is the version the image must report; without it, (devel).
+[tasks."image:test"]
+description = "Run the container image the way the operator guide does, and check that it starts, serves, and stops"
+usage = 'arg "[image]" default="mailarkiv:dev" help="Image to test"'
+run = 'dev/image/smoke-test.sh "$usage_image" "${MAILARKIV_VERSION:-(devel)}"'
 
 # Outside check: it takes most of a day and about 80 GB of disk. A built
 # binary, because measure starts itself as its parse workers and records the

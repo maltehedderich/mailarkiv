@@ -1,0 +1,22 @@
+# The release image builds from these alone. Tests and their fixtures stay
+# out, so a change to them reuses the build's cached layers.
+*
+!mise.toml
+!mise.lock
+!go.mod
+!go.sum
+!LICENSE
+!cmd/
+!internal/
+!frontend/
+!mailarkiv-search/
+frontend/node_modules
+frontend/build
+frontend/.svelte-kit
+frontend/test-results
+frontend/playwright-report
+frontend/tests
+mailarkiv-search/target
+mailarkiv-search/tests
+**/testdata
+**/*_test.go

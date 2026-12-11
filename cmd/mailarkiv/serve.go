@@ -18,6 +18,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/frontend"
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/buildinfo"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
@@ -32,8 +33,9 @@ import (
 const (
 	defaultListen = "127.0.0.1:8080"
 
-	// msgListening is logged with the bound address once the server accepts
-	// connections. Tests start the server on port 0 and read the port from it.
+	// msgListening is logged with the bound address and the version once the
+	// server accepts connections. Tests start the server on port 0 and read
+	// the port from it.
 	msgListening = "listening"
 
 	// shutdownGrace is how long requests in progress get after SIGTERM.
@@ -291,7 +293,7 @@ func listenAndServe(logger *slog.Logger, listen string, handler http.Handler, co
 
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	logger.Info(msgListening, "addr", listener.Addr().String())
+	logger.Info(msgListening, "addr", listener.Addr().String(), "version", buildinfo.Version())
 
 	select {
 	case err := <-served:

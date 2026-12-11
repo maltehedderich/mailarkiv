@@ -25,6 +25,7 @@ var allowedImports = map[string][]string{
 	"cmd/mailarkiv": {
 		"frontend",
 		"internal/archive",
+		"internal/buildinfo",
 		"internal/collect",
 		"internal/export",
 		"internal/fault",
@@ -56,7 +57,13 @@ var allowedImports = map[string][]string{
 	},
 	"internal/processing": {"internal/archive", "internal/mailparse", "internal/fault"},
 	// The manifest needs history from archive and labels from collect.
-	"internal/export": {"internal/archive", "internal/collect", "internal/identity", "internal/fault"},
+	"internal/export": {
+		"internal/archive",
+		"internal/buildinfo",
+		"internal/collect",
+		"internal/identity",
+		"internal/fault",
+	},
 	"internal/search": {
 		"internal/archive",
 		"internal/processing",
@@ -71,6 +78,7 @@ var allowedImports = map[string][]string{
 	"internal/sqlitedb":    {},
 	"internal/fault":       {},
 	"internal/passwordkey": {},
+	"internal/buildinfo":   {},
 	// The IMAP test double. Only tests and the test server under
 	// internal/imaptest/cmd/ may import it.
 	"internal/imaptest":                    {},
@@ -262,6 +270,7 @@ func TestCheckerCatchesEachImportRule(t *testing.T) {
 		{"internal/passwordkey", "internal/sqlitedb"},
 		{"internal/passwordkey", "internal/opstatus"},
 		{"internal/passwordkey", "internal/fault"},
+		{"internal/buildinfo", "internal/opstatus"},
 		{"internal/imaptest", "internal/collect"},
 		{"internal/imaptest", "internal/archive"},
 		{"internal/imaptest", "internal/passwordkey"},

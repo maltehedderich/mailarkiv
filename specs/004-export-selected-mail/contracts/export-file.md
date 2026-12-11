@@ -48,7 +48,7 @@ UTF-8 JSON with no byte order mark, indented with two spaces, ending in a line f
 {
   "format": "mailarkiv-export",
   "format_version": 1,
-  "mailarkiv_version": "v0.4.0",
+  "mailarkiv_version": "2026.12.0",
   "export_id": "5Vq0cXJ3m1o4b2s9n8k7aA",
   "started_at": "2026-12-06T14:03:22.418Z",
   "exported_by": "admin@example.test",
@@ -102,7 +102,7 @@ UTF-8 JSON with no byte order mark, indented with two spaces, ending in a line f
 | ----- | ---- | ------- |
 | `format` | string | Always `mailarkiv-export` |
 | `format_version` | integer | `1` |
-| `mailarkiv_version` | string | The server's build version: a tag such as `v0.4.0`, a Go pseudo-version with the commit, which ends in `+dirty` for a build with uncommitted changes, or `(devel)` |
+| `mailarkiv_version` | string | The server's release, such as `2026.12.0`. A build without a release version gives what Go recorded: a pseudo-version with the commit, which ends in `+dirty` for a build with uncommitted changes, or `(devel)` |
 | `export_id` | string | The ID the server log uses for this export |
 | `started_at` | time | When the export started |
 | `exported_by` | string | The exporting administrator's email address |

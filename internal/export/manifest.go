@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"runtime/debug"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/buildinfo"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 )
 
@@ -17,19 +17,8 @@ const (
 	formatVersion = 1
 )
 
-// mailarkivVersion names the build in the manifest, as Go recorded it: a
-// tag, a pseudo-version with the commit, or (devel).
-var mailarkivVersion = buildVersion()
-
-// buildVersion falls back to (devel) when Go recorded no version, as for a
-// binary built from a list of files or without module support.
-func buildVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Version == "" {
-		return "(devel)"
-	}
-	return info.Main.Version
-}
+// mailarkivVersion names the build in the manifest.
+var mailarkivVersion = buildinfo.Version()
 
 // manifest is manifest.json at format version 1. The field order is the
 // contract's.
