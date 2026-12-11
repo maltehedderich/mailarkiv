@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -278,10 +280,11 @@ func TestManifestEncoding(t *testing.T) {
 		}},
 	}
 
-	got, err := encodeManifest(m)
-	if err != nil {
+	var written bytes.Buffer
+	if err := writeManifest(&written, m); err != nil {
 		t.Fatal(err)
 	}
+	got := written.Bytes()
 
 	want := `{
   "format": "mailarkiv-export",
@@ -314,13 +317,64 @@ func TestManifestEncoding(t *testing.T) {
 	}
 }
 
+// Written one message at a time, the manifest has the bytes encoding/json
+// gives the whole document with the same settings: separators, nesting, a
+// left-out message's null path, both kinds of history entry, and no messages.
+func TestManifestStreamsAsOneDocument(t *testing.T) {
+	path := "messages/" + strings.Repeat("cd", 32) + ".eml"
+	fileName := "<b>&amp;</b>\x07\u202e../../etc/passwd"
+	receivedAt := manifestTime(time.Date(2026, 11, 2, 8, 14, 55, 0, time.UTC))
+	at := manifestTime(time.Date(2026, 11, 3, 6, 0, 12, 250_000_000, time.UTC))
+	messages := []manifestMessage{
+		{Path: &path, SHA256: strings.Repeat("cd", 32), Size: 18234, MessageID: 17, FirstArchivedAt: at, Status: "exported",
+			History: []historyEntry{
+				importHistory{Kind: "import", RecordedAt: at, AccountEmail: "admin@example.test", FileName: &fileName},
+				importHistory{Kind: "import", RecordedAt: at, AccountEmail: "admin@example.test"},
+				collectionHistory{Kind: "collection", RecordedAt: at, Folder: "INBOX", ReceivedAt: &receivedAt,
+					Source: historySource{Name: "Anna's <mailbox>", Server: "imap.example.test", UserName: "anna"}},
+				collectionHistory{Kind: "collection", RecordedAt: at, Folder: "Sent & old",
+					Source: historySource{Name: "gone", Server: "imap.example.test", UserName: "bo", Removed: true}},
+			}},
+		{SHA256: strings.Repeat("ef", 32), Size: 9001, MessageID: 12, FirstArchivedAt: at, Status: "left_out_original_damaged",
+			History: []historyEntry{}},
+		{Path: &path, SHA256: strings.Repeat("01", 32), Size: 1, MessageID: 3, FirstArchivedAt: at, Status: "exported",
+			History: []historyEntry{importHistory{Kind: "import", RecordedAt: at, AccountEmail: "x@example.test"}}},
+	}
+	for _, count := range []int{0, 1, len(messages)} {
+		m := manifest{
+			Format: "mailarkiv-export", FormatVersion: 1, MailarkivVersion: "(devel)", ExportID: "5Vq0cXJ3m1o4b2s9n8k7aA",
+			StartedAt: manifestTime(startedAt), ExportedBy: "admin@example.test", Result: "incomplete",
+			Counts: manifestCounts{Selected: count}, Messages: messages[:count],
+		}
+		var want bytes.Buffer
+		encoder := json.NewEncoder(&want)
+		encoder.SetEscapeHTML(false)
+		encoder.SetIndent("", "  ")
+		if err := encoder.Encode(m); err != nil {
+			t.Fatal(err)
+		}
+
+		var got bytes.Buffer
+		if err := writeManifest(&got, m); err != nil {
+			t.Fatalf("%d messages: %v", count, err)
+		}
+		if got.String() != want.String() {
+			t.Errorf("%d messages: manifest =\n%s\nwant\n%s", count, got.String(), want.String())
+		}
+	}
+}
+
 // finishZip writes the closing entries and the central directory, as Send
 // does without its checks between them.
 func finishZip(z *zipWriter, manifest []byte) error {
 	if err := z.addSums(); err != nil {
 		return err
 	}
-	if err := z.addManifest(manifest, nil); err != nil {
+	write := func(w io.Writer) error {
+		_, err := w.Write(manifest)
+		return err
+	}
+	if err := z.addManifest(write, nil); err != nil {
 		return err
 	}
 	return z.close()

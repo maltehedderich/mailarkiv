@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"runtime/debug"
 	"time"
 
@@ -144,15 +145,50 @@ func (t manifestTime) MarshalJSON() ([]byte, error) {
 	return []byte(`"` + time.Time(t).UTC().Format("2006-01-02T15:04:05.000Z") + `"`), nil
 }
 
-// encodeManifest writes the manifest for people as well as programs: indented
+// writeManifest writes the manifest for people as well as programs: indented
 // with two spaces, ending in a line feed, and with <, >, and & as recorded.
-func encodeManifest(m manifest) ([]byte, error) {
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
+// It encodes one message at a time, so the manifest of a large export is
+// never held whole. The bytes are those of encoding the manifest at once.
+func writeManifest(w io.Writer, m manifest) error {
+	messages := m.Messages
+	m.Messages = []manifestMessage{}
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(m); err != nil {
-		return nil, err
+		return fmt.Errorf("encode the manifest: %w", err)
 	}
-	return out.Bytes(), nil
+	if len(messages) == 0 {
+		_, err := w.Write(buffer.Bytes())
+		return err
+	}
+	// Messages is the last field, so its empty list ends the document.
+	head, ok := bytes.CutSuffix(buffer.Bytes(), []byte("[]\n}\n"))
+	if !ok {
+		return fmt.Errorf("the manifest doesn't end with its list of messages: %q", buffer.Bytes())
+	}
+	if _, err := w.Write(head); err != nil {
+		return err
+	}
+
+	// A message sits two levels in: four spaces before its braces and six
+	// before its fields.
+	encoder.SetIndent("    ", "  ")
+	before := "[\n    "
+	for _, message := range messages {
+		buffer.Reset()
+		if err := encoder.Encode(message); err != nil {
+			return fmt.Errorf("encode message %d in the manifest: %w", message.MessageID, err)
+		}
+		if _, err := io.WriteString(w, before); err != nil {
+			return err
+		}
+		if _, err := w.Write(bytes.TrimSuffix(buffer.Bytes(), []byte("\n"))); err != nil {
+			return err
+		}
+		before = ",\n    "
+	}
+	_, err := io.WriteString(w, "\n  ]\n}\n")
+	return err
 }

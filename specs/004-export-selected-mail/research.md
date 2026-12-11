@@ -111,7 +111,7 @@ The snapshot passes the selected IDs as one JSON array parameter to SQLite's `js
 
 ### Entries with sizes and CRC-32 in their headers
 
-**Decision**: Every entry is stored without compression and written with `zip.Writer.CreateRaw`. The header carries the CRC-32 and both sizes, and flag bit 3 stays clear. `SHA256SUMS` and `manifest.json` are built in memory first, so their CRC-32 and sizes are known too.
+**Decision**: Every entry is stored without compression and written with `zip.Writer.CreateRaw`. The header carries the CRC-32 and both sizes, and flag bit 3 stays clear. `SHA256SUMS` is built in memory first, so its CRC-32 and size are known too. `manifest.json` is encoded twice, one message at a time: once for its CRC-32 and size, then into the file. Encoded whole, the 1 MB manifest of 2,001 messages took 12 MB of allocations, and the heap in use rose 8.5 MB during the export. `TestExportStreams` caught it; streamed, the rise is under 4 MB.
 
 **Rationale**:
 

@@ -2,6 +2,7 @@ package export
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -93,16 +94,21 @@ type generated struct {
 
 var generatedPattern = []byte("Subject: generated\r\n\r\n0123456789abcdefghijklmnopqrstuvwxyz\r\n")
 
+// generatedRun repeats the pattern past 64 KiB, so a read copies runs of it
+// rather than single bytes. Tests generate gigabytes under the race detector.
+var generatedRun = bytes.Repeat(generatedPattern, 1<<16/len(generatedPattern)+2)
+
 func (g *generated) Read(p []byte) (int, error) {
 	if g.offset >= g.size {
 		return 0, io.EOF
 	}
-	n := min(int64(len(p)), g.size-g.offset)
-	for i := range n {
-		p[i] = generatedPattern[(g.offset+i)%int64(len(generatedPattern))]
+	p = p[:min(int64(len(p)), g.size-g.offset)]
+	for n := 0; n < len(p); {
+		start := (g.offset + int64(n)) % int64(len(generatedPattern))
+		n += copy(p[n:], generatedRun[start:])
 	}
-	g.offset += n
-	return int(n), nil
+	g.offset += int64(len(p))
+	return len(p), nil
 }
 
 // A session that ends while its export runs stops the export before the next

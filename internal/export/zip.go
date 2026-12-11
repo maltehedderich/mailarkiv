@@ -35,7 +35,11 @@ func newZipWriter(w io.Writer, startedAt time.Time) *zipWriter {
 // SHA256SUMS. halfway runs once half of the bytes are written.
 func (z *zipWriter) addOriginal(hash string, size int64, crc uint32, body io.Reader, halfway func() error) error {
 	name := emlPath(hash)
-	if err := z.add(name, size, crc, body, halfway); err != nil {
+	write := func(w io.Writer) error {
+		_, err := io.CopyN(w, body, size)
+		return err
+	}
+	if err := z.add(name, size, crc, write, halfway); err != nil {
 		return err
 	}
 	fmt.Fprintf(&z.sums, "%s  %s\n", hash, name)
@@ -48,17 +52,25 @@ func emlPath(hash string) string { return "messages/" + hash + ".eml" }
 
 // addSums writes SHA256SUMS, with a line for each original written.
 func (z *zipWriter) addSums() error {
-	return z.addBytes("SHA256SUMS", z.sums.Bytes(), nil)
+	sums := z.sums.Bytes()
+	write := func(w io.Writer) error {
+		_, err := w.Write(sums)
+		return err
+	}
+	return z.add("SHA256SUMS", int64(len(sums)), crc32.ChecksumIEEE(sums), write, nil)
 }
 
-// addManifest writes manifest.json, which must be the last entry.
-// halfway runs once half of it is written.
-func (z *zipWriter) addManifest(manifest []byte, halfway func() error) error {
-	return z.addBytes("manifest.json", manifest, halfway)
-}
-
-func (z *zipWriter) addBytes(name string, data []byte, halfway func() error) error {
-	return z.add(name, int64(len(data)), crc32.ChecksumIEEE(data), bytes.NewReader(data), halfway)
+// addManifest writes manifest.json, which must be the last entry. write
+// runs twice: once for the size and CRC-32 that the local header holds, and
+// once into the entry, so a large manifest is never held whole. halfway runs
+// once half of it is written.
+func (z *zipWriter) addManifest(write func(io.Writer) error, halfway func() error) error {
+	crc := crc32.NewIEEE()
+	measured := &entryWriter{w: crc}
+	if err := write(measured); err != nil {
+		return err
+	}
+	return z.add("manifest.json", measured.written, crc.Sum32(), write, halfway)
 }
 
 // close writes the central directory and the end records.
@@ -67,8 +79,9 @@ func (z *zipWriter) close() error { return z.zip.Close() }
 // flush hands what the writer holds to the connection.
 func (z *zipWriter) flush() error { return z.zip.Flush() }
 
-// add writes one entry of size bytes from body. A nil halfway is skipped.
-func (z *zipWriter) add(name string, size int64, crc uint32, body io.Reader, halfway func() error) error {
+// add writes one entry of size bytes through write. A nil halfway is
+// skipped.
+func (z *zipWriter) add(name string, size int64, crc uint32, write func(io.Writer) error, halfway func() error) error {
 	z.entries++
 	header := &zip.FileHeader{
 		Name:               name,
@@ -88,18 +101,59 @@ func (z *zipWriter) add(name string, size int64, crc uint32, body io.Reader, hal
 	if err != nil {
 		return err
 	}
-	if halfway == nil {
-		_, err = io.CopyN(w, body, size)
+	entry := &entryWriter{w: w, half: size / 2, halfway: halfway}
+	if err := write(entry); err != nil {
 		return err
 	}
-	if _, err := io.CopyN(w, body, size/2); err != nil {
+	if err := entry.runHalfway(); err != nil {
 		return err
 	}
-	if err := halfway(); err != nil {
-		return err
+	// The local header already holds the size, so a different count would
+	// leave a file that no reader can follow.
+	if entry.written != size {
+		return fmt.Errorf("wrote %d bytes of %s, whose header says %d", entry.written, name, size)
 	}
-	_, err = io.CopyN(w, body, size-size/2)
-	return err
+	return nil
+}
+
+// entryWriter passes an entry's bytes on and counts them. halfway, when set,
+// runs once the first half bytes have passed.
+type entryWriter struct {
+	w       io.Writer
+	written int64
+	half    int64
+	halfway func() error
+}
+
+func (e *entryWriter) Write(p []byte) (int, error) {
+	if e.halfway == nil || e.written+int64(len(p)) < e.half {
+		n, err := e.w.Write(p)
+		e.written += int64(n)
+		return n, err
+	}
+	first := e.half - e.written
+	n, err := e.w.Write(p[:first])
+	e.written += int64(n)
+	if err != nil {
+		return n, err
+	}
+	if err := e.runHalfway(); err != nil {
+		return n, err
+	}
+	m, err := e.w.Write(p[first:])
+	e.written += int64(m)
+	return n + m, err
+}
+
+// runHalfway runs halfway unless it already ran. An entry too short to reach
+// its half, which is only an empty one, runs it after its bytes.
+func (e *entryWriter) runHalfway() error {
+	if e.halfway == nil {
+		return nil
+	}
+	halfway := e.halfway
+	e.halfway = nil
+	return halfway()
 }
 
 // msDosTime is t in the MS-DOS date and time fields, to two seconds.

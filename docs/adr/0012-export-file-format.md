@@ -25,7 +25,7 @@ manifest.json             always last
 | Rule | Value |
 | ---- | ----- |
 | Compression | None. Every entry is stored (method 0) |
-| Local headers | Written with `zip.Writer.CreateRaw`, with the CRC-32 and both sizes filled in and flag bit 3 clear, so there are no data descriptors. `SHA256SUMS` and `manifest.json` are built in memory first, so their sizes are known too |
+| Local headers | Written with `zip.Writer.CreateRaw`, with the CRC-32 and both sizes filled in and flag bit 3 clear, so there are no data descriptors. `SHA256SUMS` is built in memory first, so its size is known too. `manifest.json` is encoded twice, one message at a time: once for its size and CRC-32, then into the file, so a manifest of 10,000 messages is never held whole |
 | ZIP64 | Only past 4 GiB, where Go's `Close` adds it to the central directory and the end records. No original is larger than 150,000,000 bytes, so no local header needs it |
 | Names | `messages/` and the original's SHA-256 in lowercase hex, which is its content hash. ASCII, no directory entries, and no text from mail |
 | Attributes | Internal attributes 0, which marks every entry as binary. No Unix mode, so the creator stays MS-DOS |

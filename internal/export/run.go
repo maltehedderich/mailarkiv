@@ -80,14 +80,12 @@ func (m *Module) Send(ctx context.Context, e *Export, conn Conn) error {
 	if err := r.zip.addSums(); err != nil {
 		return r.stop(err)
 	}
-	manifest, err := encodeManifest(e.manifest(messages))
-	if err != nil {
-		return r.stop(fmt.Errorf("encode the manifest: %w", err))
-	}
 	if err := r.beforeEntry(); err != nil {
 		return r.stop(err)
 	}
-	if err := r.zip.addManifest(manifest, func() error { return fault.At("export-mid-manifest") }); err != nil {
+	manifest := e.manifest(messages)
+	write := func(w io.Writer) error { return writeManifest(w, manifest) }
+	if err := r.zip.addManifest(write, func() error { return fault.At("export-mid-manifest") }); err != nil {
 		return r.stop(err)
 	}
 	if err := r.zip.close(); err != nil {
