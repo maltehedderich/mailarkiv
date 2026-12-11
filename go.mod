@@ -5,7 +5,7 @@ go 1.27.3
 ignore ./frontend/node_modules
 
 require (
-	github.com/emersion/go-imap/v2 v2.0.0-beta.8
+	github.com/emersion/go-imap/v2 v2.0.0-beta.9
 	github.com/jhillyerd/enmime/v2 v2.5.0
 	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.64.0
