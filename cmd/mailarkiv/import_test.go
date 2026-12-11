@@ -312,6 +312,7 @@ func TestImportRefusals(t *testing.T) {
 	missingFile := filepath.Join(t.TempDir(), "missing.tar.gz")
 	whole := zipFile(t, "a.eml", archivedMail(2, "x"))
 	withoutEnd := writeArchiveFile(t, "mail.zip", whole[:bytes.Index(whole, []byte("PK\x01\x02"))])
+	otherOwner := otherUsersDir(t)
 
 	tests := []struct {
 		name    string
@@ -327,6 +328,7 @@ func TestImportRefusals(t *testing.T) {
 		{"missing data directory", missingDir, importLabel, good, wantNoArchive},
 		{"data directory before the file", missingDir, importLabel, missingFile, wantNoArchive},
 		{"data directory without a catalog", noCatalog, importLabel, good, wantNoArchive},
+		{"data directory owned by another user", otherOwner, importLabel, good, msgNotOwner + "\n"},
 		{"one message", archiveDir, importLabel, writeArchiveFile(t, "mail.tar.gz", archivedMail(3, "x")), wantNotArchive},
 		{"gzip of one message", archiveDir, importLabel, writeArchiveFile(t, "mail.eml.gz", gzipOf(t, archivedMail(3, "x"))), wantNotArchive},
 		{"directory", archiveDir, importLabel, t.TempDir(), wantNotArchive},
@@ -375,6 +377,21 @@ func TestImportRefusals(t *testing.T) {
 			t.Errorf("after refusals %s/ exists: %v", dir, err)
 		}
 	}
+}
+
+// otherUsersDir is a directory that another user owns: /, which root owns,
+// or for root a new directory given to nobody.
+func otherUsersDir(t *testing.T) string {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		return "/"
+	}
+	dir := t.TempDir()
+	const nobody = 65534
+	if err := os.Chown(dir, nobody, nobody); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func zipFile(t *testing.T, name string, content []byte) []byte {
