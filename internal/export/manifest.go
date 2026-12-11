@@ -51,8 +51,8 @@ type manifestMessage struct {
 	History         []historyEntry `json:"history"`
 }
 
-// historyEntry is one import or collection of a message's bytes:
-// importHistory or collectionHistory.
+// historyEntry is one import, collection, or archive import of a message's
+// bytes: importHistory, collectionHistory, or archiveImportHistory.
 type historyEntry interface{ isHistoryEntry() }
 
 type importHistory struct {
@@ -81,8 +81,17 @@ type historySource struct {
 	Removed  bool   `json:"removed"`
 }
 
-func (importHistory) isHistoryEntry()     {}
-func (collectionHistory) isHistoryEntry() {}
+type archiveImportHistory struct {
+	Kind        string       `json:"kind"`
+	RecordedAt  manifestTime `json:"recorded_at"`
+	SourceLabel string       `json:"source_label"`
+	ArchiveName string       `json:"archive_name"`
+	EntryPath   string       `json:"entry_path"`
+}
+
+func (importHistory) isHistoryEntry()        {}
+func (collectionHistory) isHistoryEntry()    {}
+func (archiveImportHistory) isHistoryEntry() {}
 
 // writeHistory turns a message's entries into its manifest history, oldest
 // first, as the entries are. labels must hold every folder the entries name.
@@ -118,6 +127,14 @@ func writeHistory(entries []archive.Entry, labels map[int64]collect.Label) ([]hi
 				},
 				Folder:     label.Folder,
 				ReceivedAt: receivedAt,
+			}
+		case archive.ArchiveImportEntry:
+			written[i] = archiveImportHistory{
+				Kind:        "archive_import",
+				RecordedAt:  manifestTime(entry.ObservedAt),
+				SourceLabel: entry.SourceLabel,
+				ArchiveName: entry.ArchiveName,
+				EntryPath:   entry.EntryPath,
 			}
 		default:
 			return nil, fmt.Errorf("unknown history entry %T", entry)

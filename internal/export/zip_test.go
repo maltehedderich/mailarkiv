@@ -319,7 +319,7 @@ func TestManifestEncoding(t *testing.T) {
 
 // Written one message at a time, the manifest has the bytes encoding/json
 // gives the whole document with the same settings: separators, nesting, a
-// left-out message's null path, both kinds of history entry, and no messages.
+// left-out message's null path, every kind of history entry, and no messages.
 func TestManifestStreamsAsOneDocument(t *testing.T) {
 	path := "messages/" + strings.Repeat("cd", 32) + ".eml"
 	fileName := "<b>&amp;</b>\x07\u202e../../etc/passwd"
@@ -334,6 +334,8 @@ func TestManifestStreamsAsOneDocument(t *testing.T) {
 					Source: historySource{Name: "Anna's <mailbox>", Server: "imap.example.test", UserName: "anna"}},
 				collectionHistory{Kind: "collection", RecordedAt: at, Folder: "Sent & old",
 					Source: historySource{Name: "gone", Server: "imap.example.test", UserName: "bo", Removed: true}},
+				archiveImportHistory{Kind: "archive_import", RecordedAt: at, SourceLabel: "Mail<Archiva>",
+					ArchiveName: "export & old.tar.gz", EntryPath: "ab/" + fileName},
 			}},
 		{SHA256: strings.Repeat("ef", 32), Size: 9001, MessageID: 12, FirstArchivedAt: at, Status: "left_out_original_damaged",
 			History: []historyEntry{}},

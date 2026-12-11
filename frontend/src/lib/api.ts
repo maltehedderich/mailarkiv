@@ -129,10 +129,14 @@ export type SearchResult =
   | { kind: "search_did_not_answer" };
 
 /** The source column's CHECK constraint enforces the same set on the server. */
-export type SourceType = "manual_import" | "imap_collection";
+export type SourceType = "manual_import" | "imap_collection" | "archive_import";
 
-/** One history entry: an import, or a collection from a mailbox folder. */
-export type Observation = ImportObservation | CollectionObservation;
+/**
+ * One history entry: an import, a collection from a mailbox folder, or an
+ * entry of an archive file imported on the host.
+ */
+export type Observation =
+  ImportObservation | CollectionObservation | ArchiveImportObservation;
 
 export interface ImportObservation {
   sourceType: "manual_import";
@@ -153,6 +157,19 @@ export interface CollectionObservation {
   folder: string;
   /** The server's INTERNALDATE. Null when it reported none. */
   receivedAt: string | null;
+}
+
+/** All three names are untrusted text, and none is empty. */
+export interface ArchiveImportObservation {
+  sourceType: "archive_import";
+  /** When the import stored it, RFC 3339 in UTC. */
+  observedAt: string;
+  /** What the operator called the source, such as the archiver's name. */
+  sourceLabel: string;
+  /** The archive file's name, without its folder. */
+  archiveName: string;
+  /** The entry's path inside the archive, as the archive gave it. */
+  entryPath: string;
 }
 
 /** Names and server are untrusted text from the source's settings. */
@@ -1917,7 +1934,24 @@ function parseObservation(value: unknown): Observation | null {
     }
     return { sourceType, observedAt, source, folder, receivedAt };
   }
+  if (sourceType === "archive_import") {
+    const sourceLabel = field(value, "source_label");
+    const archiveName = field(value, "archive_name");
+    const entryPath = field(value, "entry_path");
+    if (
+      !isFilledText(sourceLabel) ||
+      !isFilledText(archiveName) ||
+      !isFilledText(entryPath)
+    ) {
+      return null;
+    }
+    return { sourceType, observedAt, sourceLabel, archiveName, entryPath };
+  }
   return null;
+}
+
+function isFilledText(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
 }
 
 function parseEntrySource(value: unknown): EntrySource | null {
