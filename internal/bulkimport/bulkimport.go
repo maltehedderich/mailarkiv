@@ -24,20 +24,26 @@ const progressInterval = 10 * time.Second
 // zipEncrypted is the general purpose flag bit of an encrypted ZIP entry.
 const zipEncrypted = 0x1
 
+// maxRejectionsKept bounds Report.Rejected. A rejection keeps a name of up to
+// about 4 KB, so without a bound a small tar.gz of empty entries with long
+// names could take gigabytes of memory.
+const maxRejectionsKept = 1000
+
 // Counts are how the entries read so far ended. Directories aren't counted.
 type Counts struct {
 	Imported   int
 	Duplicates int
 	Rejected   int
 	// Ignored counts entries that aren't regular files or whose names don't
-	// end in .eml.
+	// end in .eml, and sparse files.
 	Ignored int
 }
 
 // Report is how an import ended.
 type Report struct {
 	Counts
-	// Rejected holds one rejection per rejected entry, in archive order.
+	// Rejected holds the first maxRejectionsKept rejections, in archive
+	// order. Counts.Rejected is the total.
 	Rejected []Rejection
 	// Stop is nil when the import read every entry.
 	Stop *Stop
@@ -153,7 +159,7 @@ func (r *importRun) tarEntries(ctx context.Context) *Stop {
 		// name ending in a slash. Hard links are never regular here.
 		switch {
 		case header.Typeflag == tar.TypeDir:
-		case header.Typeflag != tar.TypeReg || !isEML(header.Name):
+		case header.Typeflag != tar.TypeReg || isSparse(header) || !isEML(header.Name):
 			r.report.Ignored++
 		default:
 			if stop := r.store(ctx, recordedName(header.Name), entries, r.tarDropped); stop != nil {
@@ -274,7 +280,9 @@ func streamStop(err error) *Stop {
 }
 
 func (r *importRun) reject(path string, reason RejectReason) {
-	r.report.Rejected = append(r.report.Rejected, Rejection{EntryPath: path, Reason: reason})
+	if len(r.report.Rejected) < maxRejectionsKept {
+		r.report.Rejected = append(r.report.Rejected, Rejection{EntryPath: path, Reason: reason})
+	}
 	r.report.Counts.Rejected++
 }
 
@@ -309,6 +317,21 @@ func failure(category opstatus.Category) StopReason {
 	default:
 		panic(fmt.Sprintf("bulkimport: unknown capture failure %q", category))
 	}
+}
+
+// isSparse reports a GNU sparse file, in the old format or as PAX records.
+// Go reads one back with zeros for its holes, at a size the header can set
+// to anything, and gives the PAX form the regular type.
+func isSparse(header *tar.Header) bool {
+	if header.Typeflag == tar.TypeGNUSparse {
+		return true
+	}
+	for key := range header.PAXRecords {
+		if strings.HasPrefix(key, "GNU.sparse.") {
+			return true
+		}
+	}
+	return false
 }
 
 // isEML compares the extension ignoring case.

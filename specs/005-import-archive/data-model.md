@@ -106,7 +106,7 @@ Each is a closed type in `bulkimport`, like `archive.Reason`. An unknown value p
 | Entry | Outcome | Counted as |
 | ----- | ------- | ---------- |
 | Folder | Skipped | Not counted |
-| Not a regular file: symbolic link, hard link, character device, block device, FIFO, PAX global header, GNU sparse file, any other type | Skipped | Ignored |
+| Not a regular file: symbolic link, hard link, character device, block device, FIFO, PAX global header, GNU sparse file (type `S`, or a `GNU.sparse.` PAX record), any other type | Skipped | Ignored |
 | Regular file whose name doesn't end in `.eml`, ignoring case | Skipped | Ignored |
 | Regular `.eml` file, capture `Stored` with `Archived` | Stored | Imported |
 | Regular `.eml` file, capture `Stored` with `AlreadyArchived` or `Restored` | Stored or replaced | Duplicate |
@@ -150,7 +150,7 @@ Kept in the command's memory and printed once.
 | Field | Type | Rule |
 | ----- | ---- | ---- |
 | `Imported`, `Duplicates`, `Rejected`, `Ignored` | int | Counts of entries, as in the entry outcome table |
-| `Rejected` list | `[]Rejection` | Entry path and reason, in archive order. Its length equals the `Rejected` count |
+| `Rejected` list | `[]Rejection` | Entry path and reason of the first 1,000 rejected entries, in archive order. Its length equals the `Rejected` count, up to 1,000 |
 | `Stop` | `*Stop` | Reason, the entry path in progress or nil, and the cause for `read_failed`. Nil when every entry was read |
 
 ## Log
@@ -165,6 +165,7 @@ The command writes JSON lines to its stderr only from `archive` and its own `ops
 | Head read before capture | 4,096 bytes |
 | Label | 1 to 100 characters |
 | Recorded name | 1 to 1,000 characters |
+| Rejections kept and listed | 1,000 |
 | Progress interval | 10 seconds |
 | Processing poll while idle | 5 seconds |
 | Archive import entries per label and message | 1 |

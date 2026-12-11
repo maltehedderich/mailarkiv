@@ -218,8 +218,8 @@ func assertCounts(t *testing.T, got Report, want Counts) {
 	if got.Counts != want {
 		t.Errorf("counts = %+v, want %+v", got.Counts, want)
 	}
-	if len(got.Rejected) != got.Counts.Rejected {
-		t.Errorf("%d rejections listed, but %d counted", len(got.Rejected), got.Counts.Rejected)
+	if kept := min(got.Counts.Rejected, maxRejectionsKept); len(got.Rejected) != kept {
+		t.Errorf("%d rejections kept of %d counted, want %d", len(got.Rejected), got.Counts.Rejected, kept)
 	}
 }
 
@@ -292,6 +292,13 @@ func (b *tarBuilder) add(header *tar.Header, body []byte) *tarBuilder {
 	if err := b.w.Flush(); err != nil {
 		b.t.Fatal(err)
 	}
+	return b
+}
+
+// raw adds an entry written by hand, such as one Go's writer can't write.
+func (b *tarBuilder) raw(entry []byte) *tarBuilder {
+	b.offsets = append(b.offsets, b.buf.Len())
+	b.buf.Write(entry)
 	return b
 }
 

@@ -10,7 +10,7 @@
 
 ## Scope
 
-An operator imports a whole archive file of `.eml` files from another archiver in one run on the host. The command reports how many entries were imported, were duplicates, were rejected, or were ignored, lists each rejected entry with its reason, and can run again safely. A running server lists, processes, and indexes the new messages without a restart, and each message's history says which archive file and entry it came from.
+An operator imports a whole archive file of `.eml` files from another archiver in one run on the host. The command reports how many entries were imported, were duplicates, were rejected, or were ignored, lists the rejected entries with their reasons, and can run again safely. A running server lists, processes, and indexes the new messages without a restart, and each message's history says which archive file and entry it came from.
 
 This feature sits outside the seven MVP slices. Its first user is a MailArchiva export: a `.tar.gz` holding 30,444 `.eml` files at `xx/yy/<hash>.eml`, the largest 48.5 MB. Nothing in the import knows about MailArchiva. Folder layout and file names carry no meaning, and the source is a label the operator types.
 
@@ -19,7 +19,7 @@ This feature sits outside the seven MVP slices. Its first user is a MailArchiva 
 - A host command, `mailarkiv import --data-dir DIR --source LABEL FILE`, that reads one `.tar`, `.tar.gz` or `.tgz`, or `.zip` file, recognized by its content.
 - Every regular entry whose name ends in `.eml`, in any folder, stored through the same capture as an import in the browser.
 - A history entry for each message with the label, the archive file's name, the entry path, and the time, at most one per label and message.
-- A report with four counts and each rejected entry's path and reason, a reason when the import stops, and an exit code a script can read.
+- A report with four counts and the first 1,000 rejected entries' paths and reasons, a reason when the import stops, and an exit code a script can read.
 - Imported messages listed, processed, and indexed by a running server without a restart.
 - The new history entry in the message list, the message view, the history drawer, and the export manifest.
 - Operator documentation and an ADR.
@@ -218,7 +218,7 @@ Running:
 
 **Output**
 
-- **FR-015**: Once entries started being read, the command MUST print the four counts on stdout, then each rejected entry's path and reason in archive order, whether or not the import stopped.
+- **FR-015**: Once entries started being read, the command MUST print the four counts on stdout, then the path and reason of the first 1,000 rejected entries in archive order and, when more were rejected, how many more, whether or not the import stopped.
 - **FR-016**: When the import stops, the command MUST print the reason on stderr, the entry in progress when there was one, and that running the same command again continues.
 - **FR-017**: The exit code MUST be 0 when the import finished with nothing rejected, 3 when it finished with a rejection, 1 when it stopped or was refused before reading entries, and 2 for wrong arguments.
 - **FR-018**: While entries are read, the command MUST print a progress line with the four counts at most every 10 seconds.
@@ -252,7 +252,7 @@ Running:
 - **Entry**: One item in the archive file: a folder, a regular file, or another kind. Has an entry path and, for a regular file, bytes.
 - **Label**: The operator's name for an import's source, such as `MailArchiva`. 1 to 100 characters.
 - **Archive import entry**: A history entry of a new kind, beside imports and collections. Holds the time, the label, the archive file's name, and the entry path. One per label and message.
-- **Report**: The four counts, the rejected entries in archive order, and the stop, if any.
+- **Report**: The four counts, the first 1,000 rejected entries in archive order, and the stop, if any.
 - **Rejection**: An entry path and one of five reasons: empty, no header line, too large, damaged or cut short, or unsupported compression or encryption.
 - **Stop**: One of seven reasons, the entry in progress if any, and the cause.
 

@@ -49,7 +49,7 @@ The command checks these in order. Each refusal is one line on stderr, and the c
 | 5. Catalog | `The catalog couldn't be opened: <cause>` | `catalog.db` can't be opened or its migrations fail |
 | | `The data directory couldn't be prepared: <cause>` | `tmp/` or `blobs/` can't be created |
 
-Before step 4, the command prints `Checking the archive file…` on stderr. The check reads the file through the same readers the import uses: every tar header, every entry's data, then the gzip stream to its end. gzip's checksum covers the whole stream, so without the check, damage near the end would show only after entries were stored from damaged bytes. A plain tar has no checksum to check, and a ZIP's entries each have their own. A signal during the check ends the process the default way. Nothing is stored before the check passes.
+Before step 4, the command prints `Checking the archive file…` on stderr. The check reads the file through the same readers the import uses: every tar header and every entry's stored bytes, then the gzip stream to its end. gzip's checksum covers the whole stream, so without the check, damage near the end would show only after entries were stored from damaged bytes. A plain tar has no checksum to check, and a ZIP's entries each have their own. A signal during the check ends the process the default way. Nothing is stored before the check passes.
 
 Opening the catalog applies pending migrations, as `serve` does. Run the same MailArkiv version as the server.
 
@@ -73,6 +73,7 @@ Entries are read in archive order.
 | ----- | --------- |
 | Folder | Not counted |
 | Symbolic link, hard link, device, FIFO, or any other entry that isn't a regular file | Ignored |
+| GNU sparse file: type `S`, or any PAX record whose key starts with `GNU.sparse.` | Ignored |
 | Regular file whose name doesn't end in `.eml`, ignoring case | Ignored |
 | Regular `.eml` file whose bytes are new | Imported |
 | Regular `.eml` file whose bytes are already archived | Duplicate |
@@ -109,6 +110,14 @@ Rejected entries:
   ab/cd/0001.eml: empty
   ab/cd/0002.eml: no header line
 ```
+
+Only the first 1,000 rejected entries are listed. When more were rejected, one more line follows the list, with the number not listed in plain digits:
+
+```text
+  …and 1234 more.
+```
+
+`Rejected` always counts every rejected entry.
 
 | Reason | Words |
 | ------ | ----- |

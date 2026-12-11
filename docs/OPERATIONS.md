@@ -306,6 +306,7 @@ A tar.gz is read once from start to end before anything is stored, because gzip'
 | ------------------------------------------------------------------------ | -------------------------------- |
 | A folder                                                                 | Not counted                      |
 | A symbolic link, hard link, device, FIFO, or anything not a regular file | Ignored, even when named `.eml`  |
+| A sparse file, as `tar --sparse` writes one                              | Ignored, even when named `.eml`  |
 | A regular file whose name doesn't end in `.eml`, in any capitals         | Ignored                          |
 | A regular `.eml` file with new bytes                                     | Imported                         |
 | A regular `.eml` file whose bytes are already archived, from any source  | Duplicate. No second copy        |
@@ -336,7 +337,7 @@ Rejected entries:
   7c/e2/7ce2….eml: larger than 150,000,000 bytes
 ```
 
-The rejected entries follow in archive order, only when there are some. Each reason:
+The rejected entries follow in archive order, only when there are some. Only the first 1,000 are listed. When more were rejected, a last line such as `…and 1234 more.` says how many weren't listed, and `Rejected` still counts them all. Each reason:
 
 | Words                                                   | What it means                                                                     |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------- |

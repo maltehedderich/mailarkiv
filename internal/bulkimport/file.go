@@ -171,9 +171,9 @@ func isReadError(err error) bool {
 func (f *File) NeedsCheck() bool { return f.gzip != nil }
 
 // Check reads a tar.gz file to its end through the readers Run uses, every
-// entry and the gzip checksum included, then rewinds it for Run. It returns
-// an error wrapping ErrDamaged, or the error reading the file. For other
-// formats it does nothing.
+// tar header, every entry's stored bytes, and the gzip checksum included,
+// then rewinds it for Run. It returns an error wrapping ErrDamaged, or the
+// error reading the file. For other formats it does nothing.
 func (f *File) Check() error {
 	if f.gzip == nil || f.checked {
 		return nil
@@ -181,6 +181,10 @@ func (f *File) Check() error {
 	stream := &tarStream{r: f.stream}
 	entries := tar.NewReader(stream)
 	for {
+		// Next reads past the previous entry's stored bytes and fails if
+		// they end early. Reading an entry through the tar reader instead
+		// could take years: Go reads a sparse file back at its claimed size,
+		// up to 2^63 bytes, with zeros for the holes.
 		_, err := entries.Next()
 		if errors.Is(err, io.EOF) && stream.cutInBlock() {
 			return damagedUnlessRead(io.ErrUnexpectedEOF)
@@ -189,9 +193,6 @@ func (f *File) Check() error {
 			break
 		}
 		if err != nil && !errors.Is(err, tar.ErrInsecurePath) {
-			return damagedUnlessRead(err)
-		}
-		if _, err := io.Copy(io.Discard, entries); err != nil {
 			return damagedUnlessRead(err)
 		}
 	}

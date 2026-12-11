@@ -134,7 +134,7 @@ func importInto(dataDir string, db *sqlitedb.DB, file *bulkimport.File, label bu
 			counts.Imported, counts.Duplicates, counts.Rejected, counts.Ignored)
 	})
 
-	fmt.Print(formatReport(report))
+	writeReport(os.Stdout, report)
 	switch {
 	case report.Stop != nil:
 		fmt.Fprint(os.Stderr, formatStop(*report.Stop))
@@ -146,19 +146,21 @@ func importInto(dataDir string, db *sqlitedb.DB, file *bulkimport.File, label bu
 	}
 }
 
-// formatReport is the report on stdout: the counts in plain digits, then
-// each rejected entry.
-func formatReport(report bulkimport.Report) string {
-	var out strings.Builder
-	fmt.Fprintf(&out, "Imported:   %d\nDuplicates: %d\nRejected:   %d\nIgnored:    %d\n",
+// writeReport writes the report for stdout: the counts in plain digits, then
+// the rejected entries the import kept and how many more there were.
+func writeReport(w io.Writer, report bulkimport.Report) {
+	fmt.Fprintf(w, "Imported:   %d\nDuplicates: %d\nRejected:   %d\nIgnored:    %d\n",
 		report.Imported, report.Duplicates, report.Counts.Rejected, report.Ignored)
-	if report.Counts.Rejected > 0 {
-		out.WriteString("\nRejected entries:\n")
-		for _, rejection := range report.Rejected {
-			fmt.Fprintf(&out, "  %s: %s\n", terminalSafe(rejection.EntryPath), rejectionWords(rejection.Reason))
-		}
+	if report.Counts.Rejected == 0 {
+		return
 	}
-	return out.String()
+	fmt.Fprint(w, "\nRejected entries:\n")
+	for _, rejection := range report.Rejected {
+		fmt.Fprintf(w, "  %s: %s\n", terminalSafe(rejection.EntryPath), rejectionWords(rejection.Reason))
+	}
+	if more := report.Counts.Rejected - len(report.Rejected); more > 0 {
+		fmt.Fprintf(w, "  …and %d more.\n", more)
+	}
 }
 
 // formatStop is what stderr says when the import stopped.

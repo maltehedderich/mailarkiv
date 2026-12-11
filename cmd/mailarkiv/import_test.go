@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/bulkimport"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
@@ -454,6 +455,42 @@ func TestImportReport(t *testing.T) {
 		t.Errorf("a rerun changed the catalog to %d messages, %d history entries, and imports %v", again, observationsAgain, importsAgain)
 	}
 	assertStored(t, dataDir, one, two, three)
+}
+
+// The report lists the rejections the import kept, then how many it didn't.
+func TestImportReportListsKeptRejections(t *testing.T) {
+	kept := make([]bulkimport.Rejection, 1000)
+	var listed strings.Builder
+	for i := range kept {
+		kept[i] = bulkimport.Rejection{EntryPath: fmt.Sprintf("a/%d.eml", i), Reason: bulkimport.Empty}
+		fmt.Fprintf(&listed, "  a/%d.eml: empty\n", i)
+	}
+	tests := []struct {
+		name     string
+		rejected int
+		last     string
+	}{
+		{"all kept", 1000, ""},
+		{"some not kept", 2234, "  …and 1234 more.\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := bulkimport.Report{Counts: bulkimport.Counts{Imported: 2, Rejected: tt.rejected, Ignored: 1}, Rejected: kept}
+			var out strings.Builder
+			writeReport(&out, report)
+
+			want := fmt.Sprintf("Imported:   2\nDuplicates: 0\nRejected:   %d\nIgnored:    1\n\nRejected entries:\n", tt.rejected) +
+				listed.String() + tt.last
+			if got := out.String(); got != want {
+				t.Errorf("report = %d bytes ending %q, want %d bytes ending %q", len(got), lastLines(got), len(want), lastLines(want))
+			}
+		})
+	}
+}
+
+// lastLines is the end of a long report.
+func lastLines(report string) string {
+	return report[max(0, len(report)-60):]
 }
 
 // With nothing rejected, an import exits 0, and so does its rerun, which

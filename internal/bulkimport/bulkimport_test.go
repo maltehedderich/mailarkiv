@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -271,12 +273,117 @@ func TestEntriesThatArentRegularFilesAreIgnored(t *testing.T) {
 func legacyType(t *testing.T, block []byte) {
 	t.Helper()
 	block[156] = 0
+	setChecksum(block)
+}
+
+// setChecksum writes the checksum of the tar header at the start of block.
+func setChecksum(block []byte) {
 	copy(block[148:156], "        ")
 	sum := 0
-	for _, b := range block[:512] {
+	for _, b := range block[:tarBlockSize] {
 		sum += int(b)
 	}
 	copy(block[148:156], fmt.Sprintf("%06o\x00 ", sum))
+}
+
+// Go reads a sparse file back at the size its header claims, with zeros for
+// the holes, so a file of a few hundred bytes can claim 2^62 bytes. Check
+// must not read that, and Run ignores sparse files.
+func TestSparseFilesAreIgnored(t *testing.T) {
+	const huge = 1 << 62
+	for name, sparse := range map[string][]byte{
+		"PAX":     paxSparse("a.eml", huge),
+		"old GNU": oldGNUSparse("a.eml", huge),
+	} {
+		plain := newTar(t).raw(sparse).file("b.eml", message(1)).bytes()
+		for fileName, content := range map[string][]byte{
+			"mail.tar":    plain,
+			"mail.tar.gz": gzipped(t, plain),
+		} {
+			t.Run(name+" "+fileName, func(t *testing.T) {
+				file, err := Open(writeArchive(t, fileName, content))
+				if err != nil {
+					t.Fatalf("Open: %v", err)
+				}
+				defer file.Close()
+				checked := make(chan error, 1)
+				go func() { checked <- file.Check() }()
+				select {
+				case err := <-checked:
+					if err != nil {
+						t.Fatalf("Check: %v", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("Check didn't return within 5 seconds")
+				}
+
+				f := newFixture(t)
+				report := f.run(t, context.Background(), file)
+
+				assertNoStop(t, report)
+				assertCounts(t, report, Counts{Imported: 1, Ignored: 1})
+				f.assertImportedOnce(t, f.messages(t), message(1), fileName, "b.eml")
+				if n := f.blobCount(t); n != 1 {
+					t.Errorf("blobs/ holds %d files, want 1", n)
+				}
+				f.assertNoTempFiles(t)
+			})
+		}
+	}
+}
+
+// rawHeader is a tar header block. magic is "ustar\x0000" for POSIX or
+// "ustar  \x00" for GNU.
+func rawHeader(name string, typeflag byte, size int64, magic string) []byte {
+	block := make([]byte, tarBlockSize)
+	copy(block, name)
+	copy(block[100:], "0000600\x00")
+	copy(block[108:], "0000000\x00")
+	copy(block[116:], "0000000\x00")
+	copy(block[124:], fmt.Sprintf("%011o\x00", size))
+	copy(block[136:], "00000000000\x00")
+	block[156] = typeflag
+	copy(block[257:], magic)
+	setChecksum(block)
+	return block
+}
+
+// paxSparse is a sparse file in GNU's PAX format 1.0, as GNU tar writes it:
+// PAX records naming the file and giving its size, then a header with a
+// stand-in name whose data starts with the map of data blocks. The map is
+// empty, so the whole file is a hole.
+func paxSparse(name string, realSize int64) []byte {
+	records := paxRecord("GNU.sparse.major", "1") + paxRecord("GNU.sparse.minor", "0") +
+		paxRecord("GNU.sparse.name", name) + paxRecord("GNU.sparse.realsize", strconv.FormatInt(realSize, 10))
+	content := rawHeader("PaxHeaders/"+name, tar.TypeXHeader, int64(len(records)), "ustar\x0000")
+	content = append(content, padBlock([]byte(records))...)
+	content = append(content, rawHeader("GNUSparseFile.0/"+name, tar.TypeReg, tarBlockSize, "ustar\x0000")...)
+	return append(content, padBlock([]byte("0\n"))...)
+}
+
+// paxRecord is one PAX record, whose length counts its own digits.
+func paxRecord(key, value string) string {
+	rest := " " + key + "=" + value + "\n"
+	n := len(rest)
+	for len(strconv.Itoa(n))+len(rest) != n {
+		n = len(strconv.Itoa(n)) + len(rest)
+	}
+	return strconv.Itoa(n) + rest
+}
+
+// oldGNUSparse is a sparse file in GNU's old format, type 'S', with an empty
+// map, so it stores no data and the whole file is a hole.
+func oldGNUSparse(name string, realSize int64) []byte {
+	block := rawHeader(name, tar.TypeGNUSparse, 0, "ustar  \x00")
+	// The real size, in base 256 because 11 octal digits can't hold it.
+	block[483] = 0x80
+	binary.BigEndian.PutUint64(block[487:495], uint64(realSize))
+	setChecksum(block)
+	return block
+}
+
+func padBlock(data []byte) []byte {
+	return append(data, make([]byte, (tarBlockSize-len(data)%tarBlockSize)%tarBlockSize)...)
 }
 
 // Names are recorded as the archive gives them, made valid UTF-8 and
@@ -459,6 +566,33 @@ func TestRejectedEntriesDontStopTheImport(t *testing.T) {
 		}
 		f.assertNoTempFiles(t)
 	})
+}
+
+// Only the first rejections are kept, so a small file of empty entries with
+// long names can't fill memory. The count stays the total.
+func TestRejectionsKeptAreBounded(t *testing.T) {
+	for _, total := range []int{maxRejectionsKept, maxRejectionsKept + 1} {
+		t.Run(strconv.Itoa(total), func(t *testing.T) {
+			builder := newTar(t)
+			var want []Rejection
+			for i := range total {
+				name := fmt.Sprintf("e/%d.eml", i)
+				builder.file(name, nil)
+				if i < maxRejectionsKept {
+					want = append(want, Rejection{name, Empty})
+				}
+			}
+			builder.file("one.eml", message(1))
+			f := newFixture(t)
+			report := f.importFile(t, writeArchive(t, "mail.tar", builder.bytes()))
+
+			assertNoStop(t, report)
+			assertCounts(t, report, Counts{Imported: 1, Rejected: total})
+			if !slices.Equal(report.Rejected, want) {
+				t.Errorf("kept %d rejections, want the first %d in archive order", len(report.Rejected), len(want))
+			}
+		})
+	}
 }
 
 // longMessage is a message of about size bytes whose lines all differ, so

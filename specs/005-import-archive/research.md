@@ -66,12 +66,13 @@ Each section records a decision, why it was made, and what else was weighed. Fac
 
 ### Which entries count
 
-**Decision**: Folders are skipped and not counted. An entry that isn't a regular file is ignored: symbolic and hard links, character and block devices, FIFOs, PAX global headers, GNU sparse files, and any other type. A regular file whose name doesn't end in `.eml`, ignoring case, is ignored. Every other entry is stored. Tar's regular type is `tar.TypeReg`, never `FileInfo().Mode()`. Go turns the old type `\0` into `TypeReg`, or `TypeDir` for a name ending in `/`. ZIP's regular type is `Mode().IsRegular()` and not a folder.
+**Decision**: Folders are skipped and not counted. An entry that isn't a regular file is ignored: symbolic and hard links, character and block devices, FIFOs, PAX global headers, GNU sparse files (type `S`, or any PAX record whose key starts with `GNU.sparse.`), and any other type. A regular file whose name doesn't end in `.eml`, ignoring case, is ignored. Every other entry is stored. Tar's regular type is `tar.TypeReg`, never `FileInfo().Mode()`. Go turns the old type `\0` into `TypeReg`, or `TypeDir` for a name ending in `/`. ZIP's regular type is `Mode().IsRegular()` and not a folder.
 
 **Rationale**:
 
 - Folders hold nothing. The `xx/yy` layout has up to 65,792 of them, and counting them would bury what the ignored count is for.
 - Links point at other entries or at the host. Storing a link's target would follow it, and storing a hard link's bytes would need the entry it names.
+- Go reads a sparse file back with zeros for its holes, at whatever size its header claims, up to 2^63 bytes, and gives the PAX form the regular type. Those zeros aren't the file's bytes, and a 200-byte tar.gz that claims 2^62 bytes would take years to read.
 - The issue asks for every `.eml` file in any folder, so the layout and the file's own name carry no meaning.
 
 **Alternatives considered**: Counting folders as ignored. Importing every regular file and letting capture's head check refuse what isn't mail, which would list `manifest.json` and `SHA256SUMS` as rejected and exit 3 for a clean MailArkiv export.
@@ -94,7 +95,7 @@ Each section records a decision, why it was made, and what else was weighed. Fac
 
 ### Checking a tar.gz before storing
 
-**Decision**: Before storing anything from a tar.gz, the command reads it once from start to end through the same readers the import uses: every tar header, every entry's data, then the gzip stream to its end. Any damage refuses the file with `The archive ends early or is damaged. Nothing was imported.` and exit 1. Then it rewinds the file and imports. After the tar's end, the import reads the gzip stream to its end again and stops with `archive_damaged` on an error there.
+**Decision**: Before storing anything from a tar.gz, the command reads it once from start to end through the same readers the import uses: every tar header and every entry's stored bytes, then the gzip stream to its end. The tar reader's `Next` reads past each entry's stored bytes and fails when they end early. The check never reads an entry through the tar reader, which would expand a sparse file to its claimed size. Any damage refuses the file with `The archive ends early or is damaged. Nothing was imported.` and exit 1. Then it rewinds the file and imports. After the tar's end, the import reads the gzip stream to its end again and stops with `archive_damaged` on an error there.
 
 **Rationale**: Go checks gzip's CRC-32 and length only at the end of the stream. Checking only after the entries would store entries from damaged bytes first, with no way to say which. Reading the file twice costs little: 3.7 s of the 141 s measured run. The second check at the end catches a file that changed between the two reads.
 
@@ -189,6 +190,14 @@ A duplicate is barely faster than a new message: capture still writes the temp f
 - The web interface shows the same characters as codes such as `U+202E`. The terminal form follows JSON and Go, which operators already read.
 
 **Alternatives considered**: Dropping the characters, which makes two names print the same. Go's `%q`, which wraps every name in quotes and escapes `"` too, so no name prints as the archive file gives it.
+
+### Listing rejected entries
+
+**Decision**: `bulkimport.Run` keeps the first 1,000 rejections. The report lists them, then `…and N more.` when more were rejected. `Rejected` counts them all. The command writes the report line by line.
+
+**Rationale**: A rejection keeps its recorded name, up to 1,000 characters or about 4 KB, and building the report as one string copies every name again. Empty entries with long names compress far better than that. With every rejection kept, a 2.6 MB tar.gz of 80,000 empty entries, each named with 1,000 four-byte characters, made the import peak at 2.1 GB of memory: about 790 bytes per byte of the file, on a host the server shares. With the bound, the same file peaked at 30 MB. Past 1,000 rejections, the problem is the archive file as a whole, and the first 1,000 show what it is.
+
+**Alternatives considered**: Writing each rejection to stderr or to a file as it happens. Memory stays bounded, but the list leaves the report, and the operator must find it in a second stream or file.
 
 ### Progress
 

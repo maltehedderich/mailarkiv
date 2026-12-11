@@ -229,6 +229,7 @@ description: "Task list for importing an archive file"
 - [x] T050 Run quickstart scenario 9, a 30,444-entry tar.gz, and scenario 10, the migration at 1,000,000 history entries, on a host with 4 cores and 8 GiB. Replace the two `measured` comments in [research.md](research.md) with the numbers. If the import is too slow to use, stop and plan batching as its own change
 - [x] T051 Run the remaining quickstart scenarios by hand and record any difference from their expected output in the pull request
 - [x] T052 Check every local link in the changed documents, and that the spec, plan, contracts, and operator guide agree on scope, words, and exit codes
+- [x] T053 Fix two ways a hostile archive file could exhaust the host. `File.Check` in `internal/bulkimport/file.go` skips each entry with the tar reader's `Next` instead of reading it, which for a GNU sparse file meant up to 2^63 bytes of zeros. `Run` ignores sparse files, type `S` or with a `GNU.sparse.` PAX record, and keeps only the first 1,000 rejections, and `cmd/mailarkiv/import.go` ends the list with `…and N more.`. Tests build both sparse forms by hand as tar and tar.gz, import 1,000 and 1,001 empty entries, and check the report with 1,000 and 2,234 rejections
 
 **Checkpoint**: `mise run check` passes. SC-011 and SC-012 have numbers in research.md, or a stated gap.
 
