@@ -3,11 +3,14 @@ import type { AddressInfo } from "node:net";
 
 import { expect, test, type Page, type Response } from "@playwright/test";
 
+import { importRead } from "./support/archive";
+import { startExportGate } from "./support/exportgate";
 import { startServer, type TestServer } from "./support/server";
 import { openImport, openMessages } from "./support/views";
 
 // Direct requests without a session are tested in Go using the route table.
-// These tests cover browser session behavior.
+// These tests cover browser session behavior and requests another site makes
+// from a signed-in administrator's browser.
 
 const EMAIL = "admin@example.test";
 const PASSWORD = "correct horse battery";
@@ -71,11 +74,11 @@ async function submitSignIn(page: Page, email: string, password: string) {
 }
 
 /** Opens the app with no session and signs in from the sign-in page. */
-async function signInFromStart(page: Page) {
-  await page.goto(server.origin);
-  await expect(page).toHaveURL(`${server.origin}/sign-in`);
+async function signInFromStart(page: Page, origin = server.origin) {
+  await page.goto(origin);
+  await expect(page).toHaveURL(`${origin}/sign-in`);
   await submitSignIn(page, EMAIL, PASSWORD);
-  await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(page).toHaveURL(`${origin}/`);
 }
 
 /** Imports one file, then returns to the message list. */
@@ -219,6 +222,130 @@ test("another site can't show a preview or an attachment in a frame", async ({
   }
 });
 
+// A signed-in administrator visits another site whose form posts an export
+// of a real message. MailArkiv refuses it before reading the session or the
+// body, and nothing downloads.
+test("another site's form can't start an export", async ({ page }) => {
+  await server.createAccount(EMAIL, PASSWORD);
+  await signInFromStart(page);
+  const ids = await importRead(page, server, [
+    { name: "synthetic.eml", content: CONTENT },
+  ]);
+  // A form can't send JSON, but a text/plain one comes close. This sends
+  // {"message_ids":[id],"x":"="}.
+  const field = `{"message_ids":[${ids.get("synthetic.eml")}],"x":"`;
+  const other = await serveOtherSite(
+    `<form method="post" enctype="text/plain" action="${server.origin}/api/exports">` +
+      `<input type="hidden" name='${field}' value='"}'>` +
+      `<button>Export</button></form>`,
+  );
+  try {
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await page.goto(other.origin);
+    const answered = page.waitForResponse(`${server.origin}/api/exports`);
+
+    await page.getByRole("button", { name: "Export" }).click();
+
+    const answer = await answered;
+    expect(answer.request().method()).toBe("POST");
+    expect(answer.status()).toBe(403);
+    expect(await answer.json()).toEqual({ error: "cross_origin" });
+    expect(answer.headers()["content-disposition"]).toBeUndefined();
+    expect(downloads).toBe(0);
+  } finally {
+    await other.close();
+  }
+});
+
+// While the administrator's own tab waits for an export's file, another site
+// links to the file and frames it. Neither gets the file or takes it, so the
+// tab's own download still completes. The gate holds the tab's request until
+// the other site's requests have been answered.
+test("another site can't fetch or frame an export's file", async ({ page }) => {
+  await server.createAccount(EMAIL, PASSWORD);
+  const gate = await startExportGate(server.origin);
+  try {
+    await signInFromStart(page, gate.origin);
+    await importRead(page, server, [
+      { name: "synthetic.eml", content: CONTENT },
+    ]);
+    await page.reload();
+    await expect(rowLinks(page)).toHaveCount(1);
+    await page.getByRole("checkbox", { name: "Select this page" }).check();
+
+    gate.holdFile();
+    const started = page.waitForResponse(
+      (answer) =>
+        answer.url() === `${gate.origin}/api/exports` &&
+        answer.request().method() === "POST",
+    );
+    const saved = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const { export: record } = (await (await started).json()) as {
+      export: { file_address: string };
+    };
+    await expect.poll(() => gate.files).toBe(1);
+
+    const file = `${server.origin}${record.file_address}`;
+    const other = await serveOtherSite(
+      `<a href="${file}" download>Get the export</a>` +
+        `<iframe title="Framed export" src="${file}"></iframe>`,
+    );
+    try {
+      const visitor = await page.context().newPage();
+      const answers: Response[] = [];
+      let downloads = 0;
+      visitor.on("response", (answer) => {
+        if (answer.url() === file) answers.push(answer);
+      });
+      visitor.on("download", () => downloads++);
+      const refused = visitor.waitForEvent(
+        "requestfailed",
+        (request) => request.url() === file,
+      );
+
+      await visitor.goto(other.origin);
+
+      // MailArkiv answered the frame, so the browser's refusal is what kept
+      // it empty.
+      expect((await refused).failure()?.errorText).toBe(
+        "net::ERR_BLOCKED_BY_RESPONSE",
+      );
+      await expect
+        .poll(() => visitor.frames().map((frame) => frame.url()))
+        .toEqual([`${other.origin}/`, "chrome-error://chromewebdata/"]);
+
+      const followed = visitor.waitForResponse(file);
+      await visitor.getByRole("link", { name: "Get the export" }).click();
+      // The page shows the link's answer, a JSON error. The frame's answer
+      // was never shown, so its body can't be read.
+      expect(await (await followed).json()).toHaveProperty("error");
+
+      expect(answers).toHaveLength(2);
+      for (const answer of answers) {
+        expect([401, 403]).toContain(answer.status());
+        expect(answer.headers()["content-disposition"]).toBeUndefined();
+        expect(answer.headers()["content-security-policy"]).toContain(
+          "frame-ancestors 'none'",
+        );
+      }
+      expect(downloads).toBe(0);
+    } finally {
+      await other.close();
+    }
+
+    gate.releaseFile();
+    const download = await saved;
+    expect(await download.failure()).toBeNull();
+    await expect(
+      page.getByRole("region", { name: "Notifications" }),
+    ).toContainText("Sent");
+  } finally {
+    await gate.close();
+  }
+});
+
 // While the request runs, the button says so and keeps
 // focus, and a second press doesn't send the form again.
 test("sign-in shows that it's working and sends the form once", async ({
@@ -254,18 +381,26 @@ test("sign-in shows that it's working and sends the form once", async ({
 });
 
 /** Serves a page on another origin that frames each of `urls`. */
-async function serveFramingPage(
+function serveFramingPage(
   ...urls: string[]
 ): Promise<{ origin: string; close(): Promise<void> }> {
-  const frames = urls
-    .map(
-      (url, index) =>
-        `<iframe title="Framed ${index + 1}" src="${url}"></iframe>`,
-    )
-    .join("");
+  return serveOtherSite(
+    urls
+      .map(
+        (url, index) =>
+          `<iframe title="Framed ${index + 1}" src="${url}"></iframe>`,
+      )
+      .join(""),
+  );
+}
+
+/** Serves a page with `body` on another origin. */
+async function serveOtherSite(
+  body: string,
+): Promise<{ origin: string; close(): Promise<void> }> {
   const framer = createServer((_request, response) => {
     response.writeHead(200, { "Content-Type": "text/html" });
-    response.end(`<!doctype html><title>Another site</title>${frames}`);
+    response.end(`<!doctype html><title>Another site</title>${body}`);
   });
   await new Promise<void>((resolve) =>
     framer.listen(0, "127.0.0.1", () => resolve()),

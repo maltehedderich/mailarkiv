@@ -343,17 +343,17 @@ Writing these tasks against the code at commit `a2d1237` exposed places where th
 
 > **NOTE: Write these tests first, and ensure they fail before implementation.**
 
-- [ ] T073 [P] [US3] Write `TestExportAccess` in `internal/web/exports_access_test.go`
+- [X] T073 [P] [US3] Write `TestExportAccess` in `internal/web/exports_access_test.go`
   - For the five new routes, no session, an expired session on the injected clock, and a signed-out one get 401 `no_session` with no `Content-Disposition`. A redirect would make the browser save the sign-in page as the export
   - A cross-site POST to `/api/exports` and to `/api/search/ids` gets 403 `cross_origin` before the session check, with no record and no log line, as `TestForgedSearchAndRebuildAreRefused` checks other forms
   - Two administrators each export a message the other imported, and each gets 201 and the file (US3 scenario 5). The second administrator can read the first's state, and can't fetch the first's file
   - Every refusal's body is only its JSON error: it holds no `PK\x03\x04`, no sample's bytes, and no manifest field. The file answer and every refusal carry `frame-ancestors 'none'`
-- [ ] T074 [P] [US3] Run `TestEveryRouteDeniesWithoutSession`, `TestEverySignedInRouteFailsClosedWhenTheCatalogFails`, and `TestOnlyTheAllowlistIsPublic` in `internal/web/access_test.go`, and extend them where they list routes or bodies, so they cover the five new routes
-- [ ] T075 [P] [US3] Extend `frontend/tests/e2e/access.spec.ts` with a page on another origin, as `serveFramingPage` serves one: a form that POSTs `message_ids` to `/api/exports` is refused and nothing downloads; a link to the file address of an export started in the administrator's tab, held by the gate, saves nothing, and the export can still be fetched by its own tab; and a frame of a file address is refused
+- [X] T074 [P] [US3] Run `TestEveryRouteDeniesWithoutSession`, `TestEverySignedInRouteFailsClosedWhenTheCatalogFails`, and `TestOnlyTheAllowlistIsPublic` in `internal/web/access_test.go`, and extend them where they list routes or bodies, so they cover the five new routes
+- [X] T075 [P] [US3] Extend `frontend/tests/e2e/access.spec.ts` with a page on another origin, as `serveFramingPage` serves one: a form that POSTs `message_ids` to `/api/exports` is refused and nothing downloads; a link to the file address of an export started in the administrator's tab, held by the gate, saves nothing, and the export can still be fetched by its own tab; and a frame of a file address is refused
 
 ### Implementation for User Story 3
 
-- [ ] T076 [US3] Fix in `internal/web/exports.go`, `internal/web/selectall.go`, or `internal/web/web.go` whatever T073 to T075 find. The tests must pass unchanged
+- [X] T076 [US3] Fix in `internal/web/exports.go`, `internal/web/selectall.go`, or `internal/web/web.go` whatever T073 to T075 find. The tests must pass unchanged
 
 **Checkpoint**: `mise run check` passes. SC-004 holds.
 

@@ -676,7 +676,8 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 		if route.Method == http.MethodGet {
 			continue
 		}
-		method, path := route.Method, routePath(route, id, sourceID)
+		// GET routes are skipped, so no path needs an export's ID.
+		method, path := route.Method, routePath(route, id, sourceID, "")
 		if method == "" {
 			// The static files' route takes every method, and only GET and HEAD
 			// are served.
@@ -692,7 +693,7 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 					change = both(session, forgery.change)
 				}
 				t.Run(name, func(t *testing.T) {
-					forged := requestBody(t, route, double.Addr())
+					forged := requestBody(t, route, id, double.Addr())
 					if path == "/api/session" && method == http.MethodPost {
 						forged = strings.NewReader(`{"email":"admin@example.test","password":"correct horse battery"}`)
 					}

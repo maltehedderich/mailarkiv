@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/imaptest"
 )
 
@@ -28,21 +29,25 @@ func concretePath(path string, id int64) string {
 	return wildcard.ReplaceAllString(path, strconv.FormatInt(id, 10))
 }
 
-// routePath fills a route's wildcards: with sourceID under /api/sources, and
-// with messageID elsewhere.
-func routePath(route Route, messageID, sourceID int64) string {
-	if strings.HasPrefix(route.Path, "/api/sources/") {
+// routePath fills a route's wildcards: with sourceID under /api/sources/,
+// with exportID under /api/exports/, and with messageID elsewhere.
+func routePath(route Route, messageID, sourceID int64, exportID string) string {
+	switch {
+	case strings.HasPrefix(route.Path, "/api/sources/"):
 		return concretePath(route.Path, sourceID)
+	case strings.HasPrefix(route.Path, "/api/exports/"):
+		return wildcard.ReplaceAllLiteralString(route.Path, exportID)
 	}
 	return concretePath(route.Path, messageID)
 }
 
 // requestBody is what a direct request to the route sends, so a request
-// that got through would change something: a valid source for the source
-// routes, for the mailbox at addr, and new mail for any other route that
-// takes a body. The host is localhost, so a source for 127.0.0.1 isn't a
-// duplicate. An empty addr stands for port 993.
-func requestBody(t *testing.T, route Route, addr string) io.Reader {
+// that got through would change or reveal something: a valid source for the
+// source routes, for the mailbox at addr; an export of messageID; a Select
+// all of every message; and new mail for any other route that takes a body.
+// The host is localhost, so a source for 127.0.0.1 isn't a duplicate. An
+// empty addr stands for port 993.
+func requestBody(t *testing.T, route Route, messageID int64, addr string) io.Reader {
 	t.Helper()
 	port := 993
 	if addr != "" {
@@ -68,6 +73,10 @@ func requestBody(t *testing.T, route Route, addr string) io.Reader {
 		return strings.NewReader(`{"name":"Changed directly","folders":["INBOX","Sent directly"]}`)
 	case "POST /api/sources/{id}/check":
 		return strings.NewReader(`{}`)
+	case "POST /api/exports":
+		return strings.NewReader(exportBody(messageID))
+	case "POST /api/search/ids":
+		return strings.NewReader(idsBody(t, nil))
 	}
 	if route.Method == http.MethodPost && !strings.HasPrefix(route.Path, "/api/sources/") {
 		return bytes.NewReader(mail("sent without a session"))
@@ -154,6 +163,7 @@ func TestEveryRouteDeniesWithoutSession(t *testing.T) {
 		t.Fatalf("import = %d %s, want 201", response.StatusCode, body)
 	}
 	id := messageID(t, body)
+	started := h.startExport(t, valid, id)
 
 	signedOut := h.signInToken(t, "admin@example.test")
 	response, body = h.do(t, http.MethodDelete, "/api/session", withSession(signedOut))
@@ -179,16 +189,17 @@ func TestEveryRouteDeniesWithoutSession(t *testing.T) {
 
 	before := h.counts(t)
 	sourcesBefore := h.sourceState(t)
+	logBefore := h.log.String()
 	var checked int
 	for _, route := range Routes() {
 		if route.Access != SignedIn {
 			continue
 		}
 		checked++
-		path := routePath(route, id, sourceID)
+		path := routePath(route, id, sourceID, started.ID)
 		for _, tt := range without {
 			t.Run(route.pattern()+"/"+tt.name, func(t *testing.T) {
-				response, body := h.send(t, route.Method, path, requestBody(t, route, double.Addr()), tt.change)
+				response, body := h.send(t, route.Method, path, requestBody(t, route, id, double.Addr()), tt.change)
 
 				want := noSession
 				if route.Path == "/api/messages/{id}/html" {
@@ -214,12 +225,17 @@ func TestEveryRouteDeniesWithoutSession(t *testing.T) {
 	if n := double.Logins(); n != 1 {
 		t.Errorf("the double saw %d LOGIN commands, want 1: the source's own", n)
 	}
+	if lines := requestLines(h.log.String(), logBefore); len(lines) > 0 {
+		t.Errorf("the denied requests logged %q", lines)
+	}
 
 	// The valid session still works, so the denials above weren't about it.
 	response, body = h.do(t, http.MethodGet, "/api/session", valid)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/session with a valid session = %d %s", response.StatusCode, body)
 	}
+	// No denied request took the export's file.
+	exporttest.Check(t, h.fetchExport(t, valid, started))
 }
 
 // Each leak marker sits in one place a mail route could answer from. They're
@@ -646,7 +662,7 @@ func TestEverySignedInRouteFailsClosedWhenTheCatalogFails(t *testing.T) {
 		path := concretePath(route.Path, 1)
 		t.Run(route.pattern(), func(t *testing.T) {
 			change := both(session, withHeader("Sec-Fetch-Mode", "navigate"), withHeader("Referer", h.server.URL+"/"))
-			response, body := h.send(t, route.Method, path, requestBody(t, route, ""), change)
+			response, body := h.send(t, route.Method, path, requestBody(t, route, 1, ""), change)
 
 			assertJSONResponse(t, response, body, http.StatusInternalServerError, `{"error":"internal_error"}`)
 			if ran.Load() {
