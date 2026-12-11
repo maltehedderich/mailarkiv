@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -90,12 +91,23 @@ func (r importResult) assertEnded(t *testing.T, code int, stdout, stderrText str
 	}
 }
 
+// progressLine is the form of a progress line. Whether one appears depends
+// on how fast the host stores entries, so stderrText checks its form and
+// leaves it out.
+var progressLine = regexp.MustCompile(`^So far: imported \d+, duplicates \d+, rejected \d+, ignored \d+\.\n$`)
+
 func (r importResult) stderrText(t *testing.T) string {
 	t.Helper()
 	var text strings.Builder
 	for line := range strings.Lines(r.stderr) {
 		if strings.HasPrefix(line, "{") {
 			logEntries(t, line)
+			continue
+		}
+		if strings.HasPrefix(line, "So far: ") {
+			if !progressLine.MatchString(line) {
+				t.Errorf("progress line %q has the wrong form", line)
+			}
 			continue
 		}
 		text.WriteString(line)
