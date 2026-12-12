@@ -10,22 +10,22 @@
     "#lib/*": "./src/lib/*"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.14.1",
     "@fontsource-variable/geist-mono": "5.3.0",
     "@fontsource-variable/inter": "5.3.0",
-    "@iconify-json/lucide": "1.2.151",
-    "@playwright/test": "1.65.0",
+    "@iconify-json/lucide": "1.2.164",
+    "@playwright/test": "1.65.2",
     "@sveltejs/adapter-static": "4.0.1",
-    "@sveltejs/kit": "3.1.1",
-    "@sveltejs/vite-plugin-svelte": "7.3.1",
-    "@types/node": "26.6.6",
-    "prettier": "3.9.10",
-    "prettier-plugin-svelte": "4.1.1",
-    "svelte": "5.57.3",
-    "svelte-check": "4.7.8",
+    "@sveltejs/kit": "3.5.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/node": "26.6.11",
+    "prettier": "3.10.2",
+    "prettier-plugin-svelte": "4.2.0",
+    "svelte": "5.60.2",
+    "svelte-check": "4.7.9",
     "typescript": "6.0.3",
     "unplugin-icons": "24.0.0",
-    "vite": "8.3.6",
-    "vitest": "5.1.0"
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
   }
 }
