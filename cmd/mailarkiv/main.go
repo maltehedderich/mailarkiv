@@ -19,11 +19,13 @@ const (
   mailarkiv account create --data-dir DIR EMAIL
   mailarkiv account set-password --data-dir DIR EMAIL
   mailarkiv key create --data-dir DIR PATH
+  mailarkiv import --data-dir DIR --source LABEL FILE
 
 Options:
   --data-dir DIR   Directory that holds the archive. Required.
   --listen ADDR    Address to listen on. Default: ` + defaultListen + `
   --key-file PATH  Key for stored IMAP passwords. Required for collection.
+  --source LABEL   Label for an import's history entries, such as the archiver's name.
 
 The account commands ask for the password. Without a terminal, they read one
 line from stdin. The password is never an argument.
@@ -47,6 +49,8 @@ func run(args []string) int {
 		return account(args[1:])
 	case "key":
 		return key(args[1:])
+	case "import":
+		return importArchive(args[1:])
 	case "parse-worker":
 		// Internal, so the usage text doesn't name it. The server starts it
 		// with pipes; someone typing it at a terminal gets the usage text.

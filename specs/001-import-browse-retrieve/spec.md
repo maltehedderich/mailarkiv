@@ -38,7 +38,7 @@ An administrator imports an `.eml` file, sees it listed, and downloads a byte-id
 | Account management in the web interface, account removal                           | No issue owns this yet |
 | Changing an account's email address                                                | No issue owns this yet |
 | Email sent by MailArkiv, such as address checks or password reset                  | No issue owns this yet |
-| Importing several `.eml` files at once                                             | No issue owns this yet |
+| Importing several `.eml` files at once                                             | Feature 005 (#31)      |
 | Audit entries for sign-in, listing, or download                                    | Not planned in the MVP |
 
 ## User Scenarios & Testing *(mandatory)*

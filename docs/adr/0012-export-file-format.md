@@ -36,7 +36,7 @@ manifest.json             always last
 
 [The slice's contract](../../specs/004-export-selected-mail/contracts/export-file.md) lists every field. The operator guide repeats it for readers outside the project.
 
-**Version rule:** a change keeps every version 1 field readable as written, or raises `format_version`. Readers ignore fields they don't know, so adding a field doesn't raise the version.
+**Version rule:** a change keeps every version 1 field readable as written, or raises `format_version`. Readers ignore fields they don't know and skip history entries whose `kind` they don't know, so adding a field or a history kind, such as `archive_import`, doesn't raise the version.
 
 **A complete file:** the ZIP opens, `manifest.json` is present and valid JSON, and its `result` is `complete`. Because the manifest comes last, a file cut before its last byte has no complete manifest. A file cut after it lacks the ZIP's end records, which `unzip` and Go's reader read first. `bsdtar` and other readers that go entry by entry from the start don't need them.
 

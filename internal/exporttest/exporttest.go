@@ -81,8 +81,8 @@ type Message struct {
 	History         []HistoryEntry `json:"history"`
 }
 
-// HistoryEntry is an import or a collection. The other kind's fields are
-// absent from the JSON and zero here.
+// HistoryEntry is an import, a collection, or an archive import. The other
+// kinds' fields are absent from the JSON and zero here.
 type HistoryEntry struct {
 	Kind       string    `json:"kind"`
 	RecordedAt time.Time `json:"recorded_at"`
@@ -93,6 +93,10 @@ type HistoryEntry struct {
 	Source     *Source    `json:"source"`
 	Folder     string     `json:"folder"`
 	ReceivedAt *time.Time `json:"received_at"`
+	// Archive import only.
+	SourceLabel string `json:"source_label"`
+	ArchiveName string `json:"archive_name"`
+	EntryPath   string `json:"entry_path"`
 }
 
 type Source struct {
@@ -530,6 +534,9 @@ var (
 		"kind": {}, "recorded_at": {time: true}, "source": {}, "folder": {},
 		"received_at": {null: true, time: true},
 	}
+	archiveImportFields = map[string]rule{
+		"kind": {}, "recorded_at": {time: true}, "source_label": {}, "archive_name": {}, "entry_path": {},
+	}
 	sourceFields = map[string]rule{"name": {}, "server": {}, "user_name": {}, "removed": {}}
 )
 
@@ -592,8 +599,11 @@ func checkHistoryEntry(raw json.RawMessage, where string) error {
 		}
 		_, err = object(entry["source"], where+".source", sourceFields)
 		return err
+	case "archive_import":
+		_, err := object(raw, where, archiveImportFields)
+		return err
 	default:
-		return fmt.Errorf("%s has kind %q, want import or collection", where, kind.Kind)
+		return fmt.Errorf("%s has kind %q, want import, collection, or archive_import", where, kind.Kind)
 	}
 }
 

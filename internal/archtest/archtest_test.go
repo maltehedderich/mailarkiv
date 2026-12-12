@@ -26,6 +26,7 @@ var allowedImports = map[string][]string{
 		"frontend",
 		"internal/archive",
 		"internal/buildinfo",
+		"internal/bulkimport",
 		"internal/collect",
 		"internal/export",
 		"internal/fault",
@@ -48,6 +49,9 @@ var allowedImports = map[string][]string{
 		"internal/search",
 	},
 	"internal/archive": {"internal/opstatus", "internal/sqlitedb", "internal/fault"},
+	// Reads archive files and stores their entries through archive's capture.
+	// opstatus names the capture failures it maps.
+	"internal/bulkimport": {"internal/archive", "internal/opstatus"},
 	"internal/collect": {
 		"internal/archive",
 		"internal/opstatus",
@@ -209,6 +213,7 @@ func TestModuleRules(t *testing.T) {
 		"cmd/mailarkiv", "internal/web", "internal/sqlitedb", "internal/opstatus",
 		"internal/collect", "internal/passwordkey", "internal/imaptest",
 		"internal/imaptest/cmd/imaptestserver", "internal/processing", "internal/exporttest",
+		"internal/bulkimport",
 	} {
 		if !visited[module] {
 			t.Errorf("the walk didn't reach %s, only %v", module, visited)
@@ -323,6 +328,14 @@ func TestCheckerCatchesEachImportRule(t *testing.T) {
 		{"cmd/mailarkiv", "internal/exporttest"},
 		{"internal/exporttest", "internal/archive"},
 		{"internal/exporttest", "internal/export"},
+		{"internal/bulkimport", "internal/sqlitedb"},
+		{"internal/bulkimport", "internal/collect"},
+		{"internal/bulkimport", "internal/fault"},
+		{"internal/bulkimport", "internal/web"},
+		{"internal/bulkimport", "internal/processing"},
+		{"internal/archive", "internal/bulkimport"},
+		{"internal/web", "internal/bulkimport"},
+		{"internal/collect", "internal/bulkimport"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.module+" imports "+tt.target, func(t *testing.T) {
@@ -396,6 +409,9 @@ func TestCheckerAllowsTheDeclaredImports(t *testing.T) {
 		{"internal/export", "internal/fault"},
 		{"internal/web", "internal/export"},
 		{"cmd/mailarkiv", "internal/export"},
+		{"internal/bulkimport", "internal/archive"},
+		{"internal/bulkimport", "internal/opstatus"},
+		{"cmd/mailarkiv", "internal/bulkimport"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.module+" imports "+tt.target, func(t *testing.T) {

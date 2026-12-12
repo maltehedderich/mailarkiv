@@ -134,6 +134,12 @@ func readHistories(ctx context.Context, tx *sql.Tx, selected string, items []Ite
 			return invalidText(messageID, "account_email")
 		case row.fileName.Valid && !utf8.ValidString(row.fileName.String):
 			return invalidText(messageID, "file_name")
+		case row.sourceLabel.Valid && !utf8.ValidString(row.sourceLabel.String):
+			return invalidText(messageID, "source_label")
+		case row.archiveName.Valid && !utf8.ValidString(row.archiveName.String):
+			return invalidText(messageID, "archive_name")
+		case row.entryPath.Valid && !utf8.ValidString(row.entryPath.String):
+			return invalidText(messageID, "entry_path")
 		}
 		entry, err := row.entry()
 		if err != nil {

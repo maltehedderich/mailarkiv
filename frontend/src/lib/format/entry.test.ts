@@ -5,7 +5,8 @@ import type { Observation } from "#lib/api.js";
 import { entryName } from "./entry";
 
 // A row names its message by the latest entry: an import by its file name,
-// and a collection by its source name and folder.
+// a collection by its source name and folder, and an archive import by its
+// label and the entry's path inside the archive.
 
 const source = {
   id: 3,
@@ -45,6 +46,17 @@ describe("entryName", () => {
       receivedAt: "2026-11-08T09:07:55.000Z",
     };
     expect(entryName(entry)).toBe("Anna, Entwürfe");
+  });
+
+  test("an archive import is named by its label and entry path", () => {
+    const entry: Observation = {
+      sourceType: "archive_import",
+      observedAt: "2026-12-11T10:02:03.456Z",
+      sourceLabel: "MailArchiva",
+      archiveName: "export.tar.gz",
+      entryPath: "ab/cd/1234.eml",
+    };
+    expect(entryName(entry)).toBe("MailArchiva, ab/cd/1234.eml");
   });
 
   test("a removed source keeps its name", () => {

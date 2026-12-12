@@ -72,6 +72,14 @@ type collectionEntryJSON struct {
 	ReceivedAt *string         `json:"received_at"`
 }
 
+type archiveImportEntryJSON struct {
+	SourceType  string `json:"source_type"`
+	ObservedAt  string `json:"observed_at"`
+	SourceLabel string `json:"source_label"`
+	ArchiveName string `json:"archive_name"`
+	EntryPath   string `json:"entry_path"`
+}
+
 type entrySourceJSON struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
@@ -147,6 +155,14 @@ func (s *server) encodeEntries(ctx context.Context, entries []archive.Entry) ([]
 				},
 				Folder:     label.Folder,
 				ReceivedAt: receivedAt,
+			}
+		case archive.ArchiveImportEntry:
+			encoded[i] = archiveImportEntryJSON{
+				SourceType:  "archive_import",
+				ObservedAt:  formatTime(entry.ObservedAt),
+				SourceLabel: entry.SourceLabel,
+				ArchiveName: entry.ArchiveName,
+				EntryPath:   entry.EntryPath,
 			}
 		default:
 			return nil, fmt.Errorf("unknown entry %T", entry)

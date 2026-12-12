@@ -3,10 +3,12 @@ package processing
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
@@ -32,30 +34,45 @@ func newProcessingFixture(t *testing.T) *processingFixture {
 
 func newProcessingFixtureWith(t *testing.T, workers int, limit time.Duration, command func() *exec.Cmd) *processingFixture {
 	t.Helper()
-	dataDir := filepath.Join(t.TempDir(), "data")
-	if err := os.Mkdir(dataDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
 	logger, log := newLogger()
-	status := opstatus.New(logger, time.Now)
-	a, err := archive.Open(dataDir, db, status, logger, time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pool, err := NewPool(workers, limit, command, logger)
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
 	}
 	t.Cleanup(pool.Close)
+	return newProcessingFixtureOn(t, pool, logger, log)
+}
+
+// newProcessingFixtureOn opens a new data directory whose processing reads
+// through pool.
+func newProcessingFixtureOn(t *testing.T, pool *Pool, logger *slog.Logger, log *lockedBuffer) *processingFixture {
+	t.Helper()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, a, status := openArchive(t, dataDir, logger)
 	return &processingFixture{
 		t: t, dataDir: dataDir, db: db, archive: a, status: status, pool: pool,
 		processor: New(a, pool, logger), log: log,
 	}
+}
+
+// openArchive opens the catalog and the archive in dataDir, as each process
+// that captures does for itself.
+func openArchive(t *testing.T, dataDir string, logger *slog.Logger) (*sqlitedb.DB, *archive.Archive, *opstatus.Status) {
+	t.Helper()
+	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	status := opstatus.New(logger, time.Now)
+	a, err := archive.Open(dataDir, db, status, logger, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db, a, status
 }
 
 func (f *processingFixture) importBytes(original []byte) archive.Stored {
@@ -204,6 +221,38 @@ func TestProcessingWakesOnCapture(t *testing.T) {
 	if got := f.processing(withProblem).seq; got != 2 {
 		t.Errorf("the second message has processed_seq %d, want 2", got)
 	}
+}
+
+// The import command captures through its own catalog connections and
+// archive, so no capture signal reaches the server's processing. Idle
+// processing still finds the message within the 5 s poll.
+func TestProcessingFindsAnotherProcessCapture(t *testing.T) {
+	// Workers are processes, so the pool stays outside the bubble: a bubbled
+	// goroutine waiting on a worker would stop the fake clock for good.
+	pool := newTestPool(t, 1, slogDiscard())
+	synctest.Test(t, func(t *testing.T) {
+		logger, log := newLogger()
+		f := newProcessingFixtureOn(t, pool, logger, log)
+		f.run()
+		synctest.Wait() // Processing found nothing and is idle.
+
+		_, importer, _ := openArchive(t, f.dataDir, slogDiscard())
+		result, err := importer.Import(context.Background(), bytes.NewReader(plainFixture(t, "plain-text.eml")),
+			archive.ImportMeta{AccountEmail: "admin@example.test"})
+		stored, ok := result.(archive.Stored)
+		if err != nil || !ok || stored.Outcome != archive.Archived {
+			t.Fatalf("import in another process gave %#v, %v; want Stored as Archived", result, err)
+		}
+
+		start := time.Now()
+		for f.processing(stored.Message.ID).state != "processed" {
+			if time.Since(start) > 6*time.Second {
+				t.Fatalf("the message is %s 6 s after another process stored it, want processed",
+					f.processing(stored.Message.ID).state)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 }
 
 func TestProcessingSkipsMissingOriginal(t *testing.T) {

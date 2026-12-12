@@ -106,12 +106,8 @@ func runAccountCommand(args []string, command accountCommand) int {
 	if err != nil {
 		return refuse(fmt.Sprintf("The data directory couldn't be read: %v", err))
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return refuse("The data directory's owner couldn't be read.")
-	}
-	if err := checkOwner(stat.Uid, os.Geteuid()); err != nil {
-		return refuse(msgNotOwner)
+	if refusal := ownerRefusal(info); refusal != "" {
+		return refuse(refusal)
 	}
 
 	password, err := readPassword()
@@ -146,6 +142,19 @@ func runAccountCommand(args []string, command accountCommand) int {
 	}
 	fmt.Printf(command.done, address)
 	return 0
+}
+
+// ownerRefusal returns the refusal for a data directory that the current user
+// doesn't own, or "".
+func ownerRefusal(info os.FileInfo) string {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "The data directory's owner couldn't be read."
+	}
+	if err := checkOwner(stat.Uid, os.Geteuid()); err != nil {
+		return msgNotOwner
+	}
+	return ""
 }
 
 // checkOwner allows only the data directory's owner. Root is refused on another
