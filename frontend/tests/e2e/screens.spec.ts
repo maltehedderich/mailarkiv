@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
@@ -12,15 +11,8 @@ import {
   SELECTION_KEY,
 } from "../../src/lib/selection/rules";
 import { packTarGz } from "./support/archivefile";
-import { startImap, type ImapServer } from "./support/imap";
 import { runImport, startServer, type TestServer } from "./support/server";
-import {
-  connect,
-  expectState,
-  folderChoice,
-  MAILBOX,
-  REMOVAL_WARNING,
-} from "./support/sources";
+import { expectNoSidewaysScroll } from "./support/sources";
 import {
   historyButton,
   messageSheet,
@@ -29,6 +21,7 @@ import {
   viewedId,
 } from "./support/view";
 import { openImport, openMessages } from "./support/views";
+import { expectAccessible } from "./support/wcag";
 
 // Every screen works by keyboard, at 360 px with no sideways scroll, and
 // meets WCAG 2.2 AA in both themes. Data that didn't arrive says so and
@@ -93,14 +86,6 @@ const FAILED_LOAD = "This page couldn't be loaded.";
 const PAGE_FAILED = "This page couldn't be loaded";
 /** The code SvelteKit fetches for a page the tab hasn't opened yet. */
 const PAGE_CODE = "**/_app/immutable/nodes/**";
-const WCAG_22_AA = [
-  "wcag2a",
-  "wcag2aa",
-  "wcag21a",
-  "wcag21aa",
-  "wcag22a",
-  "wcag22aa",
-];
 
 let server: TestServer;
 
@@ -645,55 +630,15 @@ async function visitEveryScreen(
   await page.unroute("**/api/messages*");
 }
 
-async function expectNoAxeViolations(page: Page, screen: string) {
-  // A toast fades in and the drawer slides in. Mid-way, colours are lighter
-  // than they rest at, so measure once they've arrived. A cancelled animation
-  // belongs to an element that has gone, so it has nothing to wait for.
-  await page.evaluate(() =>
-    Promise.allSettled(
-      document.getAnimations().map((animation) => animation.finished),
-    ),
-  );
-  // The only frame is the message preview. It holds the sender's HTML, which
-  // isn't the interface's to fix, and its sandbox stops axe's timers, so a
-  // run inside it never ends. Legacy mode is the one that passes iframes:
-  // false to axe, which then checks the frame element but not its contents.
-  // options replaces what withTags set, so it comes first.
-  const { violations } = await new AxeBuilder({ page })
-    .options({ iframes: false })
-    .withTags(WCAG_22_AA)
-    .setLegacyMode()
-    .analyze();
-  expect(
-    violations.map(({ id, nodes }) => ({
-      id,
-      targets: nodes.map((node) => node.target.join(" ")),
-    })),
-    screen,
-  ).toEqual([]);
-}
-
-async function expectNoSidewaysScroll(page: Page, screen: string) {
-  const widths = await page.evaluate(() => ({
-    scroll: document.documentElement.scrollWidth,
-    viewport: window.innerWidth,
-  }));
-  expect(widths.scroll, screen).toBeLessThanOrEqual(widths.viewport);
-}
-
-for (const colorScheme of ["light", "dark"] as const) {
-  for (const width of [1280, 360]) {
-    test(`every screen meets WCAG 2.2 AA in the ${colorScheme} theme at ${width} px`, async ({
-      page,
-    }) => {
-      await page.emulateMedia({ colorScheme });
-      await page.setViewportSize({ width, height: 800 });
-      await visitEveryScreen(page, async (screen) => {
-        await expectNoSidewaysScroll(page, screen);
-        await expectNoAxeViolations(page, screen);
-      });
-    });
-  }
+for (const width of [1280, 360]) {
+  test(`every screen meets WCAG 2.2 AA in both themes at ${width} px`, async ({
+    page,
+  }) => {
+    // Each screen is scanned twice.
+    test.slow();
+    await page.setViewportSize({ width, height: 800 });
+    await visitEveryScreen(page, (screen) => expectAccessible(page, screen));
+  });
 }
 
 /** What the page's reads of an export's state get instead of MailArkiv's answer. */
@@ -715,6 +660,7 @@ async function visitExportScreens(
   page: Page,
   check: (screen: string) => Promise<void>,
 ) {
+  await page.clock.install();
   await signIn(page);
   await importQuietly(page, "report.eml", REPORT);
   await importQuietly(
@@ -821,9 +767,14 @@ async function visitExportScreens(
   await expect(live).toContainText("MailArkiv can't be reached");
   await check("the export toast when MailArkiv can't be reached");
 
-  // The poll backs off to 5 seconds while MailArkiv can't be reached.
+  // The poll backs off to 10 seconds while MailArkiv can't be reached, so
+  // the page's clock moves past the wait. A read under way sets the next wait
+  // only when it ends, so the clock moves again until the answer shows.
   answer = { kind: "record", changes: { state: "sent" } };
-  await expect(live).toContainText("Sent", { timeout: 15_000 });
+  await expect(async () => {
+    await page.clock.fastForward(10_000);
+    await expect(live).toContainText("Sent", { timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await check("the export toast when sent");
   await dismiss();
 
@@ -902,126 +853,15 @@ async function visitExportScreens(
   await dismiss();
 }
 
-for (const colorScheme of ["light", "dark"] as const) {
-  for (const width of [1280, 360]) {
-    test(`selection and every export state meet WCAG 2.2 AA in the ${colorScheme} theme at ${width} px`, async ({
-      page,
-    }) => {
-      test.setTimeout(120_000);
-      await page.emulateMedia({ colorScheme });
-      await page.setViewportSize({ width, height: 800 });
-      await visitExportScreens(page, async (screen) => {
-        await expectNoSidewaysScroll(page, screen);
-        await expectNoAxeViolations(page, screen);
-      });
-    });
-  }
+for (const width of [1280, 360]) {
+  test(`selection and every export state meet WCAG 2.2 AA in both themes at ${width} px`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width, height: 800 });
+    await visitExportScreens(page, (screen) => expectAccessible(page, screen));
+  });
 }
-
-test.describe("the sources screens", () => {
-  let imap: ImapServer;
-
-  // Collection needs a key and a mail server, so this server replaces the
-  // one every test starts. The top-level afterEach stops it.
-  test.beforeEach(async () => {
-    await server.stop();
-    imap = await startImap({
-      ...MAILBOX,
-      folders: [
-        { name: "INBOX", messages: 2 },
-        { name: "Gesendete Objekte", messages: 1 },
-      ],
-    });
-    server = await startServer({ collection: { caFile: imap.caFile } });
-    await server.createAccount(EMAIL, PASSWORD);
-  });
-
-  test.afterEach(async () => {
-    await imap.stop();
-  });
-
-  /**
-   * Opens each sources screen in turn and runs check on each: the empty
-   * list, the add form plain, with field problems, and with a failed check,
-   * the folder choice, a source, its edit form, its remove confirmation, and
-   * the list with the source.
-   */
-  async function visitSourceScreens(
-    page: Page,
-    check: (screen: string) => Promise<void>,
-  ) {
-    await signIn(page);
-    await page.goto(`${server.origin}/sources`);
-    await expect(
-      page.getByRole("heading", { name: "No sources yet" }),
-    ).toBeVisible();
-    await check("the empty sources list");
-
-    await page.getByRole("link", { name: "Add a source" }).click();
-    await expect(
-      page.getByRole("heading", { name: "Connect to the mailbox" }),
-    ).toBeVisible();
-    await check("the add form");
-
-    await page.getByRole("button", { name: "Connect" }).click();
-    await expect(page.getByLabel("Server", { exact: true })).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    );
-    await check("the add form with field problems");
-
-    await connect(page, imap, { password: "not the mailbox password" });
-    await expect(
-      page.getByText("Sign-in rejected", { exact: true }),
-    ).toBeVisible();
-    await check("the add form with a failed check");
-
-    await connect(page, imap);
-    await expect(folderChoice(page).getByRole("checkbox")).toHaveCount(2);
-    await check("the folder choice");
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(
-      page.getByRole("dialog", { name: "Discard this source?" }),
-    ).toBeVisible();
-    await check("the discard confirmation");
-    await page.getByRole("button", { name: "Keep editing" }).click();
-    await page.getByLabel("Name", { exact: true }).fill("Anna");
-
-    await page.getByRole("button", { name: "Save" }).click();
-    await expectState(page, "Waiting", 20_000);
-    await check("a source");
-
-    await page.getByRole("button", { name: "Edit" }).click();
-    await expect(page.getByText(REMOVAL_WARNING)).toBeVisible();
-    await check("the edit form");
-    await page.getByRole("button", { name: "Cancel" }).click();
-
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Remove Anna?" });
-    await expect(dialog).toBeVisible();
-    await check("the remove confirmation");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-
-    await page.goto(`${server.origin}/sources`);
-    await expect(page.getByRole("link", { name: "Anna" })).toBeVisible();
-    await check("the sources list");
-  }
-
-  for (const colorScheme of ["light", "dark"] as const) {
-    for (const width of [1280, 360]) {
-      test(`meet WCAG 2.2 AA in the ${colorScheme} theme at ${width} px`, async ({
-        page,
-      }) => {
-        await page.emulateMedia({ colorScheme });
-        await page.setViewportSize({ width, height: 800 });
-        await visitSourceScreens(page, async (screen) => {
-          await expectNoSidewaysScroll(page, screen);
-          await expectNoAxeViolations(page, screen);
-        });
-      });
-    }
-  }
-});
 
 // Beside the sidebar, rows take two lines up to 1040 px, so the
 // name has room. At 721 px one line used to leave the name no width at all.
@@ -1176,6 +1016,7 @@ test("a page that didn't load shows the error page and loads again", async ({
 test("Try again sends one request, then says when it tried", async ({
   page,
 }) => {
+  await page.clock.install();
   await signIn(page);
   await page.route("**/api/messages*", (route) => route.abort());
   await page.reload();
@@ -1185,9 +1026,11 @@ test("Try again sends one request, then says when it tried", async ({
 
   await page.unroute("**/api/messages*");
   let requests = 0;
+  let fail = () => {};
+  const held = new Promise<void>((resolve) => (fail = resolve));
   await page.route("**/api/messages*", async (route) => {
     requests += 1;
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await held;
     await route.abort();
   });
   await page.getByRole("button", { name: "Try again" }).press("Enter");
@@ -1195,9 +1038,11 @@ test("Try again sends one request, then says when it tried", async ({
   await expect(trying).toBeFocused();
   await trying.press("Enter");
 
+  // The try fails 2 seconds later by the page's clock, so the time has moved.
+  await page.clock.fastForward(2_000);
+  fail();
   await expect(page.getByRole("button", { name: "Try again" })).toBeFocused();
   expect(requests).toBe(1);
-  // At least 2 seconds later, so the time has moved.
   await expect(tried).not.toHaveText(before ?? "");
   await expect(page.getByText(FAILED_LOAD)).toBeVisible();
 });

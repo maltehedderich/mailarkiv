@@ -179,6 +179,7 @@ test("Copy puts the 64 characters on the clipboard", async ({
   page,
   context,
 }) => {
+  await page.clock.install();
   await signInWithOneMessage(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openHistory(page, rowLink(page));
@@ -188,7 +189,8 @@ test("Copy puts the 64 characters on the clipboard", async ({
   await expect(drawer(page).getByText("Hash copied.")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(HASH);
 
-  // The claim goes once the clipboard may have changed.
+  // The claim goes after 2 seconds, once the clipboard may have changed.
+  await page.clock.fastForward(2_000);
   await expect(drawer(page).getByText("Hash copied.")).toHaveCount(0);
 });
 
