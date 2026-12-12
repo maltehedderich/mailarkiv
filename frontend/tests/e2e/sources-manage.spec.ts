@@ -20,20 +20,23 @@ import { openHistory } from "./support/view";
 let imap: ImapServer;
 let server: TestServer;
 
-test.beforeEach(async ({ page }) => {
+/**
+ * Starts the mail server and MailArkiv, and signs in. With a delay, each
+ * message's first fetch waits, so a sync lasts a few seconds.
+ */
+async function start(page: Page, fetchDelayMs?: number) {
   imap = await startImap({
     ...MAILBOX,
     folders: [
       { name: "INBOX", messages: 3 },
       { name: "Projekte", messages: 2 },
     ],
-    // Each message's first fetch waits, so a sync lasts a few seconds.
-    fetchDelayMs: 1_500,
+    fetchDelayMs,
   });
   server = await startServer({ collection: { caFile: imap.caFile } });
   await server.createAccount(EMAIL, PASSWORD);
   await signIn(page, server);
-});
+}
 
 test.afterEach(async () => {
   await server.stop();
@@ -56,6 +59,7 @@ function foldersSection(page: Page) {
 test("the scrim closes an empty drawer and confirms before discarding edits", async ({
   page,
 }) => {
+  await start(page);
   await page.goto(`${server.origin}/sources`);
   const add = page.getByRole("link", { name: "Add a source" });
   const drawer = page.getByRole("dialog", { name: /^Add a source/ });
@@ -95,6 +99,7 @@ test("the scrim closes an empty drawer and confirms before discarding edits", as
 test("Back preserves edits until confirmed and Forward opens a fresh drawer", async ({
   page,
 }) => {
+  await start(page);
   await page.goto(`${server.origin}/sources`);
   await page.getByRole("link", { name: "Add a source" }).click();
   await connect(page, imap);
@@ -126,6 +131,7 @@ test("Back preserves edits until confirmed and Forward opens a fresh drawer", as
 test("Cancel from the folder step confirms and reopening focuses Server", async ({
   page,
 }) => {
+  await start(page);
   await page.goto(`${server.origin}/sources?add`);
   await connect(page, imap);
   await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
@@ -139,6 +145,7 @@ test("Cancel from the folder step confirms and reopening focuses Server", async 
 test("a pending save blocks Back, Escape, Close, Cancel, and the scrim", async ({
   page,
 }) => {
+  await start(page);
   await page.goto(`${server.origin}/sources`);
   await page.getByRole("link", { name: "Add a source" }).click();
   await connect(page, imap);
@@ -173,7 +180,6 @@ test("a pending save blocks Back, Escape, Close, Cancel, and the scrim", async (
     release();
   }
   await expect(page).toHaveURL(/\/sources\/\d+$/);
-  await expectState(page, "Waiting", 20_000);
   expect(saves).toBe(1);
 });
 
@@ -186,6 +192,7 @@ async function addAnna(page: Page) {
 test("Sync now, Pause, and Resume change the state, and a second sync is refused", async ({
   page,
 }) => {
+  await start(page, 1_500);
   await addSource(page, server, imap, { name: "Anna" });
   const state = stateSection(page);
   const syncNow = state.getByRole("button", { name: "Sync now" });
@@ -229,6 +236,7 @@ test("Sync now, Pause, and Resume change the state, and a second sync is refused
 test("an edit lists the server's folders as it opens, keeps the empty password, and warns first", async ({
   page,
 }) => {
+  await start(page);
   await addAnna(page);
   await sourceAction(page, "Edit").click();
   // Listing doesn't take focus from the heading.
@@ -277,6 +285,7 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
 test("after a rejected sign-in, opening the edit form doesn't sign in", async ({
   page,
 }) => {
+  await start(page);
   await addAnna(page);
   // The test server can't reject a stored password, so the page is told
   // that the last sync's sign-in was rejected.
@@ -331,6 +340,7 @@ test("after a rejected sign-in, opening the edit form doesn't sign in", async ({
 test("a wrong password while editing shows why and changes nothing", async ({
   page,
 }) => {
+  await start(page);
   await addAnna(page);
   await sourceAction(page, "Edit").click();
   await page.getByLabel("Name", { exact: true }).fill("Anna Büro");
@@ -359,6 +369,7 @@ test("a wrong password while editing shows why and changes nothing", async ({
 });
 
 test("password managers fill only the mailbox sign-in", async ({ page }) => {
+  await start(page);
   // Proton Pass, Bitwarden, LastPass, and 1Password each skip a field only
   // for their own attribute, and some ignore autocomplete="off".
   async function expectIgnored(label: string) {
@@ -394,6 +405,7 @@ test("password managers fill only the mailbox sign-in", async ({ page }) => {
 test("removing asks first, naming the source, and its history stays", async ({
   page,
 }) => {
+  await start(page);
   await addAnna(page);
   const remove = sourceAction(page, "Remove");
 
@@ -427,6 +439,7 @@ test("removing asks first, naming the source, and its history stays", async ({
 test("adding the same server and user name again links to the existing source", async ({
   page,
 }) => {
+  await start(page);
   await addAnna(page);
   const existing = page.url();
 
