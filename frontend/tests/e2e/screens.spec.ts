@@ -11,8 +11,9 @@ import {
   LIST_SCOPE,
   SELECTION_KEY,
 } from "../../src/lib/selection/rules";
+import { packTarGz } from "./support/archivefile";
 import { startImap, type ImapServer } from "./support/imap";
-import { startServer, type TestServer } from "./support/server";
+import { runImport, startServer, type TestServer } from "./support/server";
 import {
   connect,
   expectState,
@@ -82,6 +83,11 @@ const UNKNOWN_CHARSET = Buffer.from(
   "Subject: Zeichensatz\r\nMIME-Version: 1.0\r\n" +
     "Content-Type: text/plain; charset=x-unknown\r\n\r\nText.\r\n",
 );
+/** An entry of an archive file, under a long path with a bell and an override. */
+const ARCHIVED = Buffer.from(
+  "Subject: Archived elsewhere\r\n\r\nFrom an archive file.\r\n",
+);
+const ARCHIVED_PATH = `ab/cd/${"quarterly-statement-".repeat(6)}\u0007\u202Efdp.eml`;
 const FAILED_LOAD = "This page couldn't be loaded.";
 /** The error page's heading when a page's code didn't arrive. */
 const PAGE_FAILED = "This page couldn't be loaded";
@@ -432,10 +438,10 @@ test("selection and export work by keyboard", async ({ page }) => {
 /**
  * Opens every screen in turn and runs check on each: sign-in and its error,
  * the list with an import result, the import box with a choice and with a
- * refusal, the message sheet, the history, search results, a result in the
- * sheet with its preview, image notice, and attachments, the problem list,
- * status with a failure and an unreferenced original, the failed-download
- * toast, and the failed-load state.
+ * refusal, the message sheet, the history, the history of an archive import,
+ * search results, a result in the sheet with its preview, image notice, and
+ * attachments, the problem list, status with a failure and an unreferenced
+ * original, the failed-download toast, and the failed-load state.
  */
 async function visitEveryScreen(
   page: Page,
@@ -510,6 +516,28 @@ async function visitEveryScreen(
   await expect(drawer(page)).toBeHidden();
   await closeSheet(page).click();
   await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(messageSheet(page)).toBeHidden();
+
+  const archive = await packTarGz("export.tar.gz", [
+    { path: ARCHIVED_PATH, content: ARCHIVED },
+  ]);
+  const run = await runImport(server, "MailArchiva", archive.path).finally(
+    archive.remove,
+  );
+  expect(run.code, run.stderr).toBe(0);
+  await page.reload();
+  // The row names it by its entry until processing reads it.
+  await openHistory(
+    page,
+    page
+      .getByRole("list", { name: "Messages" })
+      .getByRole("link", { name: /^Open (Archived elsewhere|MailArchiva, )/ }),
+  );
+  await expect(drawer(page).getByText("Imported from")).toBeVisible();
+  await check("the history of an archive import");
+  await drawer(page).getByRole("button", { name: "Close" }).click();
+  await expect(drawer(page)).toBeHidden();
+  await closeSheet(page).click();
   await expect(messageSheet(page)).toBeHidden();
 
   await importQuietly(page, "unknown-charset.eml", UNKNOWN_CHARSET);

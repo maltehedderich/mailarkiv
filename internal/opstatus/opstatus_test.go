@@ -257,8 +257,9 @@ func TestRepeatsFollowTheNewestEvent(t *testing.T) {
 	}
 }
 
-// The Slice 1 and 2 categories list every event on its own.
-func TestEarlierCategoriesNeverRepeat(t *testing.T) {
+// Only search failures repeat. Every other category lists each event on its
+// own.
+func TestNonSearchCategoriesNeverRepeat(t *testing.T) {
 	for _, category := range []Category{
 		StorageFull, StorageWriteFailed, CatalogWriteFailed, StoredOriginalMissing,
 		StoredOriginalDamaged, TempFileNotRemoved, MessageTooLarge, MessageRemoved,

@@ -32,8 +32,11 @@ type drawerEntry struct {
 		UserName string `json:"user_name"`
 		Removed  bool   `json:"removed"`
 	} `json:"source"`
-	Folder     string  `json:"folder"`
-	ReceivedAt *string `json:"received_at"`
+	Folder      string  `json:"folder"`
+	ReceivedAt  *string `json:"received_at"`
+	SourceLabel string  `json:"source_label"`
+	ArchiveName string  `json:"archive_name"`
+	EntryPath   string  `json:"entry_path"`
 }
 
 // drawerHistory reads a message's history as the drawer shows it, newest
@@ -86,6 +89,9 @@ func manifestLine(entry exporttest.HistoryEntry) string {
 		return fmt.Sprintf("collection recorded_at=%s source.name=%q source.server=%q source.user_name=%q source.removed=%t folder=%q received_at=%s",
 			formatTime(entry.RecordedAt), entry.Source.Name, entry.Source.Server, entry.Source.UserName, entry.Source.Removed,
 			entry.Folder, timeOrNull(entry.ReceivedAt))
+	case entry.Kind == "archive_import":
+		return fmt.Sprintf("archive_import recorded_at=%s source_label=%q archive_name=%q entry_path=%q",
+			formatTime(entry.RecordedAt), entry.SourceLabel, entry.ArchiveName, entry.EntryPath)
 	default:
 		return fmt.Sprintf("an entry of kind %q", entry.Kind)
 	}
@@ -101,6 +107,9 @@ func drawerLine(entry drawerEntry) string {
 		return fmt.Sprintf("collection recorded_at=%s source.name=%q source.server=%q source.user_name=%q source.removed=%t folder=%q received_at=%s",
 			entry.ObservedAt, entry.Source.Name, entry.Source.Host, entry.Source.UserName, entry.Source.Removed,
 			entry.Folder, orNull(entry.ReceivedAt))
+	case entry.SourceType == "archive_import":
+		return fmt.Sprintf("archive_import recorded_at=%s source_label=%q archive_name=%q entry_path=%q",
+			entry.ObservedAt, entry.SourceLabel, entry.ArchiveName, entry.EntryPath)
 	default:
 		return fmt.Sprintf("an entry of source type %q", entry.SourceType)
 	}
@@ -110,6 +119,10 @@ func drawerLine(entry drawerEntry) string {
 func summary(entry exporttest.HistoryEntry) string {
 	if entry.Kind == "import" {
 		return fmt.Sprintf("%s import by %s as %s", formatTime(entry.RecordedAt), entry.AccountEmail, quoted(entry.FileName))
+	}
+	if entry.Kind == "archive_import" {
+		return fmt.Sprintf("%s archive import from %s, %s, %q", formatTime(entry.RecordedAt),
+			entry.SourceLabel, entry.ArchiveName, entry.EntryPath)
 	}
 	if entry.Source == nil {
 		return "a collection without a source"
@@ -131,8 +144,8 @@ func manifestByID(t *testing.T, manifest exporttest.Manifest) map[int64]exportte
 	return byID
 }
 
-// The manifest lists every import and collection of each message, oldest
-// first, with the values the history drawer shows.
+// The manifest lists every import, collection, and archive import of each
+// message, oldest first, with the values the history drawer shows.
 func TestManifestHistory(t *testing.T) {
 	const officeUser = "office@example.test"
 	anna := newMailbox(t)
@@ -165,6 +178,7 @@ func TestManifestHistory(t *testing.T) {
 	importedOnly := mail("imported only")
 	spread := mail("collected from two sources and two folders")
 	undated := mail("collected without a received time")
+	archivedOnly := mail("only in an archive file")
 	// INTERNALDATE carries whole seconds.
 	day := testNow.Truncate(time.Second)
 	inboxAt, archivAt, officeAt := day.Add(-72*time.Hour), day.Add(-48*time.Hour), day.Add(-24*time.Hour)
@@ -217,10 +231,15 @@ func TestManifestHistory(t *testing.T) {
 	if response.StatusCode != http.StatusNoContent {
 		t.Fatalf("remove the office source = %d %s", response.StatusCode, body)
 	}
+	h.clock.Advance(time.Minute)
+	h.storeArchiveEntry(t, importedOnly,
+		archive.ArchiveImportMeta{SourceLabel: "MailArchiva", ArchiveName: "export.tar.gz", EntryPath: "ab/cd/1234.eml"})
+	archivedOnlyID := h.storeArchiveEntry(t, archivedOnly,
+		archive.ArchiveImportMeta{SourceLabel: "MailArchiva", ArchiveName: "export.tar.gz", EntryPath: "ef/01/5678.eml"})
 
 	byHash := h.messageIDs(t, admin)
 	spreadID, undatedID := byHash[hashOf(spread)], byHash[hashOf(undated)]
-	ids := []int64{repeatedID, namelessID, importedOnlyID, spreadID, undatedID}
+	ids := []int64{repeatedID, namelessID, importedOnlyID, spreadID, undatedID, archivedOnlyID}
 	file := h.fetchExport(t, admin, h.startExport(t, admin, ids...))
 	result := exporttest.Check(t, file)
 	byID := manifestByID(t, result.Manifest)
@@ -234,8 +253,11 @@ func TestManifestHistory(t *testing.T) {
 			minute(3) + " " + anna1 + ", INBOX, received " + formatTime(inboxAt),
 			minute(5) + ` import by admin@example.test as "q3 final.eml"`,
 		},
-		namelessID:     {minute(1) + " import by second@example.test as null"},
-		importedOnlyID: {minute(2) + ` import by second@example.test as "only.eml"`},
+		namelessID: {minute(1) + " import by second@example.test as null"},
+		importedOnlyID: {
+			minute(2) + ` import by second@example.test as "only.eml"`,
+			minute(7) + ` archive import from MailArchiva, export.tar.gz, "ab/cd/1234.eml"`,
+		},
 		spreadID: {
 			// Collection takes INBOX and Archiv in an order the contract
 			// doesn't fix, so these two are compared sorted.
@@ -243,7 +265,8 @@ func TestManifestHistory(t *testing.T) {
 			minute(3) + " " + anna1 + ", INBOX, received " + formatTime(inboxAt),
 			minute(4) + " collection from Office (removed), " + officeUser + ", INBOX, received " + formatTime(officeAt),
 		},
-		undatedID: {minute(3) + " " + anna1 + ", INBOX, received null"},
+		undatedID:      {minute(3) + " " + anna1 + ", INBOX, received null"},
+		archivedOnlyID: {minute(7) + ` archive import from MailArchiva, export.tar.gz, "ef/01/5678.eml"`},
 	}
 
 	for _, id := range ids {
@@ -323,15 +346,19 @@ func TestManifestSnapshot(t *testing.T) {
 	}
 }
 
-// Names come from importers, mail servers, and folders, and may hold
-// anything. The manifest keeps each recorded value exactly, leaves HTML
-// characters unescaped, and never makes a path from one.
+// Names come from importers, mail servers, folders, and archive files, and
+// may hold anything. The manifest keeps each recorded value exactly, leaves
+// HTML characters unescaped, and never makes a path from one.
 func TestManifestExactValues(t *testing.T) {
 	const hostile = "\x1b[31m\u202e<b>&amp;</b>../../etc/passwd"
 	fileName := "q3 " + hostile + ".eml"
 	sourceName := "Anna " + hostile
 	userName := "anna" + hostile
 	folder := "INBOX/" + hostile
+	// A label holds no control characters.
+	label := "MailArchiva " + strings.TrimPrefix(hostile, "\x1b")
+	archiveName := "export " + hostile + ".tar.gz"
+	entryPath := "ab/" + hostile + ".eml"
 
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
@@ -362,19 +389,24 @@ VALUES (?, 'imap.example.test', 993, 'tls', ?, ?, X'00', ?)`, sourceName, userNa
 	if stored, ok := result.(archive.Stored); err != nil || !ok || stored.Message.ID != id {
 		t.Fatalf("StoreCollected = %#v, %v; want message %d stored", result, err, id)
 	}
+	h.storeArchiveEntry(t, content, archive.ArchiveImportMeta{SourceLabel: label, ArchiveName: archiveName, EntryPath: entryPath})
 
 	file := h.fetchExport(t, admin, h.startExport(t, admin, id))
 	checked := exporttest.Check(t, file)
 
 	history := checked.Manifest.Messages[0].History
-	if len(history) != 2 || history[0].Kind != "import" || history[1].Kind != "collection" || history[1].Source == nil {
-		t.Fatalf("history = %+v, want an import, then a collection", history)
+	if len(history) != 3 || history[0].Kind != "import" || history[1].Kind != "collection" || history[1].Source == nil ||
+		history[2].Kind != "archive_import" {
+		t.Fatalf("history = %+v, want an import, a collection, then an archive import", history)
 	}
 	values := []struct{ field, got, want string }{
 		{"file_name", quoted(history[0].FileName), strconv.Quote(fileName)},
 		{"source.name", history[1].Source.Name, sourceName},
 		{"source.user_name", history[1].Source.UserName, userName},
 		{"folder", history[1].Folder, folder},
+		{"source_label", history[2].SourceLabel, label},
+		{"archive_name", history[2].ArchiveName, archiveName},
+		{"entry_path", history[2].EntryPath, entryPath},
 	}
 	for _, value := range values {
 		if value.got != value.want {
@@ -396,7 +428,7 @@ VALUES (?, 'imap.example.test', 993, 'tls', ?, ?, X'00', ?)`, sourceName, userNa
 		t.Fatal(err)
 	}
 	for _, f := range reader.File {
-		for _, part := range []string{"\x1b", "\u202e", "<", "&", "..", "passwd", "q3", "Anna", "INBOX"} {
+		for _, part := range []string{"\x1b", "\u202e", "<", "&", "..", "passwd", "q3", "Anna", "INBOX", "MailArchiva", "tar.gz", "ab/"} {
 			if strings.Contains(f.Name, part) {
 				t.Errorf("the entry %q holds %q from a recorded name", f.Name, part)
 			}

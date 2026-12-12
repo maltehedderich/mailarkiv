@@ -43,8 +43,8 @@ func hashOf(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// newDraft is a complete export of bodies, with one import and one collection
-// in each message's history.
+// newDraft is a complete export of bodies, with one import, one collection,
+// and one archive import in each message's history.
 func newDraft() *draft {
 	d := &draft{}
 	var messages []any
@@ -65,6 +65,10 @@ func newDraft() *draft {
 						"name": "Anna's mailbox", "server": "imap.example.test", "user_name": "anna", "removed": false,
 					},
 					"folder": "INBOX", "received_at": nil,
+				},
+				map[string]any{
+					"kind": "archive_import", "recorded_at": "2026-11-04T10:02:03.456Z",
+					"source_label": "MailArchiva", "archive_name": "export.tar.gz", "entry_path": "ab/cd/1234.eml",
 				},
 			},
 		})
@@ -175,6 +179,11 @@ func TestCheckAcceptsWhatTheContractAllows(t *testing.T) {
 			if collection.Source == nil || collection.Source.Name != "Anna's mailbox" || collection.ReceivedAt != nil {
 				t.Errorf("collection entry = %+v, want the draft's", collection)
 			}
+			imported := result.Manifest.Messages[0].History[2]
+			if imported.Kind != "archive_import" || imported.SourceLabel != "MailArchiva" ||
+				imported.ArchiveName != "export.tar.gz" || imported.EntryPath != "ab/cd/1234.eml" {
+				t.Errorf("archive import entry = %+v, want the draft's", imported)
+			}
 		})
 	}
 }
@@ -284,6 +293,21 @@ func TestCheckRefusesWhatTheContractForbids(t *testing.T) {
 			name:  "a source without its removed flag",
 			draft: func(d *draft) { delete(d.historyEntry(1, 1)["source"].(map[string]any), "removed") },
 			want:  `source lacks the field "removed"`,
+		},
+		{
+			name:  "an archive import entry without its entry path",
+			draft: func(d *draft) { delete(d.historyEntry(1, 2), "entry_path") },
+			want:  `history[2] lacks the field "entry_path"`,
+		},
+		{
+			name:  "an archive import entry with a null label",
+			draft: func(d *draft) { d.historyEntry(0, 2)["source_label"] = nil },
+			want:  "history[2].source_label is null",
+		},
+		{
+			name:  "an archive import entry with an import's field",
+			draft: func(d *draft) { d.historyEntry(0, 2)["file_name"] = "x.eml" },
+			want:  `history[2] has the field "file_name"`,
 		},
 		{
 			name:  "a history entry of another kind",

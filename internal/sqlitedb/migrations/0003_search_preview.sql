@@ -110,7 +110,8 @@ CREATE TABLE search_generation (
     -- Also the directory name under index/. Never reused.
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     role           TEXT NOT NULL CHECK (role IN ('active', 'building')),
-    -- 1 in this slice. The search process refuses to open another version.
+    -- The index schema version this generation is built with. The search
+    -- process refuses to open another version.
     schema_version INTEGER NOT NULL,
     -- The highest processed_seq saved in this index. Written only after the
     -- search process confirms a commit.

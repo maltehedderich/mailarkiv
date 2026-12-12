@@ -2,7 +2,7 @@
 
 This guide is for the person who runs MailArkiv on a server. It covers running the container image or building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
-MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are done. MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, and exports selected messages as a ZIP file with a manifest. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Deletion and backup come in later slices. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are done. MailArkiv imports `.eml` files one at a time in the browser or a whole tar or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, and exports selected messages as a ZIP file with a manifest. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Deletion and backup come in later slices. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
@@ -72,6 +72,7 @@ docker compose logs mailarkiv
 - **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [built from source](#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](#https-and-the-reverse-proxy). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
 - **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to its two volumes and needs no capabilities.
 - **Accounts:** while the server runs, `docker compose exec mailarkiv mailarkiv account set-password --data-dir /data EMAIL` sets a password, and `account create` works the same way. See [Accounts and passwords](#accounts-and-passwords).
+- **Archive files:** `docker compose exec` also runs [an archive file import](#in-the-container), with the file in a mounted directory.
 - **Directories instead of volumes:** a host directory mounted at `/data` or `/etc/mailarkiv` must belong to user 65532: `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/data /srv/mailarkiv/key`. With another owner, `serve` exits with `startup failed`, cause `lock`, and `permission denied` in `error`, because it can't create its lock file. `account create` refuses with "Run this as the user that owns the data directory."
 - **Stopping:** `docker compose stop` sends SIGTERM, and the server stops [as described below](#run-it-as-a-service) within Docker's 10 seconds.
 - **Upgrading:** change the version in `compose.yaml`, then run `docker compose pull` and `docker compose up -d`. A newer version can update the catalog's tables at its first start. An older version then refuses to start on that catalog, with `startup failed` and cause `catalog`, so going back to the old tag doesn't work after such an upgrade.
@@ -250,9 +251,166 @@ The guarantee behind Archived and Restored holds only on a filesystem that honor
 
 Before a download starts, the server checks the stored original against its content hash. If the file is missing or damaged, the page shows "This message wasn't downloaded" in a notification instead of saving anything, and the failure appears on the status screen and in the log. Importing the same file again restores the original.
 
+To bring in a whole export from another archiver, see [Importing an archive file](#importing-an-archive-file).
+
+## Importing an archive file
+
+To move mail from another archiver, run `mailarkiv import` on the server with the archiver's export. It reads one tar, tar.gz, or ZIP file and stores every `.eml` file in it with the same checks as a browser import. The server keeps running, and the messages show up in the list, get processed, and become searchable without a restart.
+
+```sh
+sudo -u mailarkiv mailarkiv import --data-dir /var/lib/mailarkiv --source MailArchiva /srv/import/export.tar.gz
+```
+
+- **Which user:** the user that owns the data directory, as for [the account commands](#accounts-and-passwords). Anyone else, including root, gets "Run this as the user that owns the data directory." That user must be able to read the archive file.
+- **`--source`:** a label for where the mail came from, such as the old archiver's name. It goes into each message's history. 1 to 100 characters, with no control characters. Spaces at either end are dropped.
+- **The data directory:** it must already hold an archive. The command never creates one, so a mistyped path gets "That data directory holds no archive."
+- **The same version:** run the same MailArkiv version as the server. Like `serve`, the command updates the catalog's tables when it is newer, and an older server can't use them after its next restart.
+
+### In the container
+
+The archive file must be inside the container. Mount a host directory for it read-only, next to the volumes in `compose.yaml`:
+
+```yaml
+volumes:
+  - mailarkiv-data:/data
+  - mailarkiv-key:/etc/mailarkiv
+  - /srv/mailarkiv/import:/import:ro
+```
+
+Create the directory for user 65532 and copy the file into it. `docker compose up -d` applies the change, which restarts the server once. Then run the import in the running container:
+
+```sh
+sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/import
+sudo install -o 65532 -g 65532 -m 0600 export.tar.gz /srv/mailarkiv/import/
+docker compose up -d
+docker compose exec mailarkiv mailarkiv import --data-dir /data --source MailArchiva /import/export.tar.gz
+```
+
+`docker compose exec` runs the command inside the server's container, so the versions match.
+
+### Formats
+
+The command looks at the file's first bytes, not its name:
+
+- **tar**, as written by GNU tar, bsdtar, or any POSIX tool.
+- **tar.gz** or **.tgz**: a tar compressed with gzip.
+- **ZIP**, including ZIP64 for files over 4 GiB, with entries stored or compressed with deflate.
+
+Anything else is refused with "That file isn't a tar, tar.gz, or ZIP file." That includes `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.7z`, and `.rar`: decompress them to `.tar` first, such as with `xz -d export.tar.xz`. A ZIP whose end is missing, such as one still being copied, is refused with "That ZIP file can't be read. Its end is missing or damaged."
+
+A tar.gz is read once from start to end before anything is stored, because gzip's checksum covers the whole stream. The command prints `Checking the archive file…` while it does. A damaged or cut-short tar.gz is refused with "The archive ends early or is damaged. Nothing was imported." and exit code 1. For 30,444 messages in 154 MB, the check took under 4 seconds.
+
+### What it imports
+
+| Entry                                                                    | Counted as                       |
+| ------------------------------------------------------------------------ | -------------------------------- |
+| A folder                                                                 | Not counted                      |
+| A symbolic link, hard link, device, FIFO, or anything not a regular file | Ignored, even when named `.eml`  |
+| A sparse file, as `tar --sparse` writes one                              | Ignored, even when named `.eml`  |
+| A regular file whose name doesn't end in `.eml`, in any capitals         | Ignored                          |
+| A regular `.eml` file with new bytes                                     | Imported                         |
+| A regular `.eml` file whose bytes are already archived, from any source  | Duplicate. No second copy        |
+| A regular `.eml` file that is empty, too large, damaged, or not mail     | Rejected. Nothing stored. Listed |
+
+Only the `.eml` ending matters: `ab/cd/<hash>.eml`, `INBOX/1.eml`, and `x.EML` are treated alike. Each `.eml` file must pass the same check as a browser import: at most 150,000,000 bytes, starting with a mail header line. A file over the limit is rejected after its first 150,000,001 bytes, whatever size the archive claims. Entry names are only recorded, never used as paths on the server, and links are never followed.
+
+### Labels and history
+
+Each imported or duplicate entry adds a history entry with the label, the archive file's name, the entry's path inside it, and the time. A message gets at most one entry per label: running the same import again adds nothing, and the first entry path found under a label stays. Importing the same mail under a second label adds one entry for that label. Labels compare exactly, so `MailArchiva` and `mailarchiva` are two labels.
+
+The history drawer names the entry by its path, and shows the label as Imported from and the archive file's name as Archive. Until processing reads a message, its row shows the label and the entry path. In an [export's manifest](#manifestjson), the entry has `kind` `archive_import`.
+
+A name that isn't valid UTF-8, such as a ZIP name from an old Windows code page, is recorded with a replacement character for each bad run. A name over 1,000 characters keeps its first 499 and last 500 around `…`.
+
+### The report
+
+When the command finishes, it prints four counts on standard output:
+
+```text
+Imported:   30441
+Duplicates: 1
+Rejected:   2
+Ignored:    0
+
+Rejected entries:
+  0a/1f/0a1f….eml: no header line
+  7c/e2/7ce2….eml: larger than 150,000,000 bytes
+```
+
+The rejected entries follow in archive order, only when there are some. Only the first 1,000 are listed. When more were rejected, a last line such as `…and 1234 more.` says how many weren't listed, and `Rejected` still counts them all. Each reason:
+
+| Words                                                   | What it means                                                                     |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `empty`                                                 | The file has no bytes                                                             |
+| `no header line`                                        | The file doesn't start with a mail header line. macOS `._` files land here        |
+| `larger than 150,000,000 bytes`                         | Over the limit                                                                    |
+| `damaged or cut short`                                  | ZIP only. The entry's data fails its checksum, ends early, or can't be unpacked   |
+| `compressed or encrypted in a way MailArkiv can't read` | ZIP only. The entry is encrypted, or compressed with something other than deflate |
+
+Every 10 seconds while it runs, a line on standard error shows the counts so far, such as `So far: imported 1200, duplicates 3, rejected 2, ignored 5.`
+
+Printed paths can't change your terminal: `\` prints as `\\`, and control characters, bidirectional characters, and line and paragraph separators print as `\u` and four hex digits, such as `\u001B` for an escape.
+
+### When it stops
+
+The import stops early when it can't go on. The counts so far print as above, then these lines on standard error:
+
+```text
+The import stopped: the archive ends early or is damaged.
+It stopped at 3f/a9/3fa9….eml.
+Run the same command again to continue. Entries already imported count as duplicates.
+```
+
+The second line names the entry in progress, which isn't stored. It is missing when the import stopped between entries. Everything stored before stays.
+
+| Words after "The import stopped:"            | What to do                                                                                                               |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `the archive ends early or is damaged`       | A tar is cut short or damaged, or a tar.gz changed after its check. Get a good copy from the old archiver and run again  |
+| `the archive file couldn't be read: <cause>` | Fix what the cause names, such as a disk error, then run again                                                           |
+| `the data directory's disk is full`          | Free disk space, then run again                                                                                          |
+| `a stored original couldn't be written`      | Fix the storage location, such as its permissions, then run again. A server that starts during the import also causes it |
+| `the catalog couldn't be written`            | Run again. If it repeats, check the command's other lines                                                                |
+| `the catalog couldn't be read`               | Run again. If it repeats, check the command's other lines                                                                |
+| `it was interrupted`                         | Ctrl-C or SIGTERM. Run again to continue                                                                                 |
+
+A damaged entry in a ZIP only rejects that entry, because a ZIP's directory says where the next one starts. A tar has no such directory, so damage stops the import.
+
+Storage and catalog failures also print JSON lines on standard error, `"msg":"failure"` with a `category`, as the [log](#status-screen-and-log) describes. They appear only there, not on the server's status screen.
+
+### Exit codes
+
+| Code | Meaning                                                           |
+| ---- | ----------------------------------------------------------------- |
+| 0    | Every entry was read, and none was rejected                       |
+| 3    | Every entry was read, and at least one was rejected               |
+| 1    | The import stopped, or the command refused before reading entries |
+| 2    | The arguments were wrong. The usage text follows                  |
+
+### Running it again, and stopping it
+
+Run the same command again whenever you like. Entries already stored count as duplicates and change nothing, so a second run after a finished, stopped, or killed one stores only what is missing.
+
+The first Ctrl-C stops the import after the entry in progress, then prints the report. A second Ctrl-C ends it at once. While a tar.gz is being checked, Ctrl-C ends the command at once, and nothing has been stored yet. Ending it at once, or killing it, can leave a file in `tmp/`, which the next server start removes. Two imports can run at the same time, even of the same file.
+
+A server that starts while an import runs clears `tmp/` and so removes the file of the entry in progress. The import then stops with `a stored original couldn't be written`. Run it again.
+
+### Importing a MailArkiv export
+
+An [export](#exports) is a ZIP file, so the command reads it like any other. Each `messages/<hash>.eml` is imported or a duplicate, and `SHA256SUMS` and `manifest.json` count as ignored. The manifest's history isn't brought along: each message gets one history entry for the label you give, named `messages/<hash>.eml`.
+
+### Limits of an archive file import
+
+- **A plain tar isn't checked.** It has no checksum over its data, so changed bytes inside an entry are stored as they are, and a tar cut exactly between two entries reads as complete. Compare the file against a checksum from the old archiver, or ask it for a tar.gz or ZIP.
+- **Some tars are refused.** An empty tar, which holds nothing but its end marker, and a tar from before POSIX, without `ustar` in its header, are refused as not tar files.
+- **The server's status screen doesn't see the import.** Its failures print in the command's output only. An unreferenced original that the import then uses stays listed until the server's next restart.
+- **A restored message waits for a restart.** When an import restores a missing or damaged original, the message is processed after the server's next start, not right away.
+- **No other metadata.** Folder layout, file names, `manifest.json`, and anything else an archiver adds aren't read.
+
+[ADR 0015](adr/0015-bulk-import-runs-as-a-host-command.md) records why the import runs on the host beside the server.
+
 ## Processing
 
-After each capture, MailArkiv reads the message in the background: sender, recipients, subject, date, bodies, and attachments. After an upgrade, messages archived by an earlier version are read the same way. Until a message is read, its row shows the capture data and Not processed yet. At 5,000,000 messages, reading everything and building the first index took 6 hours on the [sizing host](#supported-size).
+After each capture, MailArkiv reads the message in the background: sender, recipients, subject, date, bodies, and attachments. Messages that [the import command](#importing-an-archive-file) stores are found within 5 seconds while processing is idle. After an upgrade, messages archived by an earlier version are read the same way. Until a message is read, its row shows the capture data and Not processed yet. At 5,000,000 messages, reading everything and building the first index took 6 hours on the [sizing host](#supported-size).
 
 Each message is processed once and ends in one of three states:
 
@@ -262,7 +420,7 @@ Each message is processed once and ends in one of three states:
 | Processed with problems | Some parts couldn't be read, or a bound below was reached. The rest shows and is searchable                                                 |
 | Couldn't be read        | The header couldn't be read, or reading passed its time limit. The row keeps the capture data, and no search with words or filters finds it |
 
-A message whose stored original is missing or damaged stays Not processed yet. It's tried again at the next start, and after an import restores the original.
+A message whose stored original is missing or damaged stays Not processed yet. It's tried again at the next start, and after a browser import restores the original. When the import command restores it, it's tried at the next start.
 
 The status screen counts the messages in each state and links to **Processing problems**, the list of messages Processed with problems or Couldn't be read. They don't add to the problem count: malformed mail, mostly spam, is common and permanent, and counting it would hide real failures.
 
@@ -389,7 +547,7 @@ manifest.json             always last
 
 ### `manifest.json`
 
-The manifest is UTF-8 JSON, indented with two spaces. This guide describes format version 1. A later version keeps every field below readable as written here, or raises `format_version`. A reader must ignore fields it doesn't know.
+The manifest is UTF-8 JSON, indented with two spaces. This guide describes format version 1. A later version keeps every field below readable as written here, or raises `format_version`. A reader must ignore fields it doesn't know, and skip history entries whose `kind` it doesn't know.
 
 ```json
 {
@@ -457,17 +615,17 @@ The manifest is UTF-8 JSON, indented with two spaces. This guide describes forma
 
 Each entry in `messages`:
 
-| Field               | Meaning                                                                                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`              | The file's path in the ZIP, or null when it was left out                                                                                                 |
-| `sha256`            | The original's SHA-256, lowercase hex                                                                                                                    |
-| `size`              | The original's size in bytes                                                                                                                             |
-| `message_id`        | MailArkiv's internal message ID, as the log and the status screen use it                                                                                 |
-| `first_archived_at` | When MailArkiv first archived these bytes                                                                                                                |
-| `status`            | `exported`; `left_out_original_missing` when the stored original was gone; `left_out_original_damaged` when it couldn't be read or didn't match its hash |
-| `history`           | Every import and collection of these bytes up to `started_at`, oldest first. The message's history drawer shows the same entries, newest first           |
+| Field               | Meaning                                                                                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | The file's path in the ZIP, or null when it was left out                                                                                                             |
+| `sha256`            | The original's SHA-256, lowercase hex                                                                                                                                |
+| `size`              | The original's size in bytes                                                                                                                                         |
+| `message_id`        | MailArkiv's internal message ID, as the log and the status screen use it                                                                                             |
+| `first_archived_at` | When MailArkiv first archived these bytes                                                                                                                            |
+| `status`            | `exported`; `left_out_original_missing` when the stored original was gone; `left_out_original_damaged` when it couldn't be read or didn't match its hash             |
+| `history`           | Every import, collection, and archive file import of these bytes up to `started_at`, oldest first. The message's history drawer shows the same entries, newest first |
 
-Each entry in `history` has `kind`, `import` or `collection`, and `recorded_at`, when MailArkiv recorded it. An import adds:
+Each entry in `history` has `kind`, `import`, `collection`, or `archive_import`, and `recorded_at`, when MailArkiv recorded it. An import adds:
 
 | Field           | Meaning                                                   |
 | --------------- | --------------------------------------------------------- |
@@ -484,6 +642,24 @@ A collection adds:
 | `source.removed`   | True when the source was removed before the export started. Its names stay    |
 | `folder`           | The IMAP folder's name                                                        |
 | `received_at`      | When the mail server says it received the message, or null when it didn't say |
+
+An [archive file import](#importing-an-archive-file) adds:
+
+| Field          | Meaning                                                               |
+| -------------- | --------------------------------------------------------------------- |
+| `source_label` | The label given with `--source`, such as the old archiver's name      |
+| `archive_name` | The archive file's name, without its folder                           |
+| `entry_path`   | The entry's path inside the archive file, as the archive file gave it |
+
+```json
+{
+  "kind": "archive_import",
+  "recorded_at": "2026-12-11T15:20:41.907Z",
+  "source_label": "MailArchiva",
+  "archive_name": "export.tar.gz",
+  "entry_path": "ab/cd/1234.eml"
+}
+```
 
 Times are UTC with milliseconds and a `Z`, such as `2026-12-06T14:03:22.418Z`. Strings are the recorded values exactly. MailArkiv doesn't shorten, clean, or mark them as its screens do.
 
@@ -531,7 +707,7 @@ The manifest's names come from importers, mail servers, and IMAP folders. They c
 
 ### Importing an exported message again
 
-Import an `.eml` file from an export on the Import screen like any other. Its bytes and content hash are unchanged, so the same MailArkiv answers Already archived and adds the import to the message's history. Another MailArkiv archives it under the same content hash, with a history that starts at that import. The manifest's history doesn't carry over.
+Import an `.eml` file from an export on the Import screen like any other. Its bytes and content hash are unchanged, so the same MailArkiv answers Already archived and adds the import to the message's history. Another MailArkiv archives it under the same content hash, with a history that starts at that import. The manifest's history doesn't carry over. To import a whole export at once, see [Importing a MailArkiv export](#importing-a-mailarkiv-export).
 
 ### In the log
 
@@ -619,7 +795,7 @@ The archive lives in the data directory. Keep the password key outside it:
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `catalog.db`, `catalog.db-wal`, `catalog.db-shm` | The catalog, in SQLite: accounts, sessions, messages, and each message's import history                 |
 | `blobs/ab/cd/<hash>`                             | Each original's exact bytes, named by the SHA-256 of those bytes. `sha256sum` on a file prints its name |
-| `tmp/`                                           | Imports in progress. Recovery removes anything left here                                                |
+| `tmp/`                                           | Imports in progress, from the browser and the import command. Recovery removes anything left here       |
 | `index/`                                         | The search index. Delete it only with the server stopped. See [The search index](#the-search-index)     |
 | `lock`                                           | Held by the running server                                                                              |
 
@@ -633,7 +809,7 @@ MailArkiv has no backup until Slice 6. If you copy the data directory yourself, 
 
 At each start, before it accepts imports, the server:
 
-- Removes leftover files in `tmp/` from imports that never finished.
+- Removes leftover files in `tmp/` from imports that never finished. An import command running at that moment loses the file of its entry in progress and stops, and running it again stores that entry.
 - Finds unreferenced originals: stored files with no catalog entry, usually left by a crash between storing the file and writing its catalog entry.
 
 Recovery never deletes a stored original. The status screen lists each unreferenced original by hash and size. Importing the same file again puts it back in the list and uses the stored copy.
@@ -749,6 +925,7 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 - **No backup** until Slice 6.
 - **No deletion** until Slice 5. An imported message can't be removed through MailArkiv, and the import screen says so before each import.
 - **No splitting of mbox files.** An mbox file is stored as one message.
+- **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
 - **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.
 - **No search of attachment contents** or of attached messages' contents.
 - **No second reading of a message.** Each message is processed once. A later version that reads mail better won't reread messages already processed.
