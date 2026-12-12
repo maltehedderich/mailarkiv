@@ -32,7 +32,8 @@ in `.data/dovecot-password`. The mail container must be running separately.
 
 ## Planned features
 
-- Import `.eml` files, collect email from IMAP mailboxes that allow password login, or receive archive copies from a mail server through SMTP journaling.
+- Import `.eml` files one at a time or as a whole archive exported from another tool, collect email from IMAP mailboxes that allow password login, or receive archive copies from a mail server through SMTP journaling.
+- Show journal reports from Exchange and AWS WorkMail as the original message they carry, with their envelope recipients, Bcc included.
 - Search by message text, sender, recipient, date, subject, and attachment filename in a web interface.
 - Preserve original messages byte for byte, download individual emails, and export selected messages as a ZIP of `.eml` files.
 - Preview messages with remote content blocked by default, and limit access to local administrator accounts.
@@ -47,7 +48,7 @@ MailArkiv runs as a single application container, `ghcr.io/maltehedderich/mailar
 
 MailArkiv stores archive copies alongside your existing mail service. Sending email, spam filtering, and everyday mailbox management remain with your mail server and email client.
 
-The first release does not support Microsoft 365, restoring messages into a mailbox, or access for anyone other than administrators. These may follow if users need them. Legal holds, guaranteed immutable retention, and regulatory compliance certification are also outside the first release.
+The first release does not collect Microsoft 365 mailboxes, restore messages into a mailbox, or give access to anyone other than administrators. These may follow if users need them. Microsoft 365 can still send its journal reports through SMTP journaling. Legal holds, guaranteed immutable retention, and regulatory compliance certification are also outside the first release.
 
 ## Contributing
 

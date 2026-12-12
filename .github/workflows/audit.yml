@@ -1,0 +1,31 @@
+name: audit
+
+# Checks main against this week's advisories, so a new advisory for code
+# already on main fails a run even when no pull request is open. GitHub emails
+# a failed scheduled run to whoever last changed the cron line.
+on:
+  schedule:
+    # Mondays at 05:17 UTC. GitHub delays scheduled runs most at the full hour.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  # Scheduled runs use only the copy on main, so test a change here first.
+  pull_request:
+    paths: [.github/workflows/audit.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+      # `mise run setup` stops without musl-gcc, unzip, and bsdtar.
+      - name: Install musl-tools, unzip, and bsdtar
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools unzip libarchive-tools
+      - run: mise run setup
+      - run: mise run audit
