@@ -108,7 +108,7 @@ CREATE TABLE source_observation_new (
     CHECK (received_at IS NULL OR source_type = 'imap_collection')
 ) STRICT;
 
--- Slice 1 recorded only imports.
+-- Before this migration the catalog recorded only imports.
 INSERT INTO source_observation_new (id, message_id, source_type, observed_at, account_email, file_name)
 SELECT id, message_id, source_type, observed_at, account_email, file_name
 FROM source_observation

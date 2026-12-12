@@ -41,7 +41,7 @@ description: "Task list for Slice 3: find messages quickly and safely"
 | Phase | Plan step | Finishes | Shown by |
 | ----- | --------- | -------- | -------- |
 | 1 Setup | Part of 1 | Rust toolchain and checks, ADR 0007 amended, ADR 0009, `ARCHITECTURE.md` | `mise run check` with an empty crate, link check |
-| 2 Foundational | Part of 1 | Migration 0003, list order, module rules, the frame codec | `TestMigrateSlice2Catalog`, `archtest` |
+| 2 Foundational | Part of 1 | Migration 0003, list order, module rules, the frame codec | `TestMigrateVersion2Catalog`, `archtest` |
 | 3 US1 | 1 Walking skeleton | US1 scenarios 1, 2, 9 (one trial), 13, 14 | `TestSearchFirstMessage`, `TestServeWithoutSearchProgram` |
 | 4 US3 | 2 Processing | US3 scenarios 1 to 6, 9, 10. FR-013's list | `TestMalformedSet` (SC-003), `TestWorkerKilledAtLimit` |
 | 5 US1 | 3 Search | US1 scenarios 3 to 8, 10 to 12 | `TestSearchFixedSet` (SC-001), `TestSearchableWithin60s` (SC-010) |
@@ -119,7 +119,7 @@ Writing these tasks exposed places where the plan's order or contracts don't hol
   - `message_problem`: `kind = 'other'` refused. A repeat of `(message_id, position, kind)` refused, and the same kind at two positions accepted
   - `search_generation`: `role = 'old'` refused, a second `active` refused, a second `building` refused, one of each accepted. After deleting the row with the highest `id`, the next insert gets a higher one
   - `search_rebuild`: `outcome = 'stopped'` refused, and an outcome with `ended_at` NULL refused. `search_needs_rebuild`: `id = 2` refused, `category = 'other'` refused
-- [X] T011 [P] Write `TestMigrateSlice2Catalog` in `internal/archive/migrate_test.go`, following `TestMigrateSlice1Catalog`. Build a Slice 2 catalog by running `0001_initial.sql` and `0002_imap_collection.sql` on a raw connection and setting `user_version` to 2. Insert by hand: a message with two imports at different times and one collection entry, a collection-only message, an import-only message, the source and folder rows, `collected_message_count`, and each blob. Then `sqlitedb.Open` and `archive.Open`. Expected values come from the inserted rows: every message is `not_processed` with `processed_seq` NULL, and `first_archived_at` and `list_date` both equal its earliest `observed_at`. `History` returns every entry unchanged, every blob is byte-identical, `PRAGMA foreign_key_check` returns nothing, `message_by_latest_observation` is gone, the four new indexes exist, and a new capture gets an ID above every old one
+- [X] T011 [P] Write `TestMigrateVersion2Catalog` in `internal/archive/migrate_test.go`, following `TestMigrateVersion1Catalog`. Build a Slice 2 catalog by running `0001_initial.sql` and `0002_imap_collection.sql` on a raw connection and setting `user_version` to 2. Insert by hand: a message with two imports at different times and one collection entry, a collection-only message, an import-only message, the source and folder rows, `collected_message_count`, and each blob. Then `sqlitedb.Open` and `archive.Open`. Expected values come from the inserted rows: every message is `not_processed` with `processed_seq` NULL, and `first_archived_at` and `list_date` both equal its earliest `observed_at`. `History` returns every entry unchanged, every blob is byte-identical, `PRAGMA foreign_key_check` returns nothing, `message_by_latest_observation` is gone, the four new indexes exist, and a new capture gets an ID above every old one
 - [X] T012 [P] Extend `internal/archive/capture_test.go` and `internal/archive/collected_test.go`: a new message has `first_archived_at` and `list_date` equal to its entry's `observed_at`, `processing_state` `not_processed`, and `processed_seq` NULL. An import of the same bytes an hour later, and a collection of them, leave both times unchanged
 - [X] T013 [P] Write `internal/archive/catalog_test.go`: `List` orders by `list_date`, then `first_archived_at`, then `id`, all newest first. Set `list_date` through SQL in the test. Two messages with equal list dates and first archive times order by ID. Across 120 messages with equal dates, pages of 50 never repeat or skip a message. A message imported again keeps its place (US1 scenario 14)
 - [X] T014 [P] Extend `internal/archtest/archtest_test.go`
@@ -554,7 +554,7 @@ The plan builds every story on one walking skeleton, so the stories aren't indep
 ```bash
 # Foundational tests:
 Task: "Extend internal/sqlitedb/sqlitedb_test.go"
-Task: "Write TestMigrateSlice2Catalog in internal/archive/migrate_test.go"
+Task: "Write TestMigrateVersion2Catalog in internal/archive/migrate_test.go"
 Task: "Write internal/archive/catalog_test.go"
 Task: "Extend internal/archtest/archtest_test.go"
 Task: "Write internal/processing/frame_test.go"

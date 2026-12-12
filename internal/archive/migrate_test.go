@@ -17,8 +17,9 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
-// slice1Entry is one import recorded by a Slice 1 binary.
-type slice1Entry struct {
+// version1Entry is one entry in a catalog at user_version 1, which records
+// only imports.
+type version1Entry struct {
 	id           int64
 	messageID    int64
 	observedAt   int64
@@ -26,9 +27,9 @@ type slice1Entry struct {
 	fileName     *string
 }
 
-// buildSlice1Catalog writes the catalog a Slice 1 binary leaves behind: the
-// first migration only, user_version 1, and rows written by hand.
-func buildSlice1Catalog(t *testing.T, dataDir string, bodies map[int64][]byte, entries []slice1Entry) {
+// buildVersion1Catalog writes a catalog at user_version 1: the first
+// migration only, and rows written by hand.
+func buildVersion1Catalog(t *testing.T, dataDir string, bodies map[int64][]byte, entries []version1Entry) {
 	t.Helper()
 	schema, err := os.ReadFile(filepath.Join("..", "sqlitedb", "migrations", "0001_initial.sql"))
 	if err != nil {
@@ -80,7 +81,7 @@ func buildSlice1Catalog(t *testing.T, dataDir string, bodies map[int64][]byte, e
 // Migration 0002 rebuilds source_observation, which message references. A
 // catalog with imports must come through with its list, history, and stored
 // originals unchanged.
-func TestMigrateSlice1Catalog(t *testing.T) {
+func TestMigrateVersion1Catalog(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	bodies := map[int64][]byte{
@@ -88,18 +89,18 @@ func TestMigrateSlice1Catalog(t *testing.T) {
 		2: []byte("From: ben@example.test\r\nSubject: Notes\r\n\r\nNotes\r\n"),
 		3: []byte("From: cara@example.test\r\nSubject: Report\r\n\r\nReport\r\n"),
 	}
-	entries := []slice1Entry{
+	entries := []version1Entry{
 		{id: 1, messageID: 1, observedAt: 1_000, accountEmail: "admin@example.test", fileName: name("invoice.eml")},
 		{id: 2, messageID: 2, observedAt: 2_000, accountEmail: "admin@example.test", fileName: nil},
 		{id: 3, messageID: 3, observedAt: 3_000, accountEmail: "other@example.test", fileName: name("report.eml")},
 		{id: 4, messageID: 1, observedAt: 4_000, accountEmail: "other@example.test", fileName: name("invoice-again.eml")},
 		{id: 5, messageID: 3, observedAt: 5_000, accountEmail: "admin@example.test", fileName: name("report.eml")},
 	}
-	buildSlice1Catalog(t, dataDir, bodies, entries)
+	buildVersion1Catalog(t, dataDir, bodies, entries)
 
 	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
 	if err != nil {
-		t.Fatalf("sqlitedb.Open on a Slice 1 catalog: %v", err)
+		t.Fatalf("sqlitedb.Open on a version 1 catalog: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
@@ -140,7 +141,7 @@ func TestMigrateSlice1Catalog(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var want []slice1Entry
+			var want []version1Entry
 			for i := len(entries) - 1; i >= 0; i-- {
 				if entries[i].messageID == messageID {
 					want = append(want, entries[i])
@@ -216,9 +217,9 @@ func equalNames(a, b *string) bool {
 	return *a == *b
 }
 
-// slice2Entry is one entry recorded by a Slice 2 binary: an import, or a
-// collection when sourceID is set.
-type slice2Entry struct {
+// version2Entry is one entry in a catalog at user_version 2 or 3: an import,
+// or a collection when sourceID is set.
+type version2Entry struct {
 	id           int64
 	messageID    int64
 	observedAt   int64
@@ -229,7 +230,7 @@ type slice2Entry struct {
 	receivedAt   *int64  // Collections only.
 }
 
-func (e slice2Entry) want() Entry {
+func (e version2Entry) want() Entry {
 	if e.sourceID == 0 {
 		return ImportEntry{ObservedAt: time.UnixMilli(e.observedAt), AccountEmail: e.accountEmail, FileName: e.fileName}
 	}
@@ -241,10 +242,10 @@ func (e slice2Entry) want() Entry {
 	return entry
 }
 
-// buildSlice2Catalog writes the catalog a Slice 2 binary leaves behind: the
-// first two migrations, user_version 2, and rows written by hand. The
-// message sequence is set to sequence.
-func buildSlice2Catalog(t *testing.T, dataDir string, bodies map[int64][]byte, entries []slice2Entry, sequence int64) {
+// buildVersion2Catalog writes a catalog at user_version 2: the first two
+// migrations, and rows written by hand. The message sequence is set to
+// sequence.
+func buildVersion2Catalog(t *testing.T, dataDir string, bodies map[int64][]byte, entries []version2Entry, sequence int64) {
 	t.Helper()
 	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "catalog.db"))
 	if err != nil {
@@ -309,7 +310,7 @@ func buildSlice2Catalog(t *testing.T, dataDir string, bodies map[int64][]byte, e
 // Migration 0003 rebuilds message, which source_observation references. A
 // catalog with imports and collections must come through with its history
 // and stored originals unchanged, and every message waiting to be processed.
-func TestMigrateSlice2Catalog(t *testing.T) {
+func TestMigrateVersion2Catalog(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	bodies := map[int64][]byte{
@@ -320,7 +321,7 @@ func TestMigrateSlice2Catalog(t *testing.T) {
 	received := int64(500)
 	// Message 1 has two imports and a collection, message 2 only a
 	// collection, and message 3 only an import.
-	entries := []slice2Entry{
+	entries := []version2Entry{
 		{id: 1, messageID: 1, observedAt: 1_000, accountEmail: "admin@example.test", fileName: name("invoice.eml")},
 		{id: 2, messageID: 3, observedAt: 2_000, accountEmail: "admin@example.test"},
 		{id: 3, messageID: 1, observedAt: 3_000, sourceID: 1, folderID: 1, receivedAt: &received},
@@ -330,11 +331,11 @@ func TestMigrateSlice2Catalog(t *testing.T) {
 	// The sequence runs ahead of the highest ID, as after a row deleted by
 	// hand, so a sequence recomputed from the rows would hand out ID 4 again.
 	const sequence = 10
-	buildSlice2Catalog(t, dataDir, bodies, entries, sequence)
+	buildVersion2Catalog(t, dataDir, bodies, entries, sequence)
 
 	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
 	if err != nil {
-		t.Fatalf("sqlitedb.Open on a Slice 2 catalog: %v", err)
+		t.Fatalf("sqlitedb.Open on a version 2 catalog: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
@@ -507,10 +508,10 @@ func TestMigrateSlice2Catalog(t *testing.T) {
 	})
 }
 
-// slice3Message is a message row as a Slice 3 binary leaves it. A message
+// version3Message is a message row in a catalog at user_version 3. A message
 // that isn't not_processed has a summary with subject, and one processed
 // with problems also has a problem.
-type slice3Message struct {
+type version3Message struct {
 	body          []byte
 	firstArchived int64
 	listDate      int64
@@ -519,9 +520,9 @@ type slice3Message struct {
 	subject       string
 }
 
-// buildSlice3Catalog writes the catalog a Slice 3 binary leaves behind: the
-// first three migrations, user_version 3, and rows written by hand.
-func buildSlice3Catalog(t *testing.T, dataDir string, messages map[int64]slice3Message, entries []slice2Entry) {
+// buildVersion3Catalog writes a catalog at user_version 3: the first three
+// migrations, and rows written by hand.
+func buildVersion3Catalog(t *testing.T, dataDir string, messages map[int64]version3Message, entries []version2Entry) {
 	t.Helper()
 	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "catalog.db"))
 	if err != nil {
@@ -589,7 +590,7 @@ func buildSlice3Catalog(t *testing.T, dataDir string, messages map[int64]slice3M
 }
 
 // row is the source_observation row the entry was written as.
-func (e slice2Entry) row() observation {
+func (e version2Entry) row() observation {
 	o := observation{id: e.id, messageID: e.messageID, observedAt: e.observedAt}
 	if e.sourceID == 0 {
 		o.sourceType = "manual_import"
@@ -611,11 +612,11 @@ func (e slice2Entry) row() observation {
 // Migration 0004 rebuilds source_observation again, which message
 // references. Every entry must keep its ID and values, so each message's
 // latest entry, list row, and history stay the same.
-func TestMigrateSlice3Catalog(t *testing.T) {
+func TestMigrateVersion3Catalog(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	seq := func(n int64) *int64 { return &n }
-	messages := map[int64]slice3Message{
+	messages := map[int64]version3Message{
 		1: {body: []byte("From: anna@example.test\r\nSubject: Invoice\r\n\r\nInvoice\r\n"),
 			firstArchived: 1_000, listDate: 10_000, state: "processed", processedSeq: seq(1), subject: "Invoice"},
 		2: {body: []byte("From: ben@example.test\r\nSubject: Notes\r\n\r\nNotes\r\n"),
@@ -627,7 +628,7 @@ func TestMigrateSlice3Catalog(t *testing.T) {
 	// Message 1 has two imports and a collection in each folder, message 2
 	// only a collection, and message 3 only an import. ID 6 is missing, as
 	// after a row deleted by hand, so a copy that renumbers would show.
-	entries := []slice2Entry{
+	entries := []version2Entry{
 		{id: 1, messageID: 1, observedAt: 1_000, accountEmail: "admin@example.test", fileName: name("invoice.eml")},
 		{id: 2, messageID: 3, observedAt: 2_000, accountEmail: "admin@example.test"},
 		{id: 3, messageID: 1, observedAt: 3_000, sourceID: 1, folderID: 1, receivedAt: &received},
@@ -635,11 +636,11 @@ func TestMigrateSlice3Catalog(t *testing.T) {
 		{id: 5, messageID: 1, observedAt: 5_000, sourceID: 1, folderID: 2},
 		{id: 7, messageID: 1, observedAt: 7_000, accountEmail: "other@example.test", fileName: name("invoice-again.eml")},
 	}
-	buildSlice3Catalog(t, dataDir, messages, entries)
+	buildVersion3Catalog(t, dataDir, messages, entries)
 
 	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
 	if err != nil {
-		t.Fatalf("sqlitedb.Open on a Slice 3 catalog: %v", err)
+		t.Fatalf("sqlitedb.Open on a version 3 catalog: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))

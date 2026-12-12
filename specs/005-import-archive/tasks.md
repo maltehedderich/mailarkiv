@@ -38,7 +38,7 @@ description: "Task list for importing an archive file"
 | Phase | Plan step | Finishes | Shown by |
 | ----- | --------- | -------- | -------- |
 | 1 Setup | 0 Poll | The feature pointer and the 5-second poll | `TestProcessingFindsAnotherProcessCapture` |
-| 2 Foundational | Part of 1 | Migration 0004, the history kind in `archive`, module rules | `TestMigrateSlice3Catalog`, `sqlitedb` constraint tests, `archtest` |
+| 2 Foundational | Part of 1 | Migration 0004, the history kind in `archive`, module rules | `TestMigrateVersion3Catalog`, `sqlitedb` constraint tests, `archtest` |
 | 3 US1 | 1 Walking skeleton | A plain tar imported by the command with four counts | `bulkimport` and process tests on a plain tar |
 | 4 US1, US5 | 2 Formats and entries | tar.gz, ZIP, entry kinds, names, the size limit | `bulkimport` format and entry tests (SC-001, SC-005, SC-007) |
 | 5 US2 | 3 Rejections and stops | Every reason, the report, exit codes, progress | `bulkimport` and process tests (SC-004, SC-010) |
@@ -73,7 +73,7 @@ description: "Task list for importing an archive file"
   - `TestSourceTypeAcceptsImportCollectionAndArchiveImport`: the three types are accepted and any other is refused
   - `TestObservationColumnsMatchTheirType`: an `archive_import` row without any one of `source_label`, `archive_name`, and `entry_path` is refused, and a row of another type with any of them is refused
   - A second `archive_import` row for the same label and message is refused by `source_observation_once_per_label`. The same message under a label that differs only in case is accepted
-- [x] T005 [P] Write `TestMigrateSlice3Catalog` in `internal/archive/migrate_test.go`: a catalog at `user_version` 3, written by hand with imports and collections, migrates with every row's ID, each message's `latest_observation_id`, all four indexes, and an empty `PRAGMA foreign_key_check`
+- [x] T005 [P] Write `TestMigrateVersion3Catalog` in `internal/archive/migrate_test.go`: a catalog at `user_version` 3, written by hand with imports and collections, migrates with every row's ID, each message's `latest_observation_id`, all four indexes, and an empty `PRAGMA foreign_key_check`
 - [x] T006 [P] Extend `internal/archive/snapshot_test.go` and `internal/archive/collected_test.go`: history and `Snapshot` return an `ArchiveImportEntry` with its time and three names, in order among the other kinds. The snapshot refuses a name that isn't valid UTF-8
 - [x] T007 [P] Extend `internal/archtest/archtest_test.go`: `internal/bulkimport` may import `internal/archive` and `internal/opstatus`. `cmd/mailarkiv` may import it, and no other module may
 
