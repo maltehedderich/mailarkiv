@@ -17,6 +17,11 @@ const batchSize = 100
 // retryWait is how long processing waits after the catalog failed.
 const retryWait = time.Second
 
+// pollInterval is how often idle processing looks for new messages anyway,
+// because another process, such as the import command, may add them without
+// a signal here.
+const pollInterval = 5 * time.Second
+
 // Processor reads each message once, newest capture first, and records what
 // it found.
 type Processor struct {
@@ -25,8 +30,10 @@ type Processor struct {
 	logger    *slog.Logger
 	processed chan struct{}
 	// skipped holds messages whose original was missing or damaged, so each
-	// records its failure event once. A restored original clears it, and so
-	// does a restart. Only Run's goroutine touches it.
+	// records its failure event once. A restore in this process clears it,
+	// and so does a restart. A restore by another process sends no signal
+	// here, so its message waits for the restart. Only Run's goroutine
+	// touches it.
 	skipped map[int64]bool
 }
 
@@ -44,8 +51,8 @@ func New(a *archive.Archive, background *Pool, logger *slog.Logger) *Processor {
 // Processed fires after a result is recorded, so the indexer can wake.
 func (p *Processor) Processed() <-chan struct{} { return p.processed }
 
-// Run processes until ctx ends. It wakes when a capture adds a message or
-// restores an original.
+// Run processes until ctx ends. It wakes when a capture in this process adds
+// a message or restores an original, and every pollInterval while idle.
 func (p *Processor) Run(ctx context.Context) {
 	for {
 		select {
@@ -75,6 +82,7 @@ func (p *Processor) Run(ctx context.Context) {
 		case <-p.archive.CaptureSignal():
 		case <-p.archive.RestoreSignal():
 			clear(p.skipped)
+		case <-time.After(pollInterval):
 		}
 	}
 }

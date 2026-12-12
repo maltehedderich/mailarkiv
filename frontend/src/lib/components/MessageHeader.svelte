@@ -83,10 +83,16 @@
       {:else if entry.sourceType === "manual_import"}
         {#if entry.fileName === null}<span class="missing">(no name)</span
           >{:else}<UntrustedText value={entry.fileName} full />{/if}
-      {:else}
-        <span class="collection"
-          ><UntrustedText value={entry.source.name} full /><span class="folder"
+      {:else if entry.sourceType === "imap_collection"}
+        <span class="pair"
+          ><UntrustedText value={entry.source.name} full /><span class="second"
             ><UntrustedText value={entry.folder} full /></span
+          ></span
+        >
+      {:else if entry.sourceType === "archive_import"}
+        <span class="pair"
+          ><UntrustedText value={entry.sourceLabel} full /><span class="second"
+            ><UntrustedText value={entry.entryPath} full /></span
           ></span
         >
       {/if}
@@ -220,14 +226,14 @@
   }
 
   /* As a row's entry name: weight and colour, which the names can't fake,
-     mark where the source name ends. */
-  .collection {
+     mark where the source name or label ends. */
+  .pair {
     display: flex;
     flex-wrap: wrap;
     column-gap: var(--space-8);
   }
 
-  .folder {
+  .second {
     color: var(--text-2);
     font-weight: var(--weight-regular);
   }

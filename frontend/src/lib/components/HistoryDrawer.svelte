@@ -183,7 +183,7 @@
                       Manual import by
                       <bdi>{observation.accountEmail}</bdi>
                     </p>
-                  {:else}
+                  {:else if observation.sourceType === "imap_collection"}
                     <p class="name">
                       <UntrustedText value={observation.folder} full />
                     </p>
@@ -212,6 +212,21 @@
                             >{formatTime(observation.receivedAt)}</time
                           >
                         {/if}
+                      </dd>
+                    </dl>
+                  {:else if observation.sourceType === "archive_import"}
+                    <p class="name">
+                      <UntrustedText value={observation.entryPath} full />
+                    </p>
+                    <!-- The time above is when the import stored it. -->
+                    <dl class="archive">
+                      <dt>Imported from</dt>
+                      <dd>
+                        <UntrustedText value={observation.sourceLabel} full />
+                      </dd>
+                      <dt>Archive</dt>
+                      <dd>
+                        <UntrustedText value={observation.archiveName} full />
                       </dd>
                     </dl>
                   {/if}
@@ -444,8 +459,10 @@
   }
 
   /* A collection's source, server, user name, and received time, in a label
-     column under the folder. */
-  .collection {
+     column under the folder, and an archive import's label and archive name
+     under its entry path. */
+  .collection,
+  .archive {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     column-gap: var(--space-12);
@@ -455,12 +472,12 @@
     line-height: var(--leading-label);
   }
 
-  .collection dt {
+  :is(.collection, .archive) dt {
     color: var(--text-3);
     font-weight: var(--weight-regular);
   }
 
-  .collection dd {
+  :is(.collection, .archive) dd {
     color: var(--text-2);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;

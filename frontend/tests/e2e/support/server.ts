@@ -246,24 +246,48 @@ function runAccountCommand(
   );
 }
 
+/**
+ * Runs `mailarkiv import` on a running server's data directory, beside the
+ * server, as an operator would on the host. It never rejects for an exit
+ * code, because the code tells how the import ended.
+ */
+export function runImport(
+  server: TestServer,
+  label: string,
+  file: string,
+): Promise<CommandResult> {
+  return run(["import", "--data-dir", server.dataDir, "--source", label, file]);
+}
+
+/** How a command ended, and what it printed. */
+export interface CommandResult {
+  /** Null when a signal ended it. */
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
 /** Runs the binary with args, writing input to its stdin, and expects exit 0. */
-function runCommand(args: string[], input = ""): Promise<void> {
+async function runCommand(args: string[], input = ""): Promise<void> {
+  const { code, stderr } = await run(args, input);
+  if (code !== 0) {
+    throw new Error(
+      `${args.slice(0, 2).join(" ")} exited with ${code}: ${stderr}`,
+    );
+  }
+}
+
+/** Runs the binary with args, writing input to its stdin. */
+function run(args: string[], input = ""): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(BINARY, args, { stdio: ["pipe", "ignore", "pipe"] });
+    const child = spawn(BINARY, args, { stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
     let stderr = "";
-    child.stderr?.on("data", (chunk) => (stderr += chunk));
+    child.stdout?.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
+    child.stderr?.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
     child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(
-          new Error(
-            `${args.slice(0, 2).join(" ")} exited with ${code}: ${stderr}`,
-          ),
-        );
-      }
-    });
+    // close, not exit, so everything printed has been read.
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
     child.stdin?.end(input);
   });
 }

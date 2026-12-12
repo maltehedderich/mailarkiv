@@ -585,22 +585,35 @@ func collectionEntry(messageID, sourceID, folderID int64) row {
 	}
 }
 
-func TestSourceTypeAcceptsImportAndCollection(t *testing.T) {
+func archiveEntry(messageID int64) row {
+	return row{
+		"message_id":   messageID,
+		"source_type":  "archive_import",
+		"observed_at":  1,
+		"source_label": "MailArchiva",
+		"archive_name": "export.tar.gz",
+		"entry_path":   "ab/cd/1234.eml",
+	}
+}
+
+func TestSourceTypeAcceptsImportCollectionAndArchiveImport(t *testing.T) {
 	db, _ := openCatalog(t)
 	messageID := insertMessage(t, db, "hash")
 	sourceID := mustInsert(t, db, "imap_source", activeSource("imap.example.test", "anna@example.test"))
 	folderID := mustInsert(t, db, "imap_folder", chosenFolder(sourceID, "INBOX"))
 
-	for _, sourceType := range []string{"imap", "mbox", "MANUAL_IMPORT", "IMAP_COLLECTION", ""} {
+	for _, sourceType := range []string{"imap", "mbox", "MANUAL_IMPORT", "IMAP_COLLECTION", "ARCHIVE_IMPORT", "archive", ""} {
 		t.Run(sourceType, func(t *testing.T) {
 			change := row{"source_type": sourceType}
 			refused(t, db, "source_observation", importEntry(messageID).with(change), "CHECK constraint")
 			refused(t, db, "source_observation", collectionEntry(messageID, sourceID, folderID).with(change), "CHECK constraint")
+			refused(t, db, "source_observation", archiveEntry(messageID).with(change), "CHECK constraint")
 		})
 	}
 
 	mustInsert(t, db, "source_observation", importEntry(messageID))
 	mustInsert(t, db, "source_observation", collectionEntry(messageID, sourceID, folderID))
+	mustInsert(t, db, "source_observation", archiveEntry(messageID))
 }
 
 func TestObservationColumnsMatchTheirType(t *testing.T) {
@@ -610,6 +623,7 @@ func TestObservationColumnsMatchTheirType(t *testing.T) {
 	folderID := mustInsert(t, db, "imap_folder", chosenFolder(sourceID, "INBOX"))
 	imported := importEntry(messageID)
 	collected := collectionEntry(messageID, sourceID, folderID)
+	archived := archiveEntry(messageID)
 
 	refusedRows := []struct {
 		name string
@@ -619,10 +633,24 @@ func TestObservationColumnsMatchTheirType(t *testing.T) {
 		{"an import naming a source", imported.with(row{"imap_source_id": sourceID})},
 		{"an import naming a folder", imported.with(row{"imap_folder_id": folderID})},
 		{"an import with a received time", imported.with(row{"received_at": 5})},
+		{"an import with a label", imported.with(row{"source_label": "MailArchiva"})},
+		{"an import with an archive name", imported.with(row{"archive_name": "export.tar.gz"})},
+		{"an import with an entry path", imported.with(row{"entry_path": "ab/cd/1234.eml"})},
 		{"a collection without a source", collected.with(row{"imap_source_id": nil})},
 		{"a collection without a folder", collected.with(row{"imap_folder_id": nil})},
 		{"a collection with a file name", collected.with(row{"file_name": "invoice.eml"})},
 		{"a collection with an address", collected.with(row{"account_email": "a@example.test"})},
+		{"a collection with a label", collected.with(row{"source_label": "MailArchiva"})},
+		{"a collection with an archive name", collected.with(row{"archive_name": "export.tar.gz"})},
+		{"a collection with an entry path", collected.with(row{"entry_path": "ab/cd/1234.eml"})},
+		{"an archive import without a label", archived.with(row{"source_label": nil})},
+		{"an archive import without an archive name", archived.with(row{"archive_name": nil})},
+		{"an archive import without an entry path", archived.with(row{"entry_path": nil})},
+		{"an archive import with an address", archived.with(row{"account_email": "a@example.test"})},
+		{"an archive import with a file name", archived.with(row{"file_name": "invoice.eml"})},
+		{"an archive import naming a source", archived.with(row{"imap_source_id": sourceID})},
+		{"an archive import naming a folder", archived.with(row{"imap_folder_id": folderID})},
+		{"an archive import with a received time", archived.with(row{"received_at": 5})},
 	}
 	for _, tt := range refusedRows {
 		t.Run(tt.name, func(t *testing.T) {
@@ -641,6 +669,16 @@ func TestObservationColumnsMatchTheirType(t *testing.T) {
 	t.Run("repeated imports of one message", func(t *testing.T) {
 		mustInsert(t, db, "source_observation", imported.with(row{"file_name": "invoice.eml"}))
 		mustInsert(t, db, "source_observation", imported)
+	})
+
+	t.Run("one archive import entry per label and message", func(t *testing.T) {
+		mustInsert(t, db, "source_observation", archived)
+		refused(t, db, "source_observation", archived.with(row{"archive_name": "other.zip", "entry_path": "1234.eml"}), "UNIQUE constraint")
+
+		// Labels compare exactly, so one that differs only in case is another label.
+		mustInsert(t, db, "source_observation", archived.with(row{"source_label": "mailarchiva"}))
+		mustInsert(t, db, "source_observation", archived.with(row{"source_label": "Old server"}))
+		mustInsert(t, db, "source_observation", archived.with(row{"message_id": insertMessage(t, db, "other")}))
 	})
 }
 

@@ -164,6 +164,45 @@ describe("rowDisplay", () => {
     );
     expect(shown).toMatchObject({ kind: "capture", label: "(no file name)" });
   });
+
+  test("an archive import not processed yet is named by its label and entry path", () => {
+    const latest = {
+      sourceType: "archive_import",
+      observedAt: "2026-12-11T10:02:03.456Z",
+      sourceLabel: "MailArchiva",
+      archiveName: "export.tar.gz",
+      entryPath: "ab/cd/1234.eml",
+    } as const;
+    expect(rowDisplay(message("not_processed", { latest }))).toEqual({
+      kind: "capture",
+      entry: latest,
+      label: "MailArchiva, ab/cd/1234.eml",
+      state: "Not processed yet",
+      tone: "neutral",
+    });
+  });
+
+  test("an archive import's entry path keeps its codes in the label", () => {
+    const shown = rowDisplay(
+      message("unreadable", {
+        latest: {
+          sourceType: "archive_import",
+          observedAt: "2026-12-11T10:02:03.456Z",
+          sourceLabel: "MailArchiva",
+          archiveName: "export.tar.gz",
+          entryPath: "ab/\u001B[2Jcd/\u202Egpj.eml",
+        },
+      }),
+    );
+    expect(shown).toMatchObject({
+      kind: "capture",
+      label: "MailArchiva, ab/U+001B[2Jcd/U+202Egpj.eml",
+      tone: "warn",
+    });
+    expect(selectionName(shown)).toBe(
+      "MailArchiva, ab/U+001B[2Jcd/U+202Egpj.eml",
+    );
+  });
 });
 
 describe("selectionName", () => {

@@ -83,7 +83,7 @@ type Message struct {
 }
 
 // Entry is one sighting of a message's bytes. Its method is private, so the
-// set is closed: ImportEntry and CollectionEntry.
+// set is closed: ImportEntry, CollectionEntry, and ArchiveImportEntry.
 type Entry interface{ isEntry() }
 
 // ImportEntry is one manual import.
@@ -103,8 +103,32 @@ type CollectionEntry struct {
 	ReceivedAt *time.Time // Nil when the server reported no time.
 }
 
-func (ImportEntry) isEntry()     {}
-func (CollectionEntry) isEntry() {}
+// ArchiveImportEntry is one entry of an archive file that the import command
+// found these bytes in. A label gets at most one entry per message: the first.
+type ArchiveImportEntry struct {
+	ObservedAt time.Time
+	// SourceLabel is the label the operator gave the import, such as
+	// "MailArchiva".
+	SourceLabel string
+	// ArchiveName is the archive file's name, without its folder.
+	ArchiveName string
+	// EntryPath is the entry's path inside the archive file.
+	EntryPath string
+}
+
+func (ImportEntry) isEntry()        {}
+func (CollectionEntry) isEntry()    {}
+func (ArchiveImportEntry) isEntry() {}
+
+// ArchiveImportMeta is what an archive import records besides the bytes.
+// bulkimport parses each field, so archive stores them as given.
+type ArchiveImportMeta struct {
+	// SourceLabel is 1 to 100 characters with no control characters.
+	SourceLabel string
+	// ArchiveName and EntryPath are valid UTF-8, 1 to 1,000 characters.
+	ArchiveName string
+	EntryPath   string
+}
 
 // ImportMeta is what an import records besides the bytes.
 type ImportMeta struct {
