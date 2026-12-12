@@ -111,8 +111,7 @@ function embeddedRow(page: Page, name: string) {
 test("each allowed embedded image shows in its place, and no other", async ({
   page,
 }) => {
-  // Each message waits SETTLE_MS for late requests, so the test takes about
-  // 20 s alone and passes 30 s when the other suites run beside it.
+  // Ten pages load side by side, which takes most of 30 s on a busy machine.
   test.slow();
   const files = await Promise.all(
     EMBEDDED.map((name) => readMail(IMAGES, name)),
@@ -120,19 +119,24 @@ test("each allowed embedded image shows in its place, and no other", async ({
   const ids = await importRead(page, server, files);
   const origin = new URL(server.origin).origin;
 
-  for (const mail of files) {
-    const id = ids.get(mail.name)!;
-    const requested: string[] = [];
-    const record = (request: { url(): string }) =>
-      requested.push(request.url());
-    page.on("request", record);
-    await page.goto(`${server.origin}/?open=${id}`);
-    await expect(frame(page).locator("body")).not.toBeEmpty();
-    await page.waitForTimeout(SETTLE_MS);
-    page.off("request", record);
+  // Each message has a page of its own, so the wait for late requests passes
+  // once for all of them.
+  const opened = await Promise.all(
+    files.map(async (mail) => {
+      const id = ids.get(mail.name)!;
+      const own = await page.context().newPage();
+      const requested: string[] = [];
+      own.on("request", (request) => requested.push(request.url()));
+      await own.goto(`${server.origin}/?open=${id}`);
+      await expect(frame(own).locator("body"), mail.name).not.toBeEmpty();
+      return { mail, id, own, requested };
+    }),
+  );
+  await page.waitForTimeout(SETTLE_MS);
 
+  for (const { mail, id, own, requested } of opened) {
     // In the HTML's order, so each sits where the message put it.
-    const shown = await imagesIn(previewFrame(page, id));
+    const shown = await imagesIn(previewFrame(own, id));
     expect(
       shown.map(({ alt }) => alt),
       mail.name,
@@ -160,10 +164,11 @@ test("each allowed embedded image shows in its place, and no other", async ({
     // Each embedded image stays listed, with its Save.
     for (const name of imageNamesIn(mail)) {
       await expect(
-        embeddedRow(page, name).getByRole("button", { name: /^Save / }),
+        embeddedRow(own, name).getByRole("button", { name: /^Save / }),
         `${mail.name}: ${name}`,
       ).toBeVisible();
     }
+    await own.close();
   }
   expect(await host.requests()).toEqual([]);
 });
