@@ -5,12 +5,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/argon2"
 
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
@@ -59,6 +63,32 @@ func (f *fixture) create(t *testing.T, address, password string) {
 	}
 }
 
+// lowCostHash is goodPassword's Argon2id hash at the lowest cost. A stored
+// hash names its own cost, so sign-in checks this one in well under a
+// millisecond. A hash at the cost accounts get takes half a second under the
+// race detector on arm64.
+var lowCostHash = func() string {
+	salt := []byte("0123456789abcdef")
+	key := argon2.IDKey([]byte(goodPassword), salt, 1, 8, 1, keyLength)
+	return fmt.Sprintf("$argon2id$v=%d$m=8,t=1,p=1$%s$%s", argon2.Version,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
+}()
+
+// seedAccount stores an account whose password is goodPassword, with
+// lowCostHash. It's for tests of sessions and the sign-in limit, which need
+// an account and not the cost of its hash.
+func (f *fixture) seedAccount(t *testing.T, address string) {
+	t.Helper()
+	email, err := ParseAddress(address)
+	if err != nil {
+		t.Fatalf("seed %q: %v", address, err)
+	}
+	if _, err := f.db.Writer.Exec("INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)",
+		email, lowCostHash, f.clock.Now().UnixMilli()); err != nil {
+		t.Fatalf("seed %q: %v", address, err)
+	}
+}
+
 func (f *fixture) storedAccounts(t *testing.T) map[string]string {
 	t.Helper()
 	rows, err := f.db.Reader.Query("SELECT email, password_hash FROM account")
@@ -82,7 +112,9 @@ func (f *fixture) storedAccounts(t *testing.T) map[string]string {
 
 // One @ with text on both sides, no whitespace, stored in lowercase.
 func TestCreateAccountAddresses(t *testing.T) {
+	t.Parallel()
 	t.Run("stores the lowercase form", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.create(t, "Admin@example.test", goodPassword)
 
@@ -93,6 +125,7 @@ func TestCreateAccountAddresses(t *testing.T) {
 	})
 
 	t.Run("refuses a malformed address", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		for _, address := range []string{
 			"",
@@ -120,6 +153,7 @@ func TestCreateAccountAddresses(t *testing.T) {
 	})
 
 	t.Run("refuses a second account whatever the capital letters", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.create(t, "Admin@example.test", goodPassword)
 		before := f.storedAccounts(t)
@@ -142,6 +176,7 @@ func TestCreateAccountAddresses(t *testing.T) {
 // At least 12 characters, counted as code points, stored in a form that can't
 // be reversed.
 func TestCreateAccountPasswords(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		password string
@@ -161,6 +196,7 @@ func TestCreateAccountPasswords(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			err := f.identity.CreateAccount(context.Background(), "admin@example.test", tt.password)
 			if !errors.Is(err, tt.want) {
@@ -174,6 +210,7 @@ func TestCreateAccountPasswords(t *testing.T) {
 	}
 
 	t.Run("stores Argon2id in PHC format without the password", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.create(t, "admin@example.test", goodPassword)
 
@@ -193,6 +230,7 @@ func TestCreateAccountPasswords(t *testing.T) {
 
 // One error for a wrong password, an unknown address, and a malformed one.
 func TestSignIn(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.create(t, "Admin@example.test", goodPassword)
 
@@ -232,8 +270,9 @@ func TestSignIn(t *testing.T) {
 }
 
 func TestSignInFailsWhenTheCatalogFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 	if err := f.db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -275,8 +314,9 @@ func (f *fixture) sessions(t *testing.T) []sessionRow {
 // The catalog holds only the token's SHA-256, and a session ends 12 hours
 // after sign-in.
 func TestSessions(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "Admin@example.test", goodPassword)
+	f.seedAccount(t, "Admin@example.test")
 	signedInAt := f.clock.Now()
 
 	token, err := f.identity.SignIn(context.Background(), "admin@example.test", goodPassword)
@@ -342,8 +382,9 @@ func TestSessions(t *testing.T) {
 
 // A lookup reports the time left, which use doesn't extend.
 func TestLookupSessionReportsTheTimeLeft(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 	token, err := f.identity.SignIn(context.Background(), "admin@example.test", goodPassword)
 	if err != nil {
 		t.Fatal(err)
@@ -362,8 +403,9 @@ func TestLookupSessionReportsTheTimeLeft(t *testing.T) {
 }
 
 func TestLookupSessionFailsWhenTheCatalogFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 	token, err := f.identity.SignIn(context.Background(), "admin@example.test", goodPassword)
 	if err != nil {
 		t.Fatal(err)

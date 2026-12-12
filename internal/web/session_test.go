@@ -19,7 +19,7 @@ const invalidCredentials = `{"error":"invalid_credentials"}`
 // cookie opens GET /api/session.
 func TestSignIn(t *testing.T) {
 	h := newHarness(t, Routes())
-	h.createAccount(t, "Admin@example.test")
+	h.createHashedAccount(t, "Admin@example.test")
 
 	body := `{"email":"admin@example.test","password":"correct horse battery"}`
 	response, read := h.send(t, http.MethodPost, "/api/session", strings.NewReader(body), nil)
@@ -65,7 +65,7 @@ func TestReadSessionRoundsTheTimeLeftDown(t *testing.T) {
 // answer, so the answer doesn't reveal which accounts exist.
 func TestSignInRefusals(t *testing.T) {
 	h := newHarness(t, Routes())
-	h.createAccount(t, "admin@example.test")
+	h.createHashedAccount(t, "admin@example.test")
 
 	tests := []struct {
 		name string
@@ -151,7 +151,7 @@ func TestSignInOverload(t *testing.T) {
 // credentials answers like wrong credentials and names no address.
 func TestSignInBodyLimits(t *testing.T) {
 	h := newHarness(t, Routes())
-	h.createAccount(t, "admin@example.test")
+	h.createHashedAccount(t, "admin@example.test")
 	credentials := `{"email":"admin@example.test","password":"correct horse battery"}`
 	padTo := func(size int) string {
 		return credentials + strings.Repeat(" ", size-len(credentials))
@@ -239,7 +239,7 @@ func TestSupportedCredentialsSignInOverHTTP(t *testing.T) {
 // 401, because the credentials or the session may still be valid.
 func TestSessionWhenTheCatalogFails(t *testing.T) {
 	h := newHarness(t, Routes())
-	h.createAccount(t, "admin@example.test")
+	h.createHashedAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	if err := h.db.Close(); err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ type answer struct {
 // failure and when blocked, so the answers don't reveal which accounts exist.
 func TestSignInLimitAnswersAlike(t *testing.T) {
 	h := newHarness(t, Routes())
-	h.createAccount(t, "admin@example.test")
+	h.createHashedAccount(t, "admin@example.test")
 	const known, unknown = "admin@example.test", "nobody@example.test"
 
 	attempt := func(t *testing.T, address, password string) answer {

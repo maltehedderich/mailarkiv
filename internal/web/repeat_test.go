@@ -44,8 +44,8 @@ func (h *harness) history(t *testing.T, session func(*http.Request), id int64) l
 func TestRepeatImports(t *testing.T) {
 	h := newHarness(t, Routes())
 	// Created with a capital letter, and recorded in lowercase.
-	h.createAccount(t, "Admin@example.test")
-	h.createAccount(t, "second@example.test")
+	h.createHashedAccount(t, "Admin@example.test")
+	h.createHashedAccount(t, "second@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	second := h.signIn(t, "second@example.test")
 	content := mail("repeated")
