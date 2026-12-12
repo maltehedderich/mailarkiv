@@ -23,7 +23,8 @@ type Page struct {
 // entryColumns are the columns of source_observation o that entryRow scans,
 // in its order.
 const entryColumns = `o.source_type, o.observed_at, o.account_email, o.file_name,
-       o.imap_source_id, o.imap_folder_id, o.received_at`
+       o.imap_source_id, o.imap_folder_id, o.received_at,
+       o.source_label, o.archive_name, o.entry_path`
 
 // messageColumns are the columns scanMessage reads, from messageTables.
 const messageColumns = `m.id, m.content_hash, m.size,
@@ -152,10 +153,14 @@ type entryRow struct {
 	sourceID     sql.NullInt64
 	folderID     sql.NullInt64
 	receivedAt   sql.NullInt64
+	sourceLabel  sql.NullString
+	archiveName  sql.NullString
+	entryPath    sql.NullString
 }
 
 func (r *entryRow) targets() []any {
-	return []any{&r.sourceType, &r.observedAt, &r.accountEmail, &r.fileName, &r.sourceID, &r.folderID, &r.receivedAt}
+	return []any{&r.sourceType, &r.observedAt, &r.accountEmail, &r.fileName, &r.sourceID, &r.folderID, &r.receivedAt,
+		&r.sourceLabel, &r.archiveName, &r.entryPath}
 }
 
 // entry builds the entry the row's source type names. The table's CHECK
@@ -176,6 +181,13 @@ func (r *entryRow) entry() (Entry, error) {
 			entry.ReceivedAt = &received
 		}
 		return entry, nil
+	case "archive_import":
+		return ArchiveImportEntry{
+			ObservedAt:  observedAt,
+			SourceLabel: r.sourceLabel.String,
+			ArchiveName: r.archiveName.String,
+			EntryPath:   r.entryPath.String,
+		}, nil
 	default:
 		return nil, fmt.Errorf("an entry has the unknown source type %q", r.sourceType)
 	}

@@ -38,7 +38,7 @@ description: "Task list for Slice 2: archive an IMAP mailbox incrementally"
 | Phase | Plan step | Finishes | Shown by |
 | ----- | --------- | -------- | -------- |
 | 1 Setup | Part of 1 | ADR 0008, the `ARCHITECTURE.md` line | Link check |
-| 2 Foundational | Part of 1 | Migration 0002, the key package, the test double, module rules | `TestMigrateSlice1Catalog`, `TestSealBoundToSource`, `archtest` |
+| 2 Foundational | Part of 1 | Migration 0002, the key package, the test double, module rules | `TestMigrateVersion1Catalog`, `TestSealBoundToSource`, `archtest` |
 | 3 US1 | 1 Walking skeleton | US1 scenarios 3, 5, 6, and 9. Scenario 2 through the API | US1's independent test without the 6 minute part, `TestCollectionChangesNothing` |
 | 4 US2 | 2 Exactly once | US2 scenarios 1 to 8 and 10 | `TestCollectCrashMatrix`, `TestEntryAndCopyCounts` (SC-002, SC-003) |
 | 5 US3 | 3 Failures and timeouts | US3, except Sync now in scenario 4. US1 scenarios 4 and 7 through the API. US2 scenario 9 | `TestStallAtEachStep`, `TestSchedule`, `TestShutdownDuringSync` (SC-005) |
@@ -97,7 +97,7 @@ Writing these tasks exposed places where the plan's order or contracts don't hol
   - `source_observation` checks: an import without `account_email` is refused. A collection without `imap_source_id` or `imap_folder_id` is refused. `file_name` on a collection is refused. `received_at` on an import is refused. A second collection entry for the same `imap_folder_id` and `message_id` is refused, while two import entries for one message are accepted
   - `imap_source` checks: port 0 and 65536 refused, `security = 'ssl'` refused, `sealed_password` NULL with `removed_at` NULL refused, `failing_since` set with `failed_attempts` 0 refused, `last_failure_category = 'folder_unavailable'` refused. A second row with the same `host` and `user_key` is refused while the first has `removed_at` NULL, and accepted once it is set
   - `imap_folder` checks: `last_uid` 5 with `uid_validity` NULL refused, `chosen = 2` refused, a repeated `(source_id, name)` refused. `imap_message_problem`: `kind = 'other'` refused
-- [X] T007 [P] Write `TestMigrateSlice1Catalog` in `internal/archive/migrate_test.go`. Build a Slice 1 catalog by running `internal/sqlitedb/migrations/0001_initial.sql` on a raw connection and setting `user_version` to 1. Insert three messages and five import entries by hand: one message imported twice with different file names, one with a NULL file name. Set `latest_observation_id` and write each blob under `blobs/`. Then `sqlitedb.Open` and `archive.Open`. Expected values come from the inserted rows: `List` returns the three messages in the same order with the same counts, `History` returns each entry with its address and file name, every blob is byte-identical, `latest_observation_id` still points at the right rows, `PRAGMA foreign_key_check` returns nothing, and inserting an entry for message 999 is refused
+- [X] T007 [P] Write `TestMigrateVersion1Catalog` in `internal/archive/migrate_test.go`. Build a Slice 1 catalog by running `internal/sqlitedb/migrations/0001_initial.sql` on a raw connection and setting `user_version` to 1. Insert three messages and five import entries by hand: one message imported twice with different file names, one with a NULL file name. Set `latest_observation_id` and write each blob under `blobs/`. Then `sqlitedb.Open` and `archive.Open`. Expected values come from the inserted rows: `List` returns the three messages in the same order with the same counts, `History` returns each entry with its address and file name, every blob is byte-identical, `latest_observation_id` still points at the right rows, `PRAGMA foreign_key_check` returns nothing, and inserting an entry for message 999 is refused
 - [X] T008 [P] Write `internal/passwordkey/passwordkey_test.go`
   - `Create` writes exactly `mailarkiv-key-v1:`, 44 characters of standard padded base64, and `\n`, 62 bytes in all, with mode 0600. It refuses an existing file and leaves it unchanged, and refuses a missing parent directory
   - `Load` accepts that line. It returns a missing error for no file, an unreadable error for a directory at the path, and an invalid error for 1,025 bytes, no final newline, `\r\n`, a wrong prefix, 31 or 33 key bytes, unpadded base64, the URL-safe alphabet, and a second line. No error text contains the file's content
@@ -481,7 +481,7 @@ The plan builds every story on one walking skeleton, so the stories aren't indep
 ```bash
 # Foundational tests:
 Task: "Extend internal/sqlitedb/sqlitedb_test.go"
-Task: "Write TestMigrateSlice1Catalog in internal/archive/migrate_test.go"
+Task: "Write TestMigrateVersion1Catalog in internal/archive/migrate_test.go"
 Task: "Write internal/passwordkey/passwordkey_test.go"
 Task: "Extend internal/archtest/archtest_test.go"
 

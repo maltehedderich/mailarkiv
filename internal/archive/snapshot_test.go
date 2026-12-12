@@ -139,6 +139,9 @@ func describeEntry(entry Entry) string {
 		}
 		return fmt.Sprintf("collection at %s from source %d folder %d, received %s",
 			entry.ObservedAt.Format(time.RFC3339Nano), entry.SourceID, entry.FolderID, receivedAt)
+	case ArchiveImportEntry:
+		return fmt.Sprintf("archive import at %s labelled %q from %q at %q",
+			entry.ObservedAt.Format(time.RFC3339Nano), entry.SourceLabel, entry.ArchiveName, entry.EntryPath)
 	default:
 		return fmt.Sprintf("unknown entry %T", entry)
 	}
@@ -152,8 +155,8 @@ func describeEntries(entries []Entry) []string {
 	return described
 }
 
-// Each item carries every entry for its bytes, imports and collections alike,
-// in the order they were recorded. The recorded times run backwards here, so
+// Each item carries every entry for its bytes, of every kind, in the order
+// they were recorded. The recorded times run backwards here, so
 // only the entries' order of recording gives the expected order.
 func TestSnapshotReadsHistory(t *testing.T) {
 	f := newFixture(t)
@@ -192,6 +195,8 @@ func TestSnapshotReadsHistory(t *testing.T) {
 	reimportedAt := backdate()
 	f.collectBytes(t, shared, CollectedMeta{SourceID: 2, FolderID: 3})
 	otherSourceAt := backdate()
+	f.storeEntry(t, shared, entryMeta(mailArchiva, "ab/cd/1234.eml"))
+	archiveAt := backdate()
 
 	items, err := f.archive.Snapshot(context.Background(), []int64{aloneID, sharedID})
 	if err != nil {
@@ -204,6 +209,7 @@ func TestSnapshotReadsHistory(t *testing.T) {
 			CollectionEntry{ObservedAt: collectedAt, SourceID: 1, FolderID: 2, ReceivedAt: receivedAt(received)},
 			ImportEntry{ObservedAt: reimportedAt, AccountEmail: account},
 			CollectionEntry{ObservedAt: otherSourceAt, SourceID: 2, FolderID: 3},
+			ArchiveImportEntry{ObservedAt: archiveAt, SourceLabel: mailArchiva, ArchiveName: exportName, EntryPath: "ab/cd/1234.eml"},
 		},
 		aloneID: {
 			ImportEntry{ObservedAt: aloneAt, AccountEmail: account},
@@ -231,6 +237,8 @@ func entryTime(entry Entry) time.Time {
 		return entry.ObservedAt
 	case CollectionEntry:
 		return entry.ObservedAt
+	case ArchiveImportEntry:
+		return entry.ObservedAt
 	}
 	return time.Time{}
 }
@@ -240,15 +248,29 @@ func entryTime(entry Entry) time.Time {
 // where it is, without its value.
 func TestSnapshotRefusesInvalidUTF8(t *testing.T) {
 	const invalid = "q3\xff.eml"
-	for _, field := range []string{"file_name", "account_email"} {
-		t.Run(field, func(t *testing.T) {
+	body := []byte("Subject: odd\r\n\r\nBody\r\n")
+	imported := func(t *testing.T, f *fixture) Result { return f.importBytes(t, body, name("q3.eml")) }
+	archived := func(t *testing.T, f *fixture) Result {
+		return f.storeEntry(t, body, ArchiveImportMeta{SourceLabel: "q3", ArchiveName: "q3.tar.gz", EntryPath: "q3.eml"})
+	}
+	for _, tt := range []struct {
+		field string
+		store func(t *testing.T, f *fixture) Result
+	}{
+		{"file_name", imported},
+		{"account_email", imported},
+		{"source_label", archived},
+		{"archive_name", archived},
+		{"entry_path", archived},
+	} {
+		t.Run(tt.field, func(t *testing.T) {
 			f := newFixture(t)
-			stored, ok := f.importBytes(t, []byte("Subject: odd\r\n\r\nBody\r\n"), name("q3.eml")).(Stored)
+			stored, ok := tt.store(t, f).(Stored)
 			if !ok {
-				t.Fatalf("import = %#v, want Stored", stored)
+				t.Fatalf("capture = %#v, want Stored", stored)
 			}
 			id := stored.Message.ID
-			if _, err := f.db.Writer.Exec("UPDATE source_observation SET "+field+" = CAST(? AS TEXT) WHERE message_id = ?",
+			if _, err := f.db.Writer.Exec("UPDATE source_observation SET "+tt.field+" = CAST(? AS TEXT) WHERE message_id = ?",
 				[]byte(invalid), id); err != nil {
 				t.Fatal(err)
 			}
@@ -262,8 +284,8 @@ func TestSnapshotRefusesInvalidUTF8(t *testing.T) {
 				t.Errorf("Snapshot returned %d items with its error, want none", len(items))
 			}
 			message := err.Error()
-			if !strings.Contains(message, fmt.Sprintf("message %d", id)) || !strings.Contains(message, field) {
-				t.Errorf("error %q doesn't name message %d and %s", message, id, field)
+			if !strings.Contains(message, fmt.Sprintf("message %d", id)) || !strings.Contains(message, tt.field) {
+				t.Errorf("error %q doesn't name message %d and %s", message, id, tt.field)
 			}
 			if strings.Contains(message, "q3") || strings.ContainsRune(message, utf8.RuneError) {
 				t.Errorf("error %q holds the value", message)

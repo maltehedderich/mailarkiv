@@ -212,6 +212,7 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 	t.Run("collection", testCollectionMarkers)
 	t.Run("search", testSearchMarkers)
 	t.Run("export", testExportMarkers)
+	t.Run("archive import", testArchiveImportMarkers)
 }
 
 // createMarkerAccount creates the account whose address is a marker.
@@ -1198,4 +1199,70 @@ func (p *serverProcess) selectAll(token, fields string) int {
 		p.t.Fatalf("POST /api/search/ids = %d %s, want 200 with nothing left out", response.StatusCode, body)
 	}
 	return len(answer.Messages)
+}
+
+// Markers for an archive import, whose entries are markerMail messages.
+const (
+	markerLabel   = "labelmarkerk4f7"
+	markerArchive = "archivemarkerd2s8"
+	markerEntry   = "entrymarkerp6w3"
+)
+
+// An archive import beside a running server. The server's log and status
+// hold no marker, and neither do the command's log lines. The command names
+// entries in its report and its stop line, but its stderr holds no mail
+// content.
+func testArchiveImportMarkers(t *testing.T) {
+	dataDir := t.TempDir()
+	createMarkerAccount(t, dataDir)
+	server := startServer(t, dataDir)
+	token := signInOverHTTP(t, server.baseURL, markerAccount)
+	entries := []tarEntry{regular(markerEntry+"/noheader.eml", []byte(markerBody+"\r\n"))}
+	for n := 1; n <= 3; n++ {
+		entries = append(entries, regular(fmt.Sprintf("%s/%d.eml", markerEntry, n), markerMail(n)))
+	}
+	args := []string{"--data-dir", dataDir, "--source", markerLabel, writeArchiveFile(t, markerArchive+".tar.gz", tarGz(t, entries...))}
+
+	// The first message's commit fails, so capture logs a failure.
+	failed := runImport(t, faultsBinary, "commit=EIO", args...)
+	if failed.code != 1 || !slices.Equal(failed.logged(t), []string{"catalog_write_failed"}) {
+		t.Fatalf("the failing import = %d, want 1 with catalog_write_failed logged:\n%s", failed.code, failed.stderr)
+	}
+	finished := runImport(t, serverBinary, "", args...)
+	if finished.code != exitRejected {
+		t.Fatalf("the import = %d, want %d:\n%s%s", finished.code, exitRejected, finished.stdout, finished.stderr)
+	}
+	server.waitForAllIndexed(token, markerSubject, 3)
+
+	response, statusBody := server.request(http.MethodGet, "/api/status", "", token)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/status = %d %s, want 200", response.StatusCode, statusBody)
+	}
+	if code := server.stop(syscall.SIGTERM); code != 0 {
+		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
+	}
+	serverLog := strings.ToLower(server.stderr())
+	statusBody = strings.ToLower(statusBody)
+	secrets := slices.Concat(markers, []string{markerLabel, markerArchive, markerEntry, accountPassword, token})
+	for _, secret := range secrets {
+		secret = strings.ToLower(secret)
+		if strings.Contains(serverLog, secret) {
+			t.Errorf("the server log holds %q:\n%s", secret, server.stderr())
+		}
+		if strings.Contains(statusBody, secret) {
+			t.Errorf("the status holds %q: %s", secret, statusBody)
+		}
+		for _, run := range []importResult{failed, finished} {
+			if strings.Contains(strings.ToLower(run.logText()), secret) {
+				t.Errorf("the import's log lines hold %q:\n%s", secret, run.logText())
+			}
+		}
+	}
+	for _, marker := range markers {
+		for _, run := range []importResult{failed, finished} {
+			if strings.Contains(strings.ToLower(run.stderr), strings.ToLower(marker)) {
+				t.Errorf("the import's stderr holds %q:\n%s", marker, run.stderr)
+			}
+		}
+	}
 }

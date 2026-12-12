@@ -444,6 +444,24 @@ describe("parseMessage", () => {
     );
   });
 
+  // The names are untrusted, so they come through as sent, codes and all.
+  test("reads a row whose latest entry is an archive import", () => {
+    const latest = {
+      source_type: "archive_import",
+      observed_at: "2026-12-11T10:02:03.456Z",
+      source_label: "MailArchiva",
+      archive_name: "export.tar.gz",
+      entry_path: "ab/cd/\u202Egpj.eml\u0007",
+    };
+    expect(parseMessage({ ...row, latest })?.latest).toEqual({
+      sourceType: "archive_import",
+      observedAt: "2026-12-11T10:02:03.456Z",
+      sourceLabel: "MailArchiva",
+      archiveName: "export.tar.gz",
+      entryPath: "ab/cd/\u202Egpj.eml\u0007",
+    });
+  });
+
   test.each([
     ["an unknown processing word", { ...row, processing: "parsed" }],
     ["no processing word", { ...row, processing: undefined }],
@@ -464,6 +482,19 @@ describe("parseMessage", () => {
     ],
     ["a subject that isn't text", { ...row, subject: 7 }],
     ["no attachments flag", { ...row, has_attachments: undefined }],
+    [
+      "an archive import with an empty entry path",
+      {
+        ...row,
+        latest: {
+          source_type: "archive_import",
+          observed_at: "2026-12-11T10:02:03.456Z",
+          source_label: "MailArchiva",
+          archive_name: "export.tar.gz",
+          entry_path: "",
+        },
+      },
+    ],
   ])("%s is no row", (_name, value) => {
     expect(parseMessage(value)).toBeNull();
   });
@@ -807,6 +838,13 @@ describe("getMessage", () => {
     folder: "INBOX",
     received_at: "2026-11-08T09:07:55.000Z",
   };
+  const ARCHIVE = {
+    source_type: "archive_import",
+    observed_at: "2026-12-11T10:02:03.456Z",
+    source_label: "MailArchiva",
+    archive_name: "export.tar.gz",
+    entry_path: "ab/cd/1234.eml",
+  };
   const HISTORY = {
     id: 17,
     content_hash: HASH,
@@ -878,6 +916,64 @@ describe("getMessage", () => {
     expect(calls[0].url).toBe("/api/messages/17");
     expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
   });
+
+  test("reads an archive import's entry beside an import's", async () => {
+    const { fetch } = answer(200, {
+      ...HISTORY,
+      observations: [ARCHIVE, OBSERVATION],
+    });
+    expect(await getMessage("17", fetch)).toEqual({
+      kind: "ok",
+      value: {
+        id: 17,
+        contentHash: HASH,
+        size: 31,
+        observations: [
+          {
+            sourceType: "archive_import",
+            observedAt: "2026-12-11T10:02:03.456Z",
+            sourceLabel: "MailArchiva",
+            archiveName: "export.tar.gz",
+            entryPath: "ab/cd/1234.eml",
+          },
+          {
+            sourceType: "manual_import",
+            observedAt: "2026-11-06T15:50:52.123Z",
+            accountEmail: "admin@example.test",
+            fileName: "invoice.eml",
+          },
+        ],
+      },
+    });
+  });
+
+  // One broken entry makes the whole history unavailable, as for the other
+  // kinds, so a drawer never shows an entry with a name left out.
+  test.each([
+    ["no label", { source_label: undefined }],
+    ["a null label", { source_label: null }],
+    ["an empty label", { source_label: "" }],
+    ["a label that isn't text", { source_label: 7 }],
+    ["no archive name", { archive_name: undefined }],
+    ["a null archive name", { archive_name: null }],
+    ["an empty archive name", { archive_name: "" }],
+    ["an archive name that isn't text", { archive_name: false }],
+    ["no entry path", { entry_path: undefined }],
+    ["a null entry path", { entry_path: null }],
+    ["an empty entry path", { entry_path: "" }],
+    ["an entry path that isn't text", { entry_path: ["ab", "cd.eml"] }],
+    ["no time", { observed_at: undefined }],
+    ["a time that can't be read", { observed_at: "soon" }],
+  ])(
+    "reads an archive import with %s as unavailable",
+    async (_name, change) => {
+      const { fetch } = answer(200, {
+        ...HISTORY,
+        observations: [{ ...ARCHIVE, ...change }],
+      });
+      expect(await getMessage("17", fetch)).toEqual({ kind: "unavailable" });
+    },
+  );
 
   test("escapes an ID typed into the address", async () => {
     const { fetch, calls } = answer(404, { error: "not_found" });

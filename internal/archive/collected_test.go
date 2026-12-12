@@ -89,6 +89,10 @@ func sameEntry(a, b Entry) bool {
 		sameReceived := (a.ReceivedAt == nil) == (b.ReceivedAt == nil) &&
 			(a.ReceivedAt == nil || a.ReceivedAt.Equal(*b.ReceivedAt))
 		return ok && a.ObservedAt.Equal(b.ObservedAt) && a.SourceID == b.SourceID && a.FolderID == b.FolderID && sameReceived
+	case ArchiveImportEntry:
+		b, ok := b.(ArchiveImportEntry)
+		return ok && a.ObservedAt.Equal(b.ObservedAt) && a.SourceLabel == b.SourceLabel &&
+			a.ArchiveName == b.ArchiveName && a.EntryPath == b.EntryPath
 	default:
 		return false
 	}
