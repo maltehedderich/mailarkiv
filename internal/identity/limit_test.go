@@ -98,7 +98,7 @@ func TestSignInLimit(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			if tt.known {
-				f.create(t, "Admin@example.test", goodPassword)
+				f.seedAccount(t, "Admin@example.test")
 			}
 
 			// Eight failures, then the ninth and tenth with other capital letters, all
@@ -173,7 +173,7 @@ func TestSignInLimit(t *testing.T) {
 func TestFailuresOlderThanTheWindowDontCount(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 
 	start := f.clock.Now()
 	f.seedFailures(t, "other@example.test", 1, start)
@@ -201,7 +201,7 @@ func TestFailuresOlderThanTheWindowDontCount(t *testing.T) {
 func TestSuccessClearsFailures(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 
 	f.seedFailures(t, "other@example.test", 1, f.clock.Now())
 	f.seedFailures(t, "admin@example.test", 3, f.clock.Now())
@@ -289,7 +289,7 @@ func TestBlockHoldsAgainstABurst(t *testing.T) {
 // and refusing excess work must not count as a bad password.
 func TestSignInAdmission(t *testing.T) {
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 	for range maxConcurrentHashes {
 		f.identity.passwords.slots <- struct{}{}
 	}

@@ -94,6 +94,11 @@ func TestImportedBytesRoundTrip(t *testing.T) {
 		}
 		assertDownload(t, h, second, ids[valid.name], hashOf(valid.content), int64(len(valid.content)))
 	})
+
+	// Contract: a download of a matching file records no failure event.
+	if failures := h.status.Snapshot().Failures; len(failures) != 0 {
+		t.Errorf("failures = %+v, want none", failures)
+	}
 }
 
 func importForRoundTrip(t *testing.T, h *harness, session func(*http.Request), body io.Reader, size int64) storedResponse {

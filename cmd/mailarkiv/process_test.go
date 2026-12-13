@@ -53,41 +53,57 @@ func buildAndRun(m *testing.M) int {
 
 	serverBinary = filepath.Join(dir, "default", "mailarkiv")
 	faultsBinary = filepath.Join(dir, "faults", "mailarkiv")
-	for _, build := range []struct {
+	// The two builds share nothing but Go's build cache, so they run at once.
+	builds := []struct {
 		output string
 		tags   []string
 		search string
 	}{
 		{serverBinary, nil, filepath.Join("..", "..", "bin", "mailarkiv-search")},
 		{faultsBinary, []string{"-tags", "faults"}, filepath.Join("..", "..", "bin", "faults", "mailarkiv-search")},
-	} {
-		if err := os.Mkdir(filepath.Dir(build.output), 0o700); err != nil {
-			fmt.Fprintf(os.Stderr, "create the binary directory: %v\n", err)
-			return 1
-		}
-		args := append(append([]string{"build"}, build.tags...), "-o", build.output, ".")
-		cmd := exec.Command("go", args...)
-		// The same settings as `mise run server:build`, so tests run what ships.
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if output, err := cmd.CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "go %v: %v\n%s", args, err, output)
-			return 1
-		}
-		if err := copyFile(build.search, filepath.Join(filepath.Dir(build.output), "mailarkiv-search"), 0o755); err != nil {
-			fmt.Fprintf(os.Stderr, "%v; mise run server:test builds the search programs first\n", err)
-			return 1
-		}
+	}
+	failures := make([]error, len(builds))
+	var built sync.WaitGroup
+	for i, build := range builds {
+		built.Go(func() {
+			if err := os.Mkdir(filepath.Dir(build.output), 0o700); err != nil {
+				failures[i] = fmt.Errorf("create the binary directory: %w", err)
+				return
+			}
+			args := append(append([]string{"build"}, build.tags...), "-o", build.output, ".")
+			cmd := exec.Command("go", args...)
+			// The same settings as `mise run server:build`, so tests run what ships.
+			cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if output, err := cmd.CombinedOutput(); err != nil {
+				failures[i] = fmt.Errorf("go %v: %w\n%s", args, err, output)
+				return
+			}
+			if err := placeBinary(build.search, filepath.Join(filepath.Dir(build.output), "mailarkiv-search")); err != nil {
+				failures[i] = fmt.Errorf("%w; mise run server:test builds the search programs first", err)
+			}
+		})
+	}
+	built.Wait()
+	if err := errors.Join(failures...); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
 	return m.Run()
 }
 
-// copyFile copies the file at from to a new file at to with mode perm.
-func copyFile(from, to string, perm os.FileMode) error {
+// placeBinary puts the executable at from at to, as a hard link when both are
+// on one file system. A copy holds the new file open for writing, and on Linux
+// a parallel test that forks meanwhile passes that handle to its child, so
+// starting the copy can fail with "text file busy" (golang.org/issue/22315).
+func placeBinary(from, to string) error {
+	if err := os.Link(from, to); err == nil {
+		return nil
+	}
 	content, err := os.ReadFile(from)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(to, content, perm)
+	return os.WriteFile(to, content, 0o755)
 }
 
 // serverProcess is a running binary and the stderr it has written so far.

@@ -166,7 +166,7 @@ func (m *Module) openSession(ctx context.Context) (*session, error) {
 	if s == nil {
 		return nil, unavailable
 	}
-	limit := time.NewTimer(callLimit(opstatus.OperationSearch))
+	limit := time.NewTimer(m.callLimit(opstatus.OperationSearch))
 	defer limit.Stop()
 	select {
 	case <-s.opened:

@@ -96,6 +96,15 @@ describe("signInPath", () => {
     );
   });
 
+  // The open message and its history are in the query, so sign-in returns
+  // to both.
+  test("an ended session keeps the open message and its history", () => {
+    markSignedIn();
+    expect(signInPath(at("/?open=7&message=7"))).toBe(
+      "/sign-in?ended=1&next=%2F%3Fopen%3D7%26message%3D7",
+    );
+  });
+
   test("after sign-out, the tab counts as a first visit again", () => {
     markSignedIn();
     clearSignedIn();
@@ -148,6 +157,7 @@ describe("safeNext", () => {
     ["/", "/"],
     ["/?page=3", "/?page=3"],
     ["/?page=3#top", "/?page=3#top"],
+    ["/?open=7&message=7", "/?open=7&message=7"],
     [`${ORIGIN}/?page=3`, "/?page=3"],
   ])("accepts %j as %j", (next, want) => {
     expect(safeNext(next, ORIGIN)).toBe(want);

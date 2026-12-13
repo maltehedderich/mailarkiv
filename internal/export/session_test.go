@@ -113,12 +113,14 @@ func (g *generated) Read(p []byte) (int, error) {
 
 // A session that ends while its export runs stops the export before the next
 // entry, so the file always ends at an entry's edge, even in the middle of a
-// 150,000,000-byte message. Sign-out, a new password, and expiry each end it.
-// A cut this way records no failure, and its file is refused as incomplete.
+// message that takes many writes. Sign-out, a new password, and expiry each
+// end it. A cut this way records no failure, and its file is refused as
+// incomplete.
 func TestExportStopsWhenSessionEnds(t *testing.T) {
 	f := newFixture(t)
 	small := f.importMail(t, mail("newest"))
-	stored, err := f.archive.Import(context.Background(), &generated{size: archive.MaxSize}, archive.ImportMeta{AccountEmail: "admin@example.test"})
+	// The export copies 32 KiB at a time, so 1 MiB is 32 writes.
+	stored, err := f.archive.Import(context.Background(), &generated{size: 1 << 20}, archive.ImportMeta{AccountEmail: "admin@example.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +174,7 @@ func TestExportStopsWhenSessionEnds(t *testing.T) {
 		// entries is what the file holds, the last ending the file.
 		entries []string
 	}{
-		{"inside the 150,000,000-byte entry", (spans[names[1]].dataStart + spans[names[1]].end) / 2, names[:2]},
+		{"inside the 1 MiB entry", (spans[names[1]].dataStart + spans[names[1]].end) / 2, names[:2]},
 		{"at an entry's last byte", spans[names[0]].end - 1, names[:1]},
 		{"inside SHA256SUMS", (sums.dataStart + sums.end) / 2, append(slices.Clone(names), "SHA256SUMS")},
 	}

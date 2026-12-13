@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/crypto/argon2"
+
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/exporttest"
@@ -29,6 +31,17 @@ import (
 )
 
 const password = "correct horse battery"
+
+// lowCostHash is password's Argon2id hash at the lowest cost. A stored hash
+// names its own cost, so sign-in checks this one in well under a millisecond.
+// A hash at the cost accounts get takes half a second under the race detector
+// on arm64.
+var lowCostHash = func() string {
+	salt := []byte("0123456789abcdef")
+	key := argon2.IDKey([]byte(password), salt, 1, 8, 1, 32)
+	return fmt.Sprintf("$argon2id$v=%d$m=8,t=1,p=1$%s$%s", argon2.Version,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
+}()
 
 // clockStart is off the millisecond and outside UTC, so StartedAt shows both
 // the cut and the conversion.
@@ -130,7 +143,8 @@ func (b *lockedBuffer) lines(t *testing.T, msg string) []map[string]any {
 	return found
 }
 
-// session creates the account if needed and signs in once more.
+// session stores the account with lowCostHash if needed and signs in once
+// more.
 func (f *fixture) session(t *testing.T, address string) identity.Session {
 	t.Helper()
 	session, _ := f.signIn(t, address)
@@ -141,7 +155,14 @@ func (f *fixture) session(t *testing.T, address string) identity.Session {
 func (f *fixture) signIn(t *testing.T, address string) (identity.Session, string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.identity.CreateAccount(ctx, address, password); err != nil && !errors.Is(err, identity.ErrAccountExists) {
+	email, err := identity.ParseAddress(address)
+	if err != nil {
+		t.Fatalf("create %s: %v", address, err)
+	}
+	if _, err := f.db.Writer.ExecContext(ctx,
+		`INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)
+		 ON CONFLICT (email) DO NOTHING`,
+		email, lowCostHash, clockStart.UnixMilli()); err != nil {
 		t.Fatalf("create %s: %v", address, err)
 	}
 	token, err := f.identity.SignIn(ctx, address, password)

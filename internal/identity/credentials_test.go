@@ -8,6 +8,7 @@ import (
 )
 
 func TestCredentialRefusalPreservesAccountAndSession(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		address  string
@@ -22,6 +23,7 @@ func TestCredentialRefusalPreservesAccountAndSession(t *testing.T) {
 		{"lowercase address too long", strings.Repeat("Ⱥ", 338) + "@example.test", goodPassword, ErrAddressTooLong},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			if err := f.identity.CreateAccount(context.Background(), tt.address, tt.password); !errors.Is(err, tt.want) {
 				t.Fatalf("CreateAccount = %v, want %v", err, tt.want)
@@ -30,7 +32,7 @@ func TestCredentialRefusalPreservesAccountAndSession(t *testing.T) {
 				t.Fatalf("refused creation stored %d accounts", got)
 			}
 
-			f.create(t, "admin@example.test", goodPassword)
+			f.seedAccount(t, "admin@example.test")
 			token := f.startSession(t, "admin@example.test", goodPassword)
 			before := f.storedAccounts(t)["admin@example.test"]
 			if err := f.identity.SetPassword(context.Background(), tt.address, tt.password); !errors.Is(err, tt.want) {

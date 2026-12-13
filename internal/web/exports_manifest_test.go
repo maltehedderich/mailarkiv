@@ -147,6 +147,7 @@ func manifestByID(t *testing.T, manifest exporttest.Manifest) map[int64]exportte
 // The manifest lists every import, collection, and archive import of each
 // message, oldest first, with the values the history drawer shows.
 func TestManifestHistory(t *testing.T) {
+	t.Parallel()
 	const officeUser = "office@example.test"
 	anna := newMailbox(t)
 	if err := anna.AddFolder("Archiv"); err != nil {
@@ -306,6 +307,7 @@ func TestManifestHistory(t *testing.T) {
 // The manifest describes the archive as it was when the export started. An
 // import and a rename between the start and the file request don't reach it.
 func TestManifestSnapshot(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	content := mail("collected before the export")
 	// INTERNALDATE carries whole seconds.
@@ -350,6 +352,7 @@ func TestManifestSnapshot(t *testing.T) {
 // may hold anything. The manifest keeps each recorded value exactly, leaves
 // HTML characters unescaped, and never makes a path from one.
 func TestManifestExactValues(t *testing.T) {
+	t.Parallel()
 	const hostile = "\x1b[31m\u202e<b>&amp;</b>../../etc/passwd"
 	fileName := "q3 " + hostile + ".eml"
 	sourceName := "Anna " + hostile

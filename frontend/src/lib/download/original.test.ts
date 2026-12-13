@@ -76,6 +76,16 @@ describe("fetchOriginal", () => {
     });
   });
 
+  // A proxy's error page has no marker and no JSON, so it names no reason.
+  it("reads a proxy's 502 as unavailable", async () => {
+    const result = await fetchOriginal(
+      7,
+      () => {},
+      async () => answer(502, "Bad Gateway", {}),
+    );
+    expect(result).toEqual({ kind: "failed", reason: "unavailable" });
+  });
+
   it("reads a network error as unavailable", async () => {
     const result = await fetchOriginal(
       7,

@@ -34,6 +34,7 @@ func archiveImportEntry(observedAt, label, archiveName, entryPath string) string
 // name, and the entry's path inside it, as the list's latest entry and in the
 // history. Each name comes through exactly as recorded, whatever it holds.
 func TestArchiveImportEntries(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

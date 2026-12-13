@@ -243,13 +243,17 @@ func TestIndexCrashMatrix(t *testing.T) {
 				}
 			}
 
-			faults := startFaultsWith(t, dataDir, row.point+"=kill", "", nil)
 			if row.setup == indexed {
+				faults := startFaultsWith(t, dataDir, row.point+"=kill", "", nil)
 				token := signInOverHTTP(t, faults.baseURL, adminAddress)
 				faults.waitForState("available", "up_to_date")
 				faults.startRebuild(token)
+				faults.waitForKill()
+			} else {
+				// Processing and indexing start with the server, so the fault
+				// can end it before it listens.
+				runFaultsUntilKilled(t, dataDir, row.point+"=kill")
 			}
-			faults.waitForKill()
 			kept := row.before(t, dataDir, readIndexCatalog(t, dataDir))
 
 			server := startServer(t, dataDir)

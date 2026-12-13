@@ -27,18 +27,17 @@ async function expectWhole(element: Locator) {
   await expect(element).toBeInViewport({ ratio: 1 });
 }
 
-for (const viewport of [
-  { width: 1280, height: 800 },
-  { width: 360, height: 780 },
-]) {
-  test.describe(`at ${viewport.width} px`, () => {
-    test.use({ viewport });
+test("rows keep senders apart, neutralize codes, and mark each state", async ({
+  page,
+}) => {
+  const list = await collectMalformedSet(page, set);
 
-    test("rows keep senders apart, neutralize codes, and mark each state", async ({
-      page,
-    }) => {
-      const list = await collectMalformedSet(page, set);
-
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 360, height: 780 },
+  ]) {
+    await test.step(`at ${viewport.width} px`, async () => {
+      await page.setViewportSize(viewport);
       // A name that looks like an address sits before the real one, whose
       // domain shows whole.
       const spoofed = rowOf(list, "Dringende Ueberweisung");
@@ -106,5 +105,5 @@ for (const viewport of [
 
       await expectNoSidewaysScroll(page, "Messages");
     });
-  });
-}
+  }
+});

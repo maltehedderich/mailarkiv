@@ -373,6 +373,7 @@ func TestImportOutcomes(t *testing.T) {
 // Contract: storage_write_failed answers 500 with the outcome, and the
 // failure event counts as a problem.
 func TestImportStorageWriteFailure(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -408,6 +409,7 @@ func assertNoTempFiles(t *testing.T, dataDir string) {
 // Complete bodies are archived on either side of the 4 KiB prefix read.
 // Truncated bodies must leave nothing, including when that first read fails.
 func TestImportContentLengthBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, size := range []int{32, 4095, 4096, 8192} {
 		for _, truncated := range []bool{false, true} {
 			t.Run(fmt.Sprintf("bytes=%d/truncated=%t", size, truncated), func(t *testing.T) {
@@ -489,6 +491,7 @@ func TestImportContentLengthBoundaries(t *testing.T) {
 // nothing, and is no failure event. The client sees Unconfirmed, because no
 // answer comes.
 func TestDroppedUpload(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	token := h.signInToken(t, "admin@example.test")

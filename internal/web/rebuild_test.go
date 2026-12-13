@@ -42,6 +42,7 @@ func (d *fakeDisk) set(first, free int64) {
 }
 
 func TestRebuildRoute(t *testing.T) {
+	t.Parallel()
 	t.Run("without a search process", func(t *testing.T) {
 		h := newHarness(t, Routes())
 		h.createAccount(t, "admin@example.test")

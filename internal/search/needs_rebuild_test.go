@@ -155,7 +155,9 @@ func TestMaintenanceValues(t *testing.T) {
 		t.Errorf("maintenance after %d commits or %s, want 50 or 10 minutes", m.maintainEvery, m.maintainAfter)
 	}
 
+	// The rule is the same at any count, so the test reaches it in 3 commits.
 	f := newFixture(t, searchProgram(t))
+	f.module.maintainEvery = 3
 	recorded := f.maintenanceRuns()
 	f.runProcessing()
 	f.runSearch()
@@ -169,18 +171,17 @@ func TestMaintenanceValues(t *testing.T) {
 			return len(rows) == 1 && rows[0].cursor == int64(n)
 		})
 	}
-	for n := 1; n <= 49; n++ {
-		commit(n)
-	}
+	commit(1)
+	commit(2)
 	if got := runs(); got != 0 {
-		t.Fatalf("%d maintenance runs after 49 commits, want none", got)
+		t.Fatalf("%d maintenance runs after 2 commits, want none", got)
 	}
-	commit(50)
-	f.waitFor("maintenance after 50 commits", func() bool { return runs() == 1 })
+	commit(3)
+	f.waitFor("maintenance after 3 commits", func() bool { return runs() == 1 })
 
 	// One commit, 10 minutes after the last run.
 	f.advance(10 * time.Minute)
-	commit(51)
+	commit(4)
 	f.waitFor("maintenance after 10 minutes", func() bool { return runs() == 2 })
 	if run := recorded()[1]; run.generation != f.activeID() || run.answer.Failed != 0 {
 		t.Errorf("run %+v, want the active generation and no failed merge", run)

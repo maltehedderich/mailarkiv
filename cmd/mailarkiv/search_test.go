@@ -47,7 +47,7 @@ func (p *serverProcess) search(token, words string) (*http.Response, string) {
 	return p.request(http.MethodPost, "/api/search", body, token)
 }
 
-// waitForSearch searches every 500 ms until the answer finds something, and
+// waitForSearch searches every 50 ms until the answer finds something, and
 // fails the test after 60 s. Until the search process has started, searches
 // answer 503.
 func (p *serverProcess) waitForSearch(token, words string) searchAnswer {
@@ -69,11 +69,11 @@ func (p *serverProcess) waitForSearch(token, words string) searchAnswer {
 		if time.Now().After(deadline) {
 			p.t.Fatalf("search found nothing within 60 s; last answer %d %s", response.StatusCode, body)
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
-// waitForAllIndexed searches every 500 ms until words find count messages
+// waitForAllIndexed searches every 50 ms until words find count messages
 // and none is left out, so every message is processed and the index's cursor
 // is saved past them. It fails the test after 60 s.
 func (p *serverProcess) waitForAllIndexed(token, words string, count int) {
@@ -92,7 +92,7 @@ func (p *serverProcess) waitForAllIndexed(token, words string, count int) {
 		if time.Now().After(deadline) {
 			p.t.Fatalf("search didn't find all %d messages within 60 s; last answer %d %s", count, response.StatusCode, body)
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -153,7 +153,7 @@ func TestSearchFirstMessage(t *testing.T) {
 // downloads. Searches answer 503.
 func TestServeWithoutSearchProgram(t *testing.T) {
 	alone := filepath.Join(t.TempDir(), "mailarkiv")
-	if err := copyFile(serverBinary, alone, 0o755); err != nil {
+	if err := placeBinary(serverBinary, alone); err != nil {
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
