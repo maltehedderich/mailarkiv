@@ -153,7 +153,7 @@ func TestSearchFirstMessage(t *testing.T) {
 // downloads. Searches answer 503.
 func TestServeWithoutSearchProgram(t *testing.T) {
 	alone := filepath.Join(t.TempDir(), "mailarkiv")
-	if err := copyFile(serverBinary, alone, 0o755); err != nil {
+	if err := placeBinary(serverBinary, alone); err != nil {
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
