@@ -1,4 +1,4 @@
-name: audit
+name: Audit
 
 # Checks main against this week's advisories, so a new advisory for code
 # already on main fails a run even when no pull request is open. GitHub emails
