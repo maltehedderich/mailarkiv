@@ -38,10 +38,13 @@
   aria-label={name}
   aria-disabled={selecting ? "true" : undefined}
   onclick={run}
-  ><span class:unused={selecting}>Select all</span><span
-    class:unused={!selecting}>Selecting…</span
-  ></button
 >
+  <span class:unused={selecting}>Select all</span><span
+    class:unused={!selecting}
+  >
+    Selecting…
+  </span>
+</button>
 
 <style>
   /* Both labels share one cell and the unused one is hidden, so the button

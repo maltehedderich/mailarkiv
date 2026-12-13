@@ -56,8 +56,10 @@
       type="button"
       aria-label="Clear selection"
       disabled={selection.count === 0}
-      onclick={clear}>Clear</button
+      onclick={clear}
     >
+      Clear
+    </button>
     <button
       class="button export"
       class:primary={selection.count > 0}
@@ -65,17 +67,18 @@
       disabled={selection.count === 0}
       aria-disabled={starting ? "true" : undefined}
       onclick={exportSelection}
-      ><span class:unused={starting}>Export</span><span class:unused={!starting}
-        >Starting…</span
-      ></button
     >
+      <span class:unused={starting}>Export</span><span class:unused={!starting}>
+        Starting…
+      </span>
+    </button>
   </div>
   <!-- Always in the page, so the line is heard when it appears. Each refusal
        writes it anew, so a second try is heard too. -->
   <p class="limit" role="status">
-    {#if selection.refusal !== null}{#key selection.refusal}<span
-          >{selection.refusal.reason}</span
-        >{/key}{/if}
+    {#if selection.refusal !== null}{#key selection.refusal}<span>
+          {selection.refusal.reason}
+        </span>{/key}{/if}
   </p>
 </div>
 

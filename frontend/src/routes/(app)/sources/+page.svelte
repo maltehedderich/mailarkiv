@@ -111,9 +111,9 @@
           <p class="count">{numbers.format(sources.length)} sources</p>
         {/if}
         {#if collection === "available"}
-          <a class="button primary add" href="/sources?add" onclick={openAdd}
-            >Add a source</a
-          >
+          <a class="button primary add" href="/sources?add" onclick={openAdd}>
+            Add a source
+          </a>
         {/if}
       </div>
     {/if}
@@ -150,9 +150,9 @@
             <p class="next">
               You'll need the server's address, a user name, and a password.
             </p>
-            <a class="button primary add" href="/sources?add" onclick={openAdd}
-              >Add a source</a
-            >
+            <a class="button primary add" href="/sources?add" onclick={openAdd}>
+              Add a source
+            </a>
           </div>
         {/if}
       {:else}
@@ -163,30 +163,32 @@
                 <!-- Its ::after stretches over the row, so the whole row
                      opens the source. -->
                 <h2 class="name">
-                  <a href="/sources/{source.id}"
-                    ><UntrustedText value={source.name} /></a
-                  >
+                  <a href="/sources/{source.id}">
+                    <UntrustedText value={source.name} />
+                  </a>
                 </h2>
                 <!-- Port and security rarely matter while scanning, so they
                      wait on the source's page. -->
                 <p class="mailbox">
                   <UntrustedText value={source.userName} /> on
-                  <span class="unit"><UntrustedText value={source.host} /></span
-                  >
+                  <span class="unit">
+                    <UntrustedText value={source.host} />
+                  </span>
                 </p>
                 <p class="folders">
                   <FolderIcon />
                   <span class="visually-hidden">Folders</span>
                   <!-- A comma stays on its folder's line. The space after it
                        is an expression, so formatting can't drop it. -->
-                  <span class="names"
-                    >{#each source.folders as folder, index (index)}<span
+                  <span class="names">
+                    {#each source.folders as folder, index (index)}<span
                         class="unit"
-                        ><UntrustedText
+                      >
+                        <UntrustedText
                           value={folder}
-                        />{#if index < source.folders.length - 1},{/if}</span
-                      >{" "}{/each}</span
-                  >
+                        />{#if index < source.folders.length - 1},{/if}
+                      </span>{" "}{/each}
+                  </span>
                 </p>
               </div>
               <div class="evidence">

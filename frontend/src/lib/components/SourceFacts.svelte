@@ -63,9 +63,9 @@
       {#if source.lastSuccess === null}
         None yet
       {:else}
-        <time datetime={source.lastSuccess.at}
-          >{format(source.lastSuccess.at)}</time
-        >, {numbers.format(source.lastSuccess.archived)} new
+        <time datetime={source.lastSuccess.at}>
+          {format(source.lastSuccess.at)}
+        </time>, {numbers.format(source.lastSuccess.archived)} new
       {/if}
     </dd>
   </div>

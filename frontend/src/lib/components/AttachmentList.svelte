@@ -87,18 +87,19 @@
            characters, or the part had no name. -->
       {@const renamed = name !== attachment.name}
       <li>
-        <span class="name"
-          >{#if attachment.name === null}<span class="missing">(no name)</span
-            >{:else}<UntrustedText value={attachment.name} full />{/if}</span
-        >
-        <span class="type"
-          >{#if attachment.declaredType === null}<span class="missing"
-              >(no type)</span
-            >{:else}<UntrustedText
+        <span class="name">
+          {#if attachment.name === null}<span class="missing">
+              (no name)
+            </span>{:else}<UntrustedText value={attachment.name} full />{/if}
+        </span>
+        <span class="type">
+          {#if attachment.declaredType === null}<span class="missing">
+              (no type)
+            </span>{:else}<UntrustedText
               value={attachment.declaredType}
               full
-            />{/if}</span
-        >
+            />{/if}
+        </span>
         <span class="size">{formatSize(attachment.size)}</span>
         <button
           class="button save"
@@ -106,28 +107,32 @@
           aria-label="{busy ? 'Saving' : 'Save'} {name}"
           aria-disabled={busy ? "true" : undefined}
           onclick={() => save(attachment, name)}
-          ><span class:unused={busy}>Save</span><span class:unused={!busy}
-            >Saving…</span
-          ></button
         >
+          <span class:unused={busy}>Save</span><span class:unused={!busy}>
+            Saving…
+          </span>
+        </button>
         {#if note !== null || attachment.damaged || renamed}
-          <span class="notes"
-            >{#if note !== null}<span>{note}</span
-              >{/if}{#if attachment.damaged}<span class="damaged"
-                ><span class="dot"></span>Damaged encoding. Save keeps the bytes
-                that could be decoded.</span
-              >{/if}{#if renamed}<span
-                >Saves as <span class="file"
-                  ><UntrustedText value={name} full /></span
-                ></span
-              >{/if}</span
-          >
+          <span class="notes">
+            {#if note !== null}<span>
+                {note}
+              </span>{/if}{#if attachment.damaged}<span class="damaged">
+                <span class="dot"></span>Damaged encoding. Save keeps the bytes
+                that could be decoded.
+              </span>{/if}{#if renamed}<span>
+                Saves as <span class="file">
+                  <UntrustedText value={name} full />
+                </span>
+              </span>{/if}
+          </span>
         {/if}
-        <span class="saving" role="status"
-          >{#if state?.kind === "saving"}Saving… {state.percent}%{:else if state?.kind === "failed"}<span
-              class="what">{state.what}</span
-            > <span class="next">{state.next}</span>{/if}</span
-        >
+        <span class="saving" role="status">
+          {#if state?.kind === "saving"}Saving… {state.percent}%{:else if state?.kind === "failed"}<span
+              class="what"
+            >
+              {state.what}
+            </span> <span class="next">{state.next}</span>{/if}
+        </span>
       </li>
     {/each}
   </ul>

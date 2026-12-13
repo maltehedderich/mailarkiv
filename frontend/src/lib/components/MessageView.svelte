@@ -141,8 +141,10 @@
           class="button"
           type="button"
           disabled={message.original === null}
-          onclick={() => downloadOriginal(message)}>Download original</button
+          onclick={() => downloadOriginal(message)}
         >
+          Download original
+        </button>
       </div>
     {:else}
       {#if files.length > 0}
@@ -165,15 +167,17 @@
                   type="button"
                   aria-pressed={body.shown === "html"}
                   onclick={() => show("html")}
-                  >{#if body.shown === "html"}<CheckIcon />{/if}HTML</button
                 >
+                  {#if body.shown === "html"}<CheckIcon />{/if}HTML
+                </button>
                 <button
                   class="button"
                   type="button"
                   aria-pressed={body.shown === "text"}
                   onclick={() => show("text")}
-                  >{#if body.shown === "text"}<CheckIcon />{/if}Plain text</button
                 >
+                  {#if body.shown === "text"}<CheckIcon />{/if}Plain text
+                </button>
               </div>
             {/if}
             {#if body.shown === "html"}
@@ -198,8 +202,9 @@
               class="button"
               type="button"
               onclick={() => downloadOriginal(message)}
-              >{BODY_CUT.action}</button
             >
+              {BODY_CUT.action}
+            </button>
           </div>
         {/if}
 

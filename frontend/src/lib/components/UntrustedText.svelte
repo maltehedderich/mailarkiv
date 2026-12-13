@@ -31,18 +31,21 @@
 {#snippet parts(
   list: TextPart[],
 )}{#each list as part, index (index)}{#if part.kind === "code"}<span
-        class="code">{part.text}</span
-      >{:else}{part.text}{/if}{/each}{/snippet}
+        class="code"
+      >
+        {part.text}
+      </span>{:else}{part.text}{/if}{/each}{/snippet}
 
-{#if full}<bdi class="full"
-    >{@render parts(display.start)}{@render parts(display.end)}</bdi
-  >{:else}<bdi
+{#if full}<bdi class="full">
+    {@render parts(display.start)}{@render parts(display.end)}
+  </bdi>{:else}<bdi
     class="cut"
     class:split={display.start.length > 0 && display.end.length > 0}
-    ><span class="start">{@render parts(display.start)}</span><span class="end"
-      ><span>{@render parts(display.end)}</span></span
-    ></bdi
-  >{/if}
+  >
+    <span class="start">{@render parts(display.start)}</span><span class="end">
+      <span>{@render parts(display.end)}</span>
+    </span>
+  </bdi>{/if}
 
 <style>
   /* The start loses characters from its end, and the ending always shows, so
