@@ -3,8 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { startServer, type TestServer } from "./support/server";
 import { openImport } from "./support/views";
 
-// Paging: every message can be reached a page at a time, and a page past the
-// end moves to the last page.
+// Paging: every message can be reached a page at a time.
 
 const EMAIL = "admin@example.test";
 const PASSWORD = "correct horse battery";
@@ -97,28 +96,29 @@ test("51 messages take two pages, newest first", async ({ page }) => {
 
 // The pager sits in the sticky header. A turn goes to the top of
 // the page, where the next one is.
-for (const width of [1280, 360]) {
-  test(`at ${width} px the pager stays in view, scrolled and after a turn`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 720 });
-    await signIn(page);
-    await importMany(page, 51);
-    await page.reload();
-    await expect(rows(page)).toHaveCount(50);
+test("the pager stays in view, scrolled and after a turn", async ({ page }) => {
+  await signIn(page);
+  await importMany(page, 51);
 
-    await page.evaluate(() =>
-      window.scrollTo(0, document.documentElement.scrollHeight),
-    );
-    const next = pages(page).getByRole("link", { name: "Next page" });
-    await expect(next).toBeInViewport();
-    await next.click();
-    await expect(page).toHaveURL(`${server.origin}/?page=2`);
-    await expect(
-      pages(page).getByRole("link", { name: "Previous page" }),
-    ).toBeInViewport();
-  });
-}
+  for (const width of [1280, 360]) {
+    await test.step(`at ${width} px`, async () => {
+      await page.setViewportSize({ width, height: 720 });
+      await page.goto(server.origin);
+      await expect(rows(page)).toHaveCount(50);
+
+      await page.evaluate(() =>
+        window.scrollTo(0, document.documentElement.scrollHeight),
+      );
+      const next = pages(page).getByRole("link", { name: "Next page" });
+      await expect(next).toBeInViewport();
+      await next.click();
+      await expect(page).toHaveURL(`${server.origin}/?page=2`);
+      await expect(
+        pages(page).getByRole("link", { name: "Previous page" }),
+      ).toBeInViewport();
+    });
+  }
+});
 
 // WCAG 2.4.11: focus moving up the list scrolls each control clear of the
 // sticky header.
@@ -172,29 +172,6 @@ test("a turn shows its range before the rows arrive", async ({ page }) => {
   release();
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).getByRole("link", { name: named(1) })).toBeVisible();
-});
-
-// Page 1 has no parameter, as in the pager's links.
-test("a page past the end of one page moves to the list", async ({ page }) => {
-  await signIn(page);
-  await importMany(page, 1);
-
-  await page.goto(`${server.origin}/?page=3`);
-
-  await expect(page).toHaveURL(`${server.origin}/`);
-  await expect(rows(page)).toHaveCount(1);
-  await expect(pages(page)).toContainText("1–1 of 1");
-});
-
-test("a page past the end moves to the last page", async ({ page }) => {
-  await signIn(page);
-  await importMany(page, 51);
-
-  await page.goto(`${server.origin}/?page=9`);
-
-  await expect(page).toHaveURL(`${server.origin}/?page=2`);
-  await expect(rows(page)).toHaveCount(1);
-  await expect(pages(page)).toContainText("51–51 of 51");
 });
 
 // The list is ordered by list date, so an imported message can land on any

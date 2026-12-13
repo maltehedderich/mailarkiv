@@ -119,64 +119,57 @@ test("a long name gives way to the address, down to 4em", async ({ page }) => {
   await signIn(page);
   await importSenders(page);
 
-  const shown = await measure(rowOf(page, SENDERS.longName.subject));
-  expect(shown.name).not.toBeNull();
-  const name = shown.name!;
-  expect(name.width).toBeGreaterThanOrEqual(4 * shown.em - 0.5);
-  // The address shows whole, or the name has given all it can.
-  if (shown.startCut || shown.endCut) {
-    expect(name.width).toBeLessThanOrEqual(4 * shown.em + 0.5);
-  }
-  // A local part that shows cut has room for a character and a whole "…".
-  if (shown.startShown && shown.startCut) {
-    expect(shown.start.width).toBeGreaterThanOrEqual(2 * shown.em - 0.5);
-  }
-  expect(shown.last.width).toBeGreaterThan(0);
-  expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
-});
+  await test.step("a long name", async () => {
+    const shown = await measure(rowOf(page, SENDERS.longName.subject));
+    expect(shown.name).not.toBeNull();
+    const name = shown.name!;
+    expect(name.width).toBeGreaterThanOrEqual(4 * shown.em - 0.5);
+    // The address shows whole, or the name has given all it can.
+    if (shown.startCut || shown.endCut) {
+      expect(name.width).toBeLessThanOrEqual(4 * shown.em + 0.5);
+    }
+    // A local part that shows cut has room for a character and a whole "…".
+    if (shown.startShown && shown.startCut) {
+      expect(shown.start.width).toBeGreaterThanOrEqual(2 * shown.em - 0.5);
+    }
+    expect(shown.last.width).toBeGreaterThan(0);
+    expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
+  });
 
-test('a domain too long for its cell starts with a "…"', async ({ page }) => {
-  await signIn(page);
-  await importSenders(page);
+  await test.step('a domain too long for its cell starts with a "…"', async () => {
+    const shown = await measure(rowOf(page, SENDERS.longDomain.subject));
+    expect(shown.name).toBeNull();
+    expect(shown.endCut).toBe(true);
+    // The local part gave the domain all its room, and the domain's cut front
+    // is marked.
+    expect(shown.startShown).toBe(false);
+    expect(shown.endMarked).toBe(true);
+    expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
+  });
 
-  const shown = await measure(rowOf(page, SENDERS.longDomain.subject));
-  expect(shown.name).toBeNull();
-  expect(shown.endCut).toBe(true);
-  // The local part gave the domain all its room, and the domain's cut front
-  // is marked.
-  expect(shown.startShown).toBe(false);
-  expect(shown.endMarked).toBe(true);
-  expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
-});
+  await test.step("a name that looks like an address leaves the real domain whole", async () => {
+    const row = rowOf(page, SENDERS.nameIsAddress.subject);
+    await expect(row).toContainText("ceo@example.com");
+    await expect(row).toContainText("x@attacker.example");
+    const shown = await measure(row);
+    expect(shown.startCut).toBe(false);
+    expect(shown.endCut).toBe(false);
+    expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
+  });
 
-test("a name that looks like an address leaves the real domain whole", async ({
-  page,
-}) => {
-  await signIn(page);
-  await importSenders(page);
-
-  const row = rowOf(page, SENDERS.nameIsAddress.subject);
-  await expect(row).toContainText("ceo@example.com");
-  await expect(row).toContainText("x@attacker.example");
-  const shown = await measure(row);
-  expect(shown.startCut).toBe(false);
-  expect(shown.endCut).toBe(false);
-  expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
-});
-
-// A screen reader hears who sent a message as one line, with the name and the
-// address set apart. It used to hear "ceo@example.com x @attacker.example",
-// with no boundary after the name and a break inside the address.
-test("a screen reader hears a sender as one line", async ({ page }) => {
-  await signIn(page);
-  await importSenders(page);
-
-  await expect(rowOf(page, SENDERS.nameIsAddress.subject)).toMatchAriaSnapshot(`
-    - listitem:
-      - text: From ceo@example.com, x@attacker.example
-  `);
-  await expect(rowOf(page, SENDERS.longDomain.subject)).toMatchAriaSnapshot(`
-    - listitem:
-      - text: From ${SENDERS.longDomain.from}
-  `);
+  // A screen reader hears who sent a message as one line, with the name and
+  // the address set apart. It used to hear "ceo@example.com x
+  // @attacker.example", with no boundary after the name and a break inside
+  // the address.
+  await test.step("a screen reader hears a sender as one line", async () => {
+    await expect(rowOf(page, SENDERS.nameIsAddress.subject))
+      .toMatchAriaSnapshot(`
+      - listitem:
+        - text: From ceo@example.com, x@attacker.example
+    `);
+    await expect(rowOf(page, SENDERS.longDomain.subject)).toMatchAriaSnapshot(`
+      - listitem:
+        - text: From ${SENDERS.longDomain.from}
+    `);
+  });
 });
