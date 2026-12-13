@@ -4,20 +4,15 @@ import { dirname, join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import {
-  collectMalformedSet,
-  SOURCE,
-  startMalformedSet,
-  type MalformedSet,
-} from "./support/malformed";
 import { startServer, type TestServer } from "./support/server";
 import { expectNoSidewaysScroll, tabTo } from "./support/sources";
 import { openImport, openMessages } from "./support/views";
 
 // The status screen lists what the server knows since its latest start, the
 // Status item counts the problems on every signed-in page, and a restart
-// clears both. It shows the search and indexing states and the processing
-// counts, and starts a rebuild after asking.
+// clears both. It shows the search and indexing states, and starts a rebuild
+// after asking. problems.spec.ts checks the processing counts, with the list
+// they link to.
 
 const EMAIL = "admin@example.test";
 const PASSWORD = "correct horse battery";
@@ -44,7 +39,6 @@ const UNREFERENCED_NEXT_STEP =
   "Importing the same file again puts it back in the list, and nothing is deleted.";
 
 let server: TestServer | null = null;
-let set: MalformedSet | null = null;
 
 /** Starts a server with an account. afterEach stops it. */
 async function start(
@@ -58,8 +52,6 @@ async function start(
 test.afterEach(async () => {
   await server?.stop();
   server = null;
-  await set?.stop();
-  set = null;
 });
 
 async function signIn(page: Page) {
@@ -80,11 +72,10 @@ function statusItem(page: Page, name: string | RegExp = /^Status/) {
     .getByRole("link", { name, exact: typeof name === "string" });
 }
 
-/** The server the test started, alone or for the malformed set. */
+/** The server the test started. */
 function running(): TestServer {
-  const current = server ?? set?.server;
-  if (current === undefined) throw new Error("no server runs");
-  return current;
+  if (server === null) throw new Error("no server runs");
+  return server;
 }
 
 async function openStatus(page: Page) {
@@ -118,32 +109,29 @@ async function readStatus(page: Page) {
   };
 }
 
-test("a clean start shows the start time and that recovery found nothing", async ({
-  page,
-}) => {
-  await start();
-  await signIn(page);
-  await expect(statusItem(page, "Status")).toBeVisible();
-  await openStatus(page);
-
-  const { started_at } = await readStatus(page);
-  const scope = page.getByText(COVERS);
-  await expect(scope).toContainText(OLDER);
-  await expect(scope.locator(`time[datetime="${started_at}"]`)).toBeVisible();
-  await expect(section(page, "Problems")).toContainText(NO_PROBLEMS);
-  await expect(section(page, "Recovery")).toContainText(NOTHING_FOUND);
-  await expect(page.locator("body")).not.toContainText(/healthy/i);
-  await expect(statusItem(page, "Status")).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-});
-
 test("a damaged original is counted on every page, and a restart clears it", async ({
   page,
 }) => {
   const started = await start();
   await signIn(page);
+
+  await test.step("a clean start shows the start time and that recovery found nothing", async () => {
+    await expect(statusItem(page, "Status")).toBeVisible();
+    await openStatus(page);
+
+    const { started_at } = await readStatus(page);
+    const scope = page.getByText(COVERS);
+    await expect(scope).toContainText(OLDER);
+    await expect(scope.locator(`time[datetime="${started_at}"]`)).toBeVisible();
+    await expect(section(page, "Problems")).toContainText(NO_PROBLEMS);
+    await expect(section(page, "Recovery")).toContainText(NOTHING_FOUND);
+    await expect(page.locator("body")).not.toContainText(/healthy/i);
+    await expect(statusItem(page, "Status")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
   await openImport(page);
   await page.getByLabel("Choose a file").setInputFiles({
     name: "synthetic.eml",
@@ -296,38 +284,6 @@ async function statusWhenIndexed(page: Page) {
     });
   });
 }
-
-test("the search section shows the states, the counts, and the restarts", async ({
-  page,
-}) => {
-  set = await startMalformedSet();
-  await collectMalformedSet(page, set);
-  await statusWhenIndexed(page);
-
-  const search = section(page, "Search");
-  await expect(search).toContainText(fact("Search", "Available"));
-  await expect(search).toContainText(fact("Search process restarts", "0"));
-  const processing = section(page, "Processing");
-  await expect(processing).toContainText(fact("Not processed yet", "0"));
-  await expect(processing).toContainText(fact("Processed with problems", "4"));
-  await expect(processing).toContainText(fact("Couldn't be read", "1"));
-  // Messages with processing problems have their own list and don't count.
-  await expect(statusItem(page, "Status")).toBeVisible();
-  await expect(page.locator("body")).not.toContainText(/healthy/i);
-
-  await processing.getByRole("link", { name: "Processing problems" }).click();
-  await expect(page).toHaveURL(`${running().origin}/problems`);
-  const list = page.getByRole("list", { name: "Processing problems" });
-  await expect(list.getByRole("link", { name: /^Open / })).toHaveText(
-    [
-      `${SOURCE}INBOX`,
-      "Abgeschnitten",
-      "Ohne Grenze",
-      "Unbekannter Zeichensatz",
-      "Bericht mit kaputtem Anhang",
-    ].map((text) => new RegExp(text)),
-  );
-});
 
 test("a killed search process is listed with its time and counted", async ({
   page,

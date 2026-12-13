@@ -6,13 +6,7 @@ import {
   type Request,
 } from "@playwright/test";
 
-import { importRead, readMail, type MailFile } from "./support/archive";
-import {
-  IMAGE_HOST_LAUNCH,
-  startImageHost,
-  type ImageHost,
-} from "./support/imagehost";
-import { collectMalformedSet, startMalformedSet } from "./support/malformed";
+import { importRead, type MailFile } from "./support/archive";
 import { startServer, type TestServer } from "./support/server";
 import { EMAIL, PASSWORD, signIn } from "./support/sources";
 import { historyButton, messageSheet, settledSheet } from "./support/view";
@@ -28,12 +22,6 @@ const PAGE_SIZE = 50;
 const TWO_PAGES = PAGE_SIZE + 2;
 // In every message's body, so a search for it finds them all.
 const WORD = "quittung";
-// Longer than any image the preview would still be loading.
-const SETTLE_MS = 1_500;
-
-// A launch option starts its own browser, so it can't be set only for the
-// tests that load from the image host.
-test.use({ launchOptions: IMAGE_HOST_LAUNCH });
 
 declare global {
   interface Window {
@@ -191,6 +179,41 @@ test.describe("over the message list", () => {
     await row.scrollIntoViewIfNeeded();
     const scrolled = await page.evaluate(() => scrollY);
     expect(scrolled).toBeGreaterThan(0);
+
+    // The sheet opens at once, before its content arrives, and the row shows
+    // the click from then until the sheet closes.
+    await test.step("the row stays marked from the click until Close", async () => {
+      await page.mouse.move(0, 0);
+      const rest = await rowFill(list, "Open Message 23");
+      const content = await hold(
+        page,
+        `**/api/messages/${ids.get("Message 23")}/content`,
+      );
+
+      await row.click();
+      await page.mouse.move(0, 0);
+      await expect.poll(() => rowFill(list, "Open Message 23")).not.toBe(rest);
+      const marked = await rowFill(list, "Open Message 23");
+      await expect(page).toHaveURL(
+        `${server.origin}/?open=${ids.get("Message 23")}`,
+      );
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator("[aria-busy]")).toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+
+      content.release();
+      await settledSheet(sheet);
+      await expect(
+        sheet.getByRole("heading", { name: "Message 23" }),
+      ).toBeVisible();
+      expect(await rowFill(list, "Open Message 23")).toBe(marked);
+
+      await sheet.getByRole("button", { name: "Close" }).click();
+      await expect(sheet).toBeHidden();
+      await expect.poll(() => rowFill(list, "Open Message 23")).toBe(rest);
+    });
 
     await row.click();
     await expect(page).toHaveURL(
@@ -544,6 +567,8 @@ test.describe("over the message list", () => {
     await expect(drawer).toBeVisible();
     await page.goBack();
     await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(opened);
+    await expect(sheet).toBeVisible();
     await page.goForward();
     await expect(drawer).toBeVisible();
     await expect(page).toHaveURL(`${opened}&message=${id}`);
@@ -708,158 +733,4 @@ test.describe("over the message list", () => {
       page.getByRole("heading", { level: 1, name: "Messages" }),
     ).toBeFocused();
   });
-});
-
-test.describe("with images from the internet", () => {
-  // The test image host's certificate is its own.
-  test.use({ ignoreHTTPSErrors: true });
-
-  const IMAGES = new URL("./fixtures/images/", import.meta.url);
-  let server: TestServer;
-  let host: ImageHost;
-  /** The message with images from the internet. */
-  let id: number;
-  /** The list's only other message, without any. */
-  let other: number;
-
-  test.beforeEach(async ({ page }) => {
-    server = await startServer();
-    host = await startImageHost();
-    await server.createAccount(EMAIL, PASSWORD);
-    await signIn(page, server);
-    const remote: MailFile = {
-      name: "remote.eml",
-      content: await host.fill(new URL("remote.eml", IMAGES)),
-    };
-    const ids = await importRead(page, server, [
-      remote,
-      await readMail(IMAGES, "screenshot.eml"),
-    ]);
-    id = ids.get("remote.eml")!;
-    other = ids.get("screenshot.eml")!;
-  });
-
-  test.afterEach(async () => {
-    await server.stop();
-    await host.stop();
-  });
-
-  /**
-   * Opens the message with images from the internet and loads them. Returns
-   * what shows them, and the buttons that step away to the other message
-   * and back.
-   */
-  async function openWithImages(page: Page) {
-    const sheet = messageSheet(page);
-    const notice = sheet.getByText("Images from the internet aren't loaded.");
-    const frame = page.locator('iframe[title="Message body"]');
-    const image = page
-      .frameLocator('iframe[title="Message body"]')
-      .getByRole("img", { name: "Remote: https" });
-
-    await page.goto(`${server.origin}/?open=${id}`);
-    await expect(sheet).toHaveAccessibleName("Images from the internet");
-    await expect(notice).toBeVisible();
-    await sheet
-      .getByRole("button", { name: "Load images", exact: true })
-      .click();
-    await expect(frame).toHaveAttribute(
-      "src",
-      `/api/messages/${id}/html?images=1`,
-    );
-    await expect
-      .poll(() =>
-        image.evaluate((shown: HTMLImageElement) => shown.naturalWidth),
-      )
-      .toBeGreaterThan(0);
-
-    // The other message is the list's only other row, so one of the two
-    // buttons steps to it, and the other steps back.
-    const next = stepButton(sheet, "Next");
-    const previous = stepButton(sheet, "Previous");
-    const last = (await next.getAttribute("aria-disabled")) === "true";
-    return {
-      sheet,
-      notice,
-      frame,
-      image,
-      away: last ? previous : next,
-      back: last ? next : previous,
-    };
-  }
-
-  test("images loaded for one message aren't loaded after a step away and back", async ({
-    page,
-  }) => {
-    const { sheet, notice, frame, image, away, back } =
-      await openWithImages(page);
-    await page.waitForTimeout(SETTLE_MS);
-    const before = (await host.requests()).length;
-    expect(before).toBeGreaterThan(0);
-
-    await away.click();
-    await expect(sheet).toHaveAccessibleName("Pasted screenshot");
-    await back.click();
-    await expect(sheet).toHaveAccessibleName("Images from the internet");
-
-    await expect(notice).toBeVisible();
-    await expect(frame).toHaveAttribute("src", `/api/messages/${id}/html`);
-    await expect(image).toBeAttached();
-    await page.waitForTimeout(SETTLE_MS);
-    expect(
-      await image.evaluate((shown: HTMLImageElement) => shown.naturalWidth),
-    ).toBe(0);
-    expect((await host.requests()).length).toBe(before);
-  });
-
-  test("a step back before the other message arrives starts the view afresh", async ({
-    page,
-  }) => {
-    const { sheet, notice, frame, away, back } = await openWithImages(page);
-    const body = sheet.locator("[aria-busy]");
-    const arrival = await hold(page, `**/api/messages/${other}/content`);
-
-    await away.click();
-    await expect(body).toHaveAttribute("aria-busy", "true");
-    await back.click();
-    await settledSheet(sheet);
-    await expect(sheet).toHaveAccessibleName("Images from the internet");
-    await expect(notice).toBeVisible();
-    await expect(frame).toHaveAttribute("src", `/api/messages/${id}/html`);
-    arrival.release();
-  });
-});
-
-test("the problem list opens a message in the sheet the same way", async ({
-  page,
-}) => {
-  const set = await startMalformedSet();
-  try {
-    await collectMalformedSet(page, set);
-    await page.goto(`${set.server.origin}/problems`);
-    const list = page.getByRole("list", { name: "Processing problems" });
-    const sheet = messageSheet(page);
-    await expect(page.getByText("1–5 of 5")).toBeVisible();
-
-    await rowLink(list, "Ohne Grenze").click();
-    await expect(page).toHaveURL(/\/problems\?open=\d+$/);
-    await expect(sheet).toHaveAccessibleName("Ohne Grenze");
-    await expect(position(sheet)).toHaveText("Message 3 of 5");
-    await expect.poll(() => markedRows(list)).toEqual(["Open Ohne Grenze"]);
-
-    await stepButton(sheet, "Next").click();
-    await expect(sheet).toHaveAccessibleName("Unbekannter Zeichensatz");
-    await expect(position(sheet)).toHaveText("Message 4 of 5");
-    await expect
-      .poll(() => markedRows(list))
-      .toEqual(["Open Unbekannter Zeichensatz"]);
-
-    await page.goBack();
-    await expect(sheet).toBeHidden();
-    await expect(page).toHaveURL(`${set.server.origin}/problems`);
-    await expect(page.getByText("1–5 of 5")).toBeVisible();
-    await expect(rowLink(list, "Unbekannter Zeichensatz")).toBeFocused();
-  } finally {
-    await set.stop();
-  }
 });

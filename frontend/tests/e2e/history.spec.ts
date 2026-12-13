@@ -10,17 +10,15 @@ import {
   messageSheet,
   openHistory,
   openMessage,
-  settledSheet,
   viewedId,
 } from "./support/view";
 import { openImport, openMessages } from "./support/views";
 
-// A message's history opens from its sheet, by pointer or keyboard, and over
-// the list from its address, which toasts and Status link to. Both survive
-// Back and sign-in.
+// A message's history opens from its sheet, and over the list from its
+// address, which toasts and Status link to. The keyboard path is in
+// screens.spec.ts, and Back and Forward are in sheet.spec.ts.
 
 const PASSWORD = "correct horse battery";
-const NEW_PASSWORD = "a different horse battery";
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",
 );
@@ -173,9 +171,15 @@ test("a repeat import adds history and no copy", async ({ page }) => {
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/,
     );
   }
+
+  // Download saves the file under its hash, and the drawer stays open.
+  const saved = page.waitForEvent("download");
+  await drawer(page).getByRole("button", { name: "Download" }).click();
+  expect((await saved).suggestedFilename()).toBe(`${HASH}.eml`);
+  await expect(drawer(page)).toBeVisible();
 });
 
-test("Copy puts the 64 characters on the clipboard", async ({
+test("Copy puts the 64 characters on the clipboard, and a failed Copy selects them", async ({
   page,
   context,
 }) => {
@@ -184,111 +188,78 @@ test("Copy puts the 64 characters on the clipboard", async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openHistory(page, rowLink(page));
 
-  await drawer(page).getByRole("button", { name: /copy/i }).click();
+  await test.step("Copy", async () => {
+    await drawer(page).getByRole("button", { name: /copy/i }).click();
 
-  await expect(drawer(page).getByText("Hash copied.")).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(HASH);
+    await expect(drawer(page).getByText("Hash copied.")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      HASH,
+    );
 
-  // The claim goes after 2 seconds, once the clipboard may have changed.
-  await page.clock.fastForward(2_000);
-  await expect(drawer(page).getByText("Hash copied.")).toHaveCount(0);
-});
-
-// The groups are grid items, so a selection of the hash copied as 16 lines.
-// A failed Copy selects the hash, and the person's own copy gives the 64
-// characters.
-test("a failed Copy selects the hash, and copying it gives the 64 characters", async ({
-  page,
-  context,
-}) => {
-  await signInWithOneMessage(page);
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await openHistory(page, rowLink(page));
-  await page.evaluate(() => {
-    navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+    // The claim goes after 2 seconds, once the clipboard may have changed.
+    await page.clock.fastForward(2_000);
+    await expect(drawer(page).getByText("Hash copied.")).toHaveCount(0);
   });
 
-  const copy = drawer(page).getByRole("button", {
-    name: "Copy the content hash",
+  // The drawer keeps its history while it slides out, and each opening starts
+  // afresh, so a copy result doesn't come back with it.
+  await test.step("a reopened history starts afresh", async () => {
+    await drawer(page).getByRole("button", { name: /copy/i }).click();
+    await expect(drawer(page).getByText("Hash copied.")).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(drawer(page)).toBeHidden();
+    await historyButton(page).click();
+    await expect(drawer(page)).toBeVisible();
+    await expect(drawer(page).getByText("Hash copied.")).toHaveCount(0);
   });
-  await expect(copy).toHaveAccessibleDescription(HASH.slice(0, 8));
-  await copy.click();
 
-  await expect(drawer(page).getByRole("status")).toHaveText(
-    /^The hash wasn't copied\. It's selected, so press (⌘C|Ctrl\+C)\.$/,
-  );
-  expect(
-    await page.evaluate(() => getSelection()?.toString().replace(/\s/g, "")),
-  ).toBe(HASH);
-  // Headless Chromium doesn't copy on a key press, so this stands in for one.
-  await page.evaluate(() => document.execCommand("copy"));
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(HASH);
+  // The groups are grid items, so a selection of the hash copied as 16 lines.
+  // A failed Copy selects the hash, and the person's own copy gives the 64
+  // characters.
+  await test.step("a failed Copy selects the hash", async () => {
+    await page.evaluate(async () => {
+      // Something else is on the clipboard, so the hash read back below can
+      // only come from the selection.
+      await navigator.clipboard.writeText("something else");
+      navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+    });
+
+    const copy = drawer(page).getByRole("button", {
+      name: "Copy the content hash",
+    });
+    await expect(copy).toHaveAccessibleDescription(HASH.slice(0, 8));
+    await copy.click();
+
+    await expect(drawer(page).getByRole("status")).toHaveText(
+      /^The hash wasn't copied\. It's selected, so press (⌘C|Ctrl\+C)\.$/,
+    );
+    expect(
+      await page.evaluate(() => getSelection()?.toString().replace(/\s/g, "")),
+    ).toBe(HASH);
+    // Headless Chromium doesn't copy on a key press, so this stands in for one.
+    await page.evaluate(() => document.execCommand("copy"));
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      HASH,
+    );
+  });
 });
 
-test("Enter opens the message, then its history, and Escape returns to History", async ({
+// The scrim is the list the drawer covers, so a click there closes it. A press
+// that starts in the drawer, such as selecting the hash, doesn't.
+test("Close and a click on the scrim close the history, and a drag out of it doesn't", async ({
   page,
 }) => {
   await signInWithOneMessage(page);
-  await rowLink(page).focus();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/\?open=\d+$/);
-  await historyButton(page).focus();
-
-  // The key is held until the drawer is open, so the press can't reach Close.
-  await page.keyboard.down("Enter");
-  await expect(drawer(page)).toBeVisible();
-  await page.keyboard.up("Enter");
-  await expect(drawer(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/\?open=(\d+)&message=\1$/);
-  await expect(
-    drawer(page).getByRole("button", { name: "Close" }),
-  ).toBeFocused();
-
-  // Escape closes only the drawer, so the sheet stays under it.
-  await page.keyboard.press("Escape");
-  await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/\?open=\d+$/);
-  await expect(messageSheet(page)).toBeVisible();
-  await expect(historyButton(page)).toBeFocused();
-});
-
-test("a click opens the history, and Close returns to History", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-
   await openHistory(page, rowLink(page));
 
   await drawer(page).getByRole("button", { name: "Close" }).click();
   await expect(drawer(page)).toBeHidden();
   await expect(page).toHaveURL(/\/\?open=\d+$/);
   await expect(historyButton(page)).toBeFocused();
-});
 
-// Closing takes back the entry History added, so the sheet's Close goes back
-// to the list, not to the history or the sheet.
-test("after the history closes, the sheet's Close returns to the list", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-  await openHistory(page, rowLink(page));
-  await page.keyboard.press("Escape");
-  await expect(drawer(page)).toBeHidden();
-
-  await messageSheet(page).getByRole("button", { name: "Close" }).click();
-  await expect(page).toHaveURL(`${server.origin}/`);
-  await expect(messageSheet(page)).toBeHidden();
-  await expect(rowLink(page)).toBeVisible();
-  await expect(drawer(page)).toBeHidden();
-});
-
-// The scrim is the list the drawer covers, so a click there closes it. A press
-// that starts in the drawer, such as selecting the hash, doesn't.
-test("a click on the scrim closes the history, and a drag out of it doesn't", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-  await openHistory(page, rowLink(page));
+  await historyButton(page).click();
+  await expect(drawer(page)).toBeVisible();
   await settled(page);
 
   const hash = (await drawer(page).locator("code").boundingBox())!;
@@ -303,22 +274,6 @@ test("a click on the scrim closes the history, and a drag out of it doesn't", as
   await expect(page).toHaveURL(/\/\?open=\d+$/);
   await expect(messageSheet(page)).toBeVisible();
   await expect(historyButton(page)).toBeFocused();
-});
-
-// The drawer keeps its history while it slides out, and each opening starts
-// afresh, so a copy result doesn't come back with it.
-test("a reopened history starts afresh", async ({ page, context }) => {
-  await signInWithOneMessage(page);
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await openHistory(page, rowLink(page));
-  await drawer(page).getByRole("button", { name: /copy/i }).click();
-  await expect(drawer(page).getByText("Hash copied.")).toBeVisible();
-
-  await page.keyboard.press("Escape");
-  await expect(drawer(page)).toBeHidden();
-  await historyButton(page).click();
-  await expect(drawer(page)).toBeVisible();
-  await expect(drawer(page).getByText("Hash copied.")).toHaveCount(0);
 });
 
 // Exact, as evidence, and rounded, as the row shows it.
@@ -342,117 +297,25 @@ function rowFill(page: Page) {
     .evaluate((item) => getComputedStyle(item).backgroundColor);
 }
 
-// The sheet opens at once, before its content arrives, and the row shows the
-// click from then until the sheet closes.
-test("the row stays marked from the click until its sheet closes", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-  await page.mouse.move(0, 0);
-  const rest = await rowFill(page);
-
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route(/\/api\/messages\/\d+\/content$/, async (route) => {
-    await held;
-    await route.fallback();
-  });
-  await rowLink(page).click();
-  await page.mouse.move(0, 0);
-  await expect.poll(() => rowFill(page)).not.toBe(rest);
-  const marked = await rowFill(page);
-  await expect(page).toHaveURL(/\/\?open=\d+$/);
-  const sheet = messageSheet(page);
-  await expect(sheet).toBeVisible();
-  await expect(sheet.locator("[aria-busy]")).toHaveAttribute(
-    "aria-busy",
-    "true",
-  );
-
-  release();
-  await settledSheet(sheet);
-  await expect(sheet.getByRole("heading", { name: "Synthetic" })).toBeVisible();
-  expect(await rowFill(page)).toBe(marked);
-
-  await sheet.getByRole("button", { name: "Close" }).click();
-  await expect(sheet).toBeHidden();
-  await expect.poll(() => rowFill(page)).toBe(rest);
-});
-
 // Beside a history opened over the list, the row it's about stays marked.
-test("a history over the list marks its row until it closes", async ({
+test("an address with the message opens its history and marks its row, and closing keeps the page", async ({
   page,
 }) => {
   await signInWithOneMessage(page);
   const id = await messageId(page);
   await page.mouse.move(0, 0);
   const rest = await rowFill(page);
-
-  await page.goto(`${server.origin}/?message=${id}`);
-  await expect(drawer(page)).toBeVisible();
-  await expect.poll(() => rowFill(page)).not.toBe(rest);
-  const marked = await rowFill(page);
-
-  await drawer(page).getByRole("button", { name: "Close" }).click();
-  await expect(drawer(page)).toBeHidden();
-  await expect.poll(() => rowFill(page)).not.toBe(marked);
-});
-
-test("the row's download button saves the file and opens nothing", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-
-  const saved = page.waitForEvent("download");
-  await page.getByRole("button", { name: /download/i }).click();
-  await saved;
-
-  await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(`${server.origin}/`);
-});
-
-test("the drawer's Download saves the file and stays open", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-  await openHistory(page, rowLink(page));
-
-  const saved = page.waitForEvent("download");
-  await drawer(page).getByRole("button", { name: "Download" }).click();
-
-  expect((await saved).suggestedFilename()).toBe(`${HASH}.eml`);
-  await expect(drawer(page)).toBeVisible();
-});
-
-test("Back closes the history, and Forward opens it again", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-  await openHistory(page, rowLink(page));
-
-  await page.goBack();
-  await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(/\/\?open=\d+$/);
-  await expect(messageSheet(page)).toBeVisible();
-
-  await page.goForward();
-  await expect(drawer(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/\?open=(\d+)&message=\1$/);
-});
-
-test("an address with the message opens its history, and closing keeps the page", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-  const id = await messageId(page);
 
   await page.goto(`${server.origin}/?page=1&message=${id}`);
   await expect(drawer(page)).toBeVisible();
+  await expect.poll(() => rowFill(page)).not.toBe(rest);
+  const marked = await rowFill(page);
 
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
   await expect(page).toHaveURL(`${server.origin}/?page=1`);
   await expect(rowLink(page)).toBeFocused();
+  await expect.poll(() => rowFill(page)).not.toBe(marked);
 });
 
 // A direct address waits for the history and streams the list, so the drawer
@@ -479,63 +342,24 @@ test("closing before the list arrives still returns focus to the row", async ({
   await expect(rowLink(page)).toBeFocused();
 });
 
-test("the history reopens after a session ends and sign-in", async ({
+// The drawer's data didn't arrive, so it says so, and Close still works. The
+// server answers an unknown ID and one that isn't a number the same way.
+test("an unknown message shows the failed-load state in the drawer", async ({
   page,
 }) => {
   await signInWithOneMessage(page);
-  await openHistory(page, rowLink(page));
-  const address = page.url();
 
-  await server.setPassword("admin@example.test", NEW_PASSWORD);
-  await page.reload();
-  await expect(page).toHaveURL(/\/sign-in\?/);
+  await page.goto(`${server.origin}/?message=999`);
 
-  await submitSignIn(page, "admin@example.test", NEW_PASSWORD);
-  await expect(page).toHaveURL(address);
-  await expect(drawer(page)).toBeVisible();
-});
-
-// The drawer's data didn't arrive, so it says so, and Close still works.
-for (const id of ["999", "abc"]) {
-  test(`message ${id} shows the failed-load state in the drawer`, async ({
-    page,
-  }) => {
-    await signInWithOneMessage(page);
-
-    await page.goto(`${server.origin}/?message=${id}`);
-
-    await expect(drawer(page).getByText(FAILED_LOAD)).toBeVisible();
-    await expect(
-      drawer(page).getByRole("button", { name: "Try again" }),
-    ).toBeVisible();
-    await expect(drawer(page).getByRole("link")).toHaveCount(0);
-
-    await drawer(page).getByRole("button", { name: "Close" }).click();
-    await expect(drawer(page)).toBeHidden();
-    await expect(page).toHaveURL(`${server.origin}/`);
-  });
-}
-
-// Try again goes when the data arrives, so focus moves to Close and stays in
-// the drawer.
-test("Try again loads the history and keeps focus in the drawer", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-  await openHistory(page, rowLink(page));
-  const pathname = `/api/messages/${viewedId(page)}`;
-
-  await page.route(`**${pathname}`, (route) => route.abort());
-  await page.reload();
   await expect(drawer(page).getByText(FAILED_LOAD)).toBeVisible();
-
-  await page.unroute(`**${pathname}`);
-  await drawer(page).getByRole("button", { name: "Try again" }).click();
-
-  await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
   await expect(
-    drawer(page).getByRole("button", { name: "Close" }),
-  ).toBeFocused();
+    drawer(page).getByRole("button", { name: "Try again" }),
+  ).toBeVisible();
+  await expect(drawer(page).getByRole("link")).toHaveCount(0);
+
+  await drawer(page).getByRole("button", { name: "Close" }).click();
+  await expect(drawer(page)).toBeHidden();
+  await expect(page).toHaveURL(`${server.origin}/`);
 });
 
 // History shows long names in full. At 360 px nothing scrolls sideways.

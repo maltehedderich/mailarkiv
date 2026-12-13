@@ -258,13 +258,20 @@ test("the whole flow works by keyboard", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/\?open=\d+$/);
   await tabTo(page, historyButton(page));
-  await page.keyboard.press("Enter");
+  // The key is held until the drawer is open, so the press can't reach Close.
+  await page.keyboard.down("Enter");
   await expect(drawer(page)).toBeVisible();
+  await page.keyboard.up("Enter");
+  await expect(drawer(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/\?open=(\d+)&message=\1$/);
   await expect(
     drawer(page).getByRole("button", { name: "Close" }),
   ).toBeFocused();
+  // Escape closes only the drawer, so the sheet stays under it.
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
+  await expect(page).toHaveURL(/\/\?open=\d+$/);
+  await expect(messageSheet(page)).toBeVisible();
   await expect(historyButton(page)).toBeFocused();
   await tabTo(page, closeSheet(page), "Shift+Tab");
   await page.keyboard.press("Enter");
@@ -590,13 +597,16 @@ async function visitEveryScreen(
   await check("the failed-download toast");
 
   // Status's code hasn't loaded yet, so this navigation fails. The toast
-  // stays on the error page that replaces the signed-in layout.
+  // stays on the error page that replaces the signed-in layout. The error
+  // page offers Try again like the failed-load state, and focus moves to the
+  // heading when it works.
   await page.route(PAGE_CODE, (route) => route.abort());
   await page
     .getByRole("navigation", { name: "Main" })
     .getByRole("link", { name: /^Status/ })
     .click();
   await expect(page.getByRole("heading", { name: PAGE_FAILED })).toBeVisible();
+  await expect(page).toHaveTitle(`${PAGE_FAILED} · MailArkiv`);
   await expect(
     page
       .getByRole("region", { name: "Notifications" })
@@ -604,7 +614,10 @@ async function visitEveryScreen(
   ).toBeVisible();
   await check("the page that didn't load");
   await page.unroute(PAGE_CODE);
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Try again" }).press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Status", level: 1 }),
+  ).toBeFocused();
   await expect(page.getByText("Stored original damaged")).toBeVisible();
   await expect(
     page
@@ -863,151 +876,114 @@ for (const width of [1280, 360]) {
   });
 }
 
-// Beside the sidebar, rows take two lines up to 1040 px, so the
-// name has room. At 721 px one line used to leave the name no width at all.
-for (const width of [721, 1041]) {
-  test(`at ${width} px beside the sidebar, a row shows its whole name`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await signIn(page);
-    await importFile(page, "statement-29.eml");
-
-    const row = page
-      .getByRole("list", { name: "Messages" })
-      .getByRole("listitem")
-      .first();
-    const boxes = await row.evaluate((item) => {
-      const link = item.querySelector("a") as HTMLElement;
-      const text = document.createRange();
-      text.selectNodeContents(link);
-      const box = (rect: DOMRect) => ({
-        left: rect.left,
-        right: rect.right,
-        top: rect.top,
-        bottom: rect.bottom,
-      });
-      return {
-        name: box(text.getBoundingClientRect()),
-        link: box(link.getBoundingClientRect()),
-        time: box(item.querySelector("time")!.getBoundingClientRect()),
-      };
-    });
-    // The whole name is inside its link, and the time is clear of it.
-    expect(boxes.name.right - boxes.name.left).toBeGreaterThan(0);
-    expect(boxes.name.left).toBeGreaterThanOrEqual(boxes.link.left);
-    expect(boxes.name.right).toBeLessThanOrEqual(boxes.link.right);
-    const overlap =
-      boxes.link.left < boxes.time.right &&
-      boxes.time.left < boxes.link.right &&
-      boxes.link.top < boxes.time.bottom &&
-      boxes.time.top < boxes.link.bottom;
-    expect(overlap).toBe(false);
-    await expectNoSidewaysScroll(page, `the list at ${width} px`);
-  });
-}
-
-// The Messages view is wider than the others, because its columns need the
-// room: at 880 px a sender had 240 px at 1440. Its title and its header's
-// last arrow still sit on the list's edges.
-test("at 1440 px the Messages list is 1120 px wide and its header lines up", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test("the Messages list lays out its rows at each width", async ({ page }) => {
   await signIn(page);
   await importFile(page, "statement-29.eml");
-  await expect(rowLink(page)).toBeVisible();
-
-  const edges = await page.evaluate(() => {
-    const row = document.querySelector('[aria-label="Messages"] li')!;
-    const arrows = document.querySelectorAll("header .arrows svg");
-    return {
-      title: document.querySelector("h1")!.getBoundingClientRect().left,
-      // The row starts with its selection box. Its label reaches past it.
-      start: row.querySelector("input")!.getBoundingClientRect().left,
-      // The arrow's glyph sits on the edge, and its button reaches past it.
-      lastArrow: arrows[arrows.length - 1].getBoundingClientRect().right,
-      end: row.querySelector(".download")!.getBoundingClientRect().right,
-    };
-  });
-  expect(edges.title).toBeCloseTo(edges.start, 0);
-  expect(edges.lastArrow).toBeCloseTo(edges.end, 0);
-  // The column is 1120 px less the body's padding on each side.
-  expect(edges.end - edges.start).toBeCloseTo(1120 - 2 * 24, 0);
-
-  // Every other view keeps the narrower column, with its title on its edge.
-  await page.goto(`${server.origin}/status`);
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
-  const status = await page.evaluate(() => {
-    const section = document.querySelector("main section")!;
-    return {
-      title: document.querySelector("h1")!.getBoundingClientRect().left,
-      left: section.getBoundingClientRect().left,
-      width: section.getBoundingClientRect().width,
-    };
-  });
-  expect(status.title).toBeCloseTo(status.left, 0);
-  expect(status.width).toBeCloseTo(880 - 2 * 24, 0);
-});
-
-// At 720 px and below a row stacks. Beside the selection box, the sender, or
-// the name before processing, keeps the whole width, and the download sits
-// beside the two lines under it. On a line of its own, the download made each
-// row 97 px tall at 360 px.
-test("at 360 px a stacked row gives its first line the whole width", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 360, height: 800 });
-  await signIn(page);
-  await importFile(page, "statement-29.eml");
-
   const row = page
     .getByRole("list", { name: "Messages" })
     .getByRole("listitem")
     .first();
-  const boxes = await row.evaluate((item) => {
-    const box = (element: Element) => {
-      const { left, right, top, bottom } = element.getBoundingClientRect();
-      return { left, right, top, bottom };
-    };
-    return {
-      row: item.getBoundingClientRect().height,
-      first: box(item.querySelector(".select")!.nextElementSibling!),
-      time: box(item.querySelector("time")!),
-      download: box(item.querySelector("button")!),
-    };
+
+  // At 720 px and below a row stacks. Beside the selection box, the sender, or
+  // the name before processing, keeps the whole width, and the download sits
+  // beside the two lines under it. On a line of its own, the download made each
+  // row 97 px tall at 360 px.
+  await test.step("at 360 px a stacked row gives its first line the whole width", async () => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    const boxes = await row.evaluate((item) => {
+      const box = (element: Element) => {
+        const { left, right, top, bottom } = element.getBoundingClientRect();
+        return { left, right, top, bottom };
+      };
+      return {
+        row: item.getBoundingClientRect().height,
+        first: box(item.querySelector(".select")!.nextElementSibling!),
+        time: box(item.querySelector("time")!),
+        download: box(item.querySelector("button")!),
+      };
+    });
+    // The first line runs past the download's left edge.
+    expect(boxes.first.right).toBeGreaterThan(boxes.download.left);
+    // The download starts below it, no lower than the time, and after it.
+    expect(boxes.download.top).toBeGreaterThanOrEqual(boxes.first.bottom);
+    expect(boxes.download.top).toBeLessThanOrEqual(boxes.time.top);
+    expect(boxes.download.left).toBeGreaterThan(boxes.time.right);
+    expect(boxes.row).toBeLessThan(80);
+    await expectNoSidewaysScroll(page, "the stacked list at 360 px");
   });
-  // The first line runs past the download's left edge.
-  expect(boxes.first.right).toBeGreaterThan(boxes.download.left);
-  // The download starts below it, no lower than the time, and after it.
-  expect(boxes.download.top).toBeGreaterThanOrEqual(boxes.first.bottom);
-  expect(boxes.download.top).toBeLessThanOrEqual(boxes.time.top);
-  expect(boxes.download.left).toBeGreaterThan(boxes.time.right);
-  expect(boxes.row).toBeLessThan(80);
-  await expectNoSidewaysScroll(page, "the stacked list at 360 px");
-});
 
-// A page whose code didn't arrive gets the error page, which offers Try again
-// like the failed-load state, and focus moves to the heading when it works.
-test("a page that didn't load shows the error page and loads again", async ({
-  page,
-}) => {
-  await signIn(page);
-  await page.route(PAGE_CODE, (route) => route.abort());
+  // Beside the sidebar, rows take two lines up to 1040 px, so the
+  // name has room. At 721 px one line used to leave the name no width at all.
+  for (const width of [721, 1041]) {
+    await test.step(`at ${width} px beside the sidebar, a row shows its whole name`, async () => {
+      await page.setViewportSize({ width, height: 800 });
+      const boxes = await row.evaluate((item) => {
+        const link = item.querySelector("a") as HTMLElement;
+        const text = document.createRange();
+        text.selectNodeContents(link);
+        const box = (rect: DOMRect) => ({
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+        });
+        return {
+          name: box(text.getBoundingClientRect()),
+          link: box(link.getBoundingClientRect()),
+          time: box(item.querySelector("time")!.getBoundingClientRect()),
+        };
+      });
+      // The whole name is inside its link, and the time is clear of it.
+      expect(boxes.name.right - boxes.name.left).toBeGreaterThan(0);
+      expect(boxes.name.left).toBeGreaterThanOrEqual(boxes.link.left);
+      expect(boxes.name.right).toBeLessThanOrEqual(boxes.link.right);
+      const overlap =
+        boxes.link.left < boxes.time.right &&
+        boxes.time.left < boxes.link.right &&
+        boxes.link.top < boxes.time.bottom &&
+        boxes.time.top < boxes.link.bottom;
+      expect(overlap).toBe(false);
+      await expectNoSidewaysScroll(page, `the list at ${width} px`);
+    });
+  }
 
-  await page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: /^Status/ })
-    .click();
-  await expect(page.getByRole("heading", { name: PAGE_FAILED })).toBeVisible();
-  await expect(page).toHaveTitle(`${PAGE_FAILED} · MailArkiv`);
+  // The Messages view is wider than the others, because its columns need the
+  // room: at 880 px a sender had 240 px at 1440. Its title and its header's
+  // last arrow still sit on the list's edges.
+  await test.step("at 1440 px the Messages list is 1120 px wide and its header lines up", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(rowLink(page)).toBeVisible();
+    const edges = await page.evaluate(() => {
+      const row = document.querySelector('[aria-label="Messages"] li')!;
+      const arrows = document.querySelectorAll("header .arrows svg");
+      return {
+        title: document.querySelector("h1")!.getBoundingClientRect().left,
+        // The row starts with its selection box. Its label reaches past it.
+        start: row.querySelector("input")!.getBoundingClientRect().left,
+        // The arrow's glyph sits on the edge, and its button reaches past it.
+        lastArrow: arrows[arrows.length - 1].getBoundingClientRect().right,
+        end: row.querySelector(".download")!.getBoundingClientRect().right,
+      };
+    });
+    expect(edges.title).toBeCloseTo(edges.start, 0);
+    expect(edges.lastArrow).toBeCloseTo(edges.end, 0);
+    // The column is 1120 px less the body's padding on each side.
+    expect(edges.end - edges.start).toBeCloseTo(1120 - 2 * 24, 0);
 
-  await page.unroute(PAGE_CODE);
-  await page.getByRole("button", { name: "Try again" }).press("Enter");
-  await expect(page.getByRole("region", { name: "Problems" })).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Status", level: 1 }),
-  ).toBeFocused();
+    // Every other view keeps the narrower column, with its title on its edge.
+    await page.goto(`${server.origin}/status`);
+    await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+    const status = await page.evaluate(() => {
+      const section = document.querySelector("main section")!;
+      return {
+        title: document.querySelector("h1")!.getBoundingClientRect().left,
+        left: section.getBoundingClientRect().left,
+        width: section.getBoundingClientRect().width,
+      };
+    });
+    expect(status.title).toBeCloseTo(status.left, 0);
+    expect(status.width).toBeCloseTo(880 - 2 * 24, 0);
+  });
 });
 
 // A slow Try again says so and keeps focus, a second press sends
@@ -1048,150 +1024,149 @@ test("Try again sends one request, then says when it tried", async ({
 });
 
 // Data that didn't arrive shows the failed-load state, never an empty list or
-// screen, and Try again loads it once the failure is gone.
-const FAILURES = {
-  "a server error": {
-    status: 500,
-    headers: { "MailArkiv-Response": "1" },
-    contentType: "application/json",
-    body: '{"error":"internal_error"}',
-  },
-  "a network error": null,
-} as const;
+// screen, and Try again loads it once the failure is gone. The API reads a
+// server error and a network error alike for every call, as its unit tests
+// show, so each screen here meets one of the two.
 
-for (const [failure, answer] of Object.entries(FAILURES)) {
-  test.describe(`after ${failure}`, () => {
-    async function fail(page: Page, pattern: string) {
-      await page.route(pattern, (route) =>
-        answer === null ? route.abort() : route.fulfill(answer),
-      );
-    }
+/** A server error, marked as MailArkiv's own answer. */
+const SERVER_ERROR = {
+  status: 500,
+  headers: { "MailArkiv-Response": "1" },
+  contentType: "application/json",
+  body: '{"error":"internal_error"}',
+};
 
-    test("the list shows the failed-load state and loads again", async ({
-      page,
-    }) => {
-      await signIn(page);
-      await fail(page, "**/api/messages*");
+test.describe("after a server error", () => {
+  async function fail(page: Page, pattern: string) {
+    await page.route(pattern, (route) => route.fulfill(SERVER_ERROR));
+  }
 
-      await page.reload();
-      await expect(page.getByText(FAILED_LOAD)).toBeVisible();
-      await expect(page.getByText("No mail yet")).toHaveCount(0);
-      await expect(page.getByRole("list", { name: "Messages" })).toHaveCount(0);
+  test("the list shows the failed-load state and loads again", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await fail(page, "**/api/messages*");
 
-      await page.unroute("**/api/messages*");
-      await page.getByRole("button", { name: "Try again" }).click();
-      await expect(page.getByText("No mail yet")).toBeVisible();
-      await expect(page.getByText(FAILED_LOAD)).toHaveCount(0);
-    });
+    await page.reload();
+    await expect(page.getByText(FAILED_LOAD)).toBeVisible();
+    await expect(page.getByText("No mail yet")).toHaveCount(0);
+    await expect(page.getByRole("list", { name: "Messages" })).toHaveCount(0);
 
-    test("status shows the failed-load state and loads again", async ({
-      page,
-    }) => {
-      await signIn(page);
-      await fail(page, "**/api/status");
-
-      await page.goto(`${server.origin}/status`);
-      await expect(page.getByText(FAILED_LOAD)).toBeVisible();
-      await expect(page.getByRole("main").getByRole("region")).toHaveCount(0);
-
-      await page.unroute("**/api/status");
-      await page.getByRole("button", { name: "Try again" }).click();
-      await expect(
-        page.getByRole("region", { name: "Problems" }),
-      ).toBeVisible();
-      await expect(page.getByText(FAILED_LOAD)).toHaveCount(0);
-      // Try again went away, so focus moved to the heading on purpose.
-      await expect(
-        page.getByRole("heading", { name: "Status", level: 1 }),
-      ).toBeFocused();
-    });
-
-    test("the message sheet shows the failed-load state and loads again", async ({
-      page,
-    }) => {
-      await signIn(page);
-      await importFile(page, "synthetic.eml");
-      await openMessage(page, rowLink(page));
-      const content = `**/api/messages/${viewedId(page)}/content`;
-      await fail(page, content);
-
-      await page.reload();
-      const sheet = messageSheet(page);
-      await expect(sheet.getByText(FAILED_LOAD)).toBeVisible();
-      await expect(historyButton(page)).toBeVisible();
-
-      await page.unroute(content);
-      await sheet.getByRole("button", { name: "Try again" }).click();
-      await expect(sheet.getByText(FAILED_LOAD)).toHaveCount(0);
-      // Try again went away, so focus moved to the subject on purpose.
-      await expect(
-        sheet.getByRole("heading", { name: "Synthetic" }),
-      ).toBeFocused();
-    });
-
-    test("the history shows the failed-load state and loads again", async ({
-      page,
-    }) => {
-      await signIn(page);
-      await importFile(page, "synthetic.eml");
-      await openHistory(page, rowLink(page));
-      const id = viewedId(page);
-      await fail(page, `**/api/messages/${id}`);
-
-      await page.reload();
-      await expect(drawer(page).getByText(FAILED_LOAD)).toBeVisible();
-      await expect(drawer(page).getByRole("listitem")).toHaveCount(0);
-
-      await page.unroute(`**/api/messages/${id}`);
-      await drawer(page).getByRole("button", { name: "Try again" }).click();
-      await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
-      await expect(drawer(page).getByText(FAILED_LOAD)).toHaveCount(0);
-    });
-
-    test("sign-in says it didn't finish, and not that the password is wrong", async ({
-      page,
-    }) => {
-      await page.goto(server.origin);
-      await fail(page, "**/api/session");
-
-      await page.getByLabel("Email address").fill(EMAIL);
-      await page.getByLabel("Password").fill(PASSWORD);
-      await page.getByRole("button", { name: "Sign in" }).click();
-
-      await expect(
-        page.getByText(
-          "Sign-in didn't finish. Try again. If this repeats, check the server log.",
-        ),
-      ).toBeVisible();
-      await expect(
-        page.getByText("That email address and password don't match."),
-      ).toHaveCount(0);
-      await expect(page).toHaveURL(`${server.origin}/sign-in`);
-    });
-
-    test("sign-out says it didn't finish, and stays signed in", async ({
-      page,
-    }) => {
-      await signIn(page);
-      await page.route("**/api/session", (route) =>
-        route.request().method() === "DELETE"
-          ? answer === null
-            ? route.abort()
-            : route.fulfill(answer)
-          : route.fallback(),
-      );
-
-      await page.getByRole("button", { name: "Sign out" }).click();
-
-      await expect(
-        page.getByText(
-          "Sign-out didn't finish, so you're still signed in. Try again.",
-        ),
-      ).toBeVisible();
-      await expect(page).toHaveURL(`${server.origin}/`);
-      await expect(
-        page.getByRole("heading", { name: "Messages" }),
-      ).toBeVisible();
-    });
+    await page.unroute("**/api/messages*");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("No mail yet")).toBeVisible();
+    await expect(page.getByText(FAILED_LOAD)).toHaveCount(0);
   });
-}
+
+  test("the message sheet shows the failed-load state and loads again", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await importFile(page, "synthetic.eml");
+    await openMessage(page, rowLink(page));
+    const content = `**/api/messages/${viewedId(page)}/content`;
+    await fail(page, content);
+
+    await page.reload();
+    const sheet = messageSheet(page);
+    await expect(sheet.getByText(FAILED_LOAD)).toBeVisible();
+    await expect(historyButton(page)).toBeVisible();
+
+    await page.unroute(content);
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expect(sheet.getByText(FAILED_LOAD)).toHaveCount(0);
+    // Try again went away, so focus moved to the subject on purpose.
+    await expect(
+      sheet.getByRole("heading", { name: "Synthetic" }),
+    ).toBeFocused();
+  });
+
+  test("sign-in says it didn't finish, and not that the password is wrong", async ({
+    page,
+  }) => {
+    await page.goto(server.origin);
+    await fail(page, "**/api/session");
+
+    await page.getByLabel("Email address").fill(EMAIL);
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+
+    await expect(
+      page.getByText(
+        "Sign-in didn't finish. Try again. If this repeats, check the server log.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("That email address and password don't match."),
+    ).toHaveCount(0);
+    await expect(page).toHaveURL(`${server.origin}/sign-in`);
+  });
+});
+
+test.describe("after a network error", () => {
+  async function fail(page: Page, pattern: string) {
+    await page.route(pattern, (route) => route.abort());
+  }
+
+  test("status shows the failed-load state and loads again", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await fail(page, "**/api/status");
+
+    await page.goto(`${server.origin}/status`);
+    await expect(page.getByText(FAILED_LOAD)).toBeVisible();
+    await expect(page.getByRole("main").getByRole("region")).toHaveCount(0);
+
+    await page.unroute("**/api/status");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("region", { name: "Problems" })).toBeVisible();
+    await expect(page.getByText(FAILED_LOAD)).toHaveCount(0);
+    // Try again went away, so focus moved to the heading on purpose.
+    await expect(
+      page.getByRole("heading", { name: "Status", level: 1 }),
+    ).toBeFocused();
+  });
+
+  test("the history shows the failed-load state and loads again", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await importFile(page, "synthetic.eml");
+    await openHistory(page, rowLink(page));
+    const id = viewedId(page);
+    await fail(page, `**/api/messages/${id}`);
+
+    await page.reload();
+    await expect(drawer(page).getByText(FAILED_LOAD)).toBeVisible();
+    await expect(drawer(page).getByRole("listitem")).toHaveCount(0);
+
+    await page.unroute(`**/api/messages/${id}`);
+    await drawer(page).getByRole("button", { name: "Try again" }).click();
+    await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
+    await expect(drawer(page).getByText(FAILED_LOAD)).toHaveCount(0);
+    // Try again went away, so focus moved to Close and stays in the drawer.
+    await expect(
+      drawer(page).getByRole("button", { name: "Close" }),
+    ).toBeFocused();
+  });
+
+  test("sign-out says it didn't finish, and stays signed in", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await page.route("**/api/session", (route) =>
+      route.request().method() === "DELETE" ? route.abort() : route.fallback(),
+    );
+
+    await page.getByRole("button", { name: "Sign out" }).click();
+
+    await expect(
+      page.getByText(
+        "Sign-out didn't finish, so you're still signed in. Try again.",
+      ),
+    ).toBeVisible();
+    await expect(page).toHaveURL(`${server.origin}/`);
+    await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  });
+});

@@ -21,6 +21,7 @@ describe("formatSize", () => {
     [1_000, "1 KB"],
     [1_024, "1 KB"],
     [1_500, "1.5 KB"],
+    [2_048, "2 KB"],
     [9_960, "10 KB"],
     [999_999, "1 MB"],
     [1_000_000, "1 MB"],
@@ -35,6 +36,7 @@ describe("formatBytes", () => {
     [31, "31 bytes"],
     [1, "1 byte"],
     [1_000, "1,000 bytes"],
+    [2_048, "2,048 bytes"],
   ])("%i is %s", (bytes, expected) => {
     expect(formatBytes(bytes)).toBe(expected);
   });

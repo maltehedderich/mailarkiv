@@ -310,6 +310,7 @@ describe("listMessages", () => {
 
   test.each([
     ["a bad page", answer(400, { error: "bad_page" }).fetch],
+    ["a marked 500", answer(500, { error: "internal_error" }).fetch],
     ["no items", answer(200, { page: 1, page_size: 50, total: 0 }).fetch],
     [
       "a broken item",
