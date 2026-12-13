@@ -47,6 +47,7 @@ func TestStorageFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.fault, func(t *testing.T) {
+			t.Parallel()
 			dataDir := t.TempDir()
 			createAdmin(t, dataDir)
 			server := startFaultServer(t, dataDir, tt.fault)

@@ -252,6 +252,7 @@ func assertStoppedLine(t *testing.T, stderr, id, reason string) {
 func TestExportHeldAtShutdown(t *testing.T) {
 	for _, point := range []string{"export-mid-entry", "export-before-entry", "export-mid-manifest"} {
 		t.Run(point, func(t *testing.T) {
+			t.Parallel()
 			dataDir := t.TempDir()
 			createAdmin(t, dataDir)
 			server := startFaultServer(t, dataDir, point+"=hang")

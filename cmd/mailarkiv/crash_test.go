@@ -95,6 +95,7 @@ func TestCrashMatrix(t *testing.T) {
 	}
 	for _, tt := range beforeStored {
 		t.Run(tt.point, func(t *testing.T) {
+			t.Parallel()
 			dataDir := t.TempDir()
 			token := crashWithNoAnswer(t, dataDir, tt.point, crashFile(tt.point))
 
@@ -120,6 +121,7 @@ func TestCrashMatrix(t *testing.T) {
 	// The original is stored, with no catalog entry and no confirmation.
 	for _, point := range []string{"after-rename", "after-dir-fsync", "before-commit"} {
 		t.Run(point, func(t *testing.T) {
+			t.Parallel()
 			dataDir := t.TempDir()
 			content := crashFile(point)
 			token := crashWithNoAnswer(t, dataDir, point, content)
@@ -150,6 +152,7 @@ func TestCrashMatrix(t *testing.T) {
 
 	// The entry is durable, and the answer never came.
 	t.Run("after-commit", func(t *testing.T) {
+		t.Parallel()
 		dataDir := t.TempDir()
 		content := crashFile("after-commit")
 		token := crashWithNoAnswer(t, dataDir, "after-commit", content)
@@ -170,6 +173,7 @@ func TestCrashMatrix(t *testing.T) {
 
 	// A confirmation the client received survives.
 	t.Run("after-response", func(t *testing.T) {
+		t.Parallel()
 		dataDir := t.TempDir()
 		content := crashFile("after-response")
 		createAdmin(t, dataDir)
@@ -210,6 +214,7 @@ func TestCrashMatrix(t *testing.T) {
 
 	// Recovery stopped partway gives the same result when it runs again.
 	t.Run("recovery-after-temp-removal", func(t *testing.T) {
+		t.Parallel()
 		dataDir := t.TempDir()
 		createAdmin(t, dataDir)
 		content := crashFile("recovery-after-temp-removal")

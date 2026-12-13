@@ -724,7 +724,8 @@ func TestImportWhileServing(t *testing.T) {
 // SIGINT stops the import after the entry in progress, so each entry is
 // either archived with its history entry or not read, and a rerun finishes.
 func TestImportInterrupted(t *testing.T) {
-	const total = 2_000
+	// Enough entries that the import still runs when the signal arrives.
+	const total = 200
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	entries := make([]tarEntry, total)

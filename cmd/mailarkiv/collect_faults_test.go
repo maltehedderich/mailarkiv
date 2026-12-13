@@ -61,6 +61,7 @@ func TestCollectStorageFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.faults, func(t *testing.T) {
+			t.Parallel()
 			c := newCollectCrash(t, tt.faults)
 			faulty := c.startFaults(t, tt.faults)
 			_, token := attemptSignIn(faulty, adminAddress, accountPassword)
