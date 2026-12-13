@@ -87,6 +87,8 @@ func logWord(word string, allowed *regexp.Regexp) string {
 type client struct {
 	status *opstatus.Status
 	logger *slog.Logger
+	// limit is how long a call to an operation waits for its answer.
+	limit func(opstatus.Operation) time.Duration
 	// done closes when the search process's output ends or breaks.
 	done chan struct{}
 
@@ -99,10 +101,11 @@ type client struct {
 	stopped bool
 }
 
-func newClient(stdin io.WriteCloser, stdout *bufio.Reader, status *opstatus.Status, logger *slog.Logger) *client {
+func newClient(stdin io.WriteCloser, stdout *bufio.Reader, status *opstatus.Status, logger *slog.Logger, limit func(opstatus.Operation) time.Duration) *client {
 	c := &client{
 		status:  status,
 		logger:  logger,
+		limit:   limit,
 		done:    make(chan struct{}),
 		stdin:   stdin,
 		pending: make(map[int64]chan incoming),
@@ -181,7 +184,7 @@ func (c *client) callSent(ctx context.Context, op opstatus.Operation, build func
 		return errStopped
 	}
 
-	limit := time.NewTimer(callLimit(op))
+	limit := time.NewTimer(c.limit(op))
 	defer limit.Stop()
 	select {
 	case frame, ok := <-answer:

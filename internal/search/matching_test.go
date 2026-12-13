@@ -117,7 +117,7 @@ func TestMatchingIDsWithoutSearch(t *testing.T) {
 
 // The search process's deadline stops Select all as it stops a search.
 func TestMatchingIDsThatTakeTooLong(t *testing.T) {
-	f := searchingWithFault(t, "during-search=fail")
+	f := searchingWithFault(t, "during-search=fail", 0)
 
 	if _, err := f.matching(Query{Words: "wochenplan"}, 3); !errors.Is(err, ErrTookTooLong) {
 		t.Fatalf("matching = %v, want ErrTookTooLong", err)
