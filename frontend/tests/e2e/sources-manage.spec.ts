@@ -56,6 +56,17 @@ function foldersSection(page: Page) {
   return page.getByRole("region", { name: "Folders" });
 }
 
+// Proton Pass, Bitwarden, LastPass, and 1Password each skip a field only
+// for their own attribute, and some ignore autocomplete="off".
+async function expectIgnoredByPasswordManagers(page: Page, label: string) {
+  const input = page.getByLabel(label, { exact: true });
+  await expect(input).toHaveAttribute("autocomplete", "off");
+  await expect(input).toHaveAttribute("data-protonpass-ignore", "true");
+  await expect(input).toHaveAttribute("data-bwignore", "");
+  await expect(input).toHaveAttribute("data-lpignore", "true");
+  await expect(input).toHaveAttribute("data-1p-ignore", "");
+}
+
 test("the scrim closes an empty drawer and confirms before discarding edits", async ({
   page,
 }) => {
@@ -65,6 +76,17 @@ test("the scrim closes an empty drawer and confirms before discarding edits", as
   const drawer = page.getByRole("dialog", { name: /^Add a source/ });
   await add.click();
   await expect(page.getByLabel("Server", { exact: true })).toBeFocused();
+  await test.step("password managers fill only the mailbox sign-in", async () => {
+    for (const label of ["Server", "Port"]) {
+      await expectIgnoredByPasswordManagers(page, label);
+    }
+    const userName = page.getByLabel("User name", { exact: true });
+    await expect(userName).toHaveAttribute("autocomplete", "username");
+    await expect(userName).not.toHaveAttribute("data-protonpass-ignore");
+    const password = page.getByLabel("Password", { exact: true });
+    await expect(password).toHaveAttribute("autocomplete", "current-password");
+    await expect(password).not.toHaveAttribute("data-protonpass-ignore");
+  });
   await page.mouse.click(10, 100);
   await expect(drawer).toBeHidden();
   await expect(add).toBeFocused();
@@ -126,20 +148,17 @@ test("Back preserves edits until confirmed and Forward opens a fresh drawer", as
   const host = page.getByLabel("Server", { exact: true });
   await expect(host).toBeFocused();
   await expect(host).toHaveValue("");
-});
 
-test("Cancel from the folder step confirms and reopening focuses Server", async ({
-  page,
-}) => {
-  await start(page);
-  await page.goto(`${server.origin}/sources?add`);
-  await connect(page, imap);
-  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("button", { name: "Discard source" }).click();
-  await expect(page).toHaveURL(`${server.origin}/sources`);
-  await page.getByRole("link", { name: "Add a source" }).click();
-  await expect(page.getByLabel("Server", { exact: true })).toBeFocused();
+  await test.step("Cancel from the folder step confirms and reopening focuses Server", async () => {
+    await page.goto(`${server.origin}/sources?add`);
+    await connect(page, imap);
+    await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Discard source" }).click();
+    await expect(page).toHaveURL(`${server.origin}/sources`);
+    await page.getByRole("link", { name: "Add a source" }).click();
+    await expect(host).toBeFocused();
+  });
 });
 
 test("a pending save blocks Back, Escape, Close, Cancel, and the scrim", async ({
@@ -238,6 +257,34 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
 }) => {
   await start(page);
   await addAnna(page);
+
+  await test.step("a wrong password while editing shows why and changes nothing", async () => {
+    await sourceAction(page, "Edit").click();
+    await page.getByLabel("Name", { exact: true }).fill("Anna Büro");
+    await page
+      .getByLabel("Password", { exact: true })
+      .fill("not the mailbox password");
+    await page.getByRole("button", { name: "Save" }).click();
+
+    await expect(
+      page.getByText("Sign-in rejected", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("[AUTHENTICATIONFAILED] Authentication failed"),
+    ).toBeVisible();
+    await expect(page.getByText("Nothing was changed.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Anna", level: 1 }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Anna", level: 1 }),
+    ).toBeVisible();
+    await expectState(page, "Waiting");
+  });
+
   await sourceAction(page, "Edit").click();
   // Listing doesn't take focus from the heading.
   await expect(
@@ -248,6 +295,12 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
   await expect(
     page.getByRole("heading", { name: "Edit source" }),
   ).toBeFocused();
+
+  // The edit form's password has no user name beside it, so a manager would
+  // fill another login and replace the stored password with it.
+  for (const label of ["Name", "Port", "Password"]) {
+    await expectIgnoredByPasswordManagers(page, label);
+  }
 
   const password = page.getByLabel("Password", { exact: true });
   await expect(password).toHaveValue("");
@@ -337,78 +390,29 @@ test("after a rejected sign-in, opening the edit form doesn't sign in", async ({
   expect(checks).toHaveLength(1);
 });
 
-test("a wrong password while editing shows why and changes nothing", async ({
-  page,
-}) => {
-  await start(page);
-  await addAnna(page);
-  await sourceAction(page, "Edit").click();
-  await page.getByLabel("Name", { exact: true }).fill("Anna Büro");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("not the mailbox password");
-  await page.getByRole("button", { name: "Save" }).click();
-
-  await expect(
-    page.getByText("Sign-in rejected", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("[AUTHENTICATIONFAILED] Authentication failed"),
-  ).toBeVisible();
-  await expect(page.getByText("Nothing was changed.")).toBeVisible();
-
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Anna", level: 1 }),
-  ).toBeVisible();
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "Anna", level: 1 }),
-  ).toBeVisible();
-  await expectState(page, "Waiting");
-});
-
-test("password managers fill only the mailbox sign-in", async ({ page }) => {
-  await start(page);
-  // Proton Pass, Bitwarden, LastPass, and 1Password each skip a field only
-  // for their own attribute, and some ignore autocomplete="off".
-  async function expectIgnored(label: string) {
-    const input = page.getByLabel(label, { exact: true });
-    await expect(input).toHaveAttribute("autocomplete", "off");
-    await expect(input).toHaveAttribute("data-protonpass-ignore", "true");
-    await expect(input).toHaveAttribute("data-bwignore", "");
-    await expect(input).toHaveAttribute("data-lpignore", "true");
-    await expect(input).toHaveAttribute("data-1p-ignore", "");
-  }
-
-  await page.goto(`${server.origin}/sources?add`);
-  for (const label of ["Server", "Port"]) {
-    await expectIgnored(label);
-  }
-  const userName = page.getByLabel("User name", { exact: true });
-  await expect(userName).toHaveAttribute("autocomplete", "username");
-  await expect(userName).not.toHaveAttribute("data-protonpass-ignore");
-  const password = page.getByLabel("Password", { exact: true });
-  await expect(password).toHaveAttribute("autocomplete", "current-password");
-  await expect(password).not.toHaveAttribute("data-protonpass-ignore");
-
-  // The edit form's password has no user name beside it, so a manager would
-  // fill another login and replace the stored password with it.
-
-  await addAnna(page);
-  await sourceAction(page, "Edit").click();
-  for (const label of ["Name", "Port", "Password"]) {
-    await expectIgnored(label);
-  }
-});
-
 test("removing asks first, naming the source, and its history stays", async ({
   page,
 }) => {
   await start(page);
   await addAnna(page);
-  const remove = sourceAction(page, "Remove");
 
+  await test.step("adding the same server and user name again links to the existing source", async () => {
+    const existing = page.url();
+    await page.goto(`${server.origin}/sources?add`);
+    // The user name matches ignoring case.
+    await connect(page, imap, { user: MAILBOX.user.toUpperCase() });
+    await expect(
+      page.getByText("A source for this server and user name already exists."),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Open the existing source" }).click();
+    await page.getByRole("button", { name: "Discard source" }).click();
+    await expect(page).toHaveURL(existing);
+    await expect(
+      page.getByRole("heading", { name: "Anna", level: 1 }),
+    ).toBeVisible();
+  });
+
+  const remove = sourceAction(page, "Remove");
   await remove.click();
   const dialog = page.getByRole("dialog", { name: "Remove Anna?" });
   await expect(dialog).toBeVisible();
@@ -434,25 +438,4 @@ test("removing asks first, naming the source, and its history stays", async ({
     rows.first().getByRole("link", { name: /^Open / }),
   );
   await expect(drawer.locator("dl.collection dd").first()).toHaveText("Anna");
-});
-
-test("adding the same server and user name again links to the existing source", async ({
-  page,
-}) => {
-  await start(page);
-  await addAnna(page);
-  const existing = page.url();
-
-  await page.goto(`${server.origin}/sources?add`);
-  // The user name matches ignoring case.
-  await connect(page, imap, { user: MAILBOX.user.toUpperCase() });
-  await expect(
-    page.getByText("A source for this server and user name already exists."),
-  ).toBeVisible();
-  await page.getByRole("link", { name: "Open the existing source" }).click();
-  await page.getByRole("button", { name: "Discard source" }).click();
-  await expect(page).toHaveURL(existing);
-  await expect(
-    page.getByRole("heading", { name: "Anna", level: 1 }),
-  ).toBeVisible();
 });

@@ -69,35 +69,130 @@ test("without the key, Sources says why and offers no way to add one", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("the list counts its sources from the second one on", async ({ page }) => {
-  const { server, imap } = await start(page, [{ name: "INBOX", messages: 1 }]);
-  const count = page.getByText(/^\d+ sources$/);
-
-  await addSource(page, server, imap, { name: "Anna" });
-  await page.goto(`${server.origin}/sources`);
-  await expect(page.getByRole("link", { name: "Anna" })).toBeVisible();
-  await expect(count).toHaveCount(0);
-
-  // Sources are told apart by host as typed, so the same mailbox under the
-  // certificate's other name is a second source.
-  await addSource(
-    page,
-    server,
-    { ...imap, host: "localhost" },
-    { name: "Office" },
-  );
-  await page.goto(`${server.origin}/sources`);
-  await expect(page.getByRole("link", { name: "Office" })).toBeVisible();
-  await expect(count).toHaveText("2 sources");
-});
-
 test("Status lists a source that can't reach its server, and leads to it", async ({
   page,
 }) => {
-  const { server, imap } = await start(page, [{ name: "INBOX", messages: 1 }]);
-  await addSource(page, server, imap, { name: "Anna" });
+  const { server, imap } = await start(page, [
+    { name: "INBOX", messages: 1 },
+    { name: "Projekte", messages: 1 },
+  ]);
+  await addSource(page, server, imap, { name: "Anna" }, ["Projekte"]);
   await expectState(page, "Waiting", 20_000);
   const sourcePage = page.url();
+
+  await test.step("a source's page notes changed folders and shows the newest 100 messages of a list", async () => {
+    // The test server can't drop or renumber a folder while it runs, or fail
+    // 101 messages, so the page is given those states. The server's own tests
+    // check that it reports them.
+    const unavailableSince = "2026-11-20T08:15:00.000Z";
+    const renumberedAt = "2026-11-21T09:30:00.000Z";
+    const messages = (count: number, category: string) =>
+      Array.from({ length: count }, (_, index) => {
+        const at = new Date(Date.UTC(2026, 10, 22, 12, 0) - index * 60_000);
+        return {
+          folder: "INBOX",
+          size: 48_211,
+          received_at: at.toISOString(),
+          recorded_at: at.toISOString(),
+          category,
+        };
+      });
+    const source = /\/api\/sources\/\d+$/;
+    await page.route(source, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const stored = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...stored,
+          folders: [
+            {
+              name: "INBOX",
+              unavailable_since: null,
+              renumbered_at: renumberedAt,
+            },
+            {
+              name: "Projekte",
+              unavailable_since: unavailableSince,
+              renumbered_at: null,
+            },
+          ],
+          problems: {
+            unavailable_folders: 1,
+            waiting_for_retry: 101,
+            not_archived: 100,
+          },
+          messages: {
+            waiting_for_retry: {
+              total: 101,
+              items: messages(100, "message_unavailable"),
+            },
+            not_archived: {
+              total: 100,
+              items: messages(100, "message_too_large"),
+            },
+          },
+        },
+      });
+    });
+    await page.reload();
+
+    const folders = page.getByRole("region", { name: "Folders" });
+    const projekte = folders
+      .getByRole("listitem")
+      .filter({ hasText: "Projekte" });
+    await expect(projekte.getByText(/^Unavailable since /)).toBeVisible();
+    await expect(projekte.locator("time")).toHaveAttribute(
+      "datetime",
+      unavailableSince,
+    );
+    const inbox = folders.getByRole("listitem").filter({ hasText: "INBOX" });
+    await expect(
+      inbox.getByText(
+        /^Renumbered by the server .+, so MailArkiv collected it again$/,
+      ),
+    ).toBeVisible();
+    await expect(inbox.locator("time")).toHaveAttribute(
+      "datetime",
+      renumberedAt,
+    );
+    await expect(
+      folders.getByRole("heading", { name: "Folder unavailable" }),
+    ).toHaveCount(1);
+
+    // Only a list with more messages than it shows says so.
+    const waiting = page.getByRole("region", { name: /^Waiting for retry/ });
+    await expect(waiting.getByRole("listitem")).toHaveCount(100);
+    await expect(
+      waiting.getByText("Showing the newest 100 of 101.", { exact: true }),
+    ).toBeVisible();
+    const notArchived = page.getByRole("region", { name: /^Not archived/ });
+    await expect(notArchived.getByRole("listitem")).toHaveCount(100);
+    await expect(notArchived.getByText(/^Showing the newest/)).toHaveCount(0);
+    await page.unroute(source);
+  });
+
+  await test.step("the list counts its sources from the second one on", async () => {
+    const count = page.getByText(/^\d+ sources$/);
+    await page.goto(`${server.origin}/sources`);
+    await expect(page.getByRole("link", { name: "Anna" })).toBeVisible();
+    await expect(count).toHaveCount(0);
+
+    // Sources are told apart by host as typed, so the same mailbox under the
+    // certificate's other name is a second source.
+    await addSource(
+      page,
+      server,
+      { ...imap, host: "localhost" },
+      { name: "Office" },
+    );
+    // Its first sync ends while the mail server still runs.
+    await expectState(page, "Waiting", 20_000);
+    await page.goto(`${server.origin}/sources`);
+    await expect(page.getByRole("link", { name: "Office" })).toBeVisible();
+    await expect(count).toHaveText("2 sources");
+  });
 
   const problems = page.getByRole("region", { name: "Problems" });
   const lasts = page.getByText(
@@ -160,100 +255,3 @@ for (const screen of ["list", "source"] as const) {
     await expect(syncing).toHaveCount(0);
   });
 }
-
-test("a source's page notes changed folders and shows the newest 100 messages of a list", async ({
-  page,
-}) => {
-  const { server, imap } = await start(page, [
-    { name: "INBOX", messages: 1 },
-    { name: "Projekte", messages: 1 },
-  ]);
-  await addSource(page, server, imap, { name: "Anna" }, ["Projekte"]);
-  await expectState(page, "Waiting", 20_000);
-
-  // The test server can't drop or renumber a folder while it runs, or fail
-  // 101 messages, so the page is given those states. The server's own tests
-  // check that it reports them.
-  const unavailableSince = "2026-11-20T08:15:00.000Z";
-  const renumberedAt = "2026-11-21T09:30:00.000Z";
-  const messages = (count: number, category: string) =>
-    Array.from({ length: count }, (_, index) => {
-      const at = new Date(Date.UTC(2026, 10, 22, 12, 0) - index * 60_000);
-      return {
-        folder: "INBOX",
-        size: 48_211,
-        received_at: at.toISOString(),
-        recorded_at: at.toISOString(),
-        category,
-      };
-    });
-  await page.route(/\/api\/sources\/\d+$/, async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
-    const source = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...source,
-        folders: [
-          {
-            name: "INBOX",
-            unavailable_since: null,
-            renumbered_at: renumberedAt,
-          },
-          {
-            name: "Projekte",
-            unavailable_since: unavailableSince,
-            renumbered_at: null,
-          },
-        ],
-        problems: {
-          unavailable_folders: 1,
-          waiting_for_retry: 101,
-          not_archived: 100,
-        },
-        messages: {
-          waiting_for_retry: {
-            total: 101,
-            items: messages(100, "message_unavailable"),
-          },
-          not_archived: {
-            total: 100,
-            items: messages(100, "message_too_large"),
-          },
-        },
-      },
-    });
-  });
-  await page.reload();
-
-  const folders = page.getByRole("region", { name: "Folders" });
-  const projekte = folders
-    .getByRole("listitem")
-    .filter({ hasText: "Projekte" });
-  await expect(projekte.getByText(/^Unavailable since /)).toBeVisible();
-  await expect(projekte.locator("time")).toHaveAttribute(
-    "datetime",
-    unavailableSince,
-  );
-  const inbox = folders.getByRole("listitem").filter({ hasText: "INBOX" });
-  await expect(
-    inbox.getByText(
-      /^Renumbered by the server .+, so MailArkiv collected it again$/,
-    ),
-  ).toBeVisible();
-  await expect(inbox.locator("time")).toHaveAttribute("datetime", renumberedAt);
-  await expect(
-    folders.getByRole("heading", { name: "Folder unavailable" }),
-  ).toHaveCount(1);
-
-  // Only a list with more messages than it shows says so.
-  const waiting = page.getByRole("region", { name: /^Waiting for retry/ });
-  await expect(waiting.getByRole("listitem")).toHaveCount(100);
-  await expect(
-    waiting.getByText("Showing the newest 100 of 101.", { exact: true }),
-  ).toBeVisible();
-  const notArchived = page.getByRole("region", { name: /^Not archived/ });
-  await expect(notArchived.getByRole("listitem")).toHaveCount(100);
-  await expect(notArchived.getByText(/^Showing the newest/)).toHaveCount(0);
-});
