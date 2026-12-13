@@ -82,6 +82,9 @@ async function expectDownloadOf(page: Page, content: Buffer) {
 test("an archive imported beside the running server is listed, read, found, and downloaded whole", async ({
   page,
 }) => {
+  // Processing and search each get their own bound, which together pass the
+  // default 30 s, so the test gets both plus 30 s for everything else.
+  test.setTimeout(PROCESSED_WITHIN_MS + SEARCHABLE_WITHIN_MS + 30_000);
   await signIn(page);
 
   const run = await runImport(server, LABEL, archive.path);
