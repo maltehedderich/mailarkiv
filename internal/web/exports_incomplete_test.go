@@ -332,39 +332,30 @@ func TestLeftOutDuringExport(t *testing.T) {
 		failureOf("stored_original_damaged", damagedID, damaged))
 }
 
-// Only an archive failure records a failure event. An export that stops
-// because of the reader, the network, the session, or a shutdown records
-// none. An export that makes no progress for 60 seconds, and one the browser
-// doesn't fetch within 60 seconds, record none either; package export checks
-// both with a fake clock, in TestExportStalls and TestNotStartedAfter60s.
+// Only an archive failure records a failure event, which
+// TestLeftOutDuringExport checks. An export that stops because of the
+// session or a shutdown records none, and neither does one whose reader
+// leaves, in TestCutFileHasNoManifest. An export that makes no progress for
+// 60 seconds, and one the browser doesn't fetch within 60 seconds, record
+// none either; package export checks both with a fake clock, in
+// TestExportStalls and TestNotStartedAfter60s.
 func TestExportFailureEvents(t *testing.T) {
 	// Each message is far larger than what the small buffers hold, so a
 	// reader that stops holds the export inside the first.
-	setup := func(t *testing.T) (*harness, func(*http.Request), []int64, []string) {
+	setup := func(t *testing.T) (*harness, func(*http.Request), []int64) {
 		t.Helper()
 		h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
 		h.createAccount(t, "admin@example.test")
 		admin := h.signIn(t, "admin@example.test")
-		ids, hashes := make([]int64, 3), make([]string, 3)
+		ids := make([]int64, 3)
 		for i := range ids {
-			ids[i], hashes[i] = h.importGenerated(t, 1<<20+int64(i))
+			ids[i], _ = h.importGenerated(t, 1<<20+int64(i))
 		}
-		return h, admin, ids, hashes
+		return h, admin, ids
 	}
 
-	t.Run("transfer broken", func(t *testing.T) {
-		h, admin, ids, _ := setup(t)
-		started := h.startExport(t, admin, ids...)
-		response := h.openExport(t, smallBufferClient(), admin, started)
-		readSome(t, response.Body, 64<<10)
-		response.Body.Close()
-
-		assertOutcome(t, h.waitForEnd(t, admin, started.ID), "stopped", "transfer_broke")
-		h.assertNoFailures(t, admin)
-	})
-
 	t.Run("session ended", func(t *testing.T) {
-		h, admin, ids, _ := setup(t)
+		h, admin, ids := setup(t)
 		token := h.signInToken(t, "admin@example.test")
 		started := h.startExport(t, withSession(token), ids...)
 		response := h.openExport(t, smallBufferClient(), withSession(token), started)
@@ -384,7 +375,7 @@ func TestExportFailureEvents(t *testing.T) {
 	})
 
 	t.Run("server stopped", func(t *testing.T) {
-		h, admin, ids, _ := setup(t)
+		h, admin, ids := setup(t)
 		started := h.startExport(t, admin, ids...)
 		response := h.openExport(t, smallBufferClient(), admin, started)
 		readSome(t, response.Body, 64<<10)
@@ -394,20 +385,6 @@ func TestExportFailureEvents(t *testing.T) {
 		readCut(t, response.Body)
 		assertOutcome(t, h.waitForEnd(t, admin, started.ID), "stopped", "server_stopped")
 		h.assertNoFailures(t, admin)
-	})
-
-	t.Run("left out", func(t *testing.T) {
-		h, admin, ids, hashes := setup(t)
-		started := h.startExport(t, admin, ids...)
-		if err := os.Remove(h.blobFile(hashes[1])); err != nil {
-			t.Fatal(err)
-		}
-
-		exporttest.Check(t, h.fetchExport(t, admin, started))
-
-		assertOutcome(t, h.waitForEnd(t, admin, started.ID), "incomplete", "")
-		assertFailures(t, h.failures(t, admin),
-			failure{Category: "stored_original_missing", MessageID: &ids[1], ContentHash: hashes[1], Repeats: 1})
 	})
 }
 

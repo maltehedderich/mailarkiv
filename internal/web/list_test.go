@@ -12,11 +12,14 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
-// With 10,000 messages, every page answers in under 2 seconds, and walking
-// the pages reaches every message once, newest first. Each seeded message's
-// list date is its one import's time, so import times fall from row to row.
+// With 10,000 messages, a page answers in under 2 seconds: the first, one in
+// the middle, the last, which has the deepest offset, and the empty one after
+// it. Each holds its own 50 messages, newest first. The seeded IDs rise with
+// the import times, so a page starts 50 IDs below the page before. The
+// archive's tests walk every page of a shorter list.
 func TestListAtTenThousand(t *testing.T) {
 	const messages = 10_000
+	const pageSize = 50
 	const budget = 2 * time.Second
 
 	h := newHarness(t, Routes())
@@ -35,55 +38,47 @@ func TestListAtTenThousand(t *testing.T) {
 		Total    int `json:"total"`
 	}
 
-	seen := make(map[int64]bool, messages)
-	var previous time.Time
-	pages := 0
-	for page := 1; ; page++ {
+	lastPage := messages / pageSize
+	for _, tt := range []struct{ page, items int }{
+		{1, pageSize},
+		{lastPage / 2, pageSize},
+		{lastPage, pageSize},
+		{lastPage + 1, 0},
+	} {
 		started := time.Now()
-		response, body := h.do(t, http.MethodGet, "/api/messages?page="+strconv.Itoa(page), session)
+		response, body := h.do(t, http.MethodGet, "/api/messages?page="+strconv.Itoa(tt.page), session)
 		if took := time.Since(started); took >= budget {
-			t.Errorf("page %d took %v, want under %v", page, took, budget)
+			t.Errorf("page %d took %v, want under %v", tt.page, took, budget)
 		}
 		if response.StatusCode != http.StatusOK {
-			t.Fatalf("page %d: status %d %s", page, response.StatusCode, body)
+			t.Fatalf("page %d: status %d %s", tt.page, response.StatusCode, body)
 		}
 		var got listed
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
-			t.Fatalf("page %d: %v", page, err)
+			t.Fatalf("page %d: %v", tt.page, err)
 		}
-		if got.Total != messages {
-			t.Fatalf("page %d: total = %d, want %d", page, got.Total, messages)
+		if got.Total != messages || got.PageSize != pageSize {
+			t.Fatalf("page %d: total = %d and page size = %d, want %d and %d", tt.page, got.Total, got.PageSize, messages, pageSize)
 		}
-		if len(got.Items) == 0 {
-			break
+		if len(got.Items) != tt.items {
+			t.Fatalf("page %d has %d items, want %d", tt.page, len(got.Items), tt.items)
 		}
-		if len(got.Items) > got.PageSize {
-			t.Fatalf("page %d has %d items, more than its page size %d", page, len(got.Items), got.PageSize)
-		}
-		pages++
-		for _, item := range got.Items {
-			if seen[item.ID] {
-				t.Fatalf("page %d lists message %d again", page, item.ID)
+		var previous time.Time
+		for i, item := range got.Items {
+			if want := int64(messages - (tt.page-1)*pageSize - i); item.ID != want {
+				t.Fatalf("page %d: item %d is message %d, want %d", tt.page, i+1, item.ID, want)
 			}
-			seen[item.ID] = true
 			at, err := time.Parse(time.RFC3339Nano, item.Latest.ObservedAt)
 			if err != nil {
-				t.Fatalf("page %d: observed_at %q: %v", page, item.Latest.ObservedAt, err)
+				t.Fatalf("page %d: observed_at %q: %v", tt.page, item.Latest.ObservedAt, err)
 			}
 			// Each seeded import has its own time, so most recent first is
 			// strictly decreasing.
 			if !previous.IsZero() && !at.Before(previous) {
-				t.Fatalf("page %d: message %d imported at %v follows %v", page, item.ID, at, previous)
+				t.Fatalf("page %d: message %d imported at %v follows %v", tt.page, item.ID, at, previous)
 			}
 			previous = at
 		}
-	}
-
-	if len(seen) != messages {
-		t.Fatalf("the pages listed %d messages, want %d", len(seen), messages)
-	}
-	if want := messages / 50; pages != want {
-		t.Errorf("walked %d pages, want %d", pages, want)
 	}
 }
 

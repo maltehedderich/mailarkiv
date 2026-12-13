@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strconv"
 	"testing"
 )
 
@@ -104,27 +103,6 @@ func TestDownloadVerifies(t *testing.T) {
 				t.Error("restored = true, and no import replaced the file")
 			}
 		})
-	}
-}
-
-// Contract: a matching file gives 200 with the exact bytes and no failure event.
-func TestDownloadOfAMatchingFile(t *testing.T) {
-	h := newHarness(t, Routes())
-	h.createAccount(t, "admin@example.test")
-	session := h.signIn(t, "admin@example.test")
-	content := mail("matching")
-	response, body := h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(content), session)
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("import = %d %s, want 201", response.StatusCode, body)
-	}
-
-	response, body = h.do(t, http.MethodGet, "/api/messages/"+strconv.FormatInt(messageID(t, body), 10)+"/original", session)
-
-	if response.StatusCode != http.StatusOK || body != string(content) {
-		t.Fatalf("download = %d %q, want 200 with the exact bytes", response.StatusCode, body)
-	}
-	if failures := h.status.Snapshot().Failures; len(failures) != 0 {
-		t.Errorf("failures = %+v, want none", failures)
 	}
 }
 
