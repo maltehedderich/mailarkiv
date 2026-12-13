@@ -7,9 +7,11 @@ import { startServer, type TestServer } from "./support/server";
 import { openHistory } from "./support/view";
 import { openImport, openMessages } from "./support/views";
 
-// Every import ends in exactly one of six outcomes. Stubbed answers force
-// each outcome and each kind of proxy answer. The real server then shows that
-// Archived means listed and Failed means not listed.
+// Every import ends in exactly one of six outcomes. Unit tests cover how each
+// answer maps to an outcome and how each outcome is worded. Stubbed answers
+// here show a failure MailArkiv reported, two answers from a proxy, and a
+// request that got none. The real server then shows that Archived means
+// listed and Failed means not listed.
 
 const PASSWORD = "correct horse battery";
 const FILE = {
@@ -49,7 +51,6 @@ const WORDS = [
 ] as const;
 type Word = (typeof WORDS)[number];
 
-const NOT_STORED = "Nothing was stored.";
 const NOT_ARCHIVED = "The file is not archived.";
 const UNCONFIRMED =
   "The file may be archived, and importing it again is safe and stores no second copy.";
@@ -119,44 +120,6 @@ function unmarked(status: number, body: string) {
 
 const STUBS: Stub[] = [
   {
-    name: "Archived",
-    answer: marked(201, { outcome: "archived", message: STUB_MESSAGE }),
-    word: "Archived",
-    lines: ["stub.eml", "31 B"],
-  },
-  {
-    name: "Already archived",
-    answer: marked(200, { outcome: "already_archived", message: STUB_MESSAGE }),
-    word: "Already archived",
-    lines: [
-      "This import was added to the history, and no second copy was stored.",
-    ],
-  },
-  {
-    name: "Restored",
-    answer: marked(200, { outcome: "restored", message: STUB_MESSAGE }),
-    word: "Restored",
-    lines: ["The stored copy was restored from this file."],
-  },
-  {
-    name: "Refused as empty",
-    answer: marked(422, { outcome: "refused", reason: "empty" }),
-    word: "Refused",
-    lines: ["This file is empty.", NOT_STORED],
-  },
-  {
-    name: "Refused with no mail header line",
-    answer: marked(422, { outcome: "refused", reason: "no_mail_header" }),
-    word: "Refused",
-    lines: ["This file doesn't start with a mail header line.", NOT_STORED],
-  },
-  {
-    name: "Refused as too large",
-    answer: marked(413, { outcome: "refused", reason: "too_large" }),
-    word: "Refused",
-    lines: ["This file is over the 150 MB limit.", NOT_STORED],
-  },
-  {
     name: "Failed with storage full",
     answer: marked(507, { outcome: "failed", reason: "storage_full" }),
     word: "Failed",
@@ -167,38 +130,6 @@ const STUBS: Stub[] = [
     ],
   },
   {
-    name: "Failed with a storage write",
-    answer: marked(500, { outcome: "failed", reason: "storage_write_failed" }),
-    word: "Failed",
-    lines: [
-      NOT_ARCHIVED,
-      "The server could not write to its storage location, such as through denied permissions.",
-      "Fix the storage location, then import the file again.",
-    ],
-  },
-  {
-    name: "Failed with a catalog write",
-    answer: marked(500, { outcome: "failed", reason: "catalog_write_failed" }),
-    word: "Failed",
-    lines: [
-      NOT_ARCHIVED,
-      "The original was stored but its catalog entry was not written.",
-      "Import the same file again. If this repeats, check the server log.",
-    ],
-  },
-  {
-    name: "a marked 403",
-    answer: marked(403, { error: "cross_origin" }),
-    word: "Failed",
-    lines: [NOT_ARCHIVED],
-  },
-  {
-    name: "a marked 500 with no outcome",
-    answer: marked(500, { error: "internal_error" }),
-    word: "Unconfirmed",
-    lines: [UNCONFIRMED],
-  },
-  {
     name: "an unmarked 413",
     answer: unmarked(
       413,
@@ -206,18 +137,6 @@ const STUBS: Stub[] = [
     ),
     word: "Failed",
     lines: [NOT_ARCHIVED, PROXY_LIMIT],
-  },
-  {
-    name: "an unmarked 502",
-    answer: unmarked(502, "<html><body>502 Bad Gateway</body></html>"),
-    word: "Unconfirmed",
-    lines: [UNCONFIRMED],
-  },
-  {
-    name: "an unmarked 504",
-    answer: unmarked(504, "<html><body>504 Gateway Time-out</body></html>"),
-    word: "Unconfirmed",
-    lines: [UNCONFIRMED],
   },
   {
     name: "an unmarked 200 that looks like MailArkiv's",
@@ -255,20 +174,6 @@ for (const { name, answer, word, lines } of STUBS) {
   });
 }
 
-test("Archived links to the message's history", async ({ page }) => {
-  await signIn(page);
-  await page.route(
-    "**/api/imports",
-    marked(201, { outcome: "archived", message: STUB_MESSAGE }),
-  );
-
-  await importFile(page);
-
-  await expect(
-    result(page).getByRole("link", { name: "Open import history" }),
-  ).toHaveAttribute("href", "/?message=17");
-});
-
 // No Archived for a message that isn't listed, and no Failed for one that is.
 test("on the real server, Archived is listed and Failed isn't", async ({
   page,
@@ -278,6 +183,9 @@ test("on the real server, Archived is listed and Failed isn't", async ({
 
   await importFile(page, { ...FILE, name: "archived.eml" });
   await expectOnly(page, "Archived");
+  // The toast names the stored file and gives its size.
+  await expect(result(page)).toContainText("archived.eml");
+  await expect(result(page)).toContainText(`${FILE.buffer.length} B`);
 
   await result(page).getByRole("link", { name: "Open import history" }).click();
   const drawer = page.getByRole("dialog", { name: "History" });

@@ -8,7 +8,7 @@ import { messageSheet, openHistory } from "./support/view";
 import { openMessages } from "./support/views";
 
 // Sign in, import one synthetic file, see it listed, and download the same
-// bytes.
+// bytes. No request on the way leaves the server's origin.
 
 const PASSWORD = "correct horse battery";
 const MISMATCH = "That email address and password don't match.";
@@ -39,14 +39,17 @@ async function submitSignIn(page: Page, email: string, password: string) {
   await answered;
 }
 
-test("an administrator imports one file and downloads the same bytes", async ({
+test("an administrator imports one file and downloads the same bytes, and no request leaves the origin", async ({
   page,
 }) => {
   await server.createAccount("Admin@example.test", PASSWORD);
+  const requested: string[] = [];
+  page.on("request", (request) => requested.push(request.url()));
 
   // With no session, the app opens sign-in.
   await page.goto(server.origin);
   await expect(page).toHaveURL(`${server.origin}/sign-in`);
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
   // A wrong password and an unknown address look the same.
   for (const [email, password] of [
@@ -125,4 +128,11 @@ test("an administrator imports one file and downloads the same bytes", async ({
   const saved = await readFile(await download.path());
   expect(createHash("sha256").update(saved).digest("hex")).toBe(CONTENT_HASH);
   expect(page.url()).toBe(before);
+
+  // ADR 0004: nothing loads from a third party at runtime. The pages and
+  // their scripts loaded, so an empty list can't pass this check.
+  expect(requested.length).toBeGreaterThan(1);
+  expect(
+    requested.filter((url) => new URL(url).origin !== server.origin),
+  ).toEqual([]);
 });
