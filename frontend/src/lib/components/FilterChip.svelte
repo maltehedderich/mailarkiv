@@ -144,8 +144,10 @@
       type="button"
       class="button ghost remove"
       aria-label="Remove {label}"
-      onclick={remove}><RemoveIcon /></button
+      onclick={remove}
     >
+      <RemoveIcon />
+    </button>
   {/if}
 </span>
 

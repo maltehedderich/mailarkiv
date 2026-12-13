@@ -149,11 +149,11 @@
 <main>
   <header>
     <div class="trail">
-      <a class="up" href="/sources"
-        ><ChevronLeftIcon class="icon back" /><span class="up-label"
-          >Sources</span
-        ></a
-      >
+      <a class="up" href="/sources">
+        <ChevronLeftIcon class="icon back" /><span class="up-label">
+          Sources
+        </span>
+      </a>
       <ChevronRightIcon class="icon separator" />
       <h1 bind:this={heading} tabindex="-1">
         {#if data.source.kind === "ok"}
@@ -209,9 +209,9 @@
                   <div>
                     <dt>Failing since</dt>
                     <dd>
-                      <time datetime={failure.since}
-                        >{formatTime(failure.since)}</time
-                      >
+                      <time datetime={failure.since}>
+                        {formatTime(failure.since)}
+                      </time>
                     </dd>
                   </div>
                   {#if failure.failedAttempts !== null}
@@ -224,9 +224,9 @@
                     <div>
                       <dt>Last attempt</dt>
                       <dd>
-                        <time datetime={failure.lastAt}
-                          >{formatTime(failure.lastAt)}</time
-                        >
+                        <time datetime={failure.lastAt}>
+                          {formatTime(failure.lastAt)}
+                        </time>
                       </dd>
                     </div>
                   {/if}
@@ -288,24 +288,24 @@
                     {#if folder.unavailableSince !== null}
                       <span class="dot warn"></span>
                     {/if}
-                    <span class="name"
-                      ><UntrustedText value={folder.name} /></span
-                    >
+                    <span class="name">
+                      <UntrustedText value={folder.name} />
+                    </span>
                   </p>
                   {#if folder.unavailableSince !== null}
                     <p class="note">
                       Unavailable since
-                      <time datetime={folder.unavailableSince}
-                        >{formatTime(folder.unavailableSince)}</time
-                      >
+                      <time datetime={folder.unavailableSince}>
+                        {formatTime(folder.unavailableSince)}
+                      </time>
                     </p>
                   {/if}
                   {#if folder.renumberedAt !== null}
                     <p class="note">
                       Renumbered by the server
-                      <time datetime={folder.renumberedAt}
-                        >{formatTime(folder.renumberedAt)}</time
-                      >, so MailArkiv collected it again
+                      <time datetime={folder.renumberedAt}>
+                        {formatTime(folder.renumberedAt)}
+                      </time>, so MailArkiv collected it again
                     </p>
                   {/if}
                 </li>

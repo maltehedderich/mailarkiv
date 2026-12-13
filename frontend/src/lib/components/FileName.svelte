@@ -15,8 +15,9 @@
   const display = $derived(displayName(name));
 </script>
 
-{#if display.kind === "missing"}<span class="missing">{display.text}</span
-  >{:else if name !== null}<UntrustedText value={name} {full} />{/if}
+{#if display.kind === "missing"}<span class="missing">
+    {display.text}
+  </span>{:else if name !== null}<UntrustedText value={name} {full} />{/if}
 
 <style>
   .missing {

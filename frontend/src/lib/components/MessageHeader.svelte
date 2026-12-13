@@ -62,15 +62,15 @@
 </script>
 
 {#snippet address(entry: Address)}
-  <span class="address"
-    >{#if entry.address === null || sameAsAddress(entry)}<span class="name"
-        ><UntrustedText value={entry.address ?? entry.name ?? ""} full /></span
-      >{:else}{#if entry.name !== null}<span class="name"
-          ><UntrustedText value={entry.name} full /></span
-        >{/if}<span class="mailbox"
-        ><UntrustedText value={entry.address} full /></span
-      >{/if}</span
-  >
+  <span class="address">
+    {#if entry.address === null || sameAsAddress(entry)}<span class="name">
+        <UntrustedText value={entry.address ?? entry.name ?? ""} full />
+      </span>{:else}{#if entry.name !== null}<span class="name">
+          <UntrustedText value={entry.name} full />
+        </span>{/if}<span class="mailbox">
+        <UntrustedText value={entry.address} full />
+      </span>{/if}
+  </span>
 {/snippet}
 
 <div class="header">
@@ -81,20 +81,21 @@
       {#if entry === null}
         {processing.word}
       {:else if entry.sourceType === "manual_import"}
-        {#if entry.fileName === null}<span class="missing">(no name)</span
-          >{:else}<UntrustedText value={entry.fileName} full />{/if}
+        {#if entry.fileName === null}<span class="missing">
+            (no name)
+          </span>{:else}<UntrustedText value={entry.fileName} full />{/if}
       {:else if entry.sourceType === "imap_collection"}
-        <span class="pair"
-          ><UntrustedText value={entry.source.name} full /><span class="second"
-            ><UntrustedText value={entry.folder} full /></span
-          ></span
-        >
+        <span class="pair">
+          <UntrustedText value={entry.source.name} full /><span class="second">
+            <UntrustedText value={entry.folder} full />
+          </span>
+        </span>
       {:else if entry.sourceType === "archive_import"}
-        <span class="pair"
-          ><UntrustedText value={entry.sourceLabel} full /><span class="second"
-            ><UntrustedText value={entry.entryPath} full /></span
-          ></span
-        >
+        <span class="pair">
+          <UntrustedText value={entry.sourceLabel} full /><span class="second">
+            <UntrustedText value={entry.entryPath} full />
+          </span>
+        </span>
       {/if}
     {:else if parsed.subject === null}
       <span class="missing">(no subject)</span>
@@ -122,10 +123,11 @@
               type="button"
               aria-expanded={open}
               onclick={() => (expanded[label] = !open)}
-              >{open
-                ? "Show fewer"
-                : `Show ${fold.more.toLocaleString("en")} more`}</button
             >
+              {open
+                ? "Show fewer"
+                : `Show ${fold.more.toLocaleString("en")} more`}
+            </button>
           {/if}
         </dd>
       </div>
@@ -133,19 +135,19 @@
     <div>
       <dt>Date</dt>
       <dd>
-        <span class="date"
-          >{#if archiveTime}<span class="mark" title="Archive time"
-              ><ArchiveTimeIcon /><span class="visually-hidden"
-                >Archive time</span
-              ></span
-            >{/if}<time datetime={content.listDate}
-            >{formatTime(content.listDate)}</time
-          ></span
-        >
+        <span class="date">
+          {#if archiveTime}<span class="mark" title="Archive time">
+              <ArchiveTimeIcon /><span class="visually-hidden">
+                Archive time
+              </span>
+            </span>{/if}<time datetime={content.listDate}>
+            {formatTime(content.listDate)}
+          </time>
+        </span>
         {#if archiveTime}
-          <span class="note"
-            >{archiveTimeReason(content.processing, content.dateReason)}</span
-          >
+          <span class="note">
+            {archiveTimeReason(content.processing, content.dateReason)}
+          </span>
         {/if}
       </dd>
     </div>
@@ -159,17 +161,17 @@
       <div>
         <dt>State</dt>
         <dd class="list">
-          <span class="state"
-            ><span class="dot {processing.tone}"></span>{processing.word}</span
-          >
+          <span class="state">
+            <span class="dot {processing.tone}"></span>{processing.word}
+          </span>
           {#each content.problems as problem, index (index)}
-            <span class="problem"
-              ><span class="place"
-                >{problemPart(problem)}{#if problem.declaredType !== null},
-                  <UntrustedText value={problem.declaredType} />{/if}</span
-              >
-              <span class="kind">{PROBLEM_NAMES[problem.kind]}</span></span
-            >
+            <span class="problem">
+              <span class="place">
+                {problemPart(problem)}{#if problem.declaredType !== null},
+                  <UntrustedText value={problem.declaredType} />{/if}
+              </span>
+              <span class="kind">{PROBLEM_NAMES[problem.kind]}</span>
+            </span>
           {/each}
         </dd>
       </div>

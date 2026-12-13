@@ -28,16 +28,16 @@
      these parts in its label and value columns. -->
 <div class="lead">
   <p class="state">
-    <span class="dot {searchWords.tone}"></span><span class="word"
-      >{searchWords.word}</span
-    >
+    <span class="dot {searchWords.tone}"></span><span class="word">
+      {searchWords.word}
+    </span>
   </p>
   {#if search.needsRebuild !== null}
     <p class="note">
       {NEEDS_REBUILD_WORDS[search.needsRebuild.cause]}, since
-      <time datetime={search.needsRebuild.since}
-        >{formatTime(search.needsRebuild.since)}</time
-      >
+      <time datetime={search.needsRebuild.since}>
+        {formatTime(search.needsRebuild.since)}
+      </time>
     </p>
     <p class="what">
       Search answers when it can, with a notice that results may be incomplete.
@@ -47,9 +47,9 @@
     <p class="note">
       {#if search.nextStartAt !== null}
         Next start
-        <time datetime={search.nextStartAt}
-          >{formatTime(search.nextStartAt)}</time
-        >
+        <time datetime={search.nextStartAt}>
+          {formatTime(search.nextStartAt)}
+        </time>
       {:else}
         A start is under way
       {/if}
@@ -62,9 +62,9 @@
     <dt>Indexing</dt>
     <dd>
       <p class="state">
-        <span class="dot {indexingWords.tone}"></span><span class="word"
-          >{indexingWords.word}</span
-        >
+        <span class="dot {indexingWords.tone}"></span><span class="word">
+          {indexingWords.word}
+        </span>
       </p>
       {#if progress !== null}
         <p class="note">{progress}</p>
@@ -75,9 +75,9 @@
       {#if search.rebuild !== null}
         <p class="note">
           Started by {search.rebuild.startedBy} at
-          <time datetime={search.rebuild.startedAt}
-            >{formatTime(search.rebuild.startedAt)}</time
-          >
+          <time datetime={search.rebuild.startedAt}>
+            {formatTime(search.rebuild.startedAt)}
+          </time>
         </p>
       {/if}
     </dd>

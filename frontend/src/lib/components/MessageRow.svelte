@@ -79,8 +79,8 @@
        read the message. It is one element in both, so focus stays on the link
        when processing finishes and the list refreshes. The link's label
        replaces its content, so the marks sit beside it. -->
-  <span class="title" class:entry={shown.kind === "capture"}
-    ><!-- Its ::after stretches over the row, so the whole row opens the
+  <span class="title" class:entry={shown.kind === "capture"}>
+    <!-- Its ::after stretches over the row, so the whole row opens the
          message. The ID lets the sheet or a history closed over the list give
          focus back here. The list keeps its scroll and focus, so the sheet
          opens over it where it was. --><a
@@ -89,26 +89,27 @@
       href={viewHref}
       data-sveltekit-reset="false"
       aria-label="Open {shown.label}"
-      >{#if shown.kind === "capture"}<EntryName
+    >
+      {#if shown.kind === "capture"}<EntryName
           entry={shown.entry}
-        />{:else if shown.subject.kind === "missing"}<span class="missing"
-          >{shown.subject.text}</span
-        >{:else}<UntrustedText split={shown.subject.subject} />{/if}</a
-    >{#if shown.kind === "summary" && shown.problems !== null}<span
+        />{:else if shown.subject.kind === "missing"}<span class="missing">
+          {shown.subject.text}
+        </span>{:else}<UntrustedText split={shown.subject.subject} />{/if}
+    </a>{#if shown.kind === "summary" && shown.problems !== null}<span
         class="problems"
         title={shown.problems}
-        ><ProblemsIcon /><span class="visually-hidden">{shown.problems}</span
-        ></span
-      >{/if}{#if shown.kind === "summary" && message.hasAttachments}<span
+      >
+        <ProblemsIcon /><span class="visually-hidden">{shown.problems}</span>
+      </span>{/if}{#if shown.kind === "summary" && message.hasAttachments}<span
         class="attachments"
-        ><PaperclipIcon /><span class="visually-hidden">Has attachments</span
-        ></span
-      >{/if}</span
-  >
+      >
+        <PaperclipIcon /><span class="visually-hidden">Has attachments</span>
+      </span>{/if}
+  </span>
   {#if shown.kind === "capture"}
-    <span class="state"
-      ><span class="dot {shown.tone}"></span><span>{shown.state}</span></span
-    >
+    <span class="state">
+      <span class="dot {shown.tone}"></span><span>{shown.state}</span>
+    </span>
   {/if}
   <!-- A second link to the message, above the row's, so a pointer resting on
        the date shows the full time with its offset. A click still opens the
@@ -123,18 +124,20 @@
     title={formatTime(message.listDate)}
     tabindex="-1"
     aria-hidden="true"
-    ><span
+  >
+    <span
       class="mark"
       title={message.listDateIsArchiveTime ? "Archive time" : undefined}
-      >{#if message.listDateIsArchiveTime}<ArchiveTimeIcon />{/if}</span
-    ><time datetime={message.listDate}>{listDate}</time></a
-  >
+    >
+      {#if message.listDateIsArchiveTime}<ArchiveTimeIcon />{/if}
+    </span><time datetime={message.listDate}>{listDate}</time>
+  </a>
   <!-- The column heads are hidden from screen readers, so values that don't
        name themselves carry their head. -->
-  <span class="visually-hidden"
-    >{message.listDateIsArchiveTime ? "Archive time" : "Date"}
-    {listDate}</span
-  >
+  <span class="visually-hidden">
+    {message.listDateIsArchiveTime ? "Archive time" : "Date"}
+    {listDate}
+  </span>
   <span class="size">{formatSize(message.size)}</span>
   <!-- The page fetches the file, so a failure shows as a toast here. -->
   <button

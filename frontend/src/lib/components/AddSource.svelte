@@ -433,8 +433,9 @@
           <div class="mailbox">
             <p>
               <UntrustedText value={connected.userName} /> on
-              <span class="unit"><UntrustedText value={connected.host} />,</span
-              >
+              <span class="unit">
+                <UntrustedText value={connected.host} />,
+              </span>
               port {connected.port}, {SECURITY_WORDS[connected.security]}
             </p>
             <button

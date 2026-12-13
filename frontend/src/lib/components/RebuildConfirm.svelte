@@ -103,10 +103,11 @@
       type="button"
       aria-disabled={busy ? "true" : undefined}
       onclick={start}
-      ><span class:unused={busy}>Rebuild index</span><span class:unused={!busy}
-        >Starting…</span
-      ></button
     >
+      <span class:unused={busy}>Rebuild index</span><span class:unused={!busy}>
+        Starting…
+      </span>
+    </button>
   </div>
   <p class="problem" role="status">{problem}</p>
 </dialog>

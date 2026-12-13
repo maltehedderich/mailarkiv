@@ -20,23 +20,29 @@
   );
 </script>
 
-{#if shown.kind === "missing"}<span class="missing">{shown.text}</span
-  >{:else}<span class="sender"
-    ><span class="visually-hidden">{spoken}</span>{#if shown.name !== null}<span
+{#if shown.kind === "missing"}<span class="missing">
+    {shown.text}
+  </span>{:else}<span class="sender">
+    <span class="visually-hidden">{spoken}</span>{#if shown.name !== null}<span
         class="part name"
-        aria-hidden="true"><UntrustedText split={shown.name} /></span
-      >{/if}{#if shown.address !== null || shown.more !== null}<span
+        aria-hidden="true"
+      >
+        <UntrustedText split={shown.name} />
+      </span>{/if}{#if shown.address !== null || shown.more !== null}<span
         class="tail"
         class:alone={shown.name === null}
         aria-hidden="true"
-        >{#if shown.address !== null}<span
+      >
+        {#if shown.address !== null}<span
             class="part address"
             class:alone={shown.name === null}
-            ><UntrustedText split={shown.address} /></span
-          >{/if}{#if shown.more !== null}<span class="more">{shown.more}</span
-          >{/if}</span
-      >{/if}</span
-  >{/if}
+          >
+            <UntrustedText split={shown.address} />
+          </span>{/if}{#if shown.more !== null}<span class="more">
+            {shown.more}
+          </span>{/if}
+      </span>{/if}
+  </span>{/if}
 
 <style>
   /* The name gives way first. The address keeps its width, up to all but 4em
