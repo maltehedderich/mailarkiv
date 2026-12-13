@@ -104,48 +104,69 @@ fn is_panic_line(line: &str) -> bool {
         && number.chars().all(|c| c.is_ascii_digit())
 }
 
-#[test]
-fn reports_no_text() {
-    let mut fault_lists = vec![String::new()];
-    for point in ["after-commit", "during-search", "during-merge", "on-open"] {
-        for action in ["fail", "exit", "panic"] {
-            fault_lists.push(format!("{point}={action}"));
-        }
-    }
-    for faults in fault_lists {
-        let run = run_every_operation(&faults);
-        for frame in &run.frames {
-            assert!(
-                !frame.to_string().to_lowercase().contains(MARK),
-                "with faults {faults:?} a frame holds a marker: {frame}"
-            );
-        }
+/// Runs every operation with the fault list and checks that no output holds
+/// a marker.
+fn assert_reports_no_text(faults: &str) {
+    let run = run_every_operation(faults);
+    for frame in &run.frames {
         assert!(
-            !run.stderr.to_lowercase().contains(MARK),
-            "with faults {faults:?} standard error holds a marker: {:?}",
+            !frame.to_string().to_lowercase().contains(MARK),
+            "with faults {faults:?} a frame holds a marker: {frame}"
+        );
+    }
+    assert!(
+        !run.stderr.to_lowercase().contains(MARK),
+        "with faults {faults:?} standard error holds a marker: {:?}",
+        run.stderr
+    );
+    if faults.ends_with("=panic") {
+        let lines: Vec<&str> = run.stderr.lines().collect();
+        assert!(
+            lines.len() == 1 && is_panic_line(lines[0]),
+            "with faults {faults:?} standard error is {:?}, want one panic line",
             run.stderr
         );
-        if faults.ends_with("=panic") {
-            let lines: Vec<&str> = run.stderr.lines().collect();
-            assert!(
-                lines.len() == 1 && is_panic_line(lines[0]),
-                "with faults {faults:?} standard error is {:?}, want one panic line",
-                run.stderr
-            );
-            assert_eq!(run.status.signal(), Some(SIGABRT), "with faults {faults:?}");
-        } else {
-            assert_eq!(run.stderr, "", "with faults {faults:?}");
-        }
-        // Each frame is an answer or a log frame with only its three fields.
-        for log in &run.logs {
-            let keys: Vec<&String> = log.as_object().unwrap().keys().collect();
-            assert_eq!(keys.len(), 3, "with faults {faults:?} log frame {log}");
-            assert!(
-                log["level"] == "warn" || log["level"] == "error",
-                "with faults {faults:?} log frame {log}"
-            );
-        }
+        assert_eq!(run.status.signal(), Some(SIGABRT), "with faults {faults:?}");
+    } else {
+        assert_eq!(run.stderr, "", "with faults {faults:?}");
     }
+    // Each frame is an answer or a log frame with only its three fields.
+    for log in &run.logs {
+        let keys: Vec<&String> = log.as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 3, "with faults {faults:?} log frame {log}");
+        assert!(
+            log["level"] == "warn" || log["level"] == "error",
+            "with faults {faults:?} log frame {log}"
+        );
+    }
+}
+
+/// One test for each fault list, so cargo runs them side by side.
+macro_rules! reports_no_text {
+    ($($name:ident: $faults:expr,)*) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_reports_no_text($faults);
+            }
+        )*
+    };
+}
+
+reports_no_text! {
+    reports_no_text_without_faults: "",
+    reports_no_text_after_commit_fail: "after-commit=fail",
+    reports_no_text_after_commit_exit: "after-commit=exit",
+    reports_no_text_after_commit_panic: "after-commit=panic",
+    reports_no_text_during_search_fail: "during-search=fail",
+    reports_no_text_during_search_exit: "during-search=exit",
+    reports_no_text_during_search_panic: "during-search=panic",
+    reports_no_text_during_merge_fail: "during-merge=fail",
+    reports_no_text_during_merge_exit: "during-merge=exit",
+    reports_no_text_during_merge_panic: "during-merge=panic",
+    reports_no_text_on_open_fail: "on-open=fail",
+    reports_no_text_on_open_exit: "on-open=exit",
+    reports_no_text_on_open_panic: "on-open=panic",
 }
 
 #[test]
