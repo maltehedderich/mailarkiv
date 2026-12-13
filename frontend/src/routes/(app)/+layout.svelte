@@ -143,11 +143,11 @@
         <ActivityIcon />
         Status
         {#if problemCount > 0}
-          <span class="count"
-            >{numbers.format(problemCount)}<span class="visually-hidden"
-              >{problemCount === 1 ? " problem" : " problems"}</span
-            ></span
-          >
+          <span class="count">
+            {numbers.format(problemCount)}<span class="visually-hidden">
+              {problemCount === 1 ? " problem" : " problems"}
+            </span>
+          </span>
         {/if}
       </a>
 

@@ -118,11 +118,11 @@
       <h2 id="history-title" class="titled">
         <span class="kind">History</span>
         <span class="visually-hidden">of</span>
-        <span class="subject"
-          >{#if newest}<EntryName entry={newest} />{:else}<FileName
+        <span class="subject">
+          {#if newest}<EntryName entry={newest} />{:else}<FileName
               name={null}
-            />{/if}</span
-        >
+            />{/if}
+        </span>
       </h2>
     {:else}
       <h2 id="history-title">History</h2>
@@ -165,9 +165,9 @@
 
           <section class="entries" aria-labelledby="entries-title">
             <h3 id="entries-title">
-              Entries <span class="count"
-                >{numbers.format(observations.length)}</span
-              >
+              Entries <span class="count">
+                {numbers.format(observations.length)}
+              </span>
             </h3>
             <ol>
               {#each observations as observation, index (index)}
@@ -208,9 +208,9 @@
                         {#if observation.receivedAt === null}
                           Unknown
                         {:else}
-                          <time datetime={observation.receivedAt}
-                            >{formatTime(observation.receivedAt)}</time
-                          >
+                          <time datetime={observation.receivedAt}>
+                            {formatTime(observation.receivedAt)}
+                          </time>
                         {/if}
                       </dd>
                     </dl>

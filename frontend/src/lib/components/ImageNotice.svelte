@@ -27,9 +27,9 @@
   <div class="notice">
     <p class="what">{REMOTE_IMAGES.what}</p>
     <p class="why">{REMOTE_IMAGES.why}</p>
-    <button class="button" type="button" onclick={load}
-      >{REMOTE_IMAGES.action}</button
-    >
+    <button class="button" type="button" onclick={load}>
+      {REMOTE_IMAGES.action}
+    </button>
   </div>
 {/if}
 

@@ -394,8 +394,9 @@
     {/if}
     {#if subjectGone && toolbarName !== null}
       <p class="title" aria-hidden="true">
-        {#if toolbarName.missing}<span class="missing">{toolbarName.name}</span
-          >{:else}<UntrustedText value={toolbarName.name} full />{/if}
+        {#if toolbarName.missing}<span class="missing">
+            {toolbarName.name}
+          </span>{:else}<UntrustedText value={toolbarName.name} full />{/if}
       </p>
     {/if}
     <div class="actions">
@@ -449,10 +450,9 @@
           <span class="bone subject"></span>
           <span class="facts">
             {#each { length: 3 }, index (index)}
-              <span class="fact"
-                ><span class="bone label"></span><span class="bone value"
-                ></span></span
-              >
+              <span class="fact">
+                <span class="bone label"></span><span class="bone value"></span>
+              </span>
             {/each}
           </span>
         </div>

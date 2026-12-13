@@ -11,11 +11,13 @@
   let { entry }: { entry: Observation } = $props();
 </script>
 
-{#snippet pair(first: string, second: string)}<span class="pair"
-    ><span class="part"><UntrustedText value={first} /></span><span
-      class="part second"><UntrustedText value={second} /></span
-    ></span
-  >{/snippet}
+{#snippet pair(first: string, second: string)}<span class="pair">
+    <span class="part"><UntrustedText value={first} /></span><span
+      class="part second"
+    >
+      <UntrustedText value={second} />
+    </span>
+  </span>{/snippet}
 
 {#if entry.sourceType === "manual_import"}<FileName
     name={entry.fileName}
