@@ -89,6 +89,7 @@ func (h *harness) waitUntilSearchable(t *testing.T, session func(*http.Request),
 
 // The limit Select all keeps is the export's.
 func TestSelectLimitIsTheExportLimit(t *testing.T) {
+	t.Parallel()
 	if got := newServer(Deps{}).selectLimit; got != export.MaxMessages {
 		t.Fatalf("selectLimit = %d, want export.MaxMessages, %d", got, export.MaxMessages)
 	}
@@ -97,6 +98,7 @@ func TestSelectLimitIsTheExportLimit(t *testing.T) {
 // Select all takes every message of the full list or of a search, from one
 // answer, in list order, with each message's size.
 func TestSelectAll(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -152,6 +154,7 @@ func TestSelectAll(t *testing.T) {
 // Past the limit, Select all answers only the total, so the page can say
 // to narrow the search.
 func TestSelectAllPastTheLimit(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), selectLimit: 3})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -183,6 +186,7 @@ func TestSelectAllPastTheLimit(t *testing.T) {
 // The body is POST /api/search's without its page, with the same rules and
 // the same answers while search can't run. The full list needs no search.
 func TestSelectAllWithoutSearch(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

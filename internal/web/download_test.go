@@ -12,6 +12,7 @@ import (
 // header, so a damaged copy is never saved as the message, and the interface
 // learns why from the error code.
 func TestDownloadVerifies(t *testing.T) {
+	t.Parallel()
 	type wanted struct {
 		status   int
 		category string
@@ -109,6 +110,7 @@ func TestDownloadVerifies(t *testing.T) {
 // Contract: an unknown ID answers not_found, with no failure event, because
 // nothing went wrong in the archive.
 func TestDownloadUnknownMessage(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -129,6 +131,7 @@ func TestDownloadUnknownMessage(t *testing.T) {
 // no failure event. The guard reads sessions from the same catalog, so this test
 // opens the route to everyone to reach the handler.
 func TestDownloadWhenTheCatalogCantBeRead(t *testing.T) {
+	t.Parallel()
 	routes := Routes()
 	for i := range routes {
 		if routes[i].Path == "/api/messages/{id}/original" {

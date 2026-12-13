@@ -34,6 +34,7 @@ func plainFixture(t *testing.T, name string) []byte {
 }
 
 func TestSearchFindsWords(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -78,6 +79,7 @@ func TestSearchFindsWords(t *testing.T) {
 }
 
 func TestSearchBodyRules(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -154,6 +156,7 @@ func TestSearchBodyRules(t *testing.T) {
 }
 
 func TestSearchWhileTheProgramDoesNotStart(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: filepath.Join(t.TempDir(), "mailarkiv-search")})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -223,6 +226,7 @@ func filtered(t *testing.T, fields map[string]any) string {
 // browser there sends them, so the days around both daylight saving changes
 // in 2026 are 23 and 25 hours long.
 func TestSearchFixedSet(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

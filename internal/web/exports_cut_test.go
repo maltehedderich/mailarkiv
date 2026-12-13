@@ -18,6 +18,7 @@ import (
 // complete manifest.json behind, a known gap: the manifest comes before the
 // central directory, so a streaming reader could trust it.
 func TestCutFileHasNoManifest(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")

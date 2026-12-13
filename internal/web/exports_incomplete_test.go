@@ -224,6 +224,7 @@ func (h *harness) accountID(t *testing.T, token string) int64 {
 // each, and logs an export that didn't start. The other messages still
 // export.
 func TestCheckBeforeDownload(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	token := h.signInToken(t, "admin@example.test")
@@ -272,6 +273,7 @@ func TestCheckBeforeDownload(t *testing.T) {
 // The file is complete, and its manifest names the message and why. Its
 // failure event is recorded.
 func TestLeftOutDuringExport(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -340,6 +342,7 @@ func TestLeftOutDuringExport(t *testing.T) {
 // none either; package export checks both with a fake clock, in
 // TestExportStalls and TestNotStartedAfter60s.
 func TestExportFailureEvents(t *testing.T) {
+	t.Parallel()
 	// Each message is far larger than what the small buffers hold, so a
 	// reader that stops holds the export inside the first.
 	setup := func(t *testing.T) (*harness, func(*http.Request), []int64) {
@@ -392,6 +395,7 @@ func TestExportFailureEvents(t *testing.T) {
 // sessions and from one. The client reads their files in turns, so every
 // export is held mid-file while the others send.
 func TestTwoExportsAtOnce(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "second@example.test")
@@ -492,6 +496,7 @@ func assertExportLine(t *testing.T, line map[string]any, want exportLine) {
 // browser_did_not_fetch after 60 seconds, which package export checks with a
 // fake clock in TestNotStartedAfter60s.
 func TestExportLogLines(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	token := h.signInToken(t, "admin@example.test")

@@ -36,6 +36,7 @@ const idleSearch = `{
 const noProcessing = `{"not_processed": 0, "processed_with_problems": 0, "unreadable": 0}`
 
 func TestStatus(t *testing.T) {
+	t.Parallel()
 	const account = "admin@example.test"
 
 	t.Run("every field in the contract's form", func(t *testing.T) {
@@ -281,6 +282,7 @@ func TestStatus(t *testing.T) {
 // The count is failures plus unreferenced originals, plus one here for
 // search, which never starts in this harness.
 func TestProblemCountAddsFailuresAndUnreferenced(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -311,6 +313,7 @@ func TestProblemCountAddsFailuresAndUnreferenced(t *testing.T) {
 // screen, however many problems the source has. Search, which never starts
 // in this harness, adds one more.
 func TestProblemCountAddsProblemSources(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -343,6 +346,7 @@ func TestProblemCountAddsProblemSources(t *testing.T) {
 // Search failures carry their detail. One that follows another of its
 // category repeats it, and each repeat counts as a problem.
 func TestStatusSearchFailures(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -394,6 +398,7 @@ func TestStatusSearchFailures(t *testing.T) {
 // search module as it starts, pauses for low disk space, and rebuilds.
 // Messages with processing problems never count as problems.
 func TestStatusFollowsSearchAndProcessing(t *testing.T) {
+	t.Parallel()
 	const roomy = int64(41_234_567_890)
 	disk := &fakeDisk{free: roomy}
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read, holdSearch: true})
@@ -494,6 +499,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 // Needs rebuild shows its cause and since when, and counts as a problem.
 // Low disk space holds the first build, whose end would clear the mark.
 func TestStatusNeedsRebuild(t *testing.T) {
+	t.Parallel()
 	disk := &fakeDisk{free: 1 * gib}
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read, holdSearch: true})
 	h.createAccount(t, "admin@example.test")
@@ -541,6 +547,7 @@ func TestStatusNeedsRebuild(t *testing.T) {
 // While the program can't start, the status says when the next start is, and
 // each failed start counts.
 func TestStatusNextStart(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: filepath.Join(t.TempDir(), "mailarkiv-search")})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

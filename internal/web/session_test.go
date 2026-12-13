@@ -18,6 +18,7 @@ const invalidCredentials = `{"error":"invalid_credentials"}`
 // Contract: POST /api/session answers 204 and sets the session cookie, and the
 // cookie opens GET /api/session.
 func TestSignIn(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createHashedAccount(t, "Admin@example.test")
 
@@ -47,6 +48,7 @@ func TestSignIn(t *testing.T) {
 // Contract: expires_in is the whole seconds left, rounded down, so the page
 // never counts on a session that has already ended.
 func TestReadSessionRoundsTheTimeLeftDown(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -64,6 +66,7 @@ func TestReadSessionRoundsTheTimeLeftDown(t *testing.T) {
 // A wrong password, an unknown address, and a malformed address get the same
 // answer, so the answer doesn't reveal which accounts exist.
 func TestSignInRefusals(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createHashedAccount(t, "admin@example.test")
 
@@ -150,6 +153,7 @@ func TestSignInOverload(t *testing.T) {
 // Contract: the request is at most 32 KiB. A body that can't be read as
 // credentials answers like wrong credentials and names no address.
 func TestSignInBodyLimits(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createHashedAccount(t, "admin@example.test")
 	credentials := `{"email":"admin@example.test","password":"correct horse battery"}`
@@ -195,6 +199,7 @@ func TestSignInBodyLimits(t *testing.T) {
 // Credentials accepted by the identity module fit the HTTP envelope even
 // when JSON escapes each byte. Both creation and replacement remain usable.
 func TestSupportedCredentialsSignInOverHTTP(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		address  string
@@ -238,6 +243,7 @@ func TestSupportedCredentialsSignInOverHTTP(t *testing.T) {
 // Contract: a failed sign-in or session lookup answers 500. It never answers
 // 401, because the credentials or the session may still be valid.
 func TestSessionWhenTheCatalogFails(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createHashedAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -263,6 +269,7 @@ type answer struct {
 // A known and an unknown address get byte-identical answers at the first
 // failure and when blocked, so the answers don't reveal which accounts exist.
 func TestSignInLimitAnswersAlike(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createHashedAccount(t, "admin@example.test")
 	const known, unknown = "admin@example.test", "nobody@example.test"
@@ -309,6 +316,7 @@ func TestSignInLimitAnswersAlike(t *testing.T) {
 // Sign-out ends this session and no other, deletes its row, and clears the
 // cookie.
 func TestSignOut(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	token := h.signInToken(t, "admin@example.test")
