@@ -62,6 +62,12 @@ describe("exportWords", () => {
       "The manifest lists it.",
     ],
     [
+      "one damaged original",
+      [{ id: 9, reason: "stored_original_damaged" }],
+      "1 message left out, because its stored original is damaged.",
+      "The manifest lists it.",
+    ],
+    [
       "two damaged originals",
       [
         { id: 9, reason: "stored_original_damaged" },

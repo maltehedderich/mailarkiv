@@ -367,6 +367,10 @@ type generated struct {
 	head      []byte
 }
 
+// generatedFill is copied in blocks. A loop over single bytes takes seconds
+// for 150 MB under the race detector.
+var generatedFill = bytes.Repeat([]byte{'x'}, 64<<10)
+
 func newGenerated(size int64) *generated {
 	return &generated{remaining: size, head: []byte("Subject: large\r\n\r\n")}
 }
@@ -380,8 +384,8 @@ func (g *generated) Read(p []byte) (int, error) {
 	}
 	n := copy(p, g.head)
 	g.head = g.head[n:]
-	for i := n; i < len(p); i++ {
-		p[i] = 'x'
+	for n < len(p) {
+		n += copy(p[n:], generatedFill)
 	}
 	g.remaining -= int64(len(p))
 	return len(p), nil

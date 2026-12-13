@@ -7,9 +7,10 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { expect, type Page } from "@playwright/test";
+import { expect, test, type Download, type Page } from "@playwright/test";
 
-import { largeMail, type MailFile } from "./archive";
+import { importRead, largeMail, type MailFile } from "./archive";
+import type { TestServer } from "./server";
 
 /**
  * A reverse proxy in front of the test server that can hold, pause, and cut
@@ -276,4 +277,44 @@ export async function waitUntilBlocked(
     )
     .toBe("blocked");
   expect(last).toBeLessThan(total);
+}
+
+/**
+ * Exports a page of large messages and returns once the gate holds the file
+ * partway and MailArkiv is blocked writing it. The page must be signed in
+ * through the gate's origin.
+ */
+export async function startPausedExport(
+  page: Page,
+  server: TestServer,
+  gate: ExportGate,
+): Promise<Download> {
+  test.setTimeout(120_000);
+  await importRead(page, server, await mailPastBuffers());
+  await page.reload();
+  await page.getByRole("checkbox", { name: "Select this page" }).check();
+
+  gate.pauseAt(PAUSE_AT);
+  const started = page.waitForResponse(
+    (answer) =>
+      answer.url().endsWith("/api/exports") &&
+      answer.request().method() === "POST",
+  );
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const { export: record } = (await (await started).json()) as {
+    export: { id: string; selected: number };
+  };
+  const download = await saved;
+  await gate.paused();
+  await expect(
+    page.getByRole("region", { name: "Notifications" }).getByRole("listitem"),
+  ).toContainText("Sending");
+  await waitUntilBlocked(
+    page,
+    server.origin,
+    record.id,
+    record.selected * MAIL_SIZE,
+  );
+  return download;
 }

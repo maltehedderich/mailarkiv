@@ -1,32 +1,34 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Download, type Page } from "@playwright/test";
 
 import { formatSize } from "../../src/lib/format/size";
 import { importRead } from "./support/archive";
-import { startExportGate } from "./support/exportgate";
+import {
+  startExportGate,
+  startPausedExport,
+  type ExportGate,
+} from "./support/exportgate";
 import { startServer, type TestServer } from "./support/server";
-import { openHistory } from "./support/view";
 
 // Selected rows export as one ZIP file that the browser saves itself, with
 // each message's original bytes and a checksum file a common tool checks.
+// The export's toast follows it on every screen and after a reload, says
+// when it can't reach MailArkiv, and shows only what MailArkiv said. A
+// transfer that breaks off, for any cause, leaves a download the browser
+// marks as failed, and a toast that says Stopped.
 
 const run = promisify(execFile);
 
 const EMAIL = "admin@example.test";
 const PASSWORD = "correct horse battery";
+
+const UNUSABLE = "The file is incomplete and can't be used.";
 
 // The server's round-trip samples: mail that is valid, broken, or odd in its
 // bytes, which an export must keep exactly.
@@ -84,6 +86,7 @@ let work: string;
 
 test.beforeEach(async () => {
   server = await startServer();
+  await server.createAccount(EMAIL, PASSWORD);
   work = await mkdtemp(join(tmpdir(), "mailarkiv-export-e2e-"));
 });
 
@@ -92,17 +95,23 @@ test.afterEach(async () => {
   await rm(work, { recursive: true, force: true });
 });
 
-async function signIn(page: Page, origin = server.origin) {
-  await server.createAccount(EMAIL, PASSWORD);
-  await page.goto(origin);
+/** Signs in on the sign-in screen the page shows. */
+async function fillSignIn(page: Page) {
   await page.getByLabel("Email address").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 }
 
-function toasts(page: Page) {
-  return page.getByRole("region", { name: "Notifications" });
+async function signIn(page: Page, origin = server.origin) {
+  await page.goto(origin);
+  await fillSignIn(page);
+}
+
+function toast(page: Page) {
+  return page
+    .getByRole("region", { name: "Notifications" })
+    .getByRole("listitem");
 }
 
 test("exports three selected rows as a ZIP file the browser saves", async ({
@@ -129,8 +138,7 @@ test("exports three selected rows as a ZIP file the browser saves", async ({
   const address = page.url();
   const saved = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  const toast = toasts(page).getByRole("listitem");
-  await expect(toast).toContainText("Sending");
+  await expect(toast(page)).toContainText("Sending");
 
   const download = await saved;
   expect(download.suggestedFilename()).toMatch(
@@ -156,76 +164,10 @@ test("exports three selected rows as a ZIP file the browser saves", async ({
   await run("sha256sum", ["-c", "--strict", "SHA256SUMS"], { cwd: out });
 
   const { size } = await stat(file);
-  await expect(toast).toContainText("Sent");
-  await expect(toast).toContainText(download.suggestedFilename());
-  await expect(toast).toContainText(formatSize(size));
-  await expect(toast).toContainText("The file holds 3 messages.");
-});
-
-interface ManifestImport {
-  kind: string;
-  recorded_at: string;
-  account_email: string;
-  file_name: string | null;
-}
-
-test("the manifest lists a message's imports oldest first, as the drawer does", async ({
-  page,
-}) => {
-  await signIn(page);
-  const [{ content }] = SAMPLES;
-  for (const [name, status] of [
-    ["first.eml", 201],
-    ["second.eml", 200],
-  ] as const) {
-    const answer = await page.request.post(`${server.origin}/api/imports`, {
-      headers: { "MailArkiv-File-Name": encodeURIComponent(name) },
-      data: content,
-    });
-    expect(answer.status(), name).toBe(status);
-  }
-  await page.reload();
-  const rows = page.getByRole("list", { name: "Messages" });
-  await expect(rows.getByRole("listitem")).toHaveCount(1);
-
-  await rows.getByRole("checkbox").check();
-  const saved = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export", exact: true }).click();
-  const download = await saved;
-  const file = join(work, download.suggestedFilename());
-  await download.saveAs(file);
-  const out = join(work, "out");
-  await run("unzip", ["-q", file, "-d", out]);
-  const manifest = JSON.parse(
-    await readFile(join(out, "manifest.json"), "utf8"),
-  ) as { messages: { sha256: string; history: ManifestImport[] }[] };
-  expect(manifest.messages).toHaveLength(1);
-  const [message] = manifest.messages;
-  expect(message.sha256).toBe(sha256(content));
-
-  // The drawer lists newest first, so its entries read backwards are the
-  // manifest's.
-  const drawer = await openHistory(
-    page,
-    rows.getByRole("link", { name: /^Open / }),
-  );
-  const entries = drawer.getByRole("listitem");
-  await expect(entries).toHaveCount(2);
-  const shown = [];
-  for (const entry of await entries.all()) {
-    shown.push({
-      kind: "import",
-      recorded_at: await entry.locator("time").getAttribute("datetime"),
-      account_email: EMAIL,
-      file_name: (await entry.locator(".name").textContent())?.trim(),
-    });
-  }
-  shown.reverse();
-  expect(shown.map(({ file_name }) => file_name)).toEqual([
-    "first.eml",
-    "second.eml",
-  ]);
-  expect(message.history).toEqual(shown);
+  await expect(toast(page)).toContainText("Sent");
+  await expect(toast(page)).toContainText(download.suggestedFilename());
+  await expect(toast(page)).toContainText(formatSize(size));
+  await expect(toast(page)).toContainText("The file holds 3 messages.");
 });
 
 /** Where the server keeps the original with this hash. */
@@ -254,9 +196,7 @@ test("a missing original stops the export before the download, and the offer exp
   let downloads = 0;
   page.on("download", () => (downloads += 1));
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  const notice = toasts(page)
-    .getByRole("listitem")
-    .filter({ hasText: "Not started" });
+  const notice = toast(page).filter({ hasText: "Not started" });
   await expect(notice).toContainText(
     "Nothing was exported. 1 selected message's stored original is missing or damaged:",
   );
@@ -286,74 +226,117 @@ test("a missing original stops the export before the download, and the offer exp
   const names = await readdir(join(out, "messages"));
   expect(names).toHaveLength(others);
   expect(names).not.toContain(`${sha256(missing.content)}.eml`);
-  const sent = toasts(page).getByRole("listitem").filter({ hasText: "Sent" });
+  const sent = toast(page).filter({ hasText: "Sent" });
   await expect(sent).toContainText(`The file holds ${others} messages.`);
   await expect(notice).toHaveCount(0);
 });
 
-test("an original damaged after the start is left out, and the toast shows Incomplete", async ({
-  page,
-}) => {
-  const gate = await startExportGate(server.origin);
-  try {
-    await signIn(page, gate.origin);
-    await importRead(page, server, SAMPLES);
-    await page.reload();
-    const rows = page.getByRole("list", { name: "Messages" });
-    await expect(rows.getByRole("listitem")).toHaveCount(SAMPLES.length);
-    await page.getByRole("checkbox", { name: "Select this page" }).check();
+// The gate holds each of these files partway, so the export is still running
+// when the test acts on it.
+test.describe("an export held partway", () => {
+  let gate: ExportGate;
 
-    // The start checks sizes, so the same size passes it, and the hash check
-    // during the export finds the change.
-    gate.holdFile();
-    const saved = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Export", exact: true }).click();
-    await expect.poll(() => gate.files).toBe(1);
-    const damaged = SAMPLES[1];
-    const hash = sha256(damaged.content);
-    const bytes = await readFile(blobPath(hash));
-    bytes[bytes.length - 1] ^= 0xff;
-    await writeFile(blobPath(hash), bytes);
-    gate.releaseFile();
+  test.beforeEach(async () => {
+    gate = await startExportGate(server.origin);
+  });
 
-    const download = await saved;
-    const file = join(work, download.suggestedFilename());
-    await download.saveAs(file);
-    expect(await download.failure()).toBeNull();
-
-    const out = join(work, "out");
-    await run("unzip", ["-q", file, "-d", out]);
-    const manifest = JSON.parse(
-      await readFile(join(out, "manifest.json"), "utf8"),
-    ) as {
-      result: string;
-      counts: { selected: number; exported: number; left_out: number };
-      messages: { sha256: string; path: string | null; status: string }[];
-    };
-    expect(manifest.result).toBe("incomplete");
-    expect(manifest.counts).toEqual({
-      selected: SAMPLES.length,
-      exported: SAMPLES.length - 1,
-      left_out: 1,
-    });
-    expect(
-      manifest.messages.filter(({ status }) => status !== "exported"),
-    ).toEqual([
-      expect.objectContaining({
-        sha256: hash,
-        path: null,
-        status: "left_out_original_damaged",
-      }),
-    ]);
-    await run("sha256sum", ["-c", "--strict", "SHA256SUMS"], { cwd: out });
-
-    const outcome = toasts(page).getByRole("listitem");
-    await expect(outcome).toContainText("Incomplete");
-    await expect(outcome).toContainText(
-      "1 message left out, because its stored original is damaged.",
-    );
-    await expect(outcome).toContainText("The manifest lists it.");
-  } finally {
+  test.afterEach(async () => {
     await gate.close();
+  });
+
+  async function pausedExport(page: Page): Promise<Download> {
+    await signIn(page, gate.origin);
+    return startPausedExport(page, server, gate);
   }
+
+  test("the toast stays on another screen and after a reload, says when MailArkiv can't be reached, and ends Sent", async ({
+    page,
+  }) => {
+    const download = await pausedExport(page);
+
+    await test.step("another screen and back", async () => {
+      await page.getByRole("link", { name: "Status" }).click();
+      await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+      await expect(toast(page)).toContainText("Sending");
+      await page.getByRole("link", { name: "Messages" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Messages" }),
+      ).toBeVisible();
+      await expect(toast(page)).toContainText("Sending");
+    });
+
+    await test.step("a reload", async () => {
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { name: "Messages" }),
+      ).toBeVisible();
+      await expect(toast(page)).toHaveCount(1);
+      await expect(toast(page)).toContainText("Sending");
+    });
+
+    await test.step("MailArkiv can't be reached", async () => {
+      gate.failState();
+      await expect(toast(page)).toContainText(
+        "MailArkiv can't be reached, so the export's progress can't be shown. Trying again.",
+      );
+      await expect(toast(page)).toContainText("Sending");
+    });
+
+    await test.step("the file finishes meanwhile", async () => {
+      // The file finishes while the page can't hear it, so Sent waits for an
+      // answer.
+      gate.resume();
+      expect(await download.failure()).toBeNull();
+      await expect(toast(page)).not.toContainText("Sent");
+      gate.passState();
+      await expect(toast(page)).toContainText("Sent", { timeout: 15_000 });
+      await expect(toast(page)).not.toContainText("can't be reached");
+      await expect(toast(page)).toContainText(download.suggestedFilename());
+    });
+  });
+
+  test("a dropped connection fails the download and stops the export", async ({
+    page,
+  }) => {
+    const download = await pausedExport(page);
+    gate.cut();
+    expect(await download.failure()).not.toBeNull();
+    await expect(toast(page)).toContainText("Stopped");
+    await expect(toast(page)).toContainText(
+      `The transfer broke off. ${UNUSABLE}`,
+    );
+  });
+
+  test("a restart fails the download, and the toast says MailArkiv restarted", async ({
+    page,
+  }) => {
+    const download = await pausedExport(page);
+    await server.restart();
+    // MailArkiv's answer ended at the restart. The gate passes on what it
+    // holds, then the break.
+    gate.resume();
+    expect(await download.failure()).not.toBeNull();
+    await expect(toast(page)).toContainText("Stopped", { timeout: 30_000 });
+    await expect(toast(page)).toContainText(`MailArkiv restarted. ${UNUSABLE}`);
+  });
+
+  test("signing out in another tab stops the export and opens sign-in", async ({
+    page,
+  }) => {
+    const download = await pausedExport(page);
+    const other = await page.context().newPage();
+    await other.goto(gate.origin);
+    await other.getByRole("button", { name: "Sign out" }).click();
+    await expect(other).toHaveURL(`${gate.origin}/sign-in`);
+
+    // The export checks the session before its next message.
+    gate.resume();
+    expect(await download.failure()).not.toBeNull();
+    await expect(page).toHaveURL(/\/sign-in\?/, { timeout: 15_000 });
+
+    // This tab kept the export, so the next sign-in shows how it ended.
+    await fillSignIn(page);
+    await expect(toast(page)).toContainText("Stopped");
+    await expect(toast(page)).toContainText(`The session ended. ${UNUSABLE}`);
+  });
 });

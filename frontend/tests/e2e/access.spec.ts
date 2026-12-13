@@ -102,21 +102,6 @@ async function signInQuery(page: Page): Promise<URLSearchParams> {
   return new URL(page.url()).searchParams;
 }
 
-test("a fresh install offers only sign-in, with no way to create an account", async ({
-  page,
-}) => {
-  await page.goto(server.origin);
-
-  await expect(page).toHaveURL(`${server.origin}/sign-in`);
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  // The only action on the page is signing in.
-  await expect(page.getByRole("button")).toHaveText(["Sign in"]);
-  await expect(
-    page.getByRole("link", { name: /create|sign up|register/i }),
-  ).toHaveCount(0);
-  await expect(page.getByText(/session ended/i)).toHaveCount(0);
-});
-
 // The server sends frame-ancestors 'none', and the browser must refuse to
 // show the page. The other site is a real server on 127.0.0.1, another origin
 // than localhost: Chromium's local network checks would block a public
@@ -418,9 +403,22 @@ async function serveOtherSite(
 
 // Only a tab that had a signed-in page open is told its session ended.
 // Signing in still returns to the page asked for.
-test("a first visit with no session shows no session-ended message", async ({
+test("a first visit with no session shows only sign-in, and no session-ended message", async ({
   page,
 }) => {
+  await test.step("a fresh install, with no account yet", async () => {
+    await page.goto(server.origin);
+
+    await expect(page).toHaveURL(`${server.origin}/sign-in`);
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    // The only action on the page is signing in.
+    await expect(page.getByRole("button")).toHaveText(["Sign in"]);
+    await expect(
+      page.getByRole("link", { name: /create|sign up|register/i }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/session ended/i)).toHaveCount(0);
+  });
+
   await server.createAccount(EMAIL, PASSWORD);
 
   // The server's download redirect always says ended=1. A new tab ignores it.

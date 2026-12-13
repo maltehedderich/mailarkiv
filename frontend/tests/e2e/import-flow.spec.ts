@@ -2,7 +2,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from "@playwright/test";
 
 import { startImportGate, type ImportGate } from "./support/proxy";
 import { startServer, type TestServer } from "./support/server";
@@ -24,6 +30,11 @@ const FILE = {
   buffer: CONTENT,
 };
 const WARNING = "Imported mail can't be removed in this version.";
+const SECOND = {
+  ...FILE,
+  name: "second.eml",
+  buffer: Buffer.from("Subject: Second\r\n\r\nAgain.\r\n"),
+};
 
 let largePath: Promise<string> | undefined;
 
@@ -104,6 +115,11 @@ test("choosing a file shows its name, exact size, and the warning, and stores no
   await expect(importBox(page)).toContainText("Drop one .eml file here");
   await expect(importBox(page)).toContainText(WARNING);
   await expect(importButton(page)).toBeDisabled();
+  // The dialog takes one file, so only a drop can bring several.
+  await expect(page.getByLabel("Choose a file")).toHaveJSProperty(
+    "multiple",
+    false,
+  );
 
   await page.getByLabel("Choose a file").setInputFiles(FILE);
 
@@ -111,46 +127,94 @@ test("choosing a file shows its name, exact size, and the warning, and stores no
   await expect(importBox(page)).toContainText(`${CONTENT.length} bytes`);
   await expect(importBox(page)).toContainText(WARNING);
   await expect(importButton(page)).toBeEnabled();
-  // The choice alone sends nothing, and the list stays empty.
-  await page.waitForTimeout(500);
-  expect(imports()).toBe(0);
+  // The choice alone sends nothing: the list, read after it, is still empty.
   await openMessages(page);
   await expect(page.getByText("No mail yet")).toBeVisible();
+  expect(imports()).toBe(0);
 });
 
-test("progress moves to a separate storing state, and a second submission isn't possible", async ({
+// The two steps exist so a wrong file isn't imported. When Import appeared
+// only after a choice, it took the place of Choose a file, so a second click
+// meant to change the file imported it instead.
+//
+// WCAG 4.1.3: each step is heard without moving focus. The percentage isn't
+// announced, because the bar holds it.
+test("an import shows progress, then a separate storing state, takes one submission, keeps its layout, and is heard at each step", async ({
   page,
 }) => {
   await signIn(page);
   const imports = countImports(page);
-  gate.hold();
-  await page.getByLabel("Choose a file").setInputFiles(await largeFile());
-
-  await importButton(page).click();
-
+  const said = importBox(page).getByRole("status");
   const progress = importBox(page).getByRole("progressbar");
-  await expect(progress).toBeVisible();
-  await expect(importBox(page)).toContainText(/Uploading\s+\d+%/);
-  expect(Number(await progress.getAttribute("aria-valuenow"))).toBeLessThan(
-    100,
-  );
-  await expect(importButton(page)).toHaveAttribute("aria-disabled", "true");
+  const choose = page.locator("label", { hasText: "Choose a file" });
+  const ready = {
+    choose: await choose.boundingBox(),
+    import: await importButton(page).boundingBox(),
+    box: await importBox(page).boundingBox(),
+  };
+  const expectSameLayout = async () => {
+    expect(await choose.boundingBox()).toEqual(ready.choose);
+    expect(await importButton(page).boundingBox()).toEqual(ready.import);
+    expect(await importBox(page).boundingBox()).toEqual(ready.box);
+  };
 
-  gate.sendBody();
+  await test.step("choosing a file is heard and moves neither button", async () => {
+    await page.getByLabel("Choose a file").setInputFiles(FILE);
+    await expect(said).toHaveText(
+      `synthetic.eml, ${CONTENT.length} bytes. ${WARNING}`,
+    );
+    await expectSameLayout();
 
-  await expect(importBox(page)).toContainText("Storing");
-  await expect(progress).toHaveCount(0);
-  await expect(importBox(page)).not.toContainText("%");
-  // Neither a click nor Enter starts a second upload.
-  await importButton(page).click({ force: true });
-  await importButton(page).press("Enter");
-  await expect(importButton(page)).toHaveAttribute("aria-disabled", "true");
+    // Large, so the held upload stops partway.
+    gate.hold();
+    await page.getByLabel("Choose a file").setInputFiles(await largeFile());
+    await expectSameLayout();
+  });
 
-  gate.answer();
+  await test.step("uploading shows progress", async () => {
+    await importButton(page).click();
 
-  await expect(result(page)).toContainText("Archived");
-  expect(imports()).toBe(1);
-  expect(gate.imports).toBe(1);
+    await expect(progress).toBeVisible();
+    await expect(importBox(page)).toContainText(/Uploading\s+\d+%/);
+    expect(Number(await progress.getAttribute("aria-valuenow"))).toBeLessThan(
+      100,
+    );
+    await expect(importButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(said).toHaveText("Uploading");
+    expect(await importBox(page).boundingBox()).toEqual(ready.box);
+  });
+
+  await test.step("storing shows no progress and takes no second submission", async () => {
+    gate.sendBody();
+
+    await expect(importBox(page)).toContainText("Storing");
+    await expect(progress).toHaveCount(0);
+    await expect(importBox(page)).not.toContainText("%");
+    await expect(said).toHaveText("Storing the file");
+    expect(await importBox(page).boundingBox()).toEqual(ready.box);
+    // Neither a click nor Enter starts a second upload.
+    await importButton(page).click({ force: true });
+    await importButton(page).press("Enter");
+    await expect(importButton(page)).toHaveAttribute("aria-disabled", "true");
+  });
+
+  await test.step("the result ends the import", async () => {
+    gate.answer();
+
+    await expect(result(page)).toContainText("Archived");
+    expect(imports()).toBe(1);
+    expect(gate.imports).toBe(1);
+    // The result toast speaks for a finished import.
+    await expect(said).toHaveText("");
+
+    // A refusal keeps the box's height too.
+    await page.getByLabel("Choose a file").setInputFiles({
+      ...FILE,
+      buffer: Buffer.alloc(0),
+    });
+    await expect(importBox(page)).toContainText("This file is empty.");
+    expect(await importBox(page).boundingBox()).toEqual(ready.box);
+  });
 });
 
 test("the result stays until the next import starts", async ({ page }) => {
@@ -185,139 +249,96 @@ test("the result stays until the next import starts", async ({ page }) => {
   await expect(result(page)).not.toContainText("synthetic.eml");
 });
 
-test("leaving during an import asks first", async ({ page }) => {
-  await signIn(page);
-  gate.hold();
-  await page.getByLabel("Choose a file").setInputFiles(FILE);
-  await importButton(page).click();
-  await expect(importButton(page)).toHaveAttribute("aria-disabled", "true");
-
-  // A link inside the app asks, and staying keeps the import.
-  const asked = page.waitForEvent("dialog");
-  void page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: /^Status/ })
-    .click();
-  const confirm = await asked;
-  expect(confirm.type()).toBe("confirm");
-  await confirm.dismiss();
-  await expect(page).toHaveURL(`${gate.origin}/import`);
-  await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
-
-  // Closing the tab asks too.
-  const unloading = page.waitForEvent("dialog");
-  await page.close({ runBeforeUnload: true });
-  const beforeUnload = await unloading;
-  expect(beforeUnload.type()).toBe("beforeunload");
-  await beforeUnload.dismiss();
-  expect(page.isClosed()).toBe(false);
-
-  gate.sendBody();
-  gate.answer();
-  await expect(result(page)).toContainText("Archived");
-
-  // With nothing running, leaving asks nothing.
-  page.on("dialog", (dialog) => {
-    throw new Error(`Unexpected ${dialog.type()} dialog`);
-  });
-  await page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: /^Status/ })
-    .click();
-  await expect(page).toHaveURL(`${gate.origin}/status`);
-});
-
-test("an import finishes after leaving without changing the destination page", async ({
+test("leaving during an import asks first, and an import left behind finishes without changing the destination page", async ({
   page,
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await signIn(page);
-  gate.hold();
-  await page.getByLabel("Choose a file").setInputFiles(FILE);
-  await importButton(page).click();
-  gate.sendBody();
-  await expect(importBox(page)).toContainText("Storing");
-
-  page.once("dialog", (dialog) => dialog.accept());
   const navigation = page.getByRole("navigation", { name: "Main" });
-  await navigation.getByRole("link", { name: /^Status/ }).click();
-  await expect(page).toHaveURL(`${gate.origin}/status`);
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
-  const messagesLink = navigation.getByRole("link", { name: "Messages" });
-  await messagesLink.focus();
-  let refreshes = 0;
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/status") refreshes += 1;
+  const statusLink = navigation.getByRole("link", { name: /^Status/ });
+
+  await test.step("an import left behind finishes on the destination page", async () => {
+    gate.hold();
+    await page.getByLabel("Choose a file").setInputFiles(FILE);
+    await importButton(page).click();
+    gate.sendBody();
+    await expect(importBox(page)).toContainText("Storing");
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await statusLink.click();
+    await expect(page).toHaveURL(`${gate.origin}/status`);
+    await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+    const messagesLink = navigation.getByRole("link", { name: "Messages" });
+    await messagesLink.focus();
+    let refreshes = 0;
+    const countRefresh = (request: Request) => {
+      if (new URL(request.url()).pathname === "/api/status") refreshes += 1;
+    };
+    page.on("request", countRefresh);
+
+    gate.answer();
+
+    await expect(result(page)).toContainText("Archived");
+    await expect(result(page)).toContainText(FILE.name);
+    await expect(messagesLink).toBeFocused();
+    await expect(page).toHaveURL(`${gate.origin}/status`);
+    expect(errors).toEqual([]);
+    expect(refreshes).toBe(0);
+    page.off("request", countRefresh);
+    await messagesLink.click();
+    await expect(
+      page
+        .getByRole("list", { name: "Messages" })
+        .getByRole("link", { name: /^Open / }),
+    ).toHaveCount(1);
   });
 
-  gate.answer();
+  await test.step("staying keeps the import, and leaving after it asks nothing", async () => {
+    await openImport(page);
+    gate.hold();
+    await page.getByLabel("Choose a file").setInputFiles(SECOND);
+    await importButton(page).click();
+    await expect(importButton(page)).toHaveAttribute("aria-disabled", "true");
 
-  await expect(result(page)).toContainText("Archived");
-  await expect(result(page)).toContainText(FILE.name);
-  await expect(messagesLink).toBeFocused();
-  await expect(page).toHaveURL(`${gate.origin}/status`);
-  expect(errors).toEqual([]);
-  expect(refreshes).toBe(0);
-  await messagesLink.click();
-  await expect(
-    page
-      .getByRole("list", { name: "Messages" })
-      .getByRole("link", { name: /^Open / }),
-  ).toHaveCount(1);
+    // A link inside the app asks, and staying keeps the import.
+    const asked = page.waitForEvent("dialog");
+    void statusLink.click();
+    const confirm = await asked;
+    expect(confirm.type()).toBe("confirm");
+    await confirm.dismiss();
+    await expect(page).toHaveURL(`${gate.origin}/import`);
+    await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
+
+    // Closing the tab asks too.
+    const unloading = page.waitForEvent("dialog");
+    await page.close({ runBeforeUnload: true });
+    const beforeUnload = await unloading;
+    expect(beforeUnload.type()).toBe("beforeunload");
+    await beforeUnload.dismiss();
+    expect(page.isClosed()).toBe(false);
+
+    gate.sendBody();
+    gate.answer();
+    await expect(result(page)).toContainText("Archived");
+    await expect(result(page)).toContainText(SECOND.name);
+
+    // With nothing running, leaving asks nothing.
+    page.on("dialog", (dialog) => {
+      throw new Error(`Unexpected ${dialog.type()} dialog`);
+    });
+    await statusLink.click();
+    await expect(page).toHaveURL(`${gate.origin}/status`);
+  });
 });
 
-test.describe("the browser refuses before uploading", () => {
-  // The dialog prevents several, so only a drop can bring them.
-  test("the file dialog takes one file", async ({ page }) => {
-    await signIn(page);
+test("the browser refuses a file dropped beside the box, an empty file, and several dropped files, and uploads nothing", async ({
+  page,
+}) => {
+  await signIn(page);
+  const imports = countImports(page);
 
-    await expect(page.getByLabel("Choose a file")).toHaveJSProperty(
-      "multiple",
-      false,
-    );
-  });
-
-  test("an empty file", async ({ page }) => {
-    await signIn(page);
-    const imports = countImports(page);
-
-    await page.getByLabel("Choose a file").setInputFiles({
-      ...FILE,
-      buffer: Buffer.alloc(0),
-    });
-
-    await expect(importBox(page)).toContainText(
-      "This file is empty. Nothing was uploaded.",
-    );
-    await expect(importButton(page)).toBeDisabled();
-    expect(imports()).toBe(0);
-  });
-
-  // Dropping adds to the button. One file is chosen, two are refused.
-  test("several dropped files, while one dropped file is chosen", async ({
-    page,
-  }) => {
-    await signIn(page);
-    const imports = countImports(page);
-
-    await drop(page, ["dropped.eml"]);
-    await expect(importBox(page)).toContainText("dropped.eml");
-    await expect(importButton(page)).toBeEnabled();
-
-    await drop(page, ["one.eml", "two.eml"]);
-    await expect(importBox(page)).toContainText(
-      "Choose one file at a time. Nothing was uploaded.",
-    );
-    await expect(importBox(page)).not.toContainText("dropped.eml");
-    await expect(importButton(page)).toBeDisabled();
-    expect(imports()).toBe(0);
-  });
-
-  test("a file dragged beside the box is neither taken nor opened", async ({
-    page,
-  }) => {
-    await signIn(page);
+  await test.step("a file dragged beside the box is neither taken nor opened", async () => {
     const heading = page.getByRole("heading", { name: "Import" });
 
     // Cancelled everywhere, and only the box offers to copy the file.
@@ -334,94 +355,54 @@ test.describe("the browser refuses before uploading", () => {
     await expect(importBox(page)).not.toContainText("beside.eml");
     await expect(importButton(page)).toBeDisabled();
   });
-});
 
-// The two steps exist so a wrong file isn't imported. When Import appeared
-// only after a choice, it took the place of Choose a file, so a second click
-// meant to change the file imported it instead.
-test("choosing a file moves neither button, and the box keeps its height through an import", async ({
-  page,
-}) => {
-  await signIn(page);
-  const choose = page.locator("label", { hasText: "Choose a file" });
-  const ready = {
-    choose: await choose.boundingBox(),
-    import: await importButton(page).boundingBox(),
-    box: await importBox(page).boundingBox(),
-  };
+  // WCAG 4.1.3: a refusal is heard without moving focus.
+  await test.step("an empty file, heard each time it is chosen", async () => {
+    const said = importBox(page).getByRole("status");
+    // The same refusal twice is heard twice: the line is cleared between them.
+    await said.evaluate((line) => {
+      const heard: string[] = [];
+      (window as unknown as { heard: string[] }).heard = heard;
+      new MutationObserver(() => heard.push(line.textContent ?? "")).observe(
+        line,
+        { childList: true, characterData: true, subtree: true },
+      );
+    });
+    const empty = { ...FILE, buffer: Buffer.alloc(0) };
+    const refusal = "This file is empty. Nothing was uploaded.";
 
-  gate.hold();
-  await page.getByLabel("Choose a file").setInputFiles(await largeFile());
-  expect(await choose.boundingBox()).toEqual(ready.choose);
-  expect(await importButton(page).boundingBox()).toEqual(ready.import);
-  expect(await importBox(page).boundingBox()).toEqual(ready.box);
+    await page.getByLabel("Choose a file").setInputFiles(empty);
+    await expect(importBox(page)).toContainText(refusal);
+    await expect(said).toHaveText(refusal);
+    await expect(importButton(page)).toBeDisabled();
 
-  await importButton(page).click();
-  await expect(importBox(page).getByRole("progressbar")).toBeVisible();
-  expect(await importBox(page).boundingBox()).toEqual(ready.box);
-
-  gate.sendBody();
-  await expect(importBox(page)).toContainText("Storing");
-  expect(await importBox(page).boundingBox()).toEqual(ready.box);
-
-  gate.answer();
-  await expect(result(page)).toContainText("Archived");
-  await page.getByLabel("Choose a file").setInputFiles({
-    ...FILE,
-    buffer: Buffer.alloc(0),
-  });
-  await expect(importBox(page)).toContainText("This file is empty.");
-  expect(await importBox(page).boundingBox()).toEqual(ready.box);
-});
-
-// WCAG 4.1.3: each step is heard without moving focus. The percentage isn't
-// announced, because the bar holds it.
-test("a screen reader hears the choice, each slow step, and each refusal", async ({
-  page,
-}) => {
-  await signIn(page);
-  const said = importBox(page).getByRole("status");
-
-  await page.getByLabel("Choose a file").setInputFiles(FILE);
-  await expect(said).toHaveText(
-    `synthetic.eml, ${CONTENT.length} bytes. ${WARNING}`,
-  );
-
-  // Large, so the held upload stops partway.
-  gate.hold();
-  await page.getByLabel("Choose a file").setInputFiles(await largeFile());
-  await importButton(page).click();
-  await expect(said).toHaveText("Uploading");
-  gate.sendBody();
-  await expect(said).toHaveText("Storing the file");
-  gate.answer();
-  await expect(result(page)).toContainText("Archived");
-  // The result toast speaks for a finished import.
-  await expect(said).toHaveText("");
-
-  // The same refusal twice is heard twice: the line is cleared between them.
-  await said.evaluate((line) => {
-    const heard: string[] = [];
-    (window as unknown as { heard: string[] }).heard = heard;
-    new MutationObserver(() => heard.push(line.textContent ?? "")).observe(
-      line,
-      { childList: true, characterData: true, subtree: true },
-    );
-  });
-  const empty = { ...FILE, buffer: Buffer.alloc(0) };
-  const refusal = "This file is empty. Nothing was uploaded.";
-  await page.getByLabel("Choose a file").setInputFiles(empty);
-  await expect(said).toHaveText(refusal);
-  await page.getByLabel("Choose a file").setInputFiles(empty);
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        (window as unknown as { heard: string[] }).heard.filter(
-          (text) => text !== "",
+    await page.getByLabel("Choose a file").setInputFiles(empty);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (window as unknown as { heard: string[] }).heard.filter(
+            (text) => text !== "",
+          ),
         ),
-      ),
-    )
-    .toEqual([refusal, refusal]);
+      )
+      .toEqual([refusal, refusal]);
+  });
+
+  // Dropping adds to the button. One file is chosen, two are refused.
+  await test.step("several dropped files, while one dropped file is chosen", async () => {
+    await drop(page, ["dropped.eml"]);
+    await expect(importBox(page)).toContainText("dropped.eml");
+    await expect(importButton(page)).toBeEnabled();
+
+    await drop(page, ["one.eml", "two.eml"]);
+    await expect(importBox(page)).toContainText(
+      "Choose one file at a time. Nothing was uploaded.",
+    );
+    await expect(importBox(page)).not.toContainText("dropped.eml");
+    await expect(importButton(page)).toBeDisabled();
+  });
+
+  expect(imports()).toBe(0);
 });
 
 test("an import ending moves focus only if Import had it", async ({ page }) => {

@@ -381,6 +381,7 @@ func recordRun(ran *atomic.Bool) func(*server, http.ResponseWriter, *http.Reques
 }
 
 func TestRouteWithNoDeclaredRuleAnswers403(t *testing.T) {
+	t.Parallel()
 	var ran atomic.Bool
 	h := newHarness(t, []Route{
 		{Method: http.MethodGet, Path: "/api/undeclared", Handler: recordRun(&ran)},
@@ -412,6 +413,7 @@ func TestRouteWithNoDeclaredRuleAnswers403(t *testing.T) {
 }
 
 func TestSignedInRouteWithoutSessionAnswers401(t *testing.T) {
+	t.Parallel()
 	var ran atomic.Bool
 	h := newHarness(t, []Route{
 		{Method: http.MethodGet, Path: "/api/private", Access: SignedIn, Handler: recordRun(&ran)},
@@ -444,6 +446,7 @@ func TestSignedInRouteWithoutSessionAnswers401(t *testing.T) {
 }
 
 func TestUnknownAPIPathAnswers401WithoutSession(t *testing.T) {
+	t.Parallel()
 	var ran atomic.Bool
 	h := newHarness(t, []Route{
 		{Method: http.MethodGet, Path: "/api/known", Access: Public, Handler: recordRun(&ran)},
@@ -478,6 +481,7 @@ func TestUnknownAPIPathAnswers401WithoutSession(t *testing.T) {
 }
 
 func TestPublicRouteRunsWithoutSession(t *testing.T) {
+	t.Parallel()
 	var ran atomic.Bool
 	h := newHarness(t, []Route{
 		{Method: http.MethodPost, Path: "/api/open", Access: Public, Handler: recordRun(&ran)},
@@ -497,6 +501,7 @@ func TestPublicRouteRunsWithoutSession(t *testing.T) {
 const anyRedirect = -1
 
 func TestEveryResponseCarriesTheHeaders(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, append(Routes(),
 		Route{Method: http.MethodGet, Path: "/api/undeclared"},
 		Route{Method: http.MethodGet, Path: "/api/private", Access: SignedIn},
@@ -559,6 +564,7 @@ func TestEveryResponseCarriesTheHeaders(t *testing.T) {
 }
 
 func TestInternalError(t *testing.T) {
+	t.Parallel()
 	const pattern = "GET /api/broken/{id}"
 	const failure = "the disk stopped answering"
 	h := newHarness(t, []Route{
@@ -605,6 +611,7 @@ func TestInternalError(t *testing.T) {
 // The checkpoint for this phase: the real route table over static files, and no
 // /api/ route that opens without a session.
 func TestNewServesTheRouteTable(t *testing.T) {
+	t.Parallel()
 	h := &harness{log: &lockedBuffer{}}
 	h.server = httptest.NewServer(New(h.deps(t)))
 	t.Cleanup(h.server.Close)
@@ -627,6 +634,7 @@ func TestNewServesTheRouteTable(t *testing.T) {
 
 // Contract: times are RFC 3339 in UTC with milliseconds.
 func TestFormatTime(t *testing.T) {
+	t.Parallel()
 	berlin := time.FixedZone("CET", 60*60)
 	tests := []struct {
 		name string
@@ -652,6 +660,7 @@ const crossOrigin = `{"error":"cross_origin"}`
 // A state-changing request from another site is refused before any route
 // runs, with or without a session, and stores nothing.
 func TestCrossOriginRequestsAreRefused(t *testing.T) {
+	t.Parallel()
 	h, double, sourceID := withSource(t)
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -730,6 +739,7 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 // A request from this site's own pages, or from a client that isn't a
 // browser, reaches its route.
 func TestSameOriginRequestsReachTheRoute(t *testing.T) {
+	t.Parallel()
 	var ran atomic.Bool
 	h := newHarness(t, append(Routes(),
 		Route{Method: http.MethodPost, Path: "/api/open", Access: Public, Handler: recordRun(&ran)},

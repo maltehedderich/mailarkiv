@@ -86,6 +86,7 @@ func processedResult(state archive.ProcessingState, listDate time.Time, summary 
 }
 
 func TestContent(t *testing.T) {
+	t.Parallel()
 	h, session := newViewHarness(t, harnessOptions{})
 	importedAt := formatTime(testNow)
 
@@ -165,6 +166,7 @@ func TestContent(t *testing.T) {
 }
 
 func TestContentWithoutTheOriginal(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		change   func(t *testing.T, h *harness, hash string)
@@ -259,6 +261,7 @@ func TestContentWhenWorkersAreBusy(t *testing.T) {
 }
 
 func TestTextBody(t *testing.T) {
+	t.Parallel()
 	h, session := newViewHarness(t, harnessOptions{})
 	short := h.importMail(t, session, withAttachment(`filename="a.pdf"`, []byte("x")), "short.eml")
 	long := strings.Repeat("ä", 1_000_000) + "b"

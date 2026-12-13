@@ -87,6 +87,7 @@ type Module struct {
 	diskCheckEvery time.Duration
 	maintainEvery  int
 	maintainAfter  time.Duration
+	callLimit      func(opstatus.Operation) time.Duration
 
 	// faultsGiven is set once a process got the search fault list.
 	faultsGiven atomic.Bool
@@ -134,6 +135,7 @@ func New(config Config) *Module {
 		diskCheckEvery: diskCheckEvery,
 		maintainEvery:  maintainEveryCommits,
 		maintainAfter:  maintainAfterTime,
+		callLimit:      callLimit,
 		wake:           make(chan struct{}, 1),
 		lastFailure:    opstatus.SearchProcessDidNotStart,
 		state:          State{Search: SearchUnavailable, Indexing: IndexingStopped},
@@ -301,7 +303,7 @@ func (m *Module) start(ctx context.Context) (*process, error) {
 	case <-ctx.Done():
 		return fail(ctx.Err())
 	}
-	p.client = newClient(stdin, output, m.config.Status, m.config.Logger)
+	p.client = newClient(stdin, output, m.config.Status, m.config.Logger, m.callLimit)
 	go func() {
 		<-p.exited
 		stdout.Close()

@@ -15,6 +15,7 @@ func text(s string) *string { return &s }
 // with only the rows processed with problems or that couldn't be read, in the
 // list's order.
 func TestListProcessingProblems(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

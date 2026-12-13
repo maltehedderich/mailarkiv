@@ -11,6 +11,7 @@ import (
 // anything else is 400 bad_page, and a page past the end has no items and the
 // real total.
 func TestListMessages(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -70,6 +71,7 @@ func TestListMessages(t *testing.T) {
 // latest entry, and marks its list date as the archive time, whether it waits
 // for processing or couldn't be read.
 func TestListUnreadableRow(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

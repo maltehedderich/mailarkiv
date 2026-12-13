@@ -277,12 +277,15 @@ var countCases = []countCase{
 	},
 }
 
-func TestEntryAndCopyCounts(t *testing.T) {
+// Each scene runs once. Its end state gives the counts of messages, stored
+// copies, and entries, and each source's count of collected messages.
+func TestEntryCopyAndCollectedCounts(t *testing.T) {
+	ctx := context.Background()
 	for _, tt := range countCases {
 		t.Run(tt.name, func(t *testing.T) {
 			scene := tt.run(t)
 			f := scene.f
-			page, err := f.archive.List(context.Background(), 1)
+			page, err := f.archive.List(ctx, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -302,22 +305,14 @@ func TestEntryAndCopyCounts(t *testing.T) {
 			if temp := f.tempFiles(t); len(temp) != 0 {
 				t.Errorf("tmp/ holds %v", temp)
 			}
-		})
-	}
-}
 
-func TestCollectedCounts(t *testing.T) {
-	ctx := context.Background()
-	for _, tt := range countCases {
-		t.Run(tt.name, func(t *testing.T) {
-			scene := tt.run(t)
-			counts, err := scene.f.archive.CollectedCounts(ctx, scene.sources)
+			counts, err := f.archive.CollectedCounts(ctx, scene.sources)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for i, id := range scene.sources {
 				var distinct int
-				if err := scene.f.db.Reader.QueryRow(
+				if err := f.db.Reader.QueryRow(
 					"SELECT COUNT(DISTINCT message_id) FROM source_observation WHERE imap_source_id = ?", id).Scan(&distinct); err != nil {
 					t.Fatal(err)
 				}

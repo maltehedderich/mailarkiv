@@ -34,6 +34,7 @@ func TestImportCrashMatrix(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.point, func(t *testing.T) {
+			t.Parallel()
 			dataDir := t.TempDir()
 			createAdmin(t, dataDir)
 			var mail [][]byte

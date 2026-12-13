@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,12 +20,43 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/argon2"
+
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/identity"
 )
 
 const goodPassword = "correct horse battery"
 
+// lowCostHash is goodPassword's Argon2id hash at the lowest cost. A stored
+// hash names its own cost, so sign-in checks this one in well under a
+// millisecond. A hash at the cost accounts get takes half a second under the
+// race detector on arm64.
+var lowCostHash = func() string {
+	salt := []byte("0123456789abcdef")
+	key := argon2.IDKey([]byte(goodPassword), salt, 1, 8, 1, 32)
+	return fmt.Sprintf("$argon2id$v=%d$m=8,t=1,p=1$%s$%s", argon2.Version,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
+}()
+
+// createAccount stores an account with lowCostHash, for tests that need a
+// session and don't test sign-in. Signing in still goes through
+// POST /api/session.
 func (h *harness) createAccount(t *testing.T, address string) {
+	t.Helper()
+	email, err := identity.ParseAddress(address)
+	if err != nil {
+		t.Fatalf("create %s: %v", address, err)
+	}
+	if _, err := h.db.Writer.Exec("INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)",
+		email, lowCostHash, h.clock.Now().UnixMilli()); err != nil {
+		t.Fatalf("create %s: %v", address, err)
+	}
+}
+
+// createHashedAccount creates an account as the account command does, with
+// the password hashed at full cost.
+func (h *harness) createHashedAccount(t *testing.T, address string) {
 	t.Helper()
 	if err := h.identity.CreateAccount(context.Background(), address, goodPassword); err != nil {
 		t.Fatalf("create %s: %v", address, err)

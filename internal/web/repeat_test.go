@@ -42,10 +42,11 @@ func (h *harness) history(t *testing.T, session func(*http.Request), id int64) l
 
 // Repeat imports add history and no copies.
 func TestRepeatImports(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	// Created with a capital letter, and recorded in lowercase.
-	h.createAccount(t, "Admin@example.test")
-	h.createAccount(t, "second@example.test")
+	h.createHashedAccount(t, "Admin@example.test")
+	h.createHashedAccount(t, "second@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	second := h.signIn(t, "second@example.test")
 	content := mail("repeated")
@@ -131,6 +132,7 @@ func TestRepeatImports(t *testing.T) {
 // Contract: file_name is null when an import supplied none, and an observation
 // that has one stays apart from one that doesn't.
 func TestHistoryOfAnImportWithNoName(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -150,6 +152,7 @@ func TestHistoryOfAnImportWithNoName(t *testing.T) {
 
 // Bytes identify a message, and headers don't.
 func TestFilesDifferingByOneByteAreTwoMessages(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -180,6 +183,7 @@ func TestFilesDifferingByOneByteAreTwoMessages(t *testing.T) {
 
 // Contract: GET /api/messages/{id} answers 404 not_found for an unknown ID.
 func TestHistoryOfAnUnknownMessage(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

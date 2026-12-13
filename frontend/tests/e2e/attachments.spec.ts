@@ -133,48 +133,46 @@ async function expectSaved(download: Download, name: string, bytes: Buffer) {
   expect(await readFile((await download.path())!)).toEqual(bytes);
 }
 
-test("each attachment shows its name, type, and size as plain text", async ({
+test("each attachment shows its name, type, and size as plain text, and Save keeps the decoded bytes under the cleaned name", async ({
   page,
 }) => {
   const { bytes } = await openFixture(page);
 
-  await expect(
-    attachments(page).getByRole("heading", { name: "Attachments 5" }),
-  ).toBeVisible();
-  await expect(attachments(page).getByRole("listitem")).toHaveCount(5);
-  for (const attachment of ATTACHMENTS) {
-    const item = row(page, attachment);
-    await expect(item, attachment.saved).toContainText(attachment.shown);
-    await expect(item, attachment.saved).toContainText(attachment.type);
-    await expect(item, attachment.saved).toContainText(
-      `${bytes.get(attachment.position)!.length} B`,
-    );
-  }
-  // The name's markup shows as text, and its bidi control as a code.
-  await expect(attachments(page).locator("b")).toHaveCount(0);
-  await expect(
-    row(page, ATTACHMENTS[2]).getByText("U+202E", { exact: true }),
-  ).toBeVisible();
-  expect(await attachments(page).textContent()).not.toContain("‮");
-});
+  await test.step("the list shows each attachment as plain text", async () => {
+    await expect(
+      attachments(page).getByRole("heading", { name: "Attachments 5" }),
+    ).toBeVisible();
+    await expect(attachments(page).getByRole("listitem")).toHaveCount(5);
+    for (const attachment of ATTACHMENTS) {
+      const item = row(page, attachment);
+      await expect(item, attachment.saved).toContainText(attachment.shown);
+      await expect(item, attachment.saved).toContainText(attachment.type);
+      await expect(item, attachment.saved).toContainText(
+        `${bytes.get(attachment.position)!.length} B`,
+      );
+    }
+    // The name's markup shows as text, and its bidi control as a code.
+    await expect(attachments(page).locator("b")).toHaveCount(0);
+    await expect(
+      row(page, ATTACHMENTS[2]).getByText("U+202E", { exact: true }),
+    ).toBeVisible();
+    expect(await attachments(page).textContent()).not.toContain("‮");
+  });
 
-test("Save keeps the decoded bytes under the cleaned name", async ({
-  page,
-}) => {
-  const { bytes } = await openFixture(page);
-
-  for (const attachment of ATTACHMENTS) {
-    const saved = page.waitForEvent("download");
-    await row(page, attachment)
-      .getByRole("button", { name: /^Save / })
-      .click();
-    await expectSaved(
-      await saved,
-      attachment.saved,
-      bytes.get(attachment.position)!,
-    );
-  }
-  expect(await page.title()).not.toContain("MARKER");
+  await test.step("Save keeps the decoded bytes under the cleaned name", async () => {
+    for (const attachment of ATTACHMENTS) {
+      const saved = page.waitForEvent("download");
+      await row(page, attachment)
+        .getByRole("button", { name: /^Save / })
+        .click();
+      await expectSaved(
+        await saved,
+        attachment.saved,
+        bytes.get(attachment.position)!,
+      );
+    }
+    expect(await page.title()).not.toContain("MARKER");
+  });
 });
 
 test("an HTML or SVG attachment opened in a tab only downloads", async ({

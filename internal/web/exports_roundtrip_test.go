@@ -92,18 +92,19 @@ func addGenerated(t *testing.T, double *imaptest.Server, size int64) string {
 }
 
 // assertExportRoundTrip exports ids: one message for each input, by its hash,
-// and one generated message of maxImport bytes whose hash is largeHash.
+// and one generated message of maxImport bytes whose hash is largeHash. The
+// large message is exported once. Importing a file again and the order of a
+// second export don't depend on size, so they use the other messages.
 func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request), ids []int64, inputs map[string][]byte, largeHash string) {
 	t.Helper()
 	var hashes []string
-	var sums []byte
+	var small []int64
 
 	// Each file is checked in its own subtest, so its extractions leave the
 	// temporary folder, which may be in memory, before the next.
 	t.Run("export", func(t *testing.T) {
 		file := h.fetchExport(t, session, h.startExport(t, session, ids...))
 		result := exporttest.Check(t, file)
-		sums = zipEntry(t, file, "SHA256SUMS")
 		if len(result.Messages) != len(ids) {
 			t.Fatalf("the file holds %d messages, want %d", len(result.Messages), len(ids))
 		}
@@ -125,6 +126,9 @@ func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request)
 			}
 			delete(left, hash)
 			hashes = append(hashes, hash)
+			if hash != largeHash {
+				small = append(small, entry.MessageID)
+			}
 		}
 		if len(left) != 0 {
 			t.Errorf("%d inputs are missing from the file", len(left))
@@ -134,6 +138,9 @@ func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request)
 		other.createAccount(t, "admin@example.test")
 		otherAdmin := other.signIn(t, "admin@example.test")
 		for i, exported := range result.Messages {
+			if hashes[i] == largeHash {
+				continue
+			}
 			again := importAnswerOf(t, h, session, exported)
 			if again.Outcome != "already_archived" || again.Message.ID != result.Manifest.Messages[i].MessageID {
 				t.Errorf("importing messages/%s.eml again = %+v, want already_archived as message %d",
@@ -147,19 +154,23 @@ func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request)
 	})
 
 	t.Run("export again in reverse order", func(t *testing.T) {
-		reversed := slices.Clone(ids)
+		order := func(file []byte) []string {
+			result := exporttest.Check(t, file)
+			order := make([]string, len(result.Messages))
+			for i, exported := range result.Messages {
+				order[i] = hashOf(exported)
+			}
+			return order
+		}
+		first := h.fetchExport(t, session, h.startExport(t, session, small...))
+		reversed := slices.Clone(small)
 		slices.Reverse(reversed)
-		file := h.fetchExport(t, session, h.startExport(t, session, reversed...))
-		result := exporttest.Check(t, file)
-		again := make([]string, len(result.Messages))
-		for i, exported := range result.Messages {
-			again[i] = hashOf(exported)
+		second := h.fetchExport(t, session, h.startExport(t, session, reversed...))
+		if got, want := order(second), order(first); !slices.Equal(got, want) {
+			t.Errorf("the second file holds\n%v\nwant the first's order\n%v", got, want)
 		}
-		if !slices.Equal(again, hashes) {
-			t.Errorf("the second file holds\n%v\nwant the first's order\n%v", again, hashes)
-		}
-		if got := zipEntry(t, file, "SHA256SUMS"); !bytes.Equal(got, sums) {
-			t.Errorf("the second SHA256SUMS is\n%s\nwant the first's\n%s", got, sums)
+		if got, want := zipEntry(t, second, "SHA256SUMS"), zipEntry(t, first, "SHA256SUMS"); !bytes.Equal(got, want) {
+			t.Errorf("the second SHA256SUMS is\n%s\nwant the first's\n%s", got, want)
 		}
 	})
 }

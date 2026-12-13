@@ -32,6 +32,7 @@ func withAttachment(filenameParameter string, content []byte) []byte {
 }
 
 func TestAttachmentHeaders(t *testing.T) {
+	t.Parallel()
 	h, session := newViewHarness(t, harnessOptions{})
 	content := []byte("%PDF-1.4\n% synthetic test report\n%%EOF\n")
 	id := h.importMail(t, session, withAttachment("filename*=utf-8''Pr%C3%BCfbericht.pdf", content), "report.eml")
@@ -89,6 +90,7 @@ func TestAttachmentHeaders(t *testing.T) {
 // A worker that stops after the headers leaves the transfer broken, so the
 // client can't mistake the bytes for the whole file.
 func TestAttachmentWorkerDiesAfterTheHeaders(t *testing.T) {
+	t.Parallel()
 	h, session := newViewHarness(t, harnessOptions{views: "cut"})
 	content := bytes.Repeat([]byte("0123456789"), 100_000)
 	id := h.importMail(t, session, withAttachment(`filename="gross.bin"`, content), "big.eml")

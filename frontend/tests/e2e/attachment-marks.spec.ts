@@ -79,19 +79,21 @@ async function importMessages(page: Page) {
   }).toPass({ timeout: 30_000 });
 }
 
-for (const width of [1440, 900]) {
-  test(`at ${width} px attachment marks line up`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await signIn(page);
-    await importMessages(page);
+test("attachment marks line up", async ({ page }) => {
+  await signIn(page);
+  await importMessages(page);
 
-    const marks = await Promise.all(
-      SUBJECTS.map((subject) =>
-        rowOf(page, subject)
-          .locator(".attachments svg")
-          .evaluate((icon) => icon.getBoundingClientRect().right),
-      ),
-    );
-    expect(marks[0]).toBeCloseTo(marks[1], 0);
-  });
-}
+  for (const width of [1440, 900]) {
+    await test.step(`at ${width} px`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      const marks = await Promise.all(
+        SUBJECTS.map((subject) =>
+          rowOf(page, subject)
+            .locator(".attachments svg")
+            .evaluate((icon) => icon.getBoundingClientRect().right),
+        ),
+      );
+      expect(marks[0]).toBeCloseTo(marks[1], 0);
+    });
+  }
+});

@@ -199,10 +199,10 @@ func TestCaptureWhileSearchKilled(t *testing.T) {
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "mailarkiv")
 	program := filepath.Join(dir, "mailarkiv-search")
-	if err := copyFile(serverBinary, binary, 0o755); err != nil {
+	if err := placeBinary(serverBinary, binary); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyFile(filepath.Join(filepath.Dir(serverBinary), "mailarkiv-search"), program, 0o755); err != nil {
+	if err := placeBinary(filepath.Join(filepath.Dir(serverBinary), "mailarkiv-search"), program); err != nil {
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
