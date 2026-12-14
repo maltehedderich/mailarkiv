@@ -10,8 +10,9 @@ import (
 
 // Preview is an HTML body rewritten for the sandboxed preview frame. The
 // frame's policy is the barrier. The rewrite closes what the policy leaves
-// open: links navigate the frame, and link and meta elements still act once
-// images from the internet are allowed.
+// open: links navigate the frame, link and meta elements still act once
+// images from the internet are allowed, and dark-mode styles would paint
+// light text over the preview's white surface in the dark theme.
 type Preview struct {
 	HTML string `json:"html"`
 	// RemoteImages is true when the HTML references http: or https: images.
@@ -57,27 +58,45 @@ func (r *rewriter) children(n *html.Node) {
 			// The preview doesn't show comments.
 			n.RemoveChild(c)
 		case html.TextNode:
-			if n.Type == html.ElementNode && n.Data == "style" && hasRemoteURL(c.Data) {
-				r.remote = true
+			if n.Type == html.ElementNode && n.Data == "style" {
+				c.Data = rewriteCSS(c.Data)
+				if hasRemoteURL(c.Data) {
+					r.remote = true
+				}
 			}
 		case html.ElementNode:
 			if removedElements[c.Data] {
 				n.RemoveChild(c)
 				break
 			}
-			r.element(c)
+			if !r.element(c) {
+				n.RemoveChild(c)
+				break
+			}
 			r.children(c)
 		}
 		c = next
 	}
 }
 
-func (r *rewriter) element(n *html.Node) {
+// element rewrites n's attributes and returns false when the element itself
+// should be removed (for example, a dark-only <style> or <source>).
+func (r *rewriter) element(n *html.Node) bool {
 	if n.Namespace == "" && n.Data == "noscript" {
 		// Render writes a noscript's text unescaped, as a browser with
 		// scripting on reads it. The frame reads it with scripting off, as
 		// markup, so the element becomes one whose text is escaped.
 		n.Data, n.DataAtom = "span", atom.Span
+	}
+	mediaElement := n.Data == "style" || (n.Namespace == "" && n.Data == "source")
+	if mediaElement {
+		// Check media before inspecting other attributes so a dropped
+		// dark-only <source> doesn't mark the message as having remote images.
+		for _, attribute := range n.Attr {
+			if attribute.Namespace == "" && attribute.Key == "media" && rewriteMediaAttr(attribute.Val).kind == mqFalse {
+				return false
+			}
+		}
 	}
 	link := n.Data == "a" || n.Data == "area"
 	image := n.Namespace == "" && n.Data == "img"
@@ -89,11 +108,20 @@ func (r *rewriter) element(n *html.Node) {
 		// An SVG link's xlink:href arrives as href in the xlink namespace.
 		case link && attribute.Key == "href":
 			continue
+		case mediaElement && attribute.Namespace == "" && attribute.Key == "media":
+			res := rewriteMediaAttr(attribute.Val)
+			switch res.kind {
+			case mqTrue:
+				continue
+			case mqExpr:
+				attribute.Val = res.text
+			}
 		case attribute.Key == "srcset":
 			r.remote = r.remote || srcsetIsRemote(attribute.Val)
 		case attribute.Key == "background":
 			r.remote = r.remote || isRemote(attribute.Val)
 		case attribute.Key == "style":
+			attribute.Val = rewriteStyleAttr(attribute.Val)
 			r.remote = r.remote || hasRemoteURL(attribute.Val)
 		case image && attribute.Key == "src" && attribute.Namespace == "":
 			if id, ok := cutPrefixFold(strings.TrimSpace(attribute.Val), "cid:"); ok {
@@ -108,6 +136,7 @@ func (r *rewriter) element(n *html.Node) {
 		kept = append(kept, attribute)
 	}
 	n.Attr = kept
+	return true
 }
 
 // isRemote reports whether an address is http: or https:. Browsers drop

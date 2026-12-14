@@ -495,7 +495,7 @@ The preview guarantees, in Chromium, the only browser it has been tested in:
 - Nothing loads from the internet: no images, style sheets, fonts, frames, or prefetch hints. Opening the preview's own address, `/api/messages/<id>/html`, in a tab gives the same isolation.
 - Links don't open. MailArkiv removes their targets. To follow a link, copy it from the plain text, which shows addresses as text.
 - Embedded images in PNG, JPEG, GIF, and WebP show in place, up to 10,000,000 decoded bytes per message. The preview says when some were left out for the limit. Other formats, such as SVG and TIFF, and damaged images don't show. Every embedded image is listed as an attachment either way.
-- Styles written inside the message apply.
+- Styles written inside the message apply in the light color scheme. The preview always sits on a white surface, so MailArkiv rewrites `prefers-color-scheme` rules and `color-scheme` declarations in the message as light. Mail with its own dark-mode styles keeps its light-theme colors in both themes.
 
 When the HTML refers to images on the internet, the view says they aren't loaded and offers **Load images**. The choice covers only that view of that message and isn't remembered. After loading:
 

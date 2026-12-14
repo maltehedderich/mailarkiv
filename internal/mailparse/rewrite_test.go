@@ -91,6 +91,24 @@ func TestRewrite(t *testing.T) {
 			source: `<img src="https://leak.example.test/image.png" alt="Bild">`,
 			want:   document(`<img src="https://leak.example.test/image.png" alt="Bild"/>`),
 		},
+		{
+			name: "dark-mode style rules and color-scheme rewrite to light",
+			source: `<html><head><style>:root { color-scheme: light dark; } ` +
+				`@media (prefers-color-scheme: dark) { body, td { color: #FFFFFF !important; } }</style>` +
+				`<style media="(prefers-color-scheme: dark)">body { color: white; }</style>` +
+				`<style media="(prefers-color-scheme: light)">body { color: #222; }</style>` +
+				`<style media="screen and (prefers-color-scheme: light)">p { color: #333; }</style>` +
+				`</head><body style="color-scheme: light dark; color: #111">` +
+				`<picture><source media="(prefers-color-scheme: dark)" srcset="dark.png">` +
+				`<source media="(prefers-color-scheme: light)" srcset="light.png">` +
+				`<img src="fallback.png" alt="Logo"></picture></body></html>`,
+			want: `<html><head><style>:root { color-scheme: light; } </style>` +
+				`<style>body { color: #222; }</style>` +
+				`<style media="screen">p { color: #333; }</style>` +
+				`</head><body style="color-scheme: light; color: #111">` +
+				`<picture><source srcset="light.png"/>` +
+				`<img src="fallback.png" alt="Logo"/></picture></body></html>`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -120,6 +138,8 @@ func TestRemoteImages(t *testing.T) {
 		{"link to a page", `<a href="https://www.example.org/">Seite</a>`, false},
 		{"frame", `<iframe src="https://www.example.org/"></iframe>`, false},
 		{"style without an address", `<p style="color: red">Rot</p><style>p { margin: 0 }</style>`, false},
+		{"remote image only inside dropped dark-mode media query", `<style>@media (prefers-color-scheme: dark) { body { background: url("https://images.example.org/dark.png"); } }</style>`, false},
+		{"remote image only inside dropped dark-mode source", `<picture><source srcset="https://images.example.org/dark.png" media="(prefers-color-scheme: dark)"><img src="data:image/gif;base64,R0lGODlh" alt="Logo"></picture>`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
