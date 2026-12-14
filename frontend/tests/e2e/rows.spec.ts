@@ -96,6 +96,26 @@ test("rows keep senders apart, neutralize codes, and mark each state", async ({
       );
       await expect(unreadable).not.toContainText("(no sender)");
       await expect(unreadable).not.toContainText("(no subject)");
+      if (viewport.width > 1040) {
+        const alignment = await page.evaluate(() => {
+          const head = (text: string) =>
+            [...document.querySelectorAll(".heads .name")]
+              .find((node) => node.textContent === text)!
+              .getBoundingClientRect().left;
+          const entry = document.querySelector(".title.entry")!;
+          const state = entry.parentElement!.querySelector(
+            ".state > span:last-child",
+          )!;
+          return {
+            fromHead: head("From"),
+            subjectHead: head("Subject"),
+            entryLeft: entry.getBoundingClientRect().left,
+            stateLeft: state.getBoundingClientRect().left,
+          };
+        });
+        expect(alignment.entryLeft).toBeCloseTo(alignment.fromHead, 0);
+        expect(alignment.stateLeft).toBeCloseTo(alignment.subjectHead, 0);
+      }
 
       // Placeholders show only where processing read the message.
       const bare = rowOf(list, "(no subject)");

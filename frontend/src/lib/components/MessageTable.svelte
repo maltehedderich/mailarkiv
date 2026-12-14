@@ -71,6 +71,7 @@
       </label>
     {/if}
     <span class="name" aria-hidden="true">From</span>
+    <span class="name" aria-hidden="true">Address</span>
     <span class="name" aria-hidden="true">Subject</span>
     <span class="name date" aria-hidden="true">Date</span>
     <span class="name right" aria-hidden="true">Size</span>
@@ -88,6 +89,7 @@
       {#each { length: 6 }, index (index)}
         <li>
           <span class="bone sender"></span>
+          <span class="bone address"></span>
           <span class="bone subject"></span>
           <span class="bone date"></span>
           <span class="bone size"></span>
@@ -114,11 +116,13 @@
 {/if}
 
 <style>
-  /* Sender, subject, date, size, and download. 120px fits the widest date,
-     such as "30 May 2026, 00:00" at 116 px in Inter at 12 px, and the
-     archive time mark comes before it. A subgrid's padding
-     doesn't shrink a fixed column, so an edge column includes the rows'
-     padding: 4 px after the download. */
+  /* From, address, subject, date, size, and download. From and address split
+     2:3 while keeping subject the widest track at 4fr, so a 1041 px window
+     still leaves room for names and domains without folding earlier.
+     120px fits the widest date, such as "30 May 2026, 00:00" at 116 px in
+     Inter at 12 px, and the archive time mark comes before it. A subgrid's
+     padding doesn't shrink a fixed column, so an edge column includes the
+     rows' padding: 4 px after the download. */
   .table {
     --date-width: calc(120px + var(--icon-size-small) + var(--space-4));
     /* The selection box, with the rows' 10 px of padding before it. */
@@ -126,7 +130,7 @@
 
     display: grid;
     grid-template-columns:
-      minmax(0, 1fr) minmax(0, 1fr) var(--date-width) 62px
+      minmax(0, 2fr) minmax(0, 3fr) minmax(0, 4fr) var(--date-width) 62px
       calc(var(--control-height) + var(--space-4));
     column-gap: var(--space-12);
     /* The rows' side padding reaches into the gutter, so names start on the
@@ -137,8 +141,8 @@
   /* The selection box first, on the header's edge. */
   .table.selectable {
     grid-template-columns:
-      var(--select-width) minmax(0, 1fr) minmax(0, 1fr) var(--date-width)
-      62px calc(var(--control-height) + var(--space-4));
+      var(--select-width) minmax(0, 2fr) minmax(0, 3fr) minmax(0, 4fr)
+      var(--date-width) 62px calc(var(--control-height) + var(--space-4));
   }
 
   .heads,
@@ -249,12 +253,17 @@
   }
 
   .bone.sender,
+  .bone.address,
   .bone.subject {
     width: 60%;
   }
 
   /* Counted from the end, as MessageRow places its cells. */
   .bone.sender {
+    grid-column: -7 / -6;
+  }
+
+  .bone.address {
     grid-column: -6 / -5;
   }
 
@@ -270,9 +279,11 @@
     grid-column: -3 / -2;
   }
 
-  /* Where the column names fold away, the page control shows its name. */
+  /* Where the column names fold away, the page control shows its name, and
+     the skeleton drops the separate address bone to match one sender line. */
   @media (max-width: 1040px) {
-    .heads .name {
+    .heads .name,
+    .bone.address {
       display: none;
     }
 

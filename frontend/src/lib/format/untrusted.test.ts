@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import { displayText, type DisplayText, type TextPart } from "./untrusted";
+import {
+  displayParts,
+  displayText,
+  fitDisplayText,
+  type DisplayText,
+  type TextMeasure,
+  type TextPart,
+} from "./untrusted";
 
 // Folder names, source names, and server replies come from outside. They show
 // as plain text, control and bidi characters show as codes, and long text
@@ -92,5 +99,120 @@ describe("long text", () => {
     const { start, end } = displayText(value);
     expect(join(start) + join(end)).toBe(value);
     expect(join(end)).toBe(`\u00E4\u0308${"b".repeat(11)}`);
+  });
+});
+
+describe("fitDisplayText", () => {
+  // Deterministic widths: 6 px per character, 4 px per space, 40 px per code
+  // badge, and 10 px for the ellipsis.
+  const measure: TextMeasure = {
+    ellipsis: () => 10,
+    width: (list) => {
+      let total = 0;
+      for (const part of list) {
+        if (part.kind === "code") {
+          total += 40;
+          continue;
+        }
+        for (const ch of part.text) {
+          total += ch === " " ? 4 : 6;
+        }
+      }
+      return total;
+    },
+  };
+
+  test("returns null when the whole text fits, keeping a trailing space in start", () => {
+    const file = displayParts("Vertrag zum 1. ", "Dezember.eml");
+    const full = measure.width(file.start) + measure.width(file.end);
+    expect(fitDisplayText(file, full, measure)).toBeNull();
+  });
+
+  test("drops trailing spaces before the ellipsis in a cut name", () => {
+    const name = displayParts("Example Newsletter");
+    // "Example " (46) + "…" (10) = 56 fits, "Example N" (52) + "…" (10) = 62 doesn't.
+    const fitted = fitDisplayText(name, 58, measure);
+    expect(fitted).toMatchObject({
+      startHidden: false,
+      shownStart: [text("Example")],
+      hiddenStart: [text(" Newsletter")],
+      shownEnd: [],
+      hiddenEnd: [],
+    });
+  });
+
+  test("drops multiple spaces before the ellipsis", () => {
+    const name = displayParts("Example   Newsletter");
+    // "Example   " (54) + "…" (10) = 64 fits, "Example   N" (60) + "…" = 70 doesn't.
+    const fitted = fitDisplayText(name, 66, measure);
+    expect(fitted).toMatchObject({
+      shownStart: [text("Example")],
+      hiddenStart: [text("   Newsletter")],
+    });
+  });
+
+  test("cuts a long address local part while keeping the domain whole", () => {
+    const address = displayParts("noreply_at_shop_example_com", "@icloud.com");
+    // "@icloud.com" = 66 px, "…" = 10 px. In 136 px, 60 px remains = 10 chars.
+    const fitted = fitDisplayText(address, 136, measure);
+    expect(fitted).toEqual({
+      startHidden: false,
+      shownStart: [text("noreply_at")],
+      hiddenStart: [text("_shop_example_com")],
+      shownEnd: [text("@icloud.com")],
+      hiddenEnd: [],
+      naturalWidth: 27 * 6 + 11 * 6,
+    });
+  });
+
+  test("drops the local part when a character and ellipsis won't fit beside the domain", () => {
+    const address = displayParts("news", "@briefing.newsletter.example.com");
+    const domainWidth = measure.width(address.end);
+    // Exact room for the domain, not enough for "n…".
+    const fitted = fitDisplayText(address, domainWidth + 12, measure);
+    expect(fitted).toMatchObject({
+      startHidden: true,
+      shownStart: [],
+      hiddenStart: [text("news")],
+      shownEnd: [text("@briefing.newsletter.example.com")],
+      hiddenEnd: [],
+    });
+  });
+
+  test("cuts a long domain from its front when it exceeds the available width", () => {
+    const address = displayParts("news", "@briefing.newsletter.example.com");
+    // 130 px minus 10 px ellipsis = 120 px = 20 chars from the end.
+    const fitted = fitDisplayText(address, 130, measure);
+    expect(fitted).toMatchObject({
+      startHidden: true,
+      shownStart: [],
+      hiddenStart: [text("news")],
+      shownEnd: [text("wsletter.example.com")],
+      hiddenEnd: [text("@briefing.ne")],
+    });
+  });
+
+  test("never cuts inside a code badge or grapheme cluster", () => {
+    const name = displayParts("Anna\u202EAdmin");
+    // "Anna" (24) + U+202E (40) + "…" (10) = 74. At 60 px only "Anna" fits.
+    const fitted = fitDisplayText(name, 60, measure);
+    expect(fitted).toMatchObject({
+      shownStart: [text("Anna")],
+      hiddenStart: [code("U+202E"), text("Admin")],
+    });
+  });
+
+  test("keeps all units intact across shown and hidden parts", () => {
+    const file = displayParts("Vertrag zum 1. ", "Dezember.eml");
+    const fitted = fitDisplayText(file, 130, measure);
+    expect(fitted).not.toBeNull();
+    expect(
+      join([
+        ...fitted!.shownStart,
+        ...fitted!.hiddenStart,
+        ...fitted!.shownEnd,
+      ]),
+    ).toBe("Vertrag zum 1. Dezember.eml");
+    expect(join(fitted!.shownStart)).not.toMatch(/\s$/);
   });
 });

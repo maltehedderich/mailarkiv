@@ -520,7 +520,7 @@
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
-  /* The list's four columns need more room than the other views give: at
+  /* The list's five columns need more room than the other views give: at
      880 px a sender had 240 px at 1440 px wide. The header follows, because
      --header-inset reads this width. */
   main {

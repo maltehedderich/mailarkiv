@@ -50,7 +50,9 @@ function markedRows(list: Locator): Promise<string[]> {
             getComputedStyle(item).backgroundColor !== "rgba(0, 0, 0, 0)",
         )
         .map(
-          (item) => item.querySelector("a")?.getAttribute("aria-label") ?? "",
+          (item) =>
+            item.querySelector("a[aria-label]")?.getAttribute("aria-label") ??
+            "",
         ),
     );
 }
