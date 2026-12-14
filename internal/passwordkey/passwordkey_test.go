@@ -33,6 +33,40 @@ func createKey(t *testing.T) (*passwordkey.Key, string) {
 	return key, path
 }
 
+func TestGenerate(t *testing.T) {
+	first, err := passwordkey.Generate()
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if len(first) != 62 || !keyLine.MatchString(first) {
+		t.Fatalf("Generate returned %d bytes that don't form the key line", len(first))
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSuffix(strings.TrimPrefix(first, prefix), "\n"))
+	if err != nil || len(raw) != 32 {
+		t.Fatalf("the key decodes to %d bytes, %v, want 32", len(raw), err)
+	}
+	if bytes.Equal(raw, make([]byte, 32)) {
+		t.Error("the key is all zero bytes")
+	}
+
+	second, err := passwordkey.Generate()
+	if err != nil {
+		t.Fatalf("second Generate: %v", err)
+	}
+	if first == second {
+		t.Error("two generated keys are the same")
+	}
+
+	key, err := passwordkey.Load(writeFile(t, first))
+	if err != nil {
+		t.Fatalf("Load on generated key: %v", err)
+	}
+	opened, err := key.Open(key.Seal("secret", "imap.example.test", "anna@example.test"), "imap.example.test", "anna@example.test")
+	if err != nil || opened != "secret" {
+		t.Errorf("Open = %q, %v, want the password", opened, err)
+	}
+}
+
 func TestCreate(t *testing.T) {
 	_, path := createKey(t)
 
@@ -130,41 +164,66 @@ func TestLoad(t *testing.T) {
 	raw := bytes.Repeat([]byte{0xff}, 32)
 	valid := line(base64.StdEncoding, raw)
 
-	t.Run("a valid line", func(t *testing.T) {
-		path := writeFile(t, valid)
-		first, err := passwordkey.Load(path)
+	t.Run("valid line endings", func(t *testing.T) {
+		bare := strings.TrimSuffix(valid, "\n")
+		canonical, err := passwordkey.Load(writeFile(t, valid))
 		if err != nil {
-			t.Fatalf("Load: %v", err)
+			t.Fatalf("Load canonical: %v", err)
 		}
-		second, err := passwordkey.Load(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		opened, err := second.Open(first.Seal("secret", "imap.example.test", "anna@example.test"), "imap.example.test", "anna@example.test")
-		if err != nil || opened != "secret" {
-			t.Errorf("a key loaded twice opens %q, %v, want the password", opened, err)
+		sealed := canonical.Seal("secret", "imap.example.test", "anna@example.test")
+
+		for _, tt := range []struct {
+			name    string
+			content string
+		}{
+			{"LF", valid},
+			{"no final newline", bare},
+			{"CRLF", bare + "\r\n"},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				loaded, err := passwordkey.Load(writeFile(t, tt.content))
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				opened, err := loaded.Open(sealed, "imap.example.test", "anna@example.test")
+				if err != nil || opened != "secret" {
+					t.Errorf("Open = %q, %v, want the password", opened, err)
+				}
+			})
 		}
 	})
 
 	t.Run("no file", func(t *testing.T) {
-		_, err := passwordkey.Load(filepath.Join(t.TempDir(), "missing.key"))
+		missing := filepath.Join(t.TempDir(), "missing.key")
+		_, err := passwordkey.Load(missing)
 		assertKind(t, err, passwordkey.ErrMissing)
+		if strings.Contains(err.Error(), missing) {
+			t.Errorf("the error %q quotes the key path", err)
+		}
 	})
 
 	t.Run("a directory at the path", func(t *testing.T) {
-		_, err := passwordkey.Load(t.TempDir())
+		dir := t.TempDir()
+		_, err := passwordkey.Load(dir)
 		assertKind(t, err, passwordkey.ErrUnreadable)
+		if strings.Contains(err.Error(), dir) {
+			t.Errorf("the error %q quotes the key path", err)
+		}
 	})
 
 	const marker = "MARKER-KEY-7a2e"
+	bare := strings.TrimSuffix(valid, "\n")
 	invalid := []struct {
 		name    string
 		content string
 	}{
 		{"empty", ""},
 		{"1,025 bytes", valid + marker + strings.Repeat("A", 1025-len(valid)-len(marker))},
-		{"no final newline", strings.TrimSuffix(valid, "\n")},
-		{"CRLF", strings.TrimSuffix(valid, "\n") + "\r\n"},
+		{"bare CR", bare + "\r"},
+		{"blank second line", valid + "\n"},
+		{"double CRLF", bare + "\r\n\r\n"},
+		{"trailing space", bare + " \n"},
+		{"internal newline", prefix + strings.TrimPrefix(bare, prefix)[:20] + "\n" + strings.TrimPrefix(bare, prefix)[20:] + "\n"},
 		{"a wrong prefix", "mailarkiv-key-v2:" + strings.TrimPrefix(valid, prefix)},
 		{"31 key bytes", line(base64.StdEncoding, raw[:31])},
 		{"33 key bytes", line(base64.StdEncoding, append(bytes.Clone(raw), 0xff))},
@@ -246,6 +305,18 @@ func TestKeyLocation(t *testing.T) {
 			if err != nil || inside != want {
 				t.Errorf("Inside(data, %s) = %v, %v, want %v", path, inside, err, want)
 			}
+		}
+	})
+
+	t.Run("an error resolving the key path omits the path", func(t *testing.T) {
+		const marker = "MARKER-KEY-PATH-9f1c"
+		overlong := filepath.Join(base, strings.Repeat(marker, 20))
+		_, err := passwordkey.Inside(data, overlong)
+		if err == nil {
+			t.Fatal("Inside on an overlong path succeeded, want an error")
+		}
+		if strings.Contains(err.Error(), marker) {
+			t.Errorf("the error %q quotes the key path", err)
 		}
 	})
 }

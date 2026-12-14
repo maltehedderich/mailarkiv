@@ -19,12 +19,14 @@ const (
   mailarkiv account create --data-dir DIR EMAIL
   mailarkiv account set-password --data-dir DIR EMAIL
   mailarkiv key create --data-dir DIR PATH
+  mailarkiv key create --stdout
   mailarkiv import --data-dir DIR --source LABEL FILE
 
 Options:
   --data-dir DIR   Directory that holds the archive. Required.
   --listen ADDR    Address to listen on. Default: ` + defaultListen + `
-  --key-file PATH  Key for stored IMAP passwords. Required for collection.
+  --key-file PATH  Key file for stored IMAP passwords (or MAILARKIV_KEY_FILE). Required for collection.
+  --stdout         Write a new key to standard output instead of a file.
   --source LABEL   Label for an import's history entries, such as the archiver's name.
 
 The account commands ask for the password. Without a terminal, they read one

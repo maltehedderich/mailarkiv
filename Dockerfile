@@ -46,18 +46,17 @@ COPY frontend/ frontend/
 ARG VERSION=""
 RUN MAILARKIV_VERSION="$VERSION" mise run server:build
 
-# Distroless has no shell, so the volume directories are made here.
+# Distroless has no shell, so the data volume directory is made here.
 FROM base AS dirs
-RUN mkdir -p /out/data /out/key
+RUN mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 # The server starts the search program from its own directory.
 COPY --from=server /src/bin/mailarkiv /usr/local/bin/mailarkiv
 COPY --from=search /src/bin/mailarkiv-search /usr/local/bin/mailarkiv-search
 # A new named volume copies this owner and mode, so only the service user can
-# read it. COPY would otherwise make the directories 0755.
+# read it. COPY would otherwise make the directory 0755.
 COPY --from=dirs --chown=65532:65532 --chmod=0700 /out/data /data
-COPY --from=dirs --chown=65532:65532 --chmod=0700 /out/key /etc/mailarkiv
 LABEL org.opencontainers.image.title="MailArkiv" \
       org.opencontainers.image.description="A self-hosted email archive with IMAP collection, EML import, full-text search, and export through a web interface." \
       org.opencontainers.image.source="https://github.com/maltehedderich/mailarkiv" \
@@ -67,5 +66,6 @@ VOLUME ["/data"]
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/mailarkiv"]
 # serve's default address, 127.0.0.1, can't be reached through a published
-# port. Add --key-file /etc/mailarkiv/mailarkiv.key to collect over IMAP.
+# port. Mount a read-only secret key file and set MAILARKIV_KEY_FILE (or pass
+# --key-file) to collect over IMAP.
 CMD ["serve", "--data-dir", "/data", "--listen", ":8080"]
