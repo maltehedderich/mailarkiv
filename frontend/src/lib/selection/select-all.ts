@@ -1,5 +1,6 @@
 import {
   selectAllMessages,
+  selectAllProcessingProblems,
   selectAllResults,
   type Fetch,
   type SearchResult,
@@ -10,6 +11,7 @@ import {
   LIMIT_REASON,
   LIST_SCOPE,
   MAX_SELECTED,
+  PROBLEMS_SCOPE,
   searchScope,
   type Scope,
   type ScopeQuery,
@@ -33,12 +35,13 @@ export const NARROW_NOTE =
 const FAILED_REASON = "Select all didn't finish. Try again.";
 
 /**
- * What the page shows: the list with its total, null while it loads, or a
+ * What the page shows: a list with its total, null while it loads, or a
  * search with its answer. A search that failed or had nothing to search for
  * shows the list.
  */
 export type View =
   | { kind: "list"; total: number | null }
+  | { kind: "problems"; total: number | null }
   | { kind: "search"; query: ScopeQuery; result: SearchResult | null };
 
 export type SelectAllOffer =
@@ -48,10 +51,11 @@ export type SelectAllOffer =
   | { kind: "none" };
 
 export function selectAllOffer(view: View): SelectAllOffer {
-  if (view.kind === "list") {
+  if (view.kind !== "search") {
     const { total } = view;
+    const scope = view.kind === "list" ? LIST_SCOPE : PROBLEMS_SCOPE;
     return total !== null && total > 0 && total <= MAX_SELECTED
-      ? { kind: "offered", scope: LIST_SCOPE, total }
+      ? { kind: "offered", scope, total }
       : { kind: "none" };
   }
   if (view.result?.kind !== "ok") return { kind: "none" };
@@ -96,10 +100,13 @@ export async function selectAll(
   }
 }
 
-/** The list answers as a search with nothing to search for would. */
+/** Either list answers as a search with nothing to search for would. */
 async function ask(scope: Scope, fetch: Fetch): Promise<SearchSelection> {
   if (scope.kind === "search") return selectAllResults(scope.query, fetch);
-  const result = await selectAllMessages(fetch);
+  const result =
+    scope.kind === "problems"
+      ? await selectAllProcessingProblems(fetch)
+      : await selectAllMessages(fetch);
   return result.kind === "ok"
     ? {
         kind: "ok",

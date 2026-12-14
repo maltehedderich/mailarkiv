@@ -14,6 +14,7 @@ import {
   LIMIT_REASON,
   LIST_SCOPE,
   MAX_SELECTED,
+  PROBLEMS_SCOPE,
   sameScope,
   searchScope,
   Selection,
@@ -131,7 +132,10 @@ describe("scope", () => {
       ),
     ).toBe(false);
     expect(sameScope(search, LIST_SCOPE)).toBe(false);
+    expect(sameScope(search, PROBLEMS_SCOPE)).toBe(false);
+    expect(sameScope(LIST_SCOPE, PROBLEMS_SCOPE)).toBe(false);
     expect(sameScope(LIST_SCOPE, { kind: "list" })).toBe(true);
+    expect(sameScope(PROBLEMS_SCOPE, { kind: "problems" })).toBe(true);
   });
 });
 
@@ -256,6 +260,18 @@ describe("what keeps the selection", () => {
     expect(after.ids).toEqual([4]);
   });
 
+  it("keeps its processing-problems scope across a reload", () => {
+    const before = new Selection();
+    before.show(PROBLEMS_SCOPE);
+    before.toggle(4, 1_500);
+
+    const after = new Selection();
+
+    expect(after.scope).toEqual(PROBLEMS_SCOPE);
+    after.show(PROBLEMS_SCOPE);
+    expect(after.ids).toEqual([4]);
+  });
+
   it("stays when the same list or search shows again, on any page", () => {
     const query = searchFor({ words: "invoice" });
     const selection = new Selection();
@@ -359,6 +375,30 @@ describe("another list or search on screen", () => {
     expect(selection.scope).toEqual(LIST_SCOPE);
     expect(selection.ids).toEqual([7]);
     expect(new Selection().ids).toEqual([7]);
+  });
+
+  it("keeps Messages and Processing problems separate until one changes", () => {
+    const selection = new Selection();
+    selection.show(PROBLEMS_SCOPE);
+    selection.toggle(4, 1_500);
+
+    selection.show(LIST_SCOPE);
+    expect(selection.count).toBe(0);
+    expect(selection.has(4)).toBe(false);
+
+    // Back to Processing problems still has the selection.
+    selection.show(PROBLEMS_SCOPE);
+    expect(selection.ids).toEqual([4]);
+
+    // Selecting on Messages replaces it.
+    selection.show(LIST_SCOPE);
+    selection.toggle(9, 2_000);
+    expect(selection.scope).toEqual(LIST_SCOPE);
+    expect(selection.ids).toEqual([9]);
+
+    selection.show(PROBLEMS_SCOPE);
+    expect(selection.count).toBe(0);
+    expect(selection.has(9)).toBe(false);
   });
 });
 
@@ -531,6 +571,48 @@ describe("Select all", () => {
     expect(selection.count).toBe(0);
   });
 
+  it("takes every message on Processing problems from its endpoint", async () => {
+    const selection = new Selection();
+    selection.show(PROBLEMS_SCOPE);
+    const urls: string[] = [];
+    const fetch: Fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          messages: [
+            { id: 19, size: 1_200 },
+            { id: 11, size: 800 },
+          ],
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "MailArkiv-Response": "1",
+          },
+        },
+      );
+    };
+
+    expect(await selectAll(selection, PROBLEMS_SCOPE, fetch)).toBe("done");
+    expect(urls).toEqual(["/api/processing-problems/ids"]);
+    expect(selection.scope).toEqual(PROBLEMS_SCOPE);
+    expect(selection.ids).toEqual([19, 11]);
+    expect(selection.totalSize).toBe(2_000);
+    expect(selection.refusal).toBeNull();
+  });
+
+  it("says one export's limit when Processing problems grew past it", async () => {
+    const selection = new Selection();
+    selection.show(PROBLEMS_SCOPE);
+
+    const fetch = answering(409, { error: "too_many_messages", total: 10_044 });
+    expect(await selectAll(selection, PROBLEMS_SCOPE, fetch)).toBe("done");
+
+    expect(selection.refusal?.reason).toBe(LIMIT_REASON);
+    expect(selection.count).toBe(0);
+  });
+
   it("takes the list from a search with nothing to search for", async () => {
     const scope = searchScope(searchFor({ words: "invoice" }));
     const selection = new Selection();
@@ -590,6 +672,26 @@ describe("what Select all offers", () => {
       expect(selectAllOffer({ kind: "list", total }), String(total)).toEqual({
         kind: "none",
       });
+    }
+  });
+
+  it("is offered for Processing problems with 1 to 10,000 messages, and not past 10,000", () => {
+    expect(selectAllOffer({ kind: "problems", total: 44 })).toEqual({
+      kind: "offered",
+      scope: PROBLEMS_SCOPE,
+      total: 44,
+    });
+    expect(selectAllOffer({ kind: "problems", total: 10_000 })).toEqual({
+      kind: "offered",
+      scope: PROBLEMS_SCOPE,
+      total: 10_000,
+    });
+    expect(selectAllOffer({ kind: "problems", total: 1 }).kind).toBe("offered");
+    for (const total of [0, 10_001, null]) {
+      expect(
+        selectAllOffer({ kind: "problems", total }),
+        String(total),
+      ).toEqual({ kind: "none" });
     }
   });
 

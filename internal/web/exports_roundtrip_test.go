@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -195,4 +197,43 @@ func importAnswerOf(t *testing.T, h *harness, session func(*http.Request), conte
 		t.Fatalf("body isn't JSON: %q: %v", body, err)
 	}
 	return answer
+}
+
+// A message whose header can't be read, collected from a mailbox and marked
+// unreadable with no parsed summary, exports byte for byte with a valid
+// manifest entry.
+func TestExportUnreadableWithoutHeaders(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "mailparse", "testdata", "malformed", "unreadable-header.eml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	double := newMailbox(t)
+	if _, err := double.AddRawMessage("INBOX", raw, testNow); err != nil {
+		t.Fatal(err)
+	}
+	h, admin := started(t, double)
+	body := sourceBody(t, double)
+	body["folders"] = []string{"INBOX"}
+	sourceID := h.addOverHTTP(t, admin, body)
+	h.waitUntilWaiting(t, admin, sourceID)
+
+	id := h.messageIDs(t, admin)[hashOf(raw)]
+	h.recordProcessed(t, id, unreadable())
+
+	response, listBody := h.do(t, http.MethodGet, "/api/processing-problems/ids", admin)
+	assertJSONResponse(t, response, listBody, http.StatusOK,
+		`{"messages":`+sizesJSON([]sized{{id, len(raw)}})+`}`)
+
+	file := h.fetchExport(t, admin, h.startExport(t, admin, id))
+	result := exporttest.Check(t, file)
+	if len(result.Messages) != 1 || !bytes.Equal(result.Messages[0], raw) {
+		t.Fatalf("exported bytes = %q, want %q", result.Messages, raw)
+	}
+	entry := result.Manifest.Messages[0]
+	wantPath := "messages/" + hashOf(raw) + ".eml"
+	if entry.MessageID != id || entry.SHA256 != hashOf(raw) || entry.Size != int64(len(raw)) ||
+		entry.Status != "exported" || entry.Path == nil || *entry.Path != wantPath || len(entry.History) != 1 {
+		t.Fatalf("manifest entry = %+v, want exported message %d at %s with 1 history entry", entry, id, wantPath)
+	}
 }

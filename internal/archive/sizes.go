@@ -18,24 +18,42 @@ type MessageSize struct {
 // ListSizes returns every message's ID and size in list order, and the
 // total. When the total is larger than limit, it returns only the total.
 func (a *Archive) ListSizes(ctx context.Context, limit int) ([]MessageSize, int, error) {
+	messages, total, err := a.listSizes(ctx, limit, "1")
+	if err != nil {
+		return nil, 0, fmt.Errorf("list message sizes: %w", err)
+	}
+	return messages, total, nil
+}
+
+// ProblemSizes is ListSizes with only the messages processed with problems or
+// that couldn't be read.
+func (a *Archive) ProblemSizes(ctx context.Context, limit int) ([]MessageSize, int, error) {
+	messages, total, err := a.listSizes(ctx, limit, withProblems)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list processing problem sizes: %w", err)
+	}
+	return messages, total, nil
+}
+
+// listSizes reads the ID and size of every message that matches where, a
+// constant condition on message m, in list order. When the total is larger
+// than limit, it returns only the total.
+func (a *Archive) listSizes(ctx context.Context, limit int, where string) ([]MessageSize, int, error) {
 	var messages []MessageSize
 	var total int
 	// One read transaction, so the total and the list agree.
 	err := sqlitedb.InTx(ctx, a.db.Reader, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM message").Scan(&total); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM message m WHERE "+where).Scan(&total); err != nil {
 			return err
 		}
 		if total > limit {
 			return nil
 		}
 		var err error
-		messages, err = scanSizes(tx.QueryContext(ctx, "SELECT m.id, m.size FROM message m "+listOrder))
+		messages, err = scanSizes(tx.QueryContext(ctx, "SELECT m.id, m.size FROM message m WHERE "+where+" "+listOrder))
 		return err
 	})
-	if err != nil {
-		return nil, 0, fmt.Errorf("list message sizes: %w", err)
-	}
-	return messages, total, nil
+	return messages, total, err
 }
 
 // Sizes returns the ID and size of each of ids that names a message, in the

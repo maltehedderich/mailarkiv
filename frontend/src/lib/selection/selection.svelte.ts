@@ -15,6 +15,7 @@ export {
   LIMIT_REASON,
   LIST_SCOPE,
   MAX_SELECTED,
+  PROBLEMS_SCOPE,
   SELECTION_KEY,
   sameScope,
   searchScope,
