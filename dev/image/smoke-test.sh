@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs the release image the way docs/OPERATIONS.md tells operators to: an
-# account and a key on fresh volumes, then serve with a read-only root file
-# system and no capabilities. Checks that the server reports the expected
-# version, starts the search program, serves the interface and a sign-in, and
-# stops cleanly on SIGTERM.
+# account on a fresh data volume and a read-only mounted secret key file, then
+# serve with a read-only root file system and no capabilities. Checks that the
+# server reports the expected version, loads the key file, starts the search
+# program, serves the interface and a sign-in, and stops cleanly on SIGTERM.
 #
 # Usage: dev/image/smoke-test.sh IMAGE EXPECTED_VERSION
 set -euo pipefail
@@ -17,7 +17,10 @@ expected_version=$2
 
 name="mailarkiv-smoke-$$"
 data_volume="$name-data"
-key_volume="$name-key"
+key_dir=$(mktemp -d)
+chmod 0700 "$key_dir"
+key_file="$key_dir/mailarkiv.key"
+headers_file="$key_dir/headers"
 address="smoke@example.com"
 password="smoke-test-password"
 
@@ -28,7 +31,8 @@ cleanup() {
     docker logs "$name" >&2 || true
   fi
   docker rm --force "$name" >/dev/null 2>&1 || true
-  docker volume rm --force "$data_volume" "$key_volume" >/dev/null 2>&1 || true
+  docker volume rm --force "$data_volume" >/dev/null 2>&1 || true
+  rm -rf "$key_dir"
   exit "$status"
 }
 trap cleanup EXIT
@@ -47,23 +51,25 @@ case "$user" in
 esac
 
 docker volume create "$data_volume" >/dev/null
-docker volume create "$key_volume" >/dev/null
-mounts=(
-  --mount "type=volume,src=$data_volume,dst=/data"
-  --mount "type=volume,src=$key_volume,dst=/etc/mailarkiv"
-)
 
-printf '%s\n' "$password" | docker run --rm --interactive "${mounts[@]}" "$image" \
+printf '%s\n' "$password" | docker run --rm --interactive \
+  --mount "type=volume,src=$data_volume,dst=/data" "$image" \
   account create --data-dir /data "$address" >/dev/null ||
   fail "account create was refused"
-docker run --rm "${mounts[@]}" "$image" \
-  key create --data-dir /data /etc/mailarkiv/mailarkiv.key >/dev/null ||
-  fail "key create was refused"
 
-docker run --detach --name "$name" "${mounts[@]}" \
+# Write the key into a 0700 temp directory; mode 0444 lets container user 65532
+# read the single-file bind mount without sudo on Linux runners.
+docker run --rm "$image" key create --stdout >"$key_file" ||
+  fail "key create --stdout was refused"
+chmod 0444 "$key_file"
+
+docker run --detach --name "$name" \
+  --mount "type=volume,src=$data_volume,dst=/data" \
+  --mount "type=bind,src=$key_file,dst=/run/secrets/mailarkiv_key,readonly" \
+  --env MAILARKIV_KEY_FILE=/run/secrets/mailarkiv_key \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --publish 127.0.0.1::8080 \
-  "$image" serve --data-dir /data --listen :8080 --key-file /etc/mailarkiv/mailarkiv.key >/dev/null
+  "$image" >/dev/null
 
 # The search line shows that the search program sits beside the server and
 # runs under these restrictions.
@@ -93,14 +99,23 @@ address_port=$(docker port "$name" 8080/tcp)
 address_port=${address_port%%$'\n'*}
 status=$(curl --silent --output /dev/null --write-out '%{http_code}' "http://$address_port/")
 [ "$status" = 200 ] || fail "GET / answered $status, want 200"
-status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+status=$(curl --silent --output /dev/null --dump-header "$headers_file" --write-out '%{http_code}' \
   --header 'Content-Type: application/json' \
   --data "{\"email\":\"$address\",\"password\":\"$password\"}" \
   "http://$address_port/api/session")
 [ "$status" = 204 ] || fail "sign-in answered $status, want 204"
 
+# Read the Secure session cookie from the response headers: curl's cookie jar
+# won't send Secure cookies over plain HTTP.
+session_cookie=$(tr -d '\r' <"$headers_file" | sed -n 's/^[Ss]et-[Cc]ookie:[[:space:]]*\(__Host-mailarkiv_session=[^;]*\).*/\1/p')
+[ -n "$session_cookie" ] || fail "sign-in didn't set the session cookie"
+sources=$(curl --silent --fail --header "Cookie: $session_cookie" "http://$address_port/api/sources") ||
+  fail "GET /api/sources failed"
+grep -qF '"collection":"available"' <<<"$sources" ||
+  fail "GET /api/sources didn't report collection available: $sources"
+
 docker stop "$name" >/dev/null
 code=$(docker container inspect --format '{{.State.ExitCode}}' "$name")
 [ "$code" = 0 ] || fail "the server exited with $code after SIGTERM, want 0"
 
-echo "Smoke test passed: $image reports $expected_version, searches, serves, and stops cleanly."
+echo "Smoke test passed: $image reports $expected_version, collects, searches, serves, and stops cleanly."

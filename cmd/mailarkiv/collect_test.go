@@ -113,7 +113,12 @@ func TestUsageIncludesCollection(t *testing.T) {
 	if !strings.Contains(stderr, "Usage:") {
 		t.Fatalf("stderr holds no usage text: %q", stderr)
 	}
-	for _, command := range []string{"mailarkiv key create --data-dir DIR PATH", "--key-file PATH"} {
+	for _, command := range []string{
+		"mailarkiv key create --data-dir DIR PATH",
+		"mailarkiv key create --stdout",
+		"--key-file PATH",
+		"MAILARKIV_KEY_FILE",
+	} {
 		if !strings.Contains(stderr, command) {
 			t.Errorf("the usage text is missing %q:\n%s", command, stderr)
 		}

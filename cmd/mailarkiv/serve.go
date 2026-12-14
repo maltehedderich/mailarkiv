@@ -43,6 +43,9 @@ const (
 
 	// searchProgram is found in the server binary's directory.
 	searchProgram = "mailarkiv-search"
+
+	// keyFileEnv holds a key file path when --key-file isn't given.
+	keyFileEnv = "MAILARKIV_KEY_FILE"
 )
 
 // Startup causes, logged in the "cause" field when the server refuses to
@@ -59,7 +62,7 @@ const (
 // serveOptions are serve's settings besides the data directory.
 type serveOptions struct {
 	listen string
-	// key is nil without --key-file.
+	// key is nil when neither --key-file nor MAILARKIV_KEY_FILE is set.
 	key *passwordkey.Key
 }
 
@@ -88,9 +91,15 @@ func serve(args []string) int {
 	}
 
 	// Before the lock, so a bad key fails fast and touches nothing else.
+	keyPath := os.Getenv(keyFileEnv)
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "key-file" {
+			keyPath = *keyFile
+		}
+	})
 	options := serveOptions{listen: *listen}
-	if *keyFile != "" {
-		loaded, reason, err := loadKey(*dataDir, *keyFile)
+	if keyPath != "" {
+		loaded, reason, err := loadKey(*dataDir, keyPath)
 		if err != nil {
 			fields := []any{"cause", causeKey, "reason", reason}
 			// An invalid file's error would describe its content, so the

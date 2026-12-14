@@ -1,6 +1,6 @@
 # ADR 0008: Encrypt IMAP passwords with AES-256-GCM and a key file
 
-**Status:** Adopted, 2026-11-10
+**Status:** Adopted, 2026-11-10 (amended 2026-12-13)
 
 ## Context
 
@@ -21,9 +21,9 @@ Constitution principle IV prefers the standard library. Go's `crypto/cipher` off
 
 **Nonces:** NIST SP 800-38D allows 2^32 encryptions under one key with random 96-bit nonces. An installation seals a few thousand passwords at most.
 
-**Creating the key:** `mailarkiv key create --data-dir DIR PATH` writes the file with `O_CREATE|O_EXCL` and mode 0600, fsyncs the file and its directory, and prints the path. It never replaces a file, because a replaced key makes every stored password unreadable. It removes a partly written file and doesn't create a missing parent directory.
+**Creating the key:** `mailarkiv key create --data-dir DIR PATH` writes the file with `O_CREATE|O_EXCL` and mode 0600, fsyncs the file and its directory, and prints the path. It never replaces a file, because a replaced key makes every stored password unreadable. It removes a partly written file and doesn't create a missing parent directory. For secret stores and container workflows where no writable volume is mounted, `mailarkiv key create --stdout` writes the same 62-byte key line to standard output with no `--data-dir` or path argument.
 
-**Loading the key:** `serve --key-file PATH` refuses to start, with cause `key`, if the file is missing, unreadable, larger than 1 KiB, or not exactly the key line. It doesn't check the file's mode, because container secrets are often mounted readable by everyone in the container. No error message includes the file's content.
+**Loading the key:** `serve` reads the key path from `--key-file PATH`, or from `MAILARKIV_KEY_FILE` when `--key-file` isn't passed (`--key-file` takes precedence; an explicit `--key-file ""` clears it). `MAILARKIV_KEY_FILE` holds only the path to a key file, not the key itself, so containers can mount a read-only secret file and keep the image's default `CMD`. `serve` refuses to start, with cause `key`, if the file is missing, unreadable, larger than 1 KiB, or not the key line. A single trailing `\n` or `\r\n` is optional, because container secret stores and Kubernetes `stringData` often omit or normalize the final newline; bare `\r`, extra lines, and extra spaces are still refused. `serve` doesn't check the file's mode, because container secrets are often mounted readable by everyone in the container. No error message includes the key path or the file's content, so pasting a key into `MAILARKIV_KEY_FILE` can't leak it to the log.
 
 **Where the key may live:** Both commands make the data directory and the key path absolute, resolve symbolic links, and refuse a key path equal to or under the data directory. A path that doesn't exist yet resolves through its longest existing parent. A plain prefix check would miss `data/../data/key` and a symbolic link into the data directory.
 

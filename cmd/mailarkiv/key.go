@@ -34,8 +34,30 @@ func key(args []string) int {
 	flags := flag.NewFlagSet("key create", flag.ContinueOnError)
 	flags.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	dataDir := flags.String("data-dir", "", "")
+	toStdout := flags.Bool("stdout", false, "")
 	if err := flags.Parse(args[1:]); err != nil {
 		return exitBadArgs
+	}
+	dataDirSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "data-dir" {
+			dataDirSet = true
+		}
+	})
+	if *toStdout {
+		if dataDirSet || flags.NArg() != 0 {
+			return badArgs()
+		}
+		line, err := passwordkey.Generate()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, msgKeyNotWritten+"\n", err)
+			return exitFailed
+		}
+		if _, err := os.Stdout.WriteString(line); err != nil {
+			fmt.Fprintf(os.Stderr, msgKeyNotWritten+"\n", err)
+			return exitFailed
+		}
+		return 0
 	}
 	if *dataDir == "" || flags.NArg() != 1 {
 		return badArgs()

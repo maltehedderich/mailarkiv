@@ -43,6 +43,8 @@ func buildAndRun(m *testing.M) int {
 	// Children inherit this mask. A binary that stopped setting its own would
 	// then create world-readable files, and the tests would see them.
 	syscall.Umask(0o022)
+	// Isolate process tests from a key file set in the caller's environment.
+	_ = os.Unsetenv(keyFileEnv)
 
 	dir, err := os.MkdirTemp("", "mailarkiv-binary-")
 	if err != nil {
