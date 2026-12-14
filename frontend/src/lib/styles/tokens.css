@@ -53,7 +53,7 @@
   --sidebar-width: 224px;
   --tab-bar-height: 44px;
   --content-width: 880px;
-  /* The Messages view's column, wider because its four columns need it. */
+  /* The Messages view's column, wider because its five columns need it. */
   --list-width: 1120px;
   --drawer-width: 440px;
   /* The message sheet: a mail body at reading width, with the list's sender

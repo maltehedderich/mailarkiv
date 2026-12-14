@@ -88,7 +88,8 @@ function stepButton(sheet: Locator, direction: "Previous" | "Next") {
 function rowFills(list: Locator): Promise<{ name: string; fill: string }[]> {
   return list.getByRole("listitem").evaluateAll((items) =>
     items.map((item) => ({
-      name: item.querySelector("a")?.getAttribute("aria-label") ?? "",
+      name:
+        item.querySelector("a[aria-label]")?.getAttribute("aria-label") ?? "",
       fill: getComputedStyle(item).backgroundColor,
     })),
   );

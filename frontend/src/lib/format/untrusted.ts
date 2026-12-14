@@ -17,6 +17,27 @@ export interface DisplayText {
   end: TextPart[];
 }
 
+export interface FittedText {
+  /** Start had no room for a character and "…", so only the ending shows. */
+  startHidden: boolean;
+  shownStart: TextPart[];
+  hiddenStart: TextPart[];
+  shownEnd: TextPart[];
+  hiddenEnd: TextPart[];
+  /** Uncut width in px, kept on a sizer so flex layouts remember the demand. */
+  naturalWidth: number;
+}
+
+export interface TextMeasure {
+  /** Width in px of a horizontal ellipsis in the element's font. */
+  ellipsis(): number;
+  /** Width in px of parts rendered on one line without wrapping. */
+  width(parts: TextPart[]): number;
+}
+
+/** Tolerance in px so subpixel measurement noise doesn't cut text that fits. */
+const FIT_EPSILON = 0.05;
+
 /** Character clusters kept at the end of long text. */
 const ENDING = 12;
 /** The most clusters the ending grows to, so a cut can avoid reordering. */
@@ -55,6 +76,164 @@ export function displayParts(start: string, end = ""): DisplayText {
   const endParts = toParts(segment(end));
   const text = [...startParts, ...endParts].map((part) => part.text).join("");
   return { text, start: startParts, end: endParts };
+}
+
+interface TextUnit {
+  part: TextPart;
+  isSpace: boolean;
+}
+
+/**
+ * Splits display into visible and hidden parts that fit within available px,
+ * or returns null when the whole text fits without cutting.
+ *
+ * Cuts fall only between grapheme clusters and whole code badges, never inside
+ * one, and drop spaces adjacent to the "…". A split start with no room for at
+ * least one unit and "…" beside the ending gives way completely, and a long
+ * ending then loses its front behind "…".
+ */
+export function fitDisplayText(
+  display: DisplayText,
+  available: number,
+  measure: TextMeasure,
+): FittedText | null {
+  if (available <= 0) return null;
+  const fullStart = display.start.length > 0 ? measure.width(display.start) : 0;
+  const fullEnd = display.end.length > 0 ? measure.width(display.end) : 0;
+  const naturalWidth = fullStart + fullEnd;
+  if (naturalWidth <= available + FIT_EPSILON) return null;
+
+  const ellipsisWidth = measure.ellipsis();
+
+  if (display.end.length > 0) {
+    // Keep the ending whole while at least one start unit and "…" fit beside it.
+    if (display.start.length > 0 && available - fullEnd >= ellipsisWidth) {
+      const units = splitUnits(display.start);
+      const budget = available - fullEnd - ellipsisWidth;
+      let count = maxPrefix(units, budget, measure);
+      while (count > 0 && units[count - 1].isSpace) count--;
+      if (count > 0) {
+        return {
+          startHidden: false,
+          shownStart: joinUnits(units.slice(0, count)),
+          hiddenStart: joinUnits(units.slice(count)),
+          shownEnd: display.end,
+          hiddenEnd: [],
+          naturalWidth,
+        };
+      }
+    }
+
+    // No room for a cut start beside the ending: drop the start altogether.
+    if (fullEnd <= available + FIT_EPSILON) {
+      return {
+        startHidden: true,
+        shownStart: [],
+        hiddenStart: display.start,
+        shownEnd: display.end,
+        hiddenEnd: [],
+        naturalWidth,
+      };
+    }
+
+    const endUnits = splitUnits(display.end);
+    const budget = available - ellipsisWidth;
+    let suffix = maxSuffix(endUnits, budget, measure);
+    while (suffix > 0 && endUnits[endUnits.length - suffix].isSpace) suffix--;
+    const cut = endUnits.length - suffix;
+    return {
+      startHidden: true,
+      shownStart: [],
+      hiddenStart: display.start,
+      shownEnd: joinUnits(endUnits.slice(cut)),
+      hiddenEnd: joinUnits(endUnits.slice(0, cut)),
+      naturalWidth,
+    };
+  }
+
+  const units = splitUnits(display.start);
+  const budget = available - ellipsisWidth;
+  let count = maxPrefix(units, budget, measure);
+  while (count > 0 && units[count - 1].isSpace) count--;
+  return {
+    startHidden: false,
+    shownStart: joinUnits(units.slice(0, count)),
+    hiddenStart: joinUnits(units.slice(count)),
+    shownEnd: [],
+    hiddenEnd: [],
+    naturalWidth,
+  };
+}
+
+function splitUnits(parts: TextPart[]): TextUnit[] {
+  const units: TextUnit[] = [];
+  for (const part of parts) {
+    if (part.kind === "code") {
+      units.push({ part, isSpace: false });
+      continue;
+    }
+    for (const cluster of segment(part.text)) {
+      units.push({
+        part: { kind: "text", text: cluster },
+        isSpace: /^\s+$/u.test(cluster),
+      });
+    }
+  }
+  return units;
+}
+
+function joinUnits(units: TextUnit[]): TextPart[] {
+  const parts: TextPart[] = [];
+  for (const { part } of units) {
+    const last = parts.at(-1);
+    if (part.kind === "text" && last?.kind === "text") {
+      parts[parts.length - 1] = { kind: "text", text: last.text + part.text };
+    } else {
+      parts.push(part);
+    }
+  }
+  return parts;
+}
+
+function maxPrefix(
+  units: TextUnit[],
+  budget: number,
+  measure: TextMeasure,
+): number {
+  if (budget <= 0 || units.length === 0) return 0;
+  let lo = 0;
+  let hi = units.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (measure.width(joinUnits(units.slice(0, mid))) <= budget + FIT_EPSILON) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+function maxSuffix(
+  units: TextUnit[],
+  budget: number,
+  measure: TextMeasure,
+): number {
+  if (budget <= 0 || units.length === 0) return 0;
+  let lo = 0;
+  let hi = units.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (
+      measure.width(joinUnits(units.slice(units.length - mid))) <=
+      budget + FIT_EPSILON
+    ) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
 }
 
 function segment(value: string): string[] {

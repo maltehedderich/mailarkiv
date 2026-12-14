@@ -918,7 +918,7 @@ test("the Messages list lays out its rows at each width", async ({ page }) => {
     await test.step(`at ${width} px beside the sidebar, a row shows its whole name`, async () => {
       await page.setViewportSize({ width, height: 800 });
       const boxes = await row.evaluate((item) => {
-        const link = item.querySelector("a") as HTMLElement;
+        const link = item.querySelector("a[aria-label]") as HTMLElement;
         const text = document.createRange();
         text.selectNodeContents(link);
         const box = (rect: DOMRect) => ({

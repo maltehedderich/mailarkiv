@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { senderDisplay } from "./sender";
+import { senderDisplay, senderSpoken, senderTitle } from "./sender";
 
 // A sender is untrusted text in two parts. The name may hold "@" and "<", so
 // the parts stay apart, and the address keeps its domain in view.
@@ -176,5 +176,102 @@ describe("senderDisplay", () => {
       kind: "missing",
       text: "(no sender)",
     });
+  });
+});
+
+describe("senderSpoken", () => {
+  test("reads name, address, and further-address count on one line", () => {
+    expect(
+      senderSpoken(
+        senderDisplay({
+          name: "Anna Schmidt",
+          address: "anna@example.com",
+          more: 2,
+        }),
+      ),
+    ).toBe("From Anna Schmidt, anna@example.com and 2 more");
+  });
+
+  test("reads an address alone without a comma", () => {
+    expect(
+      senderSpoken(
+        senderDisplay({ name: null, address: "anna@example.com", more: 0 }),
+      ),
+    ).toBe("From anna@example.com");
+  });
+
+  test("reads a missing sender as its placeholder", () => {
+    expect(senderSpoken(senderDisplay(null))).toBe("(no sender)");
+  });
+});
+
+describe("senderTitle", () => {
+  test("puts the full name and address on separate lines", () => {
+    expect(
+      senderTitle(
+        senderDisplay({
+          name: "Example Shop",
+          address: "noreply@icloud.com",
+          more: 0,
+        }),
+      ),
+    ).toBe("Example Shop\nnoreply@icloud.com");
+  });
+
+  test("includes further addresses after the address", () => {
+    expect(
+      senderTitle(
+        senderDisplay({
+          name: "Anna Schmidt",
+          address: "anna@example.com",
+          more: 2,
+        }),
+      ),
+    ).toBe("Anna Schmidt\nanna@example.com and 2 more");
+  });
+
+  test("shows only the address when there is no name or the name matches it", () => {
+    expect(
+      senderTitle(
+        senderDisplay({ name: null, address: "anna@example.com", more: 0 }),
+      ),
+    ).toBe("anna@example.com");
+    expect(
+      senderTitle(
+        senderDisplay({
+          name: "Anna@Example.com",
+          address: "anna@example.com",
+          more: 1,
+        }),
+      ),
+    ).toBe("anna@example.com and 1 more");
+  });
+
+  test("shows only the name when there is no address", () => {
+    expect(
+      senderTitle(
+        senderDisplay({
+          name: "Undisclosed recipients",
+          address: null,
+          more: 0,
+        }),
+      ),
+    ).toBe("Undisclosed recipients");
+  });
+
+  test("keeps control and bidi characters neutralized so a name can't fake a line break", () => {
+    expect(
+      senderTitle(
+        senderDisplay({
+          name: "Fake\n<ceo@example.com>\u202E",
+          address: "x@attacker.example",
+          more: 0,
+        }),
+      ),
+    ).toBe("FakeU+000A<ceo@example.com>U+202E\nx@attacker.example");
+  });
+
+  test("returns null for a missing sender", () => {
+    expect(senderTitle(senderDisplay(null))).toBeNull();
   });
 });

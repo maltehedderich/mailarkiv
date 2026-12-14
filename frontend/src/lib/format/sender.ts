@@ -36,6 +36,38 @@ export function senderDisplay(sender: Sender | null): SenderDisplay {
   };
 }
 
+/** One line for screen readers, so a cut address doesn't read as two words. */
+export function senderSpoken(shown: SenderDisplay): string {
+  if (shown.kind === "missing") return shown.text;
+  const who = [shown.name?.text, shown.address?.text]
+    .filter(Boolean)
+    .join(", ");
+  return shown.more === null ? `From ${who}` : `From ${who} ${shown.more}`;
+}
+
+/**
+ * Full sender for a row's hover title. Control characters are already codes,
+ * so the name can't contain a line break, which separates it from the address.
+ */
+export function senderTitle(shown: SenderDisplay): string | null {
+  if (shown.kind === "missing") return null;
+  const address =
+    shown.address === null
+      ? null
+      : shown.more === null
+        ? shown.address.text
+        : `${shown.address.text} ${shown.more}`;
+  if (shown.name !== null && address !== null) {
+    return `${shown.name.text}\n${address}`;
+  }
+  if (shown.name !== null) {
+    return shown.more === null
+      ? shown.name.text
+      : `${shown.name.text} ${shown.more}`;
+  }
+  return address;
+}
+
 // The last @, because a quoted local part such as "ceo@example.com" can hold
 // one, and a domain can't.
 function splitAddress(address: string): DisplayText {

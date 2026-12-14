@@ -177,7 +177,7 @@
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
-  /* The same four columns as Messages, so the same width. The header
+  /* The same five columns as Messages, so the same width. The header
      follows, because --header-inset reads this width. */
   main {
     --content-width: var(--list-width);

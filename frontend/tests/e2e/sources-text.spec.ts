@@ -60,11 +60,21 @@ async function expectPlainText(scope: Locator) {
 async function expectCut(scope: Locator) {
   const name = scope.locator("bdi", { hasText: LONG.slice(0, 40) }).first();
   await expect(name).toContainText(" Ende 2026");
-  const cut = await name.evaluate((bdi) => {
-    const start = bdi.querySelector(".start");
-    return start !== null && start.scrollWidth > start.clientWidth;
-  });
-  expect(cut, "the long folder name is cut").toBe(true);
+  await expect
+    .poll(
+      () =>
+        name.evaluate((bdi) => {
+          const start = bdi.querySelector(".start");
+          if (start === null) return false;
+          return (
+            start.querySelector(".rest") !== null ||
+            start.classList.contains("hidden") ||
+            start.scrollWidth > start.clientWidth
+          );
+        }),
+      { message: "the long folder name is cut" },
+    )
+    .toBe(true);
 }
 
 async function expectNothingRan(page: Page) {
