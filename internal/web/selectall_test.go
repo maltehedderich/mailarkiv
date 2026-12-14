@@ -243,3 +243,86 @@ func TestSelectAllThatTakesTooLong(t *testing.T) {
 	response, body := h.send(t, http.MethodPost, "/api/search/ids", strings.NewReader(idsBody(t, map[string]any{"words": "wochenplan"})), session)
 	assertJSONResponse(t, response, body, http.StatusUnprocessableEntity, `{"error":"search_took_too_long"}`)
 }
+
+// GET /api/processing-problems/ids answers with the ID and size of every
+// message on Processing problems, in list order, needs no search process, and
+// logs nothing.
+func TestSelectAllProcessingProblems(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, Routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+
+	response, body := h.do(t, http.MethodGet, "/api/processing-problems/ids", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"messages":[]}`)
+
+	read := mail("Gelesen")
+	broken := mail("Kaputt")
+	partly := mail("Teilweise")
+	waiting := mail("Wartet")
+	readID := h.importMail(t, session, read, "gelesen.eml")
+	brokenID := h.importMail(t, session, broken, "kaputt.eml")
+	partlyID := h.importMail(t, session, partly, "teilweise.eml")
+	h.importMail(t, session, waiting, "wartet.eml")
+
+	h.recordProcessed(t, readID, archive.ProcessingResult{
+		State: archive.Processed, ListDate: testNow.Add(time.Hour),
+		Summary: &archive.Summary{SenderAddress: text("sender@example.test"), Subject: text("Gelesen")},
+	})
+	h.recordProcessed(t, brokenID, unreadable())
+	h.recordProcessed(t, partlyID, archive.ProcessingResult{
+		State:    archive.ProcessedWithProblems,
+		ListDate: time.Date(2026, 11, 2, 8, 14, 55, 0, time.UTC),
+		Summary:  &archive.Summary{Subject: text("Teilweise")},
+		Problems: []archive.Problem{{Position: "2", Kind: "invalid_encoding"}},
+	})
+
+	logBefore := h.log.String()
+	// The unreadable message keeps its first archive time, newer than partly's Date.
+	want := []sized{{brokenID, len(broken)}, {partlyID, len(partly)}}
+	response, body = h.do(t, http.MethodGet, "/api/processing-problems/ids", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"messages":`+sizesJSON(want)+`}`)
+	if got := h.log.String(); got != logBefore {
+		t.Errorf("GET /api/processing-problems/ids logged %q", strings.TrimPrefix(got, logBefore))
+	}
+}
+
+// Past the limit, GET /api/processing-problems/ids answers only the problem
+// list's total, independent of how many messages the full list holds.
+func TestSelectAllProcessingProblemsPastTheLimit(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, Routes(), harnessOptions{selectLimit: 3})
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+
+	for i := range 2 {
+		id := h.archiveMail(t, datedMail("clean@example.test", 100+i))
+		h.recordProcessed(t, id, archive.ProcessingResult{
+			State: archive.Processed, ListDate: testNow, Summary: &archive.Summary{},
+		})
+	}
+	var problems []sized
+	for i := range 3 {
+		content := datedMail("problem@example.test", i)
+		id := h.archiveMail(t, content)
+		h.recordProcessed(t, id, archive.ProcessingResult{
+			State:    archive.ProcessedWithProblems,
+			ListDate: time.Date(2026, 10, 1, 0, i, 0, 0, time.UTC),
+			Summary:  &archive.Summary{},
+			Problems: []archive.Problem{{Position: "1", Kind: "unknown_charset"}},
+		})
+		problems = append(problems, sized{id, len(content)})
+	}
+	slices.Reverse(problems)
+
+	// 5 messages total passes the full list's limit, while 3 problems fits.
+	response, body := h.do(t, http.MethodGet, "/api/messages/ids", session)
+	assertJSONResponse(t, response, body, http.StatusConflict, `{"error":"too_many_messages","total":5}`)
+	response, body = h.do(t, http.MethodGet, "/api/processing-problems/ids", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"messages":`+sizesJSON(problems)+`}`)
+
+	fourth := h.archiveMail(t, datedMail("problem@example.test", 10))
+	h.recordProcessed(t, fourth, unreadable())
+	response, body = h.do(t, http.MethodGet, "/api/processing-problems/ids", session)
+	assertJSONResponse(t, response, body, http.StatusConflict, `{"error":"too_many_messages","total":4}`)
+}

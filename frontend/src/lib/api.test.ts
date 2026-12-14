@@ -24,6 +24,7 @@ import {
   resumeSource,
   searchMessages,
   selectAllMessages,
+  selectAllProcessingProblems,
   selectAllResults,
   SIGN_IN_TIMEOUT_MS,
   signIn,
@@ -3167,6 +3168,65 @@ describe("selectAllMessages", () => {
     ["a timeout", failing(timeout)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await selectAllMessages(fetch)).toEqual({ kind: "unavailable" });
+  });
+});
+
+describe("selectAllProcessingProblems", () => {
+  const messages = [
+    { id: 19, size: 8_192 },
+    { id: 11, size: 512 },
+  ];
+
+  test("reads every problem message's ID and size in list order", async () => {
+    const { fetch, calls } = answer(200, { messages });
+    expect(await selectAllProcessingProblems(fetch)).toEqual({
+      kind: "ok",
+      value: messages,
+    });
+    expect(calls[0].url).toBe("/api/processing-problems/ids");
+    expect(calls[0].init?.method).toBe("GET");
+    expect(calls[0].init?.body).toBeUndefined();
+  });
+
+  test("reads an empty problem list", async () => {
+    const { fetch } = answer(200, { messages: [] });
+    expect(await selectAllProcessingProblems(fetch)).toEqual({
+      kind: "ok",
+      value: [],
+    });
+  });
+
+  test("reads a list past the limit with its total", async () => {
+    const { fetch } = answer(409, {
+      error: "too_many_messages",
+      total: 10_044,
+    });
+    expect(await selectAllProcessingProblems(fetch)).toEqual({
+      kind: "too_many",
+      total: 10_044,
+    });
+  });
+
+  test("a marked 401 means the session ended", async () => {
+    const { fetch } = answer(401, { error: "no_session" });
+    expect(await selectAllProcessingProblems(fetch)).toEqual({
+      kind: "session_ended",
+    });
+  });
+
+  test.each([
+    ["an unmarked 200", answer(200, { messages }, { marked: false }).fetch],
+    ["no messages", answer(200, {}).fetch],
+    [
+      "a search's past-the-limit answer",
+      answer(409, { error: "too_many_results", total: 10_044 }).fetch,
+    ],
+    ["a server error", answer(500, { error: "internal_error" }).fetch],
+    ["a network error", failing(networkError)],
+  ])("%s is unavailable", async (_name, fetch) => {
+    expect(await selectAllProcessingProblems(fetch)).toEqual({
+      kind: "unavailable",
+    });
   });
 });
 

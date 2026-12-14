@@ -957,7 +957,21 @@ export type SearchSelection =
 export async function selectAllMessages(
   fetch: Fetch = globalThis.fetch,
 ): Promise<ListSelection> {
-  const reply = await send(fetch, "GET", "/api/messages/ids");
+  return selectAllFrom("/api/messages/ids", fetch);
+}
+
+/** Every message on Processing problems, for Select all. */
+export async function selectAllProcessingProblems(
+  fetch: Fetch = globalThis.fetch,
+): Promise<ListSelection> {
+  return selectAllFrom("/api/processing-problems/ids", fetch);
+}
+
+async function selectAllFrom(
+  path: string,
+  fetch: Fetch,
+): Promise<ListSelection> {
+  const reply = await send(fetch, "GET", path);
   if (reply.kind === "timed_out") return { kind: "unavailable" };
   if (reply.kind !== "answer") return reply;
   if (reply.status === 200) {

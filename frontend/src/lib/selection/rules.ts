@@ -16,9 +16,13 @@ export const SELECTION_KEY = "mailarkiv:selection";
 export type ScopeQuery = Omit<SearchQuery, "page">;
 
 /** The list or search a selection belongs to. */
-export type Scope = { kind: "list" } | { kind: "search"; query: ScopeQuery };
+export type Scope =
+  | { kind: "list" }
+  | { kind: "problems" }
+  | { kind: "search"; query: ScopeQuery };
 
 export const LIST_SCOPE: Scope = { kind: "list" };
+export const PROBLEMS_SCOPE: Scope = { kind: "problems" };
 
 /** A selection as stored: its scope and each message's size by ID. */
 export interface Stored {
@@ -56,7 +60,9 @@ export function searchScope(query: ScopeQuery): Scope {
 
 /** Fields in a fixed order, so the order an object was built in can't matter. */
 function scopeKey(scope: Scope): string {
-  if (scope.kind === "list") return '["list"]';
+  if (scope.kind === "list" || scope.kind === "problems") {
+    return JSON.stringify([scope.kind]);
+  }
   return JSON.stringify(["search", ...QUERY_FIELDS.map((f) => scope.query[f])]);
 }
 
@@ -97,6 +103,7 @@ export function decodeSelection(text: string): Stored | null {
 function readScope(value: unknown): Scope | null {
   if (!isRecord(value)) return null;
   if (value.kind === "list") return LIST_SCOPE;
+  if (value.kind === "problems") return PROBLEMS_SCOPE;
   if (value.kind !== "search" || !isRecord(value.query)) return null;
   const { query } = value;
   const texts = [
