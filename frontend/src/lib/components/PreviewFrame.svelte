@@ -48,6 +48,9 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-medium);
     background: var(--mail-surface);
+    /* Match the white --mail-surface instead of inheriting dark from :root,
+       so scrollbars and canvas matching stay light in the dark theme. */
+    color-scheme: light;
   }
 
   /* Keys go to the mail while it has focus, so the ring shows where they go,
