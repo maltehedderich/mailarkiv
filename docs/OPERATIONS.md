@@ -513,11 +513,11 @@ An export saves selected messages as one ZIP file, with each original's exact by
 
 ### Exporting
 
-Select rows in the list or in search results, then press **Export**. The browser saves the file into its own download list, and the page stays where it is.
+Select rows in Messages, in search results, or on Processing problems, then press **Export**. The browser saves the file into its own download list, and the page stays where it is.
 
 - One export holds 1 to 10,000 messages. The page refuses a selection past 10,000 and says why.
-- **Select all** takes every message of the list, or every result of a search, when there are 10,000 or fewer. It takes the messages that match at that moment. A search with more results says to narrow it. Messages that search results can't include yet aren't selected, and the page says so.
-- The selection belongs to one list or search in one tab. It lasts across pages, opening a message, other screens, and a reload. Clear, a changed search, and signing out empty it. Exporting doesn't.
+- **Select all** takes every message of Messages or Processing problems, or every result of a search, when there are 10,000 or fewer. It takes the messages that match at that moment. A search with more results says to narrow it. Messages that search results can't include yet aren't selected, and the page says so.
+- The selection belongs to one list or search in one tab, so selections on Messages, search results, and Processing problems stay separate. It lasts across pages, opening a message, other screens, and a reload. Clear, a changed search, selecting in another list, and signing out empty it. Exporting doesn't.
 - The file goes only to the session that started the export, once, and only if the browser asks for it within 60 seconds. MailArkiv writes the file as it sends it and keeps no copy.
 
 Before the download starts, MailArkiv checks that each selected original exists with its recorded size. If any doesn't, nothing downloads. The page names those messages with Stored original missing or Stored original damaged, and offers to export the others. Each failed original also shows on the status screen, as it does for a download.

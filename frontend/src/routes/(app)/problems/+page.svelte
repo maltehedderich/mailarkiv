@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
 
   import { goto, refreshAll } from "$app/navigation";
   import { page } from "$app/state";
@@ -10,15 +10,22 @@
   import ListHeader from "#lib/components/ListHeader.svelte";
   import MessageSheet from "#lib/components/MessageSheet.svelte";
   import MessageTable from "#lib/components/MessageTable.svelte";
+  import SelectAll from "#lib/components/SelectAll.svelte";
+  import SelectionBar from "#lib/components/SelectionBar.svelte";
   import { pageHref, pastTheEndHref, wantedPage } from "#lib/list/pages.js";
   import { ListSheet } from "#lib/list/sheet.svelte.js";
+  import { selectAllOffer } from "#lib/selection/select-all.js";
+  import {
+    PROBLEMS_SCOPE,
+    selection,
+  } from "#lib/selection/selection.svelte.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
 
   // The messages processing read only in part or couldn't read. It is the
-  // message list without search and import, so it pages, refreshes, and
-  // opens messages and histories the same way.
+  // message list without search, so it selects, exports, pages, refreshes,
+  // and opens messages and histories the same way.
 
   let { data }: PageProps = $props();
 
@@ -70,6 +77,30 @@
     await refreshAll();
     await data.messages;
   }
+
+  /** Whether the list shows, even as skeleton rows. */
+  const tableShown = $derived(
+    data.session.kind === "ok" &&
+      list?.kind !== "unavailable" &&
+      !(list?.kind === "ok" && list.value.total === 0),
+  );
+
+  // The selection reads as empty under another list or search than its own,
+  // and stays stored.
+  $effect.pre(() => {
+    untrack(() => selection.show(PROBLEMS_SCOPE));
+  });
+
+  // Select all takes the total the pager shows.
+  const offer = $derived(
+    selectAllOffer({
+      kind: "problems",
+      total:
+        tableShown && settled?.result.kind === "ok"
+          ? settled.result.value.total
+          : null,
+    }),
+  );
 
   const wanted = $derived(wantedPage(data.pageParam));
 
@@ -140,7 +171,11 @@
 </svelte:head>
 
 <main>
-  <ListHeader title="Processing problems" {pager} bind:heading />
+  <ListHeader title="Processing problems" {pager} bind:heading>
+    {#snippet actions()}
+      {#if offer.kind === "offered"}<SelectAll {offer} />{/if}
+    {/snippet}
+  </ListHeader>
 
   <div class="body">
     <p class="intro">
@@ -148,6 +183,9 @@
       original is kept as it arrived and downloads unchanged.
     </p>
 
+    {#if tableShown}
+      <SelectionBar oncleared={() => heading?.focus()} />
+    {/if}
     {#if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
     {:else if list?.kind === "ok" && list.value.total === 0}
@@ -158,6 +196,7 @@
           ? list.value.items
           : null}
         label="Processing problems"
+        selectable
       />
     {/if}
   </div>
