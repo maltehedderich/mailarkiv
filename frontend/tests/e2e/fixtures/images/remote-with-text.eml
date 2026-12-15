@@ -1,0 +1,16 @@
+From: Anna Schmidt <anna@example.test>
+To: admin@example.test
+Subject: Images and plain text
+Date: Tue, 10 Nov 2026 10:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=utf-8
+
+Newsletter with images from the internet. Read more: https://www.example.test/news
+--alt
+Content-Type: text/html; charset=utf-8
+
+<html><body><p>Newsletter with images from the internet.</p><img src="https://{{IMAGE_HOST}}/img/https.png" alt="Remote: https"><p><a href="https://www.example.test/news">Read more</a></p></body></html>
+--alt--

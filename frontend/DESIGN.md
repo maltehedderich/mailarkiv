@@ -43,7 +43,7 @@ Two OKLCH hues feed both themes: `--hue-neutral` (cool slate) and `--hue-accent`
 | `--text-3`                                  | Dates, column heads, fact labels, notes, next steps, short hashes |
 | `--text-4`                                  | Form input edges and neutral state dots. Never text               |
 | `--line`, `--line-strong`                   | Dividers, and edges of controls and mail boxes that don't need 3:1 contrast |
-| `--fill-1`                                  | Text inputs, drop zones, notice boxes, and row hover              |
+| `--fill-1`                                  | Text inputs, drop zones, notice boxes, the images band above a preview, and row hover |
 | `--fill-2`                                  | Control hover                                                     |
 | `--fill-3`                                  | Control press, the current nav item, and the row open in the sheet |
 | `--accent`                                  | Links (`global.css` sets it on every `<a>`)                       |
@@ -157,7 +157,7 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 | ------- | ---------------- | ----------------------------------------------------- |
 | Default | `button`         | Most actions                                          |
 | Primary | `button primary` | The view's main action. At most one per view          |
-| Ghost   | `button ghost`   | Clear, Close, Copy, Dismiss, and row icon links       |
+| Ghost   | `button ghost`   | Clear, Close, Copy, Dismiss, Why? and other disclosures that explain, and row icon links |
 | Icon    | add `icon-only`  | A square ghost or default button with an `aria-label` |
 | Large   | add `large`      | Forms, standalone pages, drawers, and dialogs         |
 
@@ -174,7 +174,16 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 
 A `field` label wraps a label line above its input. A view's main search field is the exception: a search icon at the input's start and the Search button beside it say what it is for, so its label is visually hidden and its placeholder repeats it in `--text-3`. No other field has a placeholder, because it is gone once someone types. A hint goes below the field in `--text-3` at label size, tied to the input with `aria-describedby`. When buttons share the field's row, they stay level with the input and the hint takes the whole row below them. A search field has no browser ×: its Clear button empties the words and the results together. An invalid field gets `aria-invalid="true"` and one line in `--state-bad-text` below it, linked with `aria-describedby`; after a refused submit, focus moves to the first such field. Focus styling overrides the invalid edge, so the active field still changes visibly.
 
-A notice above a form is a `--fill-1` box with `--radius-medium`: what happened in `--text-2`, then the next step in `--text-3`, then its action, if it has one. Once that action is done, as when images from the internet are loaded, one quiet line in `--text-3` takes the notice's place and its focus. An action's result goes below its submit button, or at the end of a drawer's body in a `role="status"`, so the fields never move.
+A notice above a form is a `--fill-1` box with `--radius-medium`: what happened in `--text-2`, then the next step in `--text-3`, then its action, if it has one. An action's result goes below its submit button, or at the end of a drawer's body in a `role="status"`, so the fields never move.
+
+A notice that offers an action about what a preview keeps from the internet, such as images from the internet, is one compact `--fill-1` band with `--radius-medium` above the preview. Other notices about the preview stay boxes.
+
+- The fact comes first, at body size in `--text-2`, after its Lucide icon in `--text-3`, with `--space-8` between them. The icon stays on the fact's first line.
+- A ghost Why? follows the fact, with its own padding for a gap, and opens the reason inside the band, below a `--line` rule that crosses it, with `aria-expanded` and `aria-controls`. The reason starts where the fact's text starts, so the icon hangs, and stays near 70 characters wide.
+- The action sits at the band's end, as far from the band's top, right, and bottom edges. Where the band is narrow, the fact takes the width beside the action and Why? moves under the fact, at its text's edge.
+- A finished action changes the fact in place to one quiet line in `--text-3`, and that line takes its focus. Both states keep the same room, so the preview never moves.
+
+A rule that always holds for a view, such as links not opening in a preview, is no notice. A ghost disclosure beside the view's switch asks the question, with a small Lucide icon, in `--text-3`, and opens its answer below the switch row: a paragraph at body size in `--text-3`, at most 72 characters wide, with no box. Where it starts a row, the disclosure is pulled in by its padding, so its icon lines up with the content's edge.
 
 ### Filter chips
 

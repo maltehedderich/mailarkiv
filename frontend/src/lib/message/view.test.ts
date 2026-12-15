@@ -100,24 +100,22 @@ describe("images from the internet", () => {
     const body = openBody(17, remote);
     expect(body.imagesLoaded).toBe(false);
     expect(frameAddress(body)).toBe("/api/messages/17/html");
-    expect(notices(body, remote).remoteImages).toBe(true);
+    expect(notices(body, remote).remoteImages).toBe("held");
   });
 
   test("load after the choice, and only then does the address ask for them", () => {
     const body = loadImages(openBody(17, remote));
     expect(body.imagesLoaded).toBe(true);
     expect(frameAddress(body)).toBe("/api/messages/17/html?images=1");
-    expect(notices(body, remote).remoteImages).toBe(false);
+    expect(notices(body, remote).remoteImages).toBe("loaded");
   });
 
   test("say they're loaded once loaded, and only beside the HTML", () => {
     const body = openBody(17, remote);
-    expect(notices(body, remote).remoteImagesLoaded).toBe(false);
+    expect(notices(body, remote).remoteImages).toBe("held");
     const loaded = loadImages(body);
-    expect(notices(loaded, remote).remoteImagesLoaded).toBe(true);
-    expect(notices(showBody(loaded, "text"), remote).remoteImagesLoaded).toBe(
-      false,
-    );
+    expect(notices(loaded, remote).remoteImages).toBe("loaded");
+    expect(notices(showBody(loaded, "text"), remote).remoteImages).toBeNull();
   });
 
   test("stay loaded while the view switches to the text and back", () => {
@@ -147,8 +145,26 @@ describe("images from the internet", () => {
 
   test("give no notice when the HTML has none", () => {
     const body = openBody(17, parsed());
-    expect(notices(body, parsed()).remoteImages).toBe(false);
-    expect(notices(loadImages(body), parsed()).remoteImagesLoaded).toBe(false);
+    expect(notices(body, parsed()).remoteImages).toBeNull();
+    expect(notices(loadImages(body), parsed()).remoteImages).toBeNull();
+  });
+});
+
+describe("links in the HTML", () => {
+  test("are noted while the HTML shows, with the plain text to find them in", () => {
+    const body = openBody(17, parsed());
+    expect(notices(body, parsed()).links).toBe("text");
+    expect(notices(showBody(body, "text"), parsed()).links).toBeNull();
+  });
+
+  test("point to the original when the message has no plain text", () => {
+    const htmlOnly = parsed({ text: null });
+    expect(notices(openBody(17, htmlOnly), htmlOnly).links).toBe("original");
+  });
+
+  test("aren't noted when there is no HTML", () => {
+    const textOnly = parsed({ html: null });
+    expect(notices(openBody(17, textOnly), textOnly).links).toBeNull();
   });
 });
 

@@ -23,14 +23,28 @@ export const NO_TEXT = "This message has no text.";
 
 export const REMOTE_IMAGES = {
   what: "Images from the internet aren't loaded.",
+  /** Opens the reason after the fact. */
+  ask: "Why?",
   why: "Loading them can tell the sender when and from which network address this message was opened. They weren't archived, so they may differ from what arrived or be gone.",
   action: "Load images",
-  /** After Load images, in the notice's place. */
+  /** After Load images, in the fact's place. */
   loaded: "Images from the internet are loaded for this view.",
 };
 
-/** Beside the body switch while the HTML shows. */
-export const LINKS_DONT_OPEN = "Links in the mail don't open";
+/** Where a link's address can be found while the HTML shows. */
+export type LinkSource = "text" | "original";
+
+const LINKS_REMOVED =
+  "Opening a link would load a page from the internet inside the preview, so MailArkiv removes link addresses from the HTML.";
+
+export const LINKS_DONT_OPEN = {
+  /** Beside the body switch while the HTML shows. */
+  ask: "Why don't links open?",
+  why: {
+    text: `${LINKS_REMOVED} To follow a link, copy its address from Plain text. If Plain text doesn't show it, download the original and open it in a mail app.`,
+    original: `${LINKS_REMOVED} To follow a link, download the original and open it in a mail app.`,
+  } satisfies Record<LinkSource, string>,
+};
 
 export const EMBEDDED_LEFT_OUT =
   "Some embedded images are only in the Embedded images list below the message, because together they pass the 10 MB the preview shows.";
@@ -79,10 +93,13 @@ export function bodyFor(
 }
 
 export interface Notices {
-  /** The HTML refers to images on the internet that aren't loaded. */
-  remoteImages: boolean;
-  /** Load images was chosen for this view. */
-  remoteImagesLoaded: boolean;
+  /**
+   * The images from the internet the HTML refers to: held back, or loaded
+   * for this view. Null when it refers to none or the HTML isn't shown.
+   */
+  remoteImages: "held" | "loaded" | null;
+  /** Null while the HTML isn't shown. */
+  links: LinkSource | null;
   embeddedImagesLeftOut: boolean;
   truncated: boolean;
 }
@@ -92,8 +109,13 @@ export function notices(view: BodyView, parsed: ParsedMessage): Notices {
   const html = view.shown === "html" ? parsed.html : null;
   const shown = view.shown === "text" ? parsed.text : html;
   return {
-    remoteImages: html?.remoteImages === true && !view.imagesLoaded,
-    remoteImagesLoaded: html?.remoteImages === true && view.imagesLoaded,
+    remoteImages:
+      html?.remoteImages === true
+        ? view.imagesLoaded
+          ? "loaded"
+          : "held"
+        : null,
+    links: html === null ? null : parsed.text === null ? "original" : "text",
     embeddedImagesLeftOut: html?.embeddedImagesLeftOut === true,
     truncated: shown?.truncated === true,
   };
