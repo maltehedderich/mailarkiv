@@ -1,6 +1,12 @@
 import { readFile } from "node:fs/promises";
 
-import { expect, test, type Frame, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Frame,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import { importRead, readMail, type MailFile } from "./support/archive";
 import {
@@ -11,11 +17,13 @@ import {
 import { startServer, type TestServer } from "./support/server";
 import { EMAIL, PASSWORD, signIn } from "./support/sources";
 import { messageSheet, settledSheet } from "./support/view";
+import { expectAccessible } from "./support/wcag";
 
 // Embedded images show in their place from data: addresses, only in PNG,
 // JPEG, GIF, and WebP, and always stay listed under Embedded images, below the
 // body. Images from the internet wait for Load images, which lasts for one
-// view of one message.
+// view of one message. A band of notes above the preview says what it holds
+// back, and its Why? opens the reasons.
 // Each fixture names its images by alt text: "Shown: …" must show and
 // "Hidden: …" must not.
 
@@ -33,6 +41,9 @@ const EMBEDDED = [
   "damaged-png.eml",
 ];
 const REMOTE = "remote.eml";
+/** Images from the internet, and a plain text that shows the link. */
+const REMOTE_WITH_TEXT = "remote-with-text.eml";
+const LOADED = "Images from the internet are loaded for this view.";
 const SETTLE_MS = 1_500;
 // Two of these fit in the 10,000,000 bytes the preview shows, and a third
 // would pass it.
@@ -57,6 +68,27 @@ test.afterEach(async () => {
 
 function frame(page: Page) {
   return page.frameLocator('iframe[title="Message body"]');
+}
+
+function why(sheet: Locator) {
+  return sheet.getByRole("button", { name: "Why?" });
+}
+
+/** The reasons Why? opens, found by its aria-controls. */
+async function reasons(sheet: Locator): Promise<Locator> {
+  const id = await why(sheet).getAttribute("aria-controls");
+  expect(id).toBeTruthy();
+  return sheet.locator(`[id="${id}"]`);
+}
+
+/** Waits for fonts and for the sheet's slide-in, so boxes are final. */
+async function settled(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    );
+  });
 }
 
 function previewFrame(page: Page, id: number): Frame {
@@ -216,15 +248,30 @@ test("images from the internet load only when asked, for that view", async ({
 
   await page.goto(`${server.origin}/?open=${id}`);
   await expect(notice).toBeVisible();
-  await expect(sheet).toContainText(
+  // What loading tells the sender waits behind Why?, which opens it in place.
+  const reason = sheet.getByText(
     /can tell the sender when and from which network address (this|the) message was opened/,
   );
-  await expect(sheet).toContainText("They weren't archived");
+  await expect(reason).toBeHidden();
+  await expect(why(sheet)).toHaveAttribute("aria-expanded", "false");
+  await why(sheet).focus();
+  await page.keyboard.press("Enter");
+  await expect(why(sheet)).toHaveAttribute("aria-expanded", "true");
+  await expect(reason).toBeVisible();
+  await expect(reason).toContainText("They weren't archived");
+  await expect(await reasons(sheet)).toContainText(
+    "Images from the internet. Loading them can tell the sender",
+  );
   await expectRemoteImages(page, id, false);
   expect(await host.requests()).toEqual([]);
 
-  await sheet.getByRole("button", { name: "Load images" }).click();
+  // From the keyboard, focus moves to the line that says they're loaded, and
+  // the reasons stay open.
+  await sheet.getByRole("button", { name: "Load images" }).focus();
+  await page.keyboard.press("Enter");
   await expect(notice).toBeHidden();
+  await expect(sheet.getByText(LOADED)).toBeFocused();
+  await expect(reason).toBeVisible();
   // Loading images replaces the frame, so for a moment there is none, or the
   // old one detaches while it's read. The poll then tries again.
   await expect
@@ -348,6 +395,176 @@ test("images from the internet load only when asked, for that view", async ({
     arrival.release();
   });
 });
+
+/** A fixture with the image host's address filled in. */
+async function filled(name: string): Promise<MailFile> {
+  return { name, content: await host.fill(new URL(name, IMAGES)) };
+}
+
+/** Opens a message in the sheet and waits until its boxes are final. */
+async function openSettled(page: Page, id: number | undefined) {
+  await page.goto(`${server.origin}/?open=${id}`);
+  const sheet = messageSheet(page);
+  await settledSheet(sheet);
+  await expect(frame(page).locator("body")).not.toBeEmpty();
+  await settled(page);
+  return sheet;
+}
+
+async function box(locator: Locator) {
+  const found = await locator.boundingBox();
+  if (found === null) throw new Error(`${locator} has no box`);
+  return found;
+}
+
+const LINKS_TEXT = "Links don't open. Plain text may show the addresses.";
+const LINKS_ORIGINAL =
+  "Links don't open. Download the original to follow them.";
+const HELD = "Images from the internet aren't loaded.";
+
+test("the links note says why links don't open and where their addresses are", async ({
+  page,
+}) => {
+  const ids = await importRead(page, server, [
+    await filled(REMOTE_WITH_TEXT),
+    await filled(REMOTE),
+  ]);
+  const linksWhy =
+    "Links. Opening one would load a page from the internet inside the preview, so MailArkiv removes their addresses from the HTML.";
+  const cases = [
+    {
+      name: REMOTE_WITH_TEXT,
+      how: LINKS_TEXT,
+      follow:
+        "To follow a link, copy its address from Plain text. If Plain text doesn't show it, download the original and open it in a mail app.",
+    },
+    {
+      name: REMOTE,
+      how: LINKS_ORIGINAL,
+      follow:
+        "To follow a link, download the original and open it in a mail app.",
+    },
+  ];
+  for (const { name, how, follow } of cases) {
+    const sheet = await openSettled(page, ids.get(name));
+    await expect(sheet.getByText(how), name).toBeVisible();
+    const panel = await reasons(sheet);
+    await expect(panel, name).toBeHidden();
+    await why(sheet).click();
+    await expect(panel, name).toBeVisible();
+    await expect(panel, name).toContainText(`${linksWhy} ${follow}`);
+  }
+});
+
+test("at 1280 px the notes fit on one row, and without plain text Load images still shares its fact's row", async ({
+  page,
+}) => {
+  const ids = await importRead(page, server, [
+    await filled(REMOTE_WITH_TEXT),
+    await filled(REMOTE),
+  ]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  /** Each is at most one line tall, and all of them share that line. */
+  async function expectOneRow(parts: Locator[], what: string) {
+    const boxes = await Promise.all(
+      parts.map(async (part) => ({
+        ...(await box(part)),
+        line: await part.evaluate((element) =>
+          parseFloat(getComputedStyle(element).lineHeight),
+        ),
+      })),
+    );
+    for (const found of boxes) {
+      expect(found.height, what).toBeLessThan(2 * found.line);
+    }
+    const lowestTop = Math.max(...boxes.map(({ y }) => y));
+    const highestBottom = Math.min(...boxes.map((b) => b.y + b.height));
+    expect(lowestTop, what).toBeLessThan(highestBottom);
+  }
+
+  let sheet = await openSettled(page, ids.get(REMOTE_WITH_TEXT));
+  const load = sheet.getByRole("button", { name: "Load images" });
+  const held = sheet.getByText(HELD, { exact: true });
+  const links = sheet.getByText(LINKS_TEXT, { exact: true });
+  await expectOneRow([held, load, links, why(sheet)], "images held");
+  await load.click();
+  const loaded = sheet.getByText(LOADED, { exact: true });
+  await expect(loaded).toBeVisible();
+  await expectOneRow([loaded, links, why(sheet)], "images loaded");
+
+  // The longer links note may wrap onto a line of its own here, so only the
+  // images fact and its action must share a row.
+  sheet = await openSettled(page, ids.get(REMOTE));
+  await expectOneRow(
+    [
+      sheet.getByText(HELD, { exact: true }),
+      sheet.getByRole("button", { name: "Load images" }),
+    ],
+    "no plain text",
+  );
+});
+
+for (const { width, how } of [
+  { width: 1280, how: "a click" },
+  { width: 360, how: "Enter" },
+] as const) {
+  test(`at ${width} px the notes sit below the switch, and Load images by ${how} leaves the preview in place and focuses the loaded line`, async ({
+    page,
+  }) => {
+    const ids = await importRead(page, server, [
+      await filled(REMOTE_WITH_TEXT),
+    ]);
+    await page.setViewportSize({ width, height: 800 });
+    const sheet = await openSettled(page, ids.get(REMOTE_WITH_TEXT));
+
+    const panel = await reasons(sheet);
+    const band = panel.locator("..");
+    const load = sheet.getByRole("button", { name: "Load images" });
+    const previewTop = async () =>
+      (await box(page.locator('iframe[title="Message body"]'))).y;
+
+    // The band starts below the switch and holds its buttons.
+    const choices = await box(
+      sheet.getByRole("group", { name: "Show body as" }),
+    );
+    const notes = await box(band);
+    expect(notes.y).toBeGreaterThanOrEqual(choices.y + choices.height);
+    for (const button of [load, why(sheet)]) {
+      const inside = await box(button);
+      expect(inside.x).toBeGreaterThanOrEqual(notes.x);
+      expect(inside.y).toBeGreaterThanOrEqual(notes.y);
+      expect(inside.x + inside.width).toBeLessThanOrEqual(
+        notes.x + notes.width,
+      );
+      expect(inside.y + inside.height).toBeLessThanOrEqual(
+        notes.y + notes.height,
+      );
+    }
+
+    const closed = await previewTop();
+    await why(sheet).click();
+    await expect(panel).toBeVisible();
+    await expectAccessible(page, `the notes with their reasons at ${width} px`);
+    const open = await previewTop();
+    if (how === "Enter") {
+      await load.focus();
+      await page.keyboard.press("Enter");
+    } else {
+      await load.click();
+    }
+    await expect(sheet.getByText(LOADED)).toBeFocused();
+    await expect(page.locator('iframe[title="Message body"]')).toHaveAttribute(
+      "src",
+      /\?images=1$/,
+    );
+    expect(await previewTop()).toBe(open);
+    await expect(panel).toBeVisible();
+    await why(sheet).click();
+    await expect(panel).toBeHidden();
+    expect(await previewTop()).toBe(closed);
+  });
+}
 
 /**
  * Holds the next request that matches until `release`, so whatever waits on

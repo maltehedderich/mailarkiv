@@ -21,16 +21,36 @@ export interface BodyView {
 
 export const NO_TEXT = "This message has no text.";
 
+/** Opens the reasons for the notes above the HTML. */
+export const NOTES_WHY = "Why?";
+
 export const REMOTE_IMAGES = {
   what: "Images from the internet aren't loaded.",
-  why: "Loading them can tell the sender when and from which network address this message was opened. They weren't archived, so they may differ from what arrived or be gone.",
   action: "Load images",
-  /** After Load images, in the notice's place. */
+  /** After Load images, in the note's place. */
   loaded: "Images from the internet are loaded for this view.",
+  /** Opens its paragraph of reasons. */
+  topic: "Images from the internet.",
+  why: "Loading them can tell the sender when and from which network address this message was opened. They weren't archived, so they may differ from what arrived or be gone.",
 };
 
-/** Beside the body switch while the HTML shows. */
-export const LINKS_DONT_OPEN = "Links in the mail don't open";
+/** Where a link's address can be found while the HTML shows. */
+export type LinkSource = "text" | "original";
+
+export const LINKS_DONT_OPEN = {
+  what: "Links don't open.",
+  how: {
+    text: "Plain text may show the addresses.",
+    original: "Download the original to follow them.",
+  } satisfies Record<LinkSource, string>,
+  topic: "Links.",
+  why: "Opening one would load a page from the internet inside the preview, so MailArkiv removes their addresses from the HTML.",
+  follow: {
+    text: "To follow a link, copy its address from Plain text. If Plain text doesn't show it, download the original and open it in a mail app.",
+    original:
+      "To follow a link, download the original and open it in a mail app.",
+  } satisfies Record<LinkSource, string>,
+};
 
 export const EMBEDDED_LEFT_OUT =
   "Some embedded images are only in the Embedded images list below the message, because together they pass the 10 MB the preview shows.";
@@ -79,10 +99,13 @@ export function bodyFor(
 }
 
 export interface Notices {
-  /** The HTML refers to images on the internet that aren't loaded. */
-  remoteImages: boolean;
-  /** Load images was chosen for this view. */
-  remoteImagesLoaded: boolean;
+  /**
+   * The images from the internet the HTML refers to: held back, or loaded
+   * for this view. Null when it refers to none or the HTML isn't shown.
+   */
+  remoteImages: "held" | "loaded" | null;
+  /** Null while the HTML isn't shown. */
+  links: LinkSource | null;
   embeddedImagesLeftOut: boolean;
   truncated: boolean;
 }
@@ -92,8 +115,13 @@ export function notices(view: BodyView, parsed: ParsedMessage): Notices {
   const html = view.shown === "html" ? parsed.html : null;
   const shown = view.shown === "text" ? parsed.text : html;
   return {
-    remoteImages: html?.remoteImages === true && !view.imagesLoaded,
-    remoteImagesLoaded: html?.remoteImages === true && view.imagesLoaded,
+    remoteImages:
+      html?.remoteImages === true
+        ? view.imagesLoaded
+          ? "loaded"
+          : "held"
+        : null,
+    links: html === null ? null : parsed.text === null ? "original" : "text",
     embeddedImagesLeftOut: html?.embeddedImagesLeftOut === true,
     truncated: shown?.truncated === true,
   };

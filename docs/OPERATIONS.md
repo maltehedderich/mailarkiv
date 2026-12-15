@@ -493,11 +493,11 @@ The preview guarantees, in Chromium, the only browser it has been tested in:
 
 - No script or plugin runs, no form submits, and no window or dialog opens. The preview can't navigate MailArkiv, change the page around it, or read the session or any other MailArkiv data.
 - Nothing loads from the internet: no images, style sheets, fonts, frames, or prefetch hints. Opening the preview's own address, `/api/messages/<id>/html`, in a tab gives the same isolation.
-- Links don't open. MailArkiv removes their targets. To follow a link, copy it from the plain text, which shows addresses as text.
+- Links don't open, because opening one would load a page from the internet inside the preview. MailArkiv removes their targets. To follow a link, copy its address from the plain text, which shows addresses as text. When the message has no plain text, or its plain text doesn't show the address, download the original and open it in a mail app.
 - Embedded images in PNG, JPEG, GIF, and WebP show in place, up to 10,000,000 decoded bytes per message. The preview says when some were left out for the limit. Other formats, such as SVG and TIFF, and damaged images don't show. Every embedded image is listed as an attachment either way.
 - Styles written inside the message apply.
 
-When the HTML refers to images on the internet, the view says they aren't loaded and offers **Load images**. The choice covers only that view of that message and isn't remembered. After loading:
+A note above the preview says that links don't open and how to follow one. When the HTML refers to images on the internet, the note also says they aren't loaded and offers **Load images**. **Why?** at the note's end opens the reasons. The choice to load images covers only that view of that message and isn't remembered. After loading:
 
 - Only images load, always over HTTPS, and without the preview's address in a `Referer` header.
 - Loading can tell the sender, or a tracking service, when and from which network address the message was opened. For phishing and spam, it confirms that someone reads the mailbox. Open other people's mail with that in mind.

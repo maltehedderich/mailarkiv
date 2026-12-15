@@ -11,17 +11,16 @@
   } from "#lib/api.js";
   import AttachmentList from "#lib/components/AttachmentList.svelte";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
-  import ImageNotice from "#lib/components/ImageNotice.svelte";
   import MessageHeader from "#lib/components/MessageHeader.svelte";
   import PlainText from "#lib/components/PlainText.svelte";
   import PreviewFrame from "#lib/components/PreviewFrame.svelte";
+  import PreviewNotes from "#lib/components/PreviewNotes.svelte";
   import { downloadOriginal, type LoadedMessage } from "#lib/message/load.js";
   import {
     BODY_CUT,
     bodyFor,
     EMBEDDED_LEFT_OUT,
     frameAddress,
-    LINKS_DONT_OPEN,
     loadImages,
     NO_TEXT,
     notices,
@@ -156,39 +155,33 @@
       {/if}
 
       <section class="content" aria-label="Body">
-        {#if body.choices.length > 1 || body.shown === "html"}
-          <div class="bar">
-            {#if body.choices.length > 1}
-              <!-- The check says which is shown without relying on the
-                   fill, as on an on/off filter chip. -->
-              <div class="choices" role="group" aria-label="Show body as">
-                <button
-                  class="button"
-                  type="button"
-                  aria-pressed={body.shown === "html"}
-                  onclick={() => show("html")}
-                >
-                  {#if body.shown === "html"}<CheckIcon />{/if}HTML
-                </button>
-                <button
-                  class="button"
-                  type="button"
-                  aria-pressed={body.shown === "text"}
-                  onclick={() => show("text")}
-                >
-                  {#if body.shown === "text"}<CheckIcon />{/if}Plain text
-                </button>
-              </div>
-            {/if}
-            {#if body.shown === "html"}
-              <p class="links">{LINKS_DONT_OPEN}</p>
-            {/if}
+        {#if body.choices.length > 1}
+          <!-- The check says which is shown without relying on the fill, as
+               on an on/off filter chip. -->
+          <div class="choices" role="group" aria-label="Show body as">
+            <button
+              class="button"
+              type="button"
+              aria-pressed={body.shown === "html"}
+              onclick={() => show("html")}
+            >
+              {#if body.shown === "html"}<CheckIcon />{/if}HTML
+            </button>
+            <button
+              class="button"
+              type="button"
+              aria-pressed={body.shown === "text"}
+              onclick={() => show("text")}
+            >
+              {#if body.shown === "text"}<CheckIcon />{/if}Plain text
+            </button>
           </div>
         {/if}
 
-        {#if shown?.remoteImages || shown?.remoteImagesLoaded}
-          <ImageNotice
-            loaded={shown.remoteImagesLoaded}
+        {#if shown?.links}
+          <PreviewNotes
+            images={shown.remoteImages}
+            links={shown.links}
             onload={() => change(loadImages(body))}
           />
         {/if}
@@ -270,16 +263,6 @@
     gap: var(--space-12);
   }
 
-  /* The switch at the start and the note on links at the far end. The note
-     wraps under the switch where the row is narrow. */
-  .bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-8) var(--space-16);
-  }
-
   .choices {
     display: flex;
     gap: var(--space-4);
@@ -295,15 +278,7 @@
     height: var(--icon-size-small);
   }
 
-  .links {
-    margin-inline-start: auto;
-    color: var(--text-3);
-    font-size: var(--size-label);
-    line-height: var(--leading-label);
-  }
-
-  /* As the notice about images from the internet: what happened, the next
-     step, then the action. */
+  /* What happened, the next step, then the action. */
   .notice {
     display: grid;
     justify-items: start;
