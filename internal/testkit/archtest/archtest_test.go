@@ -84,14 +84,13 @@ var allowedImports = map[string][]string{
 	"internal/passwordkey": {},
 	"internal/buildinfo":   {},
 	// The IMAP test double. Only tests and the test server under
-	// internal/imaptest/cmd/ may import it.
-	"internal/imaptest":                    {},
-	"internal/imaptest/cmd/imaptestserver": {"internal/imaptest"},
-	// The image host double, under the same rule as the IMAP one.
-	"internal/imagetest":               {},
-	"internal/imagetest/cmd/imagehost": {"internal/imagetest"},
+	// internal/testkit/imaptest/cmd/ may import it.
+	"internal/testkit/imaptest":                    {},
+	"internal/testkit/imaptest/cmd/imaptestserver": {"internal/testkit/imaptest"},
+	// The image host double, a standalone program for the browser tests.
+	"internal/testkit/imagehost": {},
 	// Checks export files with unzip and bsdtar. Only test files import it.
-	"internal/exporttest": {},
+	"internal/testkit/exporttest": {},
 	// The sizing tool, which nothing imports. It signs in through identity,
 	// because a rebuild names the account that started it.
 	"internal/sizing/cmd/sizing": {
@@ -176,7 +175,7 @@ func checkFile(module string, file *ast.File) []string {
 // TestModuleRules checks the real tree. go/parser ignores build tags, so the
 // files behind -tags faults are checked too.
 func TestModuleRules(t *testing.T) {
-	root := filepath.Join("..", "..")
+	root := filepath.Join("..", "..", "..")
 	visited := map[string]bool{}
 
 	for _, top := range []string{"internal", "cmd"} {
@@ -211,8 +210,9 @@ func TestModuleRules(t *testing.T) {
 	// A walk from the wrong directory would find nothing and pass.
 	for _, module := range []string{
 		"cmd/mailarkiv", "internal/web", "internal/sqlitedb", "internal/opstatus",
-		"internal/collect", "internal/passwordkey", "internal/imaptest",
-		"internal/imaptest/cmd/imaptestserver", "internal/processing", "internal/exporttest",
+		"internal/collect", "internal/passwordkey", "internal/testkit/imaptest",
+		"internal/testkit/imaptest/cmd/imaptestserver", "internal/testkit/imagehost",
+		"internal/processing", "internal/testkit/exporttest",
 		"internal/bulkimport",
 	} {
 		if !visited[module] {
@@ -262,7 +262,7 @@ func TestCheckerCatchesEachImportRule(t *testing.T) {
 		{"internal/fault", "internal/sqlitedb"},
 		{"internal/collect", "internal/web"},
 		{"internal/collect", "internal/identity"},
-		{"internal/collect", "internal/imaptest"},
+		{"internal/collect", "internal/testkit/imaptest"},
 		{"internal/collect", "frontend"},
 		{"internal/archive", "internal/collect"},
 		{"internal/archive", "internal/passwordkey"},
@@ -270,15 +270,15 @@ func TestCheckerCatchesEachImportRule(t *testing.T) {
 		{"internal/identity", "internal/collect"},
 		{"internal/web", "internal/passwordkey"},
 		{"internal/web", "internal/sqlitedb"},
-		{"internal/web", "internal/imaptest"},
-		{"cmd/mailarkiv", "internal/imaptest"},
+		{"internal/web", "internal/testkit/imaptest"},
+		{"cmd/mailarkiv", "internal/testkit/imaptest"},
 		{"internal/passwordkey", "internal/sqlitedb"},
 		{"internal/passwordkey", "internal/opstatus"},
 		{"internal/passwordkey", "internal/fault"},
 		{"internal/buildinfo", "internal/opstatus"},
-		{"internal/imaptest", "internal/collect"},
-		{"internal/imaptest", "internal/archive"},
-		{"internal/imaptest", "internal/passwordkey"},
+		{"internal/testkit/imaptest", "internal/collect"},
+		{"internal/testkit/imaptest", "internal/archive"},
+		{"internal/testkit/imaptest", "internal/passwordkey"},
 		{"internal/mailparse", "internal/archive"},
 		{"internal/mailparse", "internal/fault"},
 		{"internal/mailparse", "internal/processing"},
@@ -297,17 +297,16 @@ func TestCheckerCatchesEachImportRule(t *testing.T) {
 		{"internal/collect", "internal/processing"},
 		{"internal/collect", "internal/search"},
 		{"internal/web", "internal/mailparse"},
-		{"internal/web", "internal/imagetest"},
+		{"internal/web", "internal/testkit/imagehost"},
 		{"internal/web", "internal/sizing/cmd/sizing"},
 		{"cmd/mailarkiv", "internal/mailparse"},
-		{"cmd/mailarkiv", "internal/imagetest"},
+		{"cmd/mailarkiv", "internal/testkit/imagehost"},
 		{"cmd/mailarkiv", "internal/sizing/cmd/sizing"},
-		{"internal/imagetest", "internal/archive"},
-		{"internal/imagetest", "internal/web"},
-		{"internal/imagetest/cmd/imagehost", "internal/archive"},
+		{"internal/testkit/imagehost", "internal/archive"},
+		{"internal/testkit/imagehost", "internal/web"},
 		{"internal/sizing/cmd/sizing", "internal/web"},
 		{"internal/sizing/cmd/sizing", "internal/mailparse"},
-		{"internal/sizing/cmd/sizing", "internal/imagetest"},
+		{"internal/sizing/cmd/sizing", "internal/testkit/imagehost"},
 		{"internal/archive", "internal/export"},
 		{"internal/collect", "internal/export"},
 		{"internal/identity", "internal/export"},
@@ -322,12 +321,12 @@ func TestCheckerCatchesEachImportRule(t *testing.T) {
 		{"internal/export", "internal/search"},
 		{"internal/export", "internal/processing"},
 		{"internal/export", "internal/opstatus"},
-		{"internal/export", "internal/exporttest"},
+		{"internal/export", "internal/testkit/exporttest"},
 		{"internal/export", "frontend"},
-		{"internal/web", "internal/exporttest"},
-		{"cmd/mailarkiv", "internal/exporttest"},
-		{"internal/exporttest", "internal/archive"},
-		{"internal/exporttest", "internal/export"},
+		{"internal/web", "internal/testkit/exporttest"},
+		{"cmd/mailarkiv", "internal/testkit/exporttest"},
+		{"internal/testkit/exporttest", "internal/archive"},
+		{"internal/testkit/exporttest", "internal/export"},
 		{"internal/bulkimport", "internal/sqlitedb"},
 		{"internal/bulkimport", "internal/collect"},
 		{"internal/bulkimport", "internal/fault"},
@@ -383,7 +382,7 @@ func TestCheckerAllowsTheDeclaredImports(t *testing.T) {
 		{"internal/collect", "internal/sqlitedb"},
 		{"internal/collect", "internal/fault"},
 		{"internal/collect", "internal/passwordkey"},
-		{"internal/imaptest/cmd/imaptestserver", "internal/imaptest"},
+		{"internal/testkit/imaptest/cmd/imaptestserver", "internal/testkit/imaptest"},
 		{"cmd/mailarkiv", "internal/processing"},
 		{"cmd/mailarkiv", "internal/search"},
 		{"internal/web", "internal/processing"},
@@ -396,7 +395,6 @@ func TestCheckerAllowsTheDeclaredImports(t *testing.T) {
 		{"internal/search", "internal/opstatus"},
 		{"internal/search", "internal/sqlitedb"},
 		{"internal/search", "internal/fault"},
-		{"internal/imagetest/cmd/imagehost", "internal/imagetest"},
 		{"internal/sizing/cmd/sizing", "internal/archive"},
 		{"internal/sizing/cmd/sizing", "internal/identity"},
 		{"internal/sizing/cmd/sizing", "internal/processing"},
@@ -468,20 +466,20 @@ func otherOwners(owner string) []string {
 	return others
 }
 
-// The rule table itself must keep the test doubles and the sizing tool out
-// of what ships.
+// The rule table itself must keep everything under internal/testkit/ and the
+// sizing tool out of what ships.
 func TestOnlyTheirCommandsMayImportTheDoubles(t *testing.T) {
 	doubles := map[string]string{
-		"internal/imaptest":  "internal/imaptest/cmd/",
-		"internal/imagetest": "internal/imagetest/cmd/",
+		"internal/testkit/imaptest": "internal/testkit/imaptest/cmd/",
 	}
 	for module, allowed := range allowedImports {
-		for double, commands := range doubles {
-			if slices.Contains(allowed, double) && !strings.HasPrefix(module, commands) {
-				t.Errorf("%s may import %s", module, double)
-			}
-		}
 		for _, target := range allowed {
+			if strings.HasPrefix(target, "internal/testkit/") {
+				commands, hasCommand := doubles[target]
+				if !hasCommand || !strings.HasPrefix(module, commands) {
+					t.Errorf("%s may import %s", module, target)
+				}
+			}
 			if strings.HasPrefix(target, "internal/sizing/") {
 				t.Errorf("%s may import %s", module, target)
 			}
@@ -496,16 +494,16 @@ func TestOnlyTheWebAndTheServerMayImportExport(t *testing.T) {
 		if slices.Contains(allowed, "internal/export") && module != "internal/web" && module != "cmd/mailarkiv" {
 			t.Errorf("%s may import internal/export", module)
 		}
-		if slices.Contains(allowed, "internal/exporttest") {
-			t.Errorf("%s may import internal/exporttest", module)
+		if slices.Contains(allowed, "internal/testkit/exporttest") {
+			t.Errorf("%s may import internal/testkit/exporttest", module)
 		}
 	}
 	if !slices.Contains(allowedImports["internal/web"], "internal/export") ||
 		!slices.Contains(allowedImports["cmd/mailarkiv"], "internal/export") {
 		t.Error("internal/web and cmd/mailarkiv must be allowed to import internal/export")
 	}
-	if allowed, known := allowedImports["internal/exporttest"]; !known || len(allowed) != 0 {
-		t.Errorf("internal/exporttest's rule = %v, %t, want no module", allowed, known)
+	if allowed, known := allowedImports["internal/testkit/exporttest"]; !known || len(allowed) != 0 {
+		t.Errorf("internal/testkit/exporttest's rule = %v, %t, want no module", allowed, known)
 	}
 }
 

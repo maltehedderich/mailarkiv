@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 )
 
 // exportRecord is the whole export record the API answers with.

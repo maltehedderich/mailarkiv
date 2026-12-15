@@ -1,8 +1,4 @@
-// Package imagetest is an HTTPS image host that stands in for the internet's
-// image hosts in the browser tests. It serves a 1×1 PNG at any /img/ path and
-// records every request, so a test can see what a preview asked for and what
-// each request carried. It imports no module.
-package imagetest
+package main
 
 import (
 	"bytes"
@@ -25,15 +21,15 @@ import (
 	"time"
 )
 
-// LogPath serves the record of requests as JSON. Requests to it aren't
+// logPath serves the record of requests as JSON. Requests to it aren't
 // recorded.
-const LogPath = "/__log"
+const logPath = "/__log"
 
-// ImagePrefix is where the host serves images.
-const ImagePrefix = "/img/"
+// imagePrefix is where the host serves images.
+const imagePrefix = "/img/"
 
-// Pixel is the 1×1 transparent PNG the host serves.
-var Pixel = pixel()
+// pixelBytes is the 1×1 transparent PNG the host serves.
+var pixelBytes = pixel()
 
 func pixel() []byte {
 	var out bytes.Buffer
@@ -43,8 +39,8 @@ func pixel() []byte {
 	return out.Bytes()
 }
 
-// Request is what the host noted about one request.
-type Request struct {
+// request is what the host noted about one request.
+type request struct {
 	Method string `json:"method"`
 	Path   string `json:"path"`
 	// Referer is "" when the request carried none.
@@ -54,19 +50,19 @@ type Request struct {
 	SecFetchDest string `json:"sec_fetch_dest"`
 }
 
-// Host is a running image host.
-type Host struct {
+// host is a running image host.
+type host struct {
 	server   *http.Server
 	listener net.Listener
 
-	mu       sync.Mutex
-	requests []Request
+	mu  sync.Mutex
+	log []request
 }
 
-// Start serves HTTPS on 127.0.0.1, on a port the system picks, with a
+// start serves HTTPS on 127.0.0.1, on a port the system picks, with a
 // certificate made now for localhost and 127.0.0.1. Browsers don't trust the
 // certificate, so tests ignore HTTPS errors.
-func Start() (*Host, error) {
+func start() (*host, error) {
 	certificate, err := selfSigned(time.Now())
 	if err != nil {
 		return nil, err
@@ -75,7 +71,7 @@ func Start() (*Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
-	h := &Host{listener: listener}
+	h := &host{listener: listener}
 	h.server = &http.Server{
 		Handler:           http.HandlerFunc(h.serve),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -85,33 +81,33 @@ func Start() (*Host, error) {
 	return h, nil
 }
 
-// Addr is the host and port, such as 127.0.0.1:41234.
-func (h *Host) Addr() string { return h.listener.Addr().String() }
+// addr is the host and port, such as 127.0.0.1:41234.
+func (h *host) addr() string { return h.listener.Addr().String() }
 
-// Requests returns what the host has recorded, in the order requests came.
+// requests returns what the host has recorded, in the order requests came.
 // It's never nil, so the log serves an empty list as [].
-func (h *Host) Requests() []Request {
+func (h *host) requests() []request {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]Request{}, h.requests...)
+	return append([]request{}, h.log...)
 }
 
-// Close stops the host.
-func (h *Host) Close() error {
+// close stops the host.
+func (h *host) close() error {
 	if err := h.server.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
 }
 
-func (h *Host) serve(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == LogPath {
+func (h *host) serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == logPath {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(h.Requests())
+		_ = json.NewEncoder(w).Encode(h.requests())
 		return
 	}
 	h.mu.Lock()
-	h.requests = append(h.requests, Request{
+	h.log = append(h.log, request{
 		Method:       r.Method,
 		Path:         r.URL.Path,
 		Referer:      r.Header.Get("Referer"),
@@ -119,13 +115,13 @@ func (h *Host) serve(w http.ResponseWriter, r *http.Request) {
 		SecFetchDest: r.Header.Get("Sec-Fetch-Dest"),
 	})
 	h.mu.Unlock()
-	if !strings.HasPrefix(r.URL.Path, ImagePrefix) {
+	if !strings.HasPrefix(r.URL.Path, imagePrefix) {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(Pixel)
+	_, _ = w.Write(pixelBytes)
 }
 
 // selfSigned makes a certificate for localhost and 127.0.0.1 that is valid
@@ -141,7 +137,7 @@ func selfSigned(now time.Time) (tls.Certificate, error) {
 	}
 	template := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "imagetest"},
+		Subject:      pkix.Name{CommonName: "imagehost"},
 		NotBefore:    now.Add(-time.Hour),
 		NotAfter:     now.Add(24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

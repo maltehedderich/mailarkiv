@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // assertUnreadable checks that the source needs attention because its

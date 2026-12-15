@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 )
 
 // A client that leaves partway through gets a file every ZIP tool refuses,

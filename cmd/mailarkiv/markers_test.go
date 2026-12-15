@@ -20,9 +20,9 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // Each marker sits in one place that mail content or an address could leak

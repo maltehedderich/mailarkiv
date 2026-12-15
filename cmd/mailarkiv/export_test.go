@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 )
 
 // Built without a release version, the manifest names the build that wrote it
