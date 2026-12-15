@@ -19,10 +19,10 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // The mailbox every double serves. The password is a marker, so a leak of it

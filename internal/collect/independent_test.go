@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // A source whose server stalls doesn't hold up another source.

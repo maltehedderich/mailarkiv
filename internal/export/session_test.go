@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 )
 
 // pausingConn writes the file to disk. The write that carries the byte at

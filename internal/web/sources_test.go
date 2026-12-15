@@ -17,7 +17,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 const (

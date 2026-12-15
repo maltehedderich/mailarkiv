@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 )
 
 // exportMail is a synthetic message of just over size bytes, numbered so

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 )
 
 // globalPolicy is the Content-Security-Policy on every answer but a preview's.

@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // tooLarge is one byte over the largest message collection stores.

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 )
 
 // exportView is the export record the API answers with.

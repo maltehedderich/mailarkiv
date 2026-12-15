@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 const newPassword = "MARKER-PW-9d2e"

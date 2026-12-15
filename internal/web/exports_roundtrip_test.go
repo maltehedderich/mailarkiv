@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // An export carries each original byte for byte, whether or not it is

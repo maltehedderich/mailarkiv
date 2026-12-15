@@ -16,8 +16,8 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // collectCrashSize is each message's size, enough for capture to write it in

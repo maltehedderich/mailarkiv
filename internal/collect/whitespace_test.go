@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 func TestSourceTrimsPastedEdgesBeforeCheckAndSave(t *testing.T) {
