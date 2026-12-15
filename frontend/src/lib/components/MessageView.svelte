@@ -1,5 +1,6 @@
 <script lang="ts">
   import CheckIcon from "~icons/lucide/check";
+  import LinkOffIcon from "~icons/lucide/link-2-off";
 
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -11,16 +12,17 @@
   } from "#lib/api.js";
   import AttachmentList from "#lib/components/AttachmentList.svelte";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
+  import ImageNotice from "#lib/components/ImageNotice.svelte";
   import MessageHeader from "#lib/components/MessageHeader.svelte";
   import PlainText from "#lib/components/PlainText.svelte";
   import PreviewFrame from "#lib/components/PreviewFrame.svelte";
-  import PreviewNotes from "#lib/components/PreviewNotes.svelte";
   import { downloadOriginal, type LoadedMessage } from "#lib/message/load.js";
   import {
     BODY_CUT,
     bodyFor,
     EMBEDDED_LEFT_OUT,
     frameAddress,
+    LINKS_DONT_OPEN,
     loadImages,
     NO_TEXT,
     notices,
@@ -118,6 +120,10 @@
     if (choice === "text" && text === null) void fetchText();
   }
 
+  // Why links don't open, beside the switch while the HTML shows.
+  const linksId = $props.id();
+  let linksOpen = $state(false);
+
   $effect(() => {
     void text?.then(async (result) => {
       if (result.kind === "session_ended") await goto(signInPath(page.url));
@@ -155,33 +161,54 @@
       {/if}
 
       <section class="content" aria-label="Body">
-        {#if body.choices.length > 1}
-          <!-- The check says which is shown without relying on the fill, as
-               on an on/off filter chip. -->
-          <div class="choices" role="group" aria-label="Show body as">
-            <button
-              class="button"
-              type="button"
-              aria-pressed={body.shown === "html"}
-              onclick={() => show("html")}
-            >
-              {#if body.shown === "html"}<CheckIcon />{/if}HTML
-            </button>
-            <button
-              class="button"
-              type="button"
-              aria-pressed={body.shown === "text"}
-              onclick={() => show("text")}
-            >
-              {#if body.shown === "text"}<CheckIcon />{/if}Plain text
-            </button>
+        {#if body.choices.length > 1 || shown?.links}
+          <div class="controls">
+            <div class="bar">
+              {#if body.choices.length > 1}
+                <!-- The check says which is shown without relying on the
+                     fill, as on an on/off filter chip. -->
+                <div class="choices" role="group" aria-label="Show body as">
+                  <button
+                    class="button"
+                    type="button"
+                    aria-pressed={body.shown === "html"}
+                    onclick={() => show("html")}
+                  >
+                    {#if body.shown === "html"}<CheckIcon />{/if}HTML
+                  </button>
+                  <button
+                    class="button"
+                    type="button"
+                    aria-pressed={body.shown === "text"}
+                    onclick={() => show("text")}
+                  >
+                    {#if body.shown === "text"}<CheckIcon />{/if}Plain text
+                  </button>
+                </div>
+              {/if}
+              {#if shown?.links}
+                <button
+                  class="button ghost links"
+                  type="button"
+                  aria-expanded={linksOpen}
+                  aria-controls={linksId}
+                  onclick={() => (linksOpen = !linksOpen)}
+                >
+                  <LinkOffIcon />{LINKS_DONT_OPEN.ask}
+                </button>
+              {/if}
+            </div>
+            {#if shown?.links}
+              <p class="links-why" id={linksId} hidden={!linksOpen}>
+                {LINKS_DONT_OPEN.why[shown.links]}
+              </p>
+            {/if}
           </div>
         {/if}
 
-        {#if shown?.links}
-          <PreviewNotes
-            images={shown.remoteImages}
-            links={shown.links}
+        {#if shown?.remoteImages}
+          <ImageNotice
+            loaded={shown.remoteImages === "loaded"}
             onload={() => change(loadImages(body))}
           />
         {/if}
@@ -263,6 +290,21 @@
     gap: var(--space-12);
   }
 
+  /* The answer sits closer to its question than to the band below it. */
+  .controls {
+    display: grid;
+    gap: var(--space-8);
+  }
+
+  /* The switch, then why links don't open, a quiet second to it. Where the
+     row is narrow, the question wraps under the switch. */
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-8) var(--space-20);
+  }
+
   .choices {
     display: flex;
     gap: var(--space-4);
@@ -273,9 +315,27 @@
     color: var(--text-1);
   }
 
-  .choices :global(.icon) {
+  .choices :global(.icon),
+  .links :global(.icon) {
     width: var(--icon-size-small);
     height: var(--icon-size-small);
+  }
+
+  /* Pulled in by its padding, so its icon starts on the content's edge
+     wherever it starts a line, as "Show N more" does. After the switch, its
+     icon sits the row's gap from it, and its focus ring clears it. */
+  .links {
+    margin-inline-start: calc(-1 * var(--space-10));
+    color: var(--text-3);
+  }
+
+  .links:hover {
+    color: var(--text-1);
+  }
+
+  .links-why {
+    max-width: 72ch;
+    color: var(--text-3);
   }
 
   /* What happened, the next step, then the action. */

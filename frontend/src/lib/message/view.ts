@@ -21,34 +21,28 @@ export interface BodyView {
 
 export const NO_TEXT = "This message has no text.";
 
-/** Opens the reasons for the notes above the HTML. */
-export const NOTES_WHY = "Why?";
-
 export const REMOTE_IMAGES = {
   what: "Images from the internet aren't loaded.",
-  action: "Load images",
-  /** After Load images, in the note's place. */
-  loaded: "Images from the internet are loaded for this view.",
-  /** Opens its paragraph of reasons. */
-  topic: "Images from the internet.",
+  /** Opens the reason after the fact. */
+  ask: "Why?",
   why: "Loading them can tell the sender when and from which network address this message was opened. They weren't archived, so they may differ from what arrived or be gone.",
+  action: "Load images",
+  /** After Load images, in the fact's place. */
+  loaded: "Images from the internet are loaded for this view.",
 };
 
 /** Where a link's address can be found while the HTML shows. */
 export type LinkSource = "text" | "original";
 
+const LINKS_REMOVED =
+  "Opening a link would load a page from the internet inside the preview, so MailArkiv removes link addresses from the HTML.";
+
 export const LINKS_DONT_OPEN = {
-  what: "Links don't open.",
-  how: {
-    text: "Plain text may show the addresses.",
-    original: "Download the original to follow them.",
-  } satisfies Record<LinkSource, string>,
-  topic: "Links.",
-  why: "Opening one would load a page from the internet inside the preview, so MailArkiv removes their addresses from the HTML.",
-  follow: {
-    text: "To follow a link, copy its address from Plain text. If Plain text doesn't show it, download the original and open it in a mail app.",
-    original:
-      "To follow a link, download the original and open it in a mail app.",
+  /** Beside the body switch while the HTML shows. */
+  ask: "Why don't links open?",
+  why: {
+    text: `${LINKS_REMOVED} To follow a link, copy its address from Plain text. If Plain text doesn't show it, download the original and open it in a mail app.`,
+    original: `${LINKS_REMOVED} To follow a link, download the original and open it in a mail app.`,
   } satisfies Record<LinkSource, string>,
 };
 

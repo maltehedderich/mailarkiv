@@ -497,7 +497,7 @@ The preview guarantees, in Chromium, the only browser it has been tested in:
 - Embedded images in PNG, JPEG, GIF, and WebP show in place, up to 10,000,000 decoded bytes per message. The preview says when some were left out for the limit. Other formats, such as SVG and TIFF, and damaged images don't show. Every embedded image is listed as an attachment either way.
 - Styles written inside the message apply.
 
-A note above the preview says that links don't open and how to follow one. When the HTML refers to images on the internet, the note also says they aren't loaded and offers **Load images**. **Why?** at the note's end opens the reasons. The choice to load images covers only that view of that message and isn't remembered. After loading:
+While the HTML shows, **Why don't links open?** beside the HTML and Plain text switch opens that reason and how to follow a link. When the HTML refers to images on the internet, a band above the preview says they aren't loaded, with **Why?** after that, which opens the reason, and **Load images** at its end. The choice to load images covers only that view of that message and isn't remembered. After loading:
 
 - Only images load, always over HTTPS, and without the preview's address in a `Referer` header.
 - Loading can tell the sender, or a tracking service, when and from which network address the message was opened. For phishing and spam, it confirms that someone reads the mailbox. Open other people's mail with that in mind.

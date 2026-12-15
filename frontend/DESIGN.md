@@ -43,7 +43,7 @@ Two OKLCH hues feed both themes: `--hue-neutral` (cool slate) and `--hue-accent`
 | `--text-3`                                  | Dates, column heads, fact labels, notes, next steps, short hashes |
 | `--text-4`                                  | Form input edges and neutral state dots. Never text               |
 | `--line`, `--line-strong`                   | Dividers, and edges of controls and mail boxes that don't need 3:1 contrast |
-| `--fill-1`                                  | Text inputs, drop zones, notice boxes, the band of notes above a preview, and row hover |
+| `--fill-1`                                  | Text inputs, drop zones, notice boxes, the images band above a preview, and row hover |
 | `--fill-2`                                  | Control hover                                                     |
 | `--fill-3`                                  | Control press, the current nav item, and the row open in the sheet |
 | `--accent`                                  | Links (`global.css` sets it on every `<a>`)                       |
@@ -157,7 +157,7 @@ Reuse these before writing new markup. Each entry says what the pattern is for a
 | ------- | ---------------- | ----------------------------------------------------- |
 | Default | `button`         | Most actions                                          |
 | Primary | `button primary` | The view's main action. At most one per view          |
-| Ghost   | `button ghost`   | Clear, Close, Copy, Dismiss, the Why? disclosure, and row icon links |
+| Ghost   | `button ghost`   | Clear, Close, Copy, Dismiss, Why? and other disclosures that explain, and row icon links |
 | Icon    | add `icon-only`  | A square ghost or default button with an `aria-label` |
 | Large   | add `large`      | Forms, standalone pages, drawers, and dialogs         |
 
@@ -176,12 +176,14 @@ A `field` label wraps a label line above its input. A view's main search field i
 
 A notice above a form is a `--fill-1` box with `--radius-medium`: what happened in `--text-2`, then the next step in `--text-3`, then its action, if it has one. An action's result goes below its submit button, or at the end of a drawer's body in a `role="status"`, so the fields never move.
 
-Notes about what a preview keeps from the internet, its images and links, don't get a box each. They share one compact `--fill-1` band with `--radius-medium` above the preview, on one row where there is room, so they take little space above the content they describe. Other notices about the preview stay boxes.
+A notice that offers an action about what a preview keeps from the internet, such as images from the internet, is one compact `--fill-1` band with `--radius-medium` above the preview. Other notices about the preview stay boxes.
 
-- Each note is a short fact at body size in `--text-2`, after its Lucide icon in `--text-3`, and then, where it helps, what to do instead in `--text-3`. The notes wrap inside the band where it is narrow, and each icon stays on its text's first line.
-- An action sits right after its fact, and each note is centred on its button, so a note that wraps stays beside its action.
-- A ghost Why? button at the band's end opens the reasons inside the band, below a `--line` rule, with `aria-expanded` and `aria-controls`. Each reason starts with its topic in medium `--text-2`, and starts where the facts' text starts, so the icons hang.
-- A finished action changes its fact in place to one quiet line in `--text-3`, and that line takes its focus. Both states of the fact keep the same room, so the preview never moves.
+- The fact comes first, at body size in `--text-2`, after its Lucide icon in `--text-3`, with `--space-8` between them. The icon stays on the fact's first line.
+- A ghost Why? follows the fact, with its own padding for a gap, and opens the reason inside the band, below a `--line` rule that crosses it, with `aria-expanded` and `aria-controls`. The reason starts where the fact's text starts, so the icon hangs, and stays near 70 characters wide.
+- The action sits at the band's end, as far from the band's top, right, and bottom edges. Where the band is narrow, the fact takes the width beside the action and Why? moves under the fact, at its text's edge.
+- A finished action changes the fact in place to one quiet line in `--text-3`, and that line takes its focus. Both states keep the same room, so the preview never moves.
+
+A rule that always holds for a view, such as links not opening in a preview, is no notice. A ghost disclosure beside the view's switch asks the question, with a small Lucide icon, in `--text-3`, and opens its answer below the switch row: a paragraph at body size in `--text-3`, at most 72 characters wide, with no box. Where it starts a row, the disclosure is pulled in by its padding, so its icon lines up with the content's edge.
 
 ### Filter chips
 
