@@ -434,7 +434,9 @@ The status screen counts the messages in each state and links to **Processing pr
 
 MailArkiv ignores empty MIME parts with no headers. It also accepts a redundant boundary on successfully decoded text and a downloadable attachment with both a name and a filename but no media type. These cases alone no longer put a message on **Processing problems**. Real files keep their original part numbers, including files that are empty.
 
-When the catalog upgrades to version 5, MailArkiv queues older messages with potentially affected warnings. After new captures, the server rechecks them in the background. Old warnings stay visible until the check succeeds. If the attachment mark changes, search catches up automatically. You don't need to reimport mail or rebuild search. If an original is unavailable or the worker cannot read it, the old result stays in place. The server retries on restart or when it detects a restored original.
+MailArkiv also recognizes a single sender such as `Anna Schmidt <anna@example.test >` with spaces or tabs before the closing `>`. You can search for the full address or its domain in **From**. A missing mailbox name before `@` still raises a warning.
+
+When the catalog upgrades to version 5, MailArkiv queues older messages with potentially affected warnings. After new captures, the server rechecks them in the background. Old warnings stay visible until the check succeeds. If MailArkiv recovers a sender address or the attachment mark changes, search catches up automatically. You don't need to reimport mail or rebuild search. If an original is unavailable or the worker cannot read it, the old result stays in place. The server retries on restart or when it detects a restored original.
 
 Processing never changes, moves, or deletes an original or a history entry, and it never delays or refuses a capture.
 

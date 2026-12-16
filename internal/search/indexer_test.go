@@ -295,11 +295,41 @@ func TestCallLimitValues(t *testing.T) {
 	}
 }
 
+// Keep the original unavailable so indexing reads the saved sender even
+// when the current parser would already recover it from the original.
+func (f *fixture) seedFallbackSender() {
+	f.t.Helper()
+	id := f.importBytes([]byte("From: Ben <ben@sender.test >\r\nSubject: Another\r\n\r\nBody"))
+	f.runProcessing()
+	f.waitForProcessed(2)
+	hash := f.archiveHash(id)
+	if err := os.Remove(filepath.Join(f.dataDir, "blobs", hash[:2], hash[2:4], hash)); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.db.Writer.Exec("UPDATE message_summary SET sender_name='Ben <ben@sender.test >', sender_address=NULL WHERE message_id=?", id); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+const correctSummaries = `
+UPDATE message_summary SET has_attachments=0 WHERE message_id=1;
+UPDATE message_summary SET sender_name='Ben', sender_address='ben@sender.test' WHERE message_id=2;
+INSERT INTO mime_recheck VALUES (1,'index'), (2,'index')`
+
+func (f *fixture) checkSenderFilters(want int) {
+	f.t.Helper()
+	for _, from := range []string{"ben@sender.test", "sender.test"} {
+		matches, err := f.matching(Query{From: from}, 10)
+		if err != nil || matches.Total != want {
+			f.t.Fatalf("From %q gave %v, %v, want %d", from, matches, err, want)
+		}
+	}
+}
+
 func TestMIMEIndexUpdate(t *testing.T) {
 	f := newFixture(t, searchProgram(t))
 	id := f.importFixture("plain-text.eml")
-	f.runProcessing()
-	f.waitForProcessed(1)
+	f.seedFallbackSender()
 	if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=1 WHERE message_id=?", id); err != nil {
 		t.Fatal(err)
 	}
@@ -316,16 +346,18 @@ func TestMIMEIndexUpdate(t *testing.T) {
 		}
 	}
 	check(1)
+	f.checkSenderFilters(0)
 	stop()
 	for range 2 {
 		// The second pass replays an update committed before acknowledgement.
-		if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=0; INSERT INTO mime_recheck VALUES (1,'index')"); err != nil {
+		if _, err := f.db.Writer.Exec(correctSummaries); err != nil {
 			t.Fatal(err)
 		}
 		f.newModule()
 		stop = f.startSearch()
 		f.waitForIndexing(IndexingUpToDate)
 		check(0)
+		f.checkSenderFilters(1)
 		if pending, err := f.archive.MIMEIndexUpdates(t.Context(), 1); err != nil || len(pending) != 0 {
 			t.Fatalf("pending updates %v, %v", pending, err)
 		}
@@ -337,8 +369,7 @@ func TestMIMEUpdateDuringRebuild(t *testing.T) {
 	f := newFixture(t, searchProgram(t))
 	account := f.account()
 	id := f.importFixture("plain-text.eml")
-	f.runProcessing()
-	f.waitForProcessed(1)
+	f.seedFallbackSender()
 	if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=1 WHERE message_id=?", id); err != nil {
 		t.Fatal(err)
 	}
@@ -347,19 +378,21 @@ func TestMIMEUpdateDuringRebuild(t *testing.T) {
 	f.module.batchSent = func(b sentBatch) {
 		batches++
 		if batches == 2 {
-			if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=0; INSERT INTO mime_recheck VALUES (1,'index')"); err != nil {
+			if _, err := f.db.Writer.Exec(correctSummaries); err != nil {
 				t.Error(err)
 			}
 		}
 	}
 	f.runSearch()
 	f.waitForIndexing(IndexingUpToDate)
+	f.checkSenderFilters(0)
 	old := f.activeID()
 	if _, err := f.module.StartRebuild(t.Context(), account); err != nil {
 		t.Fatal(err)
 	}
 	f.waitFor("rebuilt generation", func() bool { return f.activeID() != old })
 	f.waitForIndexing(IndexingUpToDate)
+	f.checkSenderFilters(1)
 	if matches, err := f.matching(Query{HasAttachments: true}, 10); err != nil || matches.Total != 0 {
 		t.Fatalf("attachment filter after swap %v, %v", matches, err)
 	}

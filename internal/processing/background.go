@@ -128,7 +128,7 @@ func (p *Processor) process(ctx context.Context, id int64, recheck bool) error {
 			p.logger.Warn("MIME recheck skipped", "message_id", id, "category", "unreadable")
 			return nil
 		}
-		err = p.archive.RecordMIMERecheck(ctx, id, result.Problems, result.Summary.HasAttachments)
+		err = p.archive.RecordMIMERecheck(ctx, id, result.Problems, *result.Summary)
 	} else {
 		_, err = p.archive.RecordProcessed(ctx, id, result)
 	}

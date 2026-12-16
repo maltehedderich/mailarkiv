@@ -83,9 +83,9 @@ Primary key `(message_id, position, kind)`, so one problem appears once per part
 
 ### `mime_recheck` (owner: `archive`)
 
-Migration 0005 queues each existing `processed_with_problems` message once if a multipart has a structural warning or a numbered part with no declared type has a header warning. The primary key is `message_id`, a reference to `message`. The stage starts at `parse`.
+Migration 0005 queues each existing `processed_with_problems` message once if a multipart has a structural warning, a numbered part with no declared type has a header warning, or the whole message has a header warning and a saved sender name without an address. The primary key is `message_id`, a reference to `message`. The stage starts at `parse`.
 
-A successful recheck replaces the problems and attachment flag in one transaction. With no remaining problems the state becomes `processed`. Dates, history, and `processed_seq` stay fixed. The transaction removes the queue entry unless the flag changed. In that case the stage becomes `index`. Search acknowledges the entry through the archive after committing replacements in every generation that already received the document. Later batches read the new flag. Interrupted work stays queued.
+A successful recheck replaces the problems and attachment flag in one transaction. If the parser recovers a sender address, the decoded name and address replace the fallback text in the same transaction. With no remaining problems the state becomes `processed`. Dates, history, and `processed_seq` stay fixed. The transaction removes the queue entry unless the flag or sender changed. In that case the stage becomes `index`. Search acknowledges the entry through the archive after committing replacements in every generation that already received the document. Later batches read the corrected summary. Interrupted work stays queued.
 
 ### `search_generation` (owner: `search`)
 

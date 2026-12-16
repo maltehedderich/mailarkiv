@@ -13,9 +13,8 @@ func (a *Archive) MIMERechecks(ctx context.Context, limit int, skip map[int64]bo
 	return a.pendingIDs(ctx, "SELECT message_id FROM mime_recheck WHERE stage = 'parse' ORDER BY message_id DESC LIMIT ?", limit, skip)
 }
 
-// RecordMIMERecheck corrects only the problems and attachment flag. Keep the
-// original processing sequence so index cursors and counts stay valid.
-func (a *Archive) RecordMIMERecheck(ctx context.Context, id int64, problems []Problem, attachments bool) error {
+// RecordMIMERecheck preserves the processing sequence so index cursors stay valid.
+func (a *Archive) RecordMIMERecheck(ctx context.Context, id int64, problems []Problem, summary Summary) error {
 	state := Processed
 	if len(problems) > 0 {
 		state = ProcessedWithProblems
@@ -37,14 +36,24 @@ func (a *Archive) RecordMIMERecheck(ctx context.Context, id int64, problems []Pr
 		if err := insertProblems(ctx, tx, id, problems); err != nil {
 			return err
 		}
-		var old bool
-		if err := tx.QueryRowContext(ctx, "SELECT has_attachments FROM message_summary WHERE message_id=?", id).Scan(&old); err != nil {
+		var oldAttachments, fallbackSender bool
+		err = tx.QueryRowContext(ctx, `
+SELECT has_attachments, sender_name IS NOT NULL AND sender_address IS NULL
+FROM message_summary WHERE message_id=?`, id).Scan(&oldAttachments, &fallbackSender)
+		if err != nil {
 			return err
 		}
-		if old == attachments {
+		recovered := fallbackSender && summary.SenderAddress != nil
+		if oldAttachments == summary.HasAttachments && !recovered {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE message_summary SET has_attachments=? WHERE message_id=?", attachments, id); err != nil {
+		if recovered {
+			if _, err := tx.ExecContext(ctx, "UPDATE message_summary SET sender_name=?, sender_address=? WHERE message_id=?",
+				summary.SenderName, summary.SenderAddress, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE message_summary SET has_attachments=? WHERE message_id=?", summary.HasAttachments, id); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO mime_recheck (message_id,stage) VALUES (?, 'index')", id)
@@ -56,7 +65,7 @@ func (a *Archive) RecordMIMERecheck(ctx context.Context, id int64, problems []Pr
 	return nil
 }
 
-// MIMEIndexUpdates returns messages whose attachment flag changed during the upgrade.
+// MIMEIndexUpdates returns messages whose sender or attachment flag changed during the upgrade.
 func (a *Archive) MIMEIndexUpdates(ctx context.Context, limit int) ([]ProcessedMessage, error) {
 	rows, err := a.db.Reader.QueryContext(ctx, `
 SELECT m.id, m.processed_seq, m.processing_state, m.first_archived_at, m.list_date, `+summaryColumns+`

@@ -270,3 +270,37 @@ func TestProblems(t *testing.T) {
 		}
 	})
 }
+
+func TestFromDomainWhitespace(t *testing.T) {
+	for _, from := range []string{
+		"Anna Schmidt <anna@example.test>",
+		"Anna Schmidt <anna@example.test >",
+		"=?UTF-8?Q?Anna_Schmidt?= <anna@example.test \t >",
+	} {
+		got := Read(crlf("From: "+from, "", "Body"))
+		want := []Address{{Name: "Anna Schmidt", Address: "anna@example.test"}}
+		if !reflect.DeepEqual(got.From, want) || got.FromText != nil || len(got.Problems) != 0 {
+			t.Errorf("%q gave %s", from, describe(got))
+		}
+	}
+	for _, from := range []string{
+		"Anna <@example.test >",
+		`Anna <""@example.test >`,
+		`Anna <"a b"@example.test >`,
+		"Anna <anna@example.test ",
+		"Anna anna@example.test >",
+		"bob@example.test, Anna <anna@example.test >",
+		"Anna <anna@example.test >, Bob <bob@example.test>",
+		`"Bob <bob@example.test>" <anna@example.test >`,
+		`"bob@example.test" <@example.test >`,
+	} {
+		got := Read(crlf("From: "+from, "", "Body"))
+		if got.From != nil || got.FromText == nil || !reflect.DeepEqual(got.Problems, []Problem{{Kind: MalformedHeader}}) {
+			t.Errorf("%q gave %s", from, describe(got))
+		}
+	}
+	const to = "Anna <anna@example.test >"
+	if got := Read(crlf("To: "+to, "", "Body")); !reflect.DeepEqual(got.To, []Address{{Name: to}}) {
+		t.Errorf("recipients %s", describe(got.To))
+	}
+}
