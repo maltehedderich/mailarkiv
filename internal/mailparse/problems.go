@@ -1,6 +1,11 @@
 package mailparse
 
-import "github.com/jhillyerd/enmime/v2"
+import (
+	"bytes"
+	"strings"
+
+	"github.com/jhillyerd/enmime/v2"
+)
 
 // Kind is a problem kind's wire word.
 type Kind string
@@ -61,7 +66,14 @@ func (l *problemList) add(position, declared string, kind Kind) {
 }
 
 func (l *problemList) addPart(part *enmime.Part, position string) {
+	if namedUntypedFile(part) {
+		return
+	}
+	redundant := redundantBoundaries(part)
 	for _, err := range part.Errors {
+		if redundant && err.Name == enmime.ErrorDataHasBoundary {
+			continue
+		}
 		l.add(position, declaredType(part), kindOf(err.Name))
 	}
 }
@@ -74,4 +86,51 @@ func damaged(part *enmime.Part) bool {
 		}
 	}
 	return false
+}
+
+// enmime records the error on the parent before decoding the child. A
+// missing child or an actual delimiter in the text makes recovery uncertain.
+func redundantBoundaries(parent *enmime.Part) bool {
+	count := 0
+	for _, e := range parent.Errors {
+		if e.Name == enmime.ErrorDataHasBoundary {
+			count++
+		}
+	}
+	if count == 0 {
+		return false
+	}
+	for p := parent.FirstChild; p != nil; p = p.NextSibling {
+		if p.Boundary == "" || (p.ContentType != "text/plain" && p.ContentType != "text/html") {
+			continue
+		}
+		if len(p.Errors) > 0 || len(p.Content) == 0 || p.FirstChild != nil {
+			return false
+		}
+		marker := []byte("--" + p.Boundary)
+		for line := range bytes.Lines(p.Content) {
+			if bytes.HasPrefix(line, marker) {
+				return false
+			}
+		}
+		count--
+	}
+	return count == 0
+}
+
+func missingTypeOnly(p *enmime.Part) bool {
+	for _, e := range p.Errors {
+		if e.Name != enmime.ErrorMissingContentType {
+			return false
+		}
+	}
+	return len(p.Errors) > 0
+}
+
+func namedUntypedFile(p *enmime.Part) bool {
+	return p.ContentType == "" && len(p.Content) > 0 && missingTypeOnly(p) &&
+		strings.EqualFold(p.Disposition, "attachment") &&
+		strings.HasPrefix(strings.TrimSpace(p.Header.Get("Content-Type")), ";") &&
+		strings.TrimSpace(headerParameter(p, "Content-Type", "name")) != "" &&
+		strings.TrimSpace(headerParameter(p, "Content-Disposition", "filename")) != ""
 }

@@ -22,14 +22,13 @@ const retryWait = time.Second
 // a signal here.
 const pollInterval = 5 * time.Second
 
-// Processor reads each message once, newest capture first, and records what
-// it found.
+// Processor reads new captures first, then checks older MIME warnings.
 type Processor struct {
 	archive   *archive.Archive
 	pool      *Pool
 	logger    *slog.Logger
 	processed chan struct{}
-	// skipped holds messages whose original was missing or damaged, so each
+	// skipped holds messages with unavailable originals or failed rechecks, so each
 	// records its failure event once. A restore in this process clears it,
 	// and so does a restart. A restore by another process sends no signal
 	// here, so its message waits for the restart. Only Run's goroutine
@@ -93,15 +92,22 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	recheck := len(ids) == 0
+	if recheck {
+		ids, err = p.archive.MIMERechecks(ctx, batchSize, p.skipped)
+		if err != nil {
+			return 0, err
+		}
+	}
 	for _, id := range ids {
-		if err := p.process(ctx, id); err != nil {
+		if err := p.process(ctx, id, recheck); err != nil {
 			return 0, err
 		}
 	}
 	return len(ids), nil
 }
 
-func (p *Processor) process(ctx context.Context, id int64) error {
+func (p *Processor) process(ctx context.Context, id int64, recheck bool) error {
 	answer, firstArchivedAt, err := p.readOriginal(ctx, id, false)
 	if category, ok := skipCategory(err); ok {
 		p.skipped[id] = true
@@ -116,7 +122,17 @@ func (p *Processor) process(ctx context.Context, id int64) error {
 	} else {
 		result = resultOf(answer.Message, firstArchivedAt)
 	}
-	if _, err := p.archive.RecordProcessed(ctx, id, result); err != nil {
+	if recheck {
+		if result.State == archive.Unreadable {
+			p.skipped[id] = true
+			p.logger.Warn("MIME recheck skipped", "message_id", id, "category", "unreadable")
+			return nil
+		}
+		err = p.archive.RecordMIMERecheck(ctx, id, result.Problems, *result.Summary)
+	} else {
+		_, err = p.archive.RecordProcessed(ctx, id, result)
+	}
+	if err != nil {
 		return err
 	}
 	_ = fault.At("after-processing-commit")

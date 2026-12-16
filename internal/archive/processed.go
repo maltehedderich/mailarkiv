@@ -14,7 +14,7 @@ import (
 )
 
 // ProcessingState is where processing stands with a message. A message
-// moves from NotProcessed to one of the others once.
+// can lose its problem mark during the MIME upgrade.
 type ProcessingState struct{ name string }
 
 var (
@@ -129,15 +129,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 				return err
 			}
 		}
-		for _, problem := range result.Problems {
-			_, err := tx.ExecContext(ctx,
-				"INSERT INTO message_problem (message_id, position, declared_type, kind) VALUES (?, ?, ?, ?)",
-				messageID, problem.Position, nullable(problem.DeclaredType), problem.Kind)
-			if err != nil {
-				return err
-			}
-		}
-		return nil
+		return insertProblems(ctx, tx, messageID, result.Problems)
 	})
 	if err != nil {
 		return false, fmt.Errorf("record message %d's processing: %w", messageID, err)
@@ -145,28 +137,42 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 	return changed, nil
 }
 
+func insertProblems(ctx context.Context, tx *sql.Tx, messageID int64, problems []Problem) error {
+	for _, problem := range problems {
+		_, err := tx.ExecContext(ctx,
+			"INSERT INTO message_problem (message_id, position, declared_type, kind) VALUES (?, ?, ?, ?)",
+			messageID, problem.Position, nullable(problem.DeclaredType), problem.Kind)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // NotProcessed returns up to limit IDs of messages not processed yet, newest
 // capture first, leaving out the IDs in skip.
 func (a *Archive) NotProcessed(ctx context.Context, limit int, skip map[int64]bool) ([]int64, error) {
-	rows, err := a.db.Reader.QueryContext(ctx,
-		"SELECT id FROM message WHERE processing_state = 'not_processed' ORDER BY id DESC LIMIT ?",
-		limit+len(skip))
+	return a.pendingIDs(ctx, "SELECT id FROM message WHERE processing_state = 'not_processed' ORDER BY id DESC LIMIT ?", limit, skip)
+}
+
+func (a *Archive) pendingIDs(ctx context.Context, query string, limit int, skip map[int64]bool) ([]int64, error) {
+	rows, err := a.db.Reader.QueryContext(ctx, query, limit+len(skip))
 	if err != nil {
-		return nil, fmt.Errorf("list messages not processed: %w", err)
+		return nil, fmt.Errorf("list pending messages: %w", err)
 	}
 	defer rows.Close()
 	var ids []int64
 	for rows.Next() && len(ids) < limit {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("list messages not processed: %w", err)
+			return nil, fmt.Errorf("list pending messages: %w", err)
 		}
 		if !skip[id] {
 			ids = append(ids, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list messages not processed: %w", err)
+		return nil, fmt.Errorf("list pending messages: %w", err)
 	}
 	return ids, nil
 }
@@ -253,16 +259,21 @@ LIMIT ?`, cursor, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read messages processed after %d: %w", cursor, err)
 	}
+	return scanProcessed(rows)
+}
+
+func scanProcessed(rows *sql.Rows) ([]ProcessedMessage, error) {
 	defer rows.Close()
 	var messages []ProcessedMessage
 	for rows.Next() {
 		var message ProcessedMessage
+		var err error
 		var state string
 		var firstArchived, listDate int64
 		var summary summaryRow
 		targets := append([]any{&message.ID, &message.Seq, &state, &firstArchived, &listDate}, summary.targets()...)
 		if err := rows.Scan(targets...); err != nil {
-			return nil, fmt.Errorf("read messages processed after %d: %w", cursor, err)
+			return nil, fmt.Errorf("read processed messages: %w", err)
 		}
 		if message.State, err = parseProcessingState(state); err != nil {
 			return nil, err
@@ -273,7 +284,7 @@ LIMIT ?`, cursor, limit)
 		messages = append(messages, message)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read messages processed after %d: %w", cursor, err)
+		return nil, fmt.Errorf("read processed messages: %w", err)
 	}
 	return messages, nil
 }
