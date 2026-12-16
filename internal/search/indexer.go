@@ -1,10 +1,12 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -180,6 +182,26 @@ func (m *Module) indexUntilFailure(ctx context.Context, s *session, wait *backof
 		highest, err := m.config.Archive.HighestProcessedSeq(ctx)
 		if err != nil {
 			return err
+		}
+		if !m.mayBeIncomplete() {
+			updates, err := m.config.Archive.MIMEIndexUpdates(ctx, m.batchMessages)
+			if err != nil {
+				return err
+			}
+			if len(updates) > 0 {
+				m.setProgress(IndexingCatchingUp)
+				if m.checkDisk() {
+					if err := waitFor(m.config.Processor.Processed()); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := m.refreshAttachments(ctx, s, feeds, updates); err != nil {
+					return err
+				}
+				wait.reset()
+				continue
+			}
 		}
 		for _, f := range feeds {
 			if f.gen.role == roleBuilding && f.gen.cursor >= highest {
@@ -372,6 +394,41 @@ func (m *Module) nextBatch(ctx context.Context, sent int64) (*batch, error) {
 	if err != nil {
 		return nil, err
 	}
+	return m.encodeBatch(ctx, processed)
+}
+
+// refreshAttachments replaces only documents already sent. Later batches
+// read the corrected summary themselves. Replay after a crash is safe because
+// each index deletes the previous document by ID before adding it.
+func (m *Module) refreshAttachments(ctx context.Context, s *session, feeds []*feed, updates []archive.ProcessedMessage) error {
+	slices.SortFunc(updates, func(a, b archive.ProcessedMessage) int { return cmp.Compare(a.Seq, b.Seq) })
+	b, err := m.encodeBatch(ctx, updates)
+	if err != nil {
+		return err
+	}
+	for _, f := range feeds {
+		n := 0
+		for n < len(b.messages) && updates[n].Seq <= f.sent {
+			n++
+		}
+		if n == 0 {
+			continue
+		}
+		// Only readable messages qualify for a recheck, so every ID has a document.
+		correction := batch{messages: b.messages[:n], documents: b.documents[:n], commit: true}
+		if err := m.send(ctx, s.client, f.gen.id, &correction); err != nil {
+			m.countRebuildFailure(ctx, s, f, err)
+			return err
+		}
+		if err := m.commit(ctx, f); err != nil {
+			return err
+		}
+		m.maybeMaintain(ctx, s, f)
+	}
+	return m.config.Archive.FinishMIMEIndexUpdates(ctx, b.messages)
+}
+
+func (m *Module) encodeBatch(ctx context.Context, processed []archive.ProcessedMessage) (*batch, error) {
 	b := &batch{documents: []json.RawMessage{}}
 	size := 0
 	for _, message := range processed {

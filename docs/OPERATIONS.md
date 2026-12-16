@@ -420,7 +420,7 @@ An [export](#exports) is a ZIP file, so the command reads it like any other. Eac
 
 After each capture, MailArkiv reads the message in the background: sender, recipients, subject, date, bodies, and attachments. Messages that [the import command](#importing-an-archive-file) stores are found within 5 seconds while processing is idle. After an upgrade, messages archived by an earlier version are read the same way. Until a message is read, its row shows the capture data and Not processed yet. At 5,000,000 messages, reading everything and building the first index took 6 hours on the [sizing host](#supported-size).
 
-Each message is processed once and ends in one of three states:
+After processing, each message has one of three states.
 
 | State                   | What it means                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -431,6 +431,10 @@ Each message is processed once and ends in one of three states:
 A message whose stored original is missing or damaged stays Not processed yet. It's tried again at the next start, and after a browser import restores the original. When the import command restores it, it's tried at the next start.
 
 The status screen counts the messages in each state and links to **Processing problems**, the list of messages Processed with problems or Couldn't be read. They don't add to the problem count: malformed mail, mostly spam, is common and permanent, and counting it would hide real failures.
+
+MailArkiv ignores empty MIME parts with no headers. It also accepts a redundant boundary on successfully decoded text and a downloadable attachment with both a name and a filename but no media type. These cases alone no longer put a message on **Processing problems**. Real files keep their original part numbers, including files that are empty.
+
+When the catalog upgrades to version 5, MailArkiv queues older messages with potentially affected warnings. After new captures, the server rechecks them in the background. Old warnings stay visible until the check succeeds. If the attachment mark changes, search catches up automatically. You don't need to reimport mail or rebuild search. If an original is unavailable or the worker cannot read it, the old result stays in place. The server retries on restart or when it detects a restored original.
 
 Processing never changes, moves, or deletes an original or a history entry, and it never delays or refuses a capture.
 
@@ -936,7 +940,7 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 - **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
 - **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.
 - **No search of attachment contents** or of attached messages' contents.
-- **No second reading of a message.** Each message is processed once. A later version that reads mail better won't reread messages already processed.
+- **No general reprocessing.** The one-time MIME check applies only to messages selected during the version 5 catalog upgrade.
 - **No signed exports.** An export's manifest can't prove that nobody changed the file after it left MailArkiv. See [What an export guarantees](#what-an-export-guarantees).
 - **No check of who sent a message.** Rows show the From address, and it can be forged as easily as the name. MailArkiv doesn't read SPF, DKIM, or DMARC results.
 

@@ -294,3 +294,76 @@ func TestCallLimitValues(t *testing.T) {
 		}
 	}
 }
+
+func TestMIMEIndexUpdate(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	id := f.importFixture("plain-text.eml")
+	f.runProcessing()
+	f.waitForProcessed(1)
+	if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=1 WHERE message_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	stop := f.startSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	check := func(want int) {
+		t.Helper()
+		matches, err := f.matching(Query{HasAttachments: true}, 10)
+		if err != nil || matches.Total != want {
+			t.Fatalf("attachment filter %v, %v, want %d", matches, err, want)
+		}
+		if ids := f.ids("wochenplan"); !slices.Equal(ids, []int64{id}) {
+			t.Fatalf("word matches %v", ids)
+		}
+	}
+	check(1)
+	stop()
+	for range 2 {
+		// The second pass replays an update committed before acknowledgement.
+		if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=0; INSERT INTO mime_recheck VALUES (1,'index')"); err != nil {
+			t.Fatal(err)
+		}
+		f.newModule()
+		stop = f.startSearch()
+		f.waitForIndexing(IndexingUpToDate)
+		check(0)
+		if pending, err := f.archive.MIMEIndexUpdates(t.Context(), 1); err != nil || len(pending) != 0 {
+			t.Fatalf("pending updates %v, %v", pending, err)
+		}
+		stop()
+	}
+}
+
+func TestMIMEUpdateDuringRebuild(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	account := f.account()
+	id := f.importFixture("plain-text.eml")
+	f.runProcessing()
+	f.waitForProcessed(1)
+	if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=1 WHERE message_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	// The second batch has just committed the old flag to the rebuild.
+	batches := 0
+	f.module.batchSent = func(b sentBatch) {
+		batches++
+		if batches == 2 {
+			if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=0; INSERT INTO mime_recheck VALUES (1,'index')"); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	f.runSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	old := f.activeID()
+	if _, err := f.module.StartRebuild(t.Context(), account); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFor("rebuilt generation", func() bool { return f.activeID() != old })
+	f.waitForIndexing(IndexingUpToDate)
+	if matches, err := f.matching(Query{HasAttachments: true}, 10); err != nil || matches.Total != 0 {
+		t.Fatalf("attachment filter after swap %v, %v", matches, err)
+	}
+	if ids := f.ids("wochenplan"); !slices.Equal(ids, []int64{id}) {
+		t.Fatalf("word matches %v", ids)
+	}
+}

@@ -337,3 +337,55 @@ func TestReadForIndex(t *testing.T) {
 		t.Errorf("attachment names %q and text %q, want Vertrag_2026.pdf and no text", content.AttachmentNames, content.Text)
 	}
 }
+
+func TestMIMEUpgrade(t *testing.T) {
+	f := newProcessingFixture(t)
+	raw := []byte("Subject: Old\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\n\r\n--b\r\nContent-Type: text/html; boundary=x; charset=utf-8\r\n\r\nHello\r\n--b--\r\n")
+	stored := f.importBytes(raw)
+	id, hash := stored.Message.ID, stored.Message.ContentHash
+	f.importBytes([]byte("From: a <\r\nSubject: Other\r\n\r\nBody"))
+	f.importBytes([]byte("Subject: Mixed\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\n\r\n--b\r\n\r\ncontent\r\n--b--\r\n"))
+	f.runOnce(f.processor)
+	before := f.processing(id)
+	// Recreate the saved results from before the MIME upgrade.
+	if _, err := f.db.Writer.Exec(`
+ DROP TABLE mime_recheck;
+ PRAGMA user_version=4;
+ UPDATE message SET processing_state='processed_with_problems' WHERE id=1;
+ UPDATE message_summary SET has_attachments=1 WHERE message_id=1;
+ INSERT INTO message_problem VALUES
+ (1,'1',NULL,'malformed_header'),(1,'','multipart/mixed','malformed_structure'),
+ (3,'1',NULL,'malformed_header');`); err != nil {
+		t.Fatal(err)
+	}
+	db, a, _ := openArchive(t, f.dataDir, slogDiscard())
+	p := New(a, f.pool, slogDiscard())
+	path := filepath.Join(f.dataDir, "blobs", hash[:2], hash[2:4], hash)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.runOnce(p); n != 2 {
+		t.Fatalf("queued %d messages, want 2", n)
+	}
+	if f.runOnce(p) != 0 || f.processing(id).state != "processed_with_problems" {
+		t.Fatal("missing original lost its warning or retried immediately")
+	}
+	_, problems, err := a.ReadMessage(t.Context(), 3)
+	if err != nil || len(problems) != 1 || problems[0].Position != "2" {
+		t.Fatalf("mixed problems %v, %v", problems, err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if f.runOnce(New(a, f.pool, slogDiscard())) != 1 || f.processing(id) != (processingRow{"processed", before.seq}) {
+		t.Fatal("restart did not correct the message in place")
+	}
+	updates, err := a.MIMEIndexUpdates(t.Context(), 10)
+	if err != nil || len(updates) != 1 || updates[0].ID != id || updates[0].Summary.HasAttachments {
+		t.Fatalf("index updates %v, %v", updates, err)
+	}
+	var observations int
+	if err := db.Reader.QueryRow("SELECT COUNT(*) FROM source_observation").Scan(&observations); err != nil || observations != 3 {
+		t.Fatalf("history count %d, %v", observations, err)
+	}
+}
