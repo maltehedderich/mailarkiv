@@ -42,10 +42,10 @@ func TestMain(m *testing.M) {
 
 // fakeSearchProgram plays a search program that breaks the contract.
 func fakeSearchProgram(mode string) int {
-	hello := map[string]any{"type": "hello", "protocol": 1, "tantivy": "0.27.0", "schema_version": 1}
+	hello := map[string]any{"type": "hello", "protocol": 2, "tantivy": "0.27.0", "schema_version": 1}
 	switch mode {
 	case "bad_hello":
-		hello["protocol"] = 2
+		hello["protocol"] = 1
 		_ = processing.WriteFrame(os.Stdout, hello)
 	case "stderr":
 		_ = processing.WriteFrame(os.Stdout, hello)

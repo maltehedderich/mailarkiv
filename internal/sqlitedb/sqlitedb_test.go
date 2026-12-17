@@ -460,7 +460,7 @@ func TestSchemaTables(t *testing.T) {
 	}
 
 	want := "account collected_message_count imap_folder imap_message_problem imap_source " +
-		"message message_problem message_summary mime_recheck search_generation search_needs_rebuild search_rebuild " +
+		"message message_problem message_summary mime_recheck problem_item problem_operation processing_counter search_generation search_needs_rebuild search_rebuild " +
 		"session sign_in_block sign_in_failure source_observation"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("tables = %v, want %s", got, want)

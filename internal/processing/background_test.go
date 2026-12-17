@@ -3,6 +3,7 @@ package processing
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -351,7 +352,7 @@ func TestMIMEUpgrade(t *testing.T) {
 	sender := f.processing(4)
 	// Recreate the saved results from before the MIME upgrade.
 	if _, err := f.db.Writer.Exec(`
- DROP TABLE mime_recheck;
+ DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE mime_recheck;
  PRAGMA user_version=4;
  UPDATE message SET processing_state='processed_with_problems' WHERE id=1;
  UPDATE message_summary SET has_attachments=1 WHERE message_id=1;
@@ -400,5 +401,71 @@ func TestMIMEUpgrade(t *testing.T) {
 	var observations int
 	if err := db.Reader.QueryRow("SELECT COUNT(*) FROM source_observation").Scan(&observations); err != nil || observations != 4 {
 		t.Fatalf("history count %d, %v", observations, err)
+	}
+}
+
+func TestAdminRetry(t *testing.T) {
+	f := newProcessingFixture(t)
+	ctx := t.Context()
+	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+		t.Fatal(err)
+	}
+	first := f.importBytes(plainFixture(t, "plain-text.eml")).Message
+	missing := f.importBytes([]byte("Subject: missing\r\n\r\nbody")).Message
+	hash := missing.ContentHash
+	if err := os.Remove(filepath.Join(f.dataDir, "blobs", hash[:2], hash[2:4], hash)); err != nil {
+		t.Fatal(err)
+	}
+	ids := []int64{first.ID, missing.ID}
+	for _, id := range ids {
+		if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.archive.StartOperation(ctx, "retry", 1, archive.Retry, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.StartOperation(ctx, "overlap", 1, archive.Delete, ids); !errors.Is(err, archive.ErrBusy) {
+		t.Fatalf("overlap: %v", err)
+	}
+	f.runOnce(f.processor)
+	updates, err := f.archive.MIMEIndexUpdates(ctx, 2)
+	if err != nil || len(updates) != 1 || updates[0].ID != first.ID || updates[0].Seq != 1 || updates[0].Summary == nil || updates[0].State != archive.Processed || updates[0].ListDate.Equal(time.Unix(1, 0)) {
+		t.Fatalf("updates %+v %v", updates, err)
+	}
+	if err := f.archive.FinishMIMEIndexUpdates(ctx, []int64{first.ID}); err != nil {
+		t.Fatal(err)
+	}
+	op, err := f.archive.Operation(ctx, "retry", 1)
+	if err != nil || op.Done != 2 || op.Original != 1 || len(op.Removed) != 1 || op.Removed[0] != first.ID || f.processing(missing.ID).state != "unreadable" {
+		t.Fatalf("retry %+v %v", op, err)
+	}
+}
+
+func TestRetryWorkerFailureKeepsResult(t *testing.T) {
+	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand("", "die"))
+	ctx := t.Context()
+	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.importFixture("plain-text.eml")
+	subject := "Saved subject"
+	result := archive.ProcessingResult{State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{Subject: &subject}, Problems: []archive.Problem{{Kind: "invalid_encoding"}}}
+	if _, err := f.archive.RecordProcessed(ctx, id, result); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"first", "second"} {
+		if err := f.archive.StartOperation(ctx, key, 1, archive.Retry, []int64{id}); err != nil {
+			t.Fatal(err)
+		}
+		f.runOnce(f.processor)
+		op, err := f.archive.Operation(ctx, key, 1)
+		if err != nil || op.Done != 1 || op.Worker != 1 {
+			t.Fatalf("outcome %+v %v", op, err)
+		}
+		row, problems, err := f.archive.ReadMessage(ctx, id)
+		if err != nil || row.Summary == nil || row.Summary.Subject == nil || *row.Summary.Subject != subject || len(problems) != 1 || problems[0].Kind != "invalid_encoding" || !row.ListDate.Equal(result.ListDate) {
+			t.Fatalf("result changed: %+v %+v %v", row, problems, err)
+		}
 	}
 }

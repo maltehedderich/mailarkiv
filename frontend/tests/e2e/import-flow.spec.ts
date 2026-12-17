@@ -29,7 +29,7 @@ const FILE = {
   mimeType: "message/rfc822",
   buffer: CONTENT,
 };
-const WARNING = "Imported mail can't be removed in this version.";
+const WARNING = "Only messages with processing problems can be deleted.";
 const SECOND = {
   ...FILE,
   name: "second.eml",

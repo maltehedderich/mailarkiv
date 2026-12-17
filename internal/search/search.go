@@ -105,6 +105,13 @@ func (m *Module) Search(ctx context.Context, q Query) (Result, error) {
 	if q.Page < 1 || q.Page > MaxPage {
 		return Result{}, fmt.Errorf("search page %d: pages run from 1 to %d", q.Page, MaxPage)
 	}
+	epoch, err := m.config.Archive.SearchEpoch(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	if epoch < 0 {
+		return Result{}, ErrDeleting
+	}
 	s, err := m.openSession(ctx)
 	if err != nil {
 		return Result{}, err
@@ -138,6 +145,13 @@ func (m *Module) Search(ctx context.Context, q Query) (Result, error) {
 		return Result{}, fmt.Errorf("search: %w", err)
 	}
 
+	current, err := m.config.Archive.SearchEpoch(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	if current != epoch {
+		return Result{}, ErrDeleting
+	}
 	if answer.NoTerms {
 		page, err := m.config.Archive.List(ctx, q.Page)
 		if err != nil {
@@ -187,13 +201,12 @@ func (m *Module) notIncluded(ctx context.Context, id int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	highest, err := m.config.Archive.HighestProcessedSeq(ctx)
-	if err != nil {
-		return 0, err
-	}
 	cursor, err := m.storedCursor(ctx, id)
 	if err != nil {
 		return 0, err
 	}
-	return notProcessed + int(max(highest-cursor, 0)), nil
+	waiting, err := m.config.Archive.CountAfter(ctx, cursor)
+	return notProcessed + int(waiting), err
 }
+
+var ErrDeleting = errors.New("search index is removing deleted messages")

@@ -129,8 +129,9 @@ type Config struct {
 type Module struct {
 	config Config
 
-	mu      sync.Mutex
-	exports map[string]*Export
+	snapshot sync.RWMutex
+	mu       sync.Mutex
+	exports  map[string]*Export
 	// finished holds the IDs of finished exports, oldest first. Only the
 	// newest KeptFinished stay.
 	finished []string
@@ -248,6 +249,8 @@ func (m *Module) Start(ctx context.Context, session identity.Session, ids []int6
 	if len(ids) == 0 || len(ids) > MaxMessages {
 		return nil, fmt.Errorf("an export takes 1 to %d messages, not %d", MaxMessages, len(ids))
 	}
+	m.snapshot.RLock()
+	defer m.snapshot.RUnlock()
 	items, err := m.config.Archive.Snapshot(ctx, ids)
 	if err != nil {
 		return nil, err
@@ -431,4 +434,27 @@ func (e *Export) abort() {
 		// run's next write reports that.
 		_ = e.conn.SetWriteDeadline(time.Now())
 	}
+}
+
+// WithoutExport excludes new snapshots through the deletion transaction.
+func (m *Module) WithoutExport(ids []int64, remove func() error) error {
+	m.snapshot.Lock()
+	defer m.snapshot.Unlock()
+	selected := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		selected[id] = true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.exports {
+		e.mu.Lock()
+		for _, item := range e.items {
+			if selected[item.MessageID] {
+				e.mu.Unlock()
+				return archive.ErrBusy
+			}
+		}
+		e.mu.Unlock()
+	}
+	return remove()
 }

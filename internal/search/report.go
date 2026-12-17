@@ -61,10 +61,6 @@ func (m *Module) Report(ctx context.Context) (Report, error) {
 	}
 	m.mu.Unlock()
 
-	highest, err := m.config.Archive.HighestProcessedSeq(ctx)
-	if err != nil {
-		return Report{}, err
-	}
 	cursors := map[string]int64{}
 	rows, err := m.config.DB.Reader.QueryContext(ctx, "SELECT role, cursor FROM search_generation")
 	if err != nil {
@@ -88,9 +84,20 @@ func (m *Module) Report(ctx context.Context) (Report, error) {
 	if !active {
 		searched = building
 	}
-	report.Waiting = max(highest-searched, 0)
+	report.Waiting, err = m.config.Archive.CountAfter(ctx, searched)
+	if err != nil {
+		return Report{}, err
+	}
 	if builds {
-		report.Progress = &Progress{Done: building, ToDo: highest}
+		total, err := m.config.Archive.CountAfter(ctx, 0)
+		if err != nil {
+			return Report{}, err
+		}
+		left, err := m.config.Archive.CountAfter(ctx, building)
+		if err != nil {
+			return Report{}, err
+		}
+		report.Progress = &Progress{Done: max(0, total-left), ToDo: total}
 	}
 	return report, nil
 }

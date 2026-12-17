@@ -55,7 +55,7 @@ const (
 
 // The hello this server's search program sends. Both are built from the same
 // repository, so anything else is the wrong program.
-var wantHello = hello{Type: "hello", Protocol: 1, Tantivy: "0.27.0", SchemaVersion: schemaVersion}
+var wantHello = hello{Type: "hello", Protocol: 2, Tantivy: "0.27.0", SchemaVersion: schemaVersion}
 
 type hello struct {
 	Type          string `json:"type"`

@@ -7,6 +7,7 @@
   import FileName from "#lib/components/FileName.svelte";
   import Sender from "#lib/components/Sender.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
+  import { forgetOperation } from "#lib/problems.svelte.js";
   import { isRunning } from "#lib/export/poll.js";
   import { exports } from "#lib/export/store.svelte.js";
   import { rowDisplay } from "#lib/format/row.js";
@@ -66,6 +67,7 @@
       (neighbour?.querySelector<HTMLElement>("button, a") ?? region).focus();
     }
     dismissToast(key);
+    if (toast.kind === "operation") forgetOperation();
     if (toast.kind === "export") exports.drop(toast.export.id);
   }
 
@@ -115,9 +117,10 @@
       {@const cancellable =
         toast.kind === "downloading" || toast.kind === "download_waiting"}
       {@const running =
-        toast.kind === "export" &&
-        toast.note !== "restarted" &&
-        isRunning(toast.export)}
+        (toast.kind === "operation" && toast.running) ||
+        (toast.kind === "export" &&
+          toast.note !== "restarted" &&
+          isRunning(toast.export))}
       <li class="toast" data-toast-key={key}>
         <span class="dot {words.tone}"></span>
         <div class="text">

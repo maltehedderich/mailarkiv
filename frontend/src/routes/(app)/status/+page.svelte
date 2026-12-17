@@ -255,6 +255,17 @@
               <dd>{numbers.format(processing.unreadable)}</dd>
             </div>
           </dl>
+          {#if processing.pendingDeletions}<p role="status">
+              {numbers.format(processing.pendingDeletions)} pending deletion{processing.pendingDeletions ===
+              1
+                ? ""
+                : "s"}.
+              {#if processing.cleanupFailures}MailArkiv couldn't remove {numbers.format(
+                  processing.cleanupFailures,
+                )} stored original{processing.cleanupFailures === 1 ? "" : "s"}.
+                Check storage permissions. Cleanup retries automatically.{:else}Check
+                search and indexing if progress stops.{/if}
+            </p>{/if}
           {#if processing.processedWithProblems > 0 || processing.unreadable > 0}
             <p><a href="/problems">Processing problems</a></p>
           {/if}

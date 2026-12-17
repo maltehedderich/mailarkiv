@@ -23,7 +23,7 @@ A frame is a 4-byte unsigned big-endian length, then that many bytes of UTF-8 JS
 Within 10 s of starting, the search process sends:
 
 ```json
-{ "type": "hello", "protocol": 1, "tantivy": "0.27.0", "schema_version": 1 }
+{ "type": "hello", "protocol": 2, "tantivy": "0.27.0", "schema_version": 1 }
 ```
 
 A missing or different `hello` is Search process didn't start, with cause `bad_hello`.
@@ -80,7 +80,7 @@ Opens `index/<generation>/`, or creates it with the schema when `create` is true
 }
 ```
 
-At most 500 documents and 32 MiB per frame. For each document, in order, the writer deletes the term `id` and adds the document. `to` holds To, Cc, and Bcc. `null` and missing names are the same. With `commit: true`, the answer comes after `IndexWriter::commit` returns and the reader reloads, so the next search sees the batch.
+The optional `remove` array lists message IDs to delete before adding documents. A nonempty array requires `commit: true`. The two arrays together hold at most 500 entries and the frame at most 32 MiB. A removal can be repeated after a lost answer. For each document, in order, the writer deletes the term `id` and adds the document. `to` holds To, Cc, and Bcc. `null` and missing names are the same. With `commit: true`, the answer comes after `IndexWriter::commit` returns and the reader reloads, so the next search sees the batch.
 
 | Answer | When |
 | ------ | ---- |

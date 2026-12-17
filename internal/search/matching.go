@@ -35,6 +35,13 @@ func (e *TooManyError) Error() string {
 // the search process. It ignores q.Page. Past limit, it returns a
 // *TooManyError with the total, which the process counts exactly.
 func (m *Module) MatchingIDs(ctx context.Context, q Query, limit int) (Matching, error) {
+	epoch, err := m.config.Archive.SearchEpoch(ctx)
+	if err != nil {
+		return Matching{}, err
+	}
+	if epoch < 0 {
+		return Matching{}, ErrDeleting
+	}
 	s, err := m.openSession(ctx)
 	if err != nil {
 		return Matching{}, err
@@ -67,6 +74,13 @@ func (m *Module) MatchingIDs(ctx context.Context, q Query, limit int) (Matching,
 		return Matching{}, fmt.Errorf("search for every match: %w", err)
 	}
 
+	current, err := m.config.Archive.SearchEpoch(ctx)
+	if err != nil {
+		return Matching{}, err
+	}
+	if current != epoch {
+		return Matching{}, ErrDeleting
+	}
 	if answer.NoTerms {
 		return Matching{FullList: true}, nil
 	}

@@ -89,6 +89,106 @@ test.describe("with the malformed set", () => {
     await rm(work, { recursive: true, force: true });
   });
 
+  test("a stale deletion requires fresh confirmation for the surviving message", async ({
+    page,
+  }) => {
+    await collectMalformedSet(page, set);
+    const api = set.server.origin + "/api/processing-problems";
+    await page.goto(set.server.origin + "/problems");
+    const boxes = page
+      .getByRole("list", { name: "Processing problems" })
+      .getByRole("checkbox");
+    await boxes.nth(0).check();
+    await boxes.nth(1).check();
+    const remove = page.getByRole("button", { name: "Delete", exact: true });
+    await remove.click();
+    const { items } = await (await page.request.get(api)).json();
+    expect(
+      (
+        await page.request.post(api + "/delete", {
+          data: { message_ids: [items[0].id] },
+        })
+      ).status(),
+    ).toBe(202);
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox").fill("2");
+    const confirm = dialog.getByRole("button", { name: "Permanently delete" });
+    await confirm.click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText(/Review the updated selection/)).toBeVisible();
+    await expect(selectedStatus(page)).toContainText("1 selected");
+    await expect(boxes).toHaveCount(4);
+    await remove.click();
+    await expect(dialog).toHaveAccessibleName("Permanently delete 1 message?");
+    await expect(dialog.getByRole("textbox")).toHaveCount(0);
+    await confirm.click();
+    await expect(
+      page.getByText("1 message permanently deleted."),
+    ).toBeVisible();
+    await expect(boxes).toHaveCount(3);
+  });
+  test("retry and permanently delete the remaining problems", async ({
+    page,
+  }) => {
+    await collectMalformedSet(page, set);
+    const api = set.server.origin + "/api/";
+    await page.goto(set.server.origin + "/problems");
+    await page.getByRole("button", { name: "Select all 5 messages" }).click();
+    const { items } = await (
+      await page.request.get(api + "processing-problems")
+    ).json();
+    await page.getByRole("button", { name: "Retry processing" }).click();
+    await expect(page.getByText("5 messages reprocessed.")).toBeVisible();
+    await expect(
+      page.getByText("0 cleared, 5 still have problems, 0 failed."),
+    ).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("5 messages reprocessed.")).toBeVisible();
+    await expect(selectedStatus(page)).toContainText("5 selected");
+    await page.setViewportSize({ width: 360, height: 780 });
+    const remove = page.getByRole("button", { name: "Delete", exact: true });
+    await remove.click();
+    const dialog = page.getByRole("dialog");
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    await expect(remove).toBeFocused();
+    await remove.click();
+    const confirm = dialog.getByRole("button", { name: "Permanently delete" });
+    await dialog.getByRole("textbox").fill("05");
+    await expect(confirm).toBeDisabled();
+    await dialog.getByRole("textbox").fill("5");
+    await confirm.click();
+    await expect(
+      page.getByText("5 messages permanently deleted."),
+    ).toBeVisible();
+    await expect(
+      page.getByText("No problems in the messages processed so far."),
+    ).toBeVisible();
+    for (const { id } of items) {
+      for (const path of [
+        "",
+        "/content",
+        "/html",
+        "/text",
+        "/attachments/1",
+        "/original",
+      ]) {
+        expect(
+          (await page.request.get(api + "messages/" + id + path)).status(),
+        ).toBe(404);
+      }
+    }
+    expect(
+      (
+        await page.request.post(api + "exports", {
+          data: { message_ids: items.map(({ id }: { id: number }) => id) },
+        })
+      ).status(),
+    ).toBe(409);
+    const list = await (await page.request.get(api + "messages")).json();
+    expect(list.total).toBe(5);
+  });
   test("the problem list holds exactly the problem messages", async ({
     page,
   }) => {

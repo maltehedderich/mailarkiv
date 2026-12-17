@@ -84,18 +84,13 @@ type ProcessedMessage struct {
 // condition. Without it, MAX reads every row of message.
 const highestProcessedSeqQuery = "SELECT COALESCE(MAX(processed_seq), 0) FROM message WHERE processed_seq IS NOT NULL"
 
-// markProcessedQuery stores a result's state and list date with the next
-// processed_seq. The catalog has one writer, so the highest value plus 1
-// leaves no gaps.
+// Deleting the newest message must never let a cursor skip a future capture.
 const markProcessedQuery = `
-UPDATE message
-SET processing_state = ?, list_date = ?,
-    processed_seq = (` + highestProcessedSeqQuery + `) + 1
-WHERE id = ? AND processing_state = 'not_processed'`
+UPDATE message SET processing_state=?, list_date=?,
+ processed_seq=(SELECT last_seq+1 FROM processing_counter WHERE singleton=1)
+WHERE id=? AND processing_state='not_processed'`
 
-// countNotProcessedQuery counts the messages not processed yet. processed_seq
-// has no gaps, so its highest value is the number of processed messages.
-const countNotProcessedQuery = "SELECT (SELECT COUNT(*) FROM message) - (" + highestProcessedSeqQuery + ")"
+const countNotProcessedQuery = "SELECT COUNT(*) FROM message WHERE processing_state='not_processed'"
 
 // RecordProcessed stores processing's result for a message that is not
 // processed yet, with the next processed_seq, in one transaction. It reports
@@ -118,18 +113,10 @@ func (a *Archive) RecordProcessed(ctx context.Context, messageID int64, result P
 			return err
 		}
 		changed = true
-		if s := result.Summary; s != nil {
-			_, err := tx.ExecContext(ctx, `
-INSERT INTO message_summary
-    (message_id, sender_name, sender_address, more_senders, subject, date_header, date_reason, has_attachments)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				messageID, nullable(s.SenderName), nullable(s.SenderAddress), s.MoreSenders,
-				nullable(s.Subject), nullable(s.DateHeader), nullable(s.DateReason), s.HasAttachments)
-			if err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, "UPDATE processing_counter SET last_seq=last_seq+1"); err != nil {
+			return err
 		}
-		return insertProblems(ctx, tx, messageID, result.Problems)
+		return insertResult(ctx, tx, messageID, result)
 	})
 	if err != nil {
 		return false, fmt.Errorf("record message %d's processing: %w", messageID, err)
@@ -181,7 +168,7 @@ func (a *Archive) pendingIDs(ctx context.Context, query string, limit int, skip 
 func (a *Archive) CountNotProcessed(ctx context.Context) (int, error) {
 	var count int
 	err := a.db.Reader.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM message WHERE processing_state = 'not_processed'").Scan(&count)
+		countNotProcessedQuery).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count messages not processed: %w", err)
 	}
@@ -194,13 +181,18 @@ type ProcessingCounts struct {
 	NotProcessed          int
 	ProcessedWithProblems int
 	Unreadable            int
+	PendingDeletions      int
+	CleanupFailures       int
 }
 
 // ProcessingCounts counts the messages in each state the status screen shows.
 func (a *Archive) ProcessingCounts(ctx context.Context) (ProcessingCounts, error) {
 	var counts ProcessingCounts
-	// Both counts come from one snapshot.
+	// Report all counts from one snapshot.
 	err := sqlitedb.InTx(ctx, a.db.Reader, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*),COUNT(retry_at) FROM problem_item WHERE stage <> 'done' AND stage IN ('remove','unlink')").Scan(&counts.PendingDeletions, &counts.CleanupFailures); err != nil {
+			return err
+		}
 		if err := tx.QueryRowContext(ctx, countNotProcessedQuery).Scan(&counts.NotProcessed); err != nil {
 			return err
 		}
@@ -443,4 +435,25 @@ func comparePositions(x, y string) int {
 		}
 	}
 	return cmp.Compare(len(xs), len(ys))
+}
+
+func insertResult(ctx context.Context, tx *sql.Tx, messageID int64, result ProcessingResult) error {
+	if s := result.Summary; s != nil {
+		_, err := tx.ExecContext(ctx, `
+INSERT INTO message_summary
+    (message_id, sender_name, sender_address, more_senders, subject, date_header, date_reason, has_attachments)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			messageID, nullable(s.SenderName), nullable(s.SenderAddress), s.MoreSenders,
+			nullable(s.Subject), nullable(s.DateHeader), nullable(s.DateReason), s.HasAttachments)
+		if err != nil {
+			return err
+		}
+	}
+	return insertProblems(ctx, tx, messageID, result.Problems)
+}
+
+func (a *Archive) CountAfter(ctx context.Context, cursor int64) (int64, error) {
+	var n int64
+	err := a.db.Reader.QueryRowContext(ctx, "SELECT COUNT(*) FROM message WHERE processed_seq>?", cursor).Scan(&n)
+	return n, err
 }

@@ -88,6 +88,36 @@ func (p *Processor) Run(ctx context.Context) {
 
 // runOnce processes one batch and returns how many messages it took.
 func (p *Processor) runOnce(ctx context.Context) (int, error) {
+	// A storage failure must not stop new captures from being processed.
+	cleaned, cleanupErr := p.archive.Cleanup(ctx, batchSize)
+	retries, err := p.archive.Retries(ctx, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range retries {
+		answer, first, err := p.readOriginal(ctx, id, false)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			_, original := skipCategory(err)
+			if !original {
+				p.logger.Warn("retry failed", "message_id", id, "category", "worker")
+			}
+			if err := p.archive.FailRetry(ctx, id, original); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if err := p.archive.RecordRetry(ctx, id, resultOf(answer.Message, first)); err != nil {
+			return 0, err
+		}
+		delete(p.skipped, id)
+		select {
+		case p.processed <- struct{}{}:
+		default:
+		}
+	}
 	ids, err := p.archive.NotProcessed(ctx, batchSize, p.skipped)
 	if err != nil {
 		return 0, err
@@ -104,11 +134,14 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 			return 0, err
 		}
 	}
-	return len(ids), nil
+	return len(ids) + len(retries) + cleaned, cleanupErr
 }
 
 func (p *Processor) process(ctx context.Context, id int64, recheck bool) error {
 	answer, firstArchivedAt, err := p.readOriginal(ctx, id, false)
+	if recheck && errors.Is(err, archive.ErrNotFound) {
+		return nil
+	}
 	if category, ok := skipCategory(err); ok {
 		p.skipped[id] = true
 		p.logger.Warn("processing skipped", "message_id", id, "category", category)

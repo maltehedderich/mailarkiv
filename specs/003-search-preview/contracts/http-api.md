@@ -279,3 +279,17 @@ No field carries a search word, subject, address, name, body text, or attachment
 ## Changed: `GET /api/session`
 
 Same shape. `problem_count` follows the [data model's formula](../data-model.md#problem-count) (FR-047).
+
+## Administrator actions on Processing problems
+
+Signed-in administrators use the same origin checks and selection limits as [Export](../../004-export-selected-mail/contracts/http-api.md). Both POSTs take `message_ids` with 1 to 10,000 distinct positive integer IDs. An optional `request_id` of 20 to 64 ASCII letters, digits, underscores or hyphens identifies a submission. Reuse it with the same account, action and set to recover the same operation. Without one the server generates an ID. Invalid keys return 400 `bad_request_id`.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /api/processing-problems/retry` | 202 with the operation. Read originals again and update search. |
+| `POST /api/processing-problems/delete` | 202 with the operation. The catalog and history are already removed. Index and file cleanup continue. |
+| `GET /api/processing-problems/operations/{id}` | 200 with the operation, or 404 `unknown_operation` for an unknown ID or another account. |
+
+An operation has `id`, `action` (retry or delete), `total`, `done`, `remaining` (still problematic), `original` (unavailable), `worker` (processing failed) and `removed_ids` (cleared or deleted). All counts are integers. Poll until `done` equals `total`. Deletion completes only after durable cleanup.
+
+A 409 `stale_selection` includes `removed_ids` for missing or ineligible messages. Drop those IDs, refresh and ask again. A 409 `selection_busy` indicates conflicting work, a protected export during deletion or a conflicting request ID. Both refuse the whole operation. Searches and search selections overlapping index removal can return 503 `deletion_pending`. Retry after cleanup. Status processing counts include `pending_deletions` while cleanup is outstanding and `cleanup_failures` for files awaiting a storage retry.

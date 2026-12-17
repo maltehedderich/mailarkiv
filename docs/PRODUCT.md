@@ -25,7 +25,7 @@ A self-hosted, searchable **archive of email**, not another mail server or a rep
 - Browse and search archived messages; preview text/HTML safely and inspect attachments. Search covers attachment filenames, not attachment contents.
 - Local administrator accounts, deny-by-default authorization, and restricted SMTP ingress. Every administrator sees the whole archive.
 - EML download and selected-message export as a ZIP of `.eml` files with a manifest.
-- Permanent deletion of a single message by an administrator, for requests to erase personal data.
+- Administrators can retry processing or permanently delete up to 10,000 selected messages from Processing problems. Deletion from the general Messages list remains separate work.
 - Visible job status, retry paths, index rebuilding, integrity verification, and documented backup/restore.
 - Simple Linux/Docker distribution without mandatory external services.
 

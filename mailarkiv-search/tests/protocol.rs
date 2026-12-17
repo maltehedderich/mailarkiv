@@ -17,7 +17,7 @@ fn hello_comes_first() {
     assert!(started.elapsed() < support::WAIT);
     assert_eq!(
         hello,
-        json!({"type": "hello", "protocol": 1, "tantivy": "0.27.0", "schema_version": 1})
+        json!({"type": "hello", "protocol": 2, "tantivy": "0.27.0", "schema_version": 1})
     );
     search.stop();
 }

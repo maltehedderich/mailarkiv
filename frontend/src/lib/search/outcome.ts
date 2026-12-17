@@ -125,6 +125,11 @@ export function searchOutcome(
         next: `${next} The list below still works.`,
       };
     }
+    case "deletion_pending":
+      return {
+        what: "Search is removing deleted messages.",
+        next: "Try again after cleanup. Check Status if this continues.",
+      };
     case "search_did_not_answer":
       return {
         what: "Search didn't answer.",

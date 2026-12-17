@@ -13,8 +13,10 @@
 
   let {
     oncleared,
+    actions,
   }: {
     /** Clear goes off as it empties the selection, so focus moves on. */
+    actions?: import("svelte").Snippet;
     oncleared: () => void;
   } = $props();
 
@@ -40,7 +42,7 @@
 </script>
 
 <div class="selection-bar" class:active={selection.count > 0}>
-  <div class="line">
+  <div class="line" class:extended={!!actions}>
     <p class="summary" role="status">
       {#if selection.count === 0}
         No messages selected
@@ -72,6 +74,7 @@
         Starting…
       </span>
     </button>
+    {@render actions?.()}
   </div>
   <!-- Always in the page, so the line is heard when it appears. Each refusal
        writes it anew, so a second try is heard too. -->
@@ -163,6 +166,22 @@
     visibility: hidden;
   }
 
+  @media (max-width: 960px) {
+    .line.extended {
+      height: auto;
+      flex-wrap: wrap;
+      padding-block: var(--space-8);
+      justify-content: flex-end;
+    }
+    .extended .summary {
+      flex-basis: 100%;
+    }
+    :global(html:has(.selection-bar.active .extended)) {
+      scroll-padding-top: calc(
+        var(--header-height) + 3 * var(--control-height-touch) + var(--space-32)
+      );
+    }
+  }
   @media (max-width: 720px) {
     .selection-bar {
       margin-inline: calc(-1 * var(--space-16));
