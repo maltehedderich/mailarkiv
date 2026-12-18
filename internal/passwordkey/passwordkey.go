@@ -21,7 +21,8 @@ import (
 const (
 	prefix  = "mailarkiv-key-v1:"
 	keySize = 32
-	// maxFileSize bounds what Load reads. A valid file is 62 bytes.
+	// maxFileSize bounds what Load reads. A valid file is 61 to 63 bytes
+	// (62 bytes as Create writes it).
 	maxFileSize = 1024
 	// additionalData starts the data each seal is bound to. The host and user
 	// name follow, each after a zero byte.
@@ -45,15 +46,24 @@ type Key struct {
 	aead cipher.AEAD
 }
 
+// Generate returns a new random key line in the canonical file format:
+// "mailarkiv-key-v1:", 32 random bytes in standard padded base64, and "\n".
+func Generate() (string, error) {
+	raw := make([]byte, keySize)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("make a key: %w", err)
+	}
+	return prefix + base64.StdEncoding.EncodeToString(raw) + "\n", nil
+}
+
 // Create writes a new random key to path with mode 0600. It never replaces
 // a file: an existing one gives an error matching fs.ErrExist and stays as
 // it was. It doesn't create a missing parent directory.
 func Create(path string) error {
-	raw := make([]byte, keySize)
-	if _, err := rand.Read(raw); err != nil {
-		return fmt.Errorf("make a key: %w", err)
+	line, err := Generate()
+	if err != nil {
+		return err
 	}
-	line := prefix + base64.StdEncoding.EncodeToString(raw) + "\n"
 
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -84,22 +94,22 @@ func syncDir(dir string) error {
 	return errors.Join(err, handle.Close())
 }
 
-// Load reads the key at path. The file must hold exactly the key line that
-// Create writes.
+// Load reads the key at path. The file must hold one key line in the format
+// Create writes, with an optional trailing "\n" or "\r\n".
 func Load(path string) (*Key, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%w: %w", ErrMissing, err)
+		return nil, fmt.Errorf("%w: %w", ErrMissing, withoutPath(err))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnreadable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnreadable, withoutPath(err))
 	}
 	defer file.Close()
 
 	// One byte past the limit tells a file at the limit from a longer one.
 	content, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnreadable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnreadable, withoutPath(err))
 	}
 	raw, ok := parse(content)
 	if !ok {
@@ -108,9 +118,20 @@ func Load(path string) (*Key, error) {
 	return newKey(raw)
 }
 
-// parse returns the key bytes of a key line. It re-encodes what it decoded
-// and compares, because the decoder skips line breaks and so would accept
-// "\r\n" or a second line.
+// withoutPath drops the file path from an fs.PathError while keeping its
+// underlying error, so a misconfigured key path (such as a pasted key value)
+// never reaches logs or error messages.
+func withoutPath(err error) error {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return pe.Err
+	}
+	return err
+}
+
+// parse returns the key bytes of a key line. A single trailing "\n" or "\r\n"
+// is optional, so keys stored in container secret managers load as written.
+// It re-encodes what it decoded and compares, because the decoder skips line
+// breaks and so would otherwise accept internal breaks or a second line.
 func parse(content []byte) ([]byte, bool) {
 	if len(content) > maxFileSize {
 		return nil, false
@@ -119,9 +140,10 @@ func parse(content []byte) ([]byte, bool) {
 	if !found {
 		return nil, false
 	}
-	encoded, found = bytes.CutSuffix(encoded, []byte("\n"))
-	if !found {
-		return nil, false
+	if trimmed, ok := bytes.CutSuffix(encoded, []byte("\r\n")); ok {
+		encoded = trimmed
+	} else if trimmed, ok := bytes.CutSuffix(encoded, []byte("\n")); ok {
+		encoded = trimmed
 	}
 	raw, err := base64.StdEncoding.Strict().DecodeString(string(encoded))
 	if err != nil || len(raw) != keySize || base64.StdEncoding.EncodeToString(raw) != string(encoded) {
@@ -175,7 +197,7 @@ func Inside(dataDir, path string) (bool, error) {
 	}
 	resolvedPath, err := resolve(path)
 	if err != nil {
-		return false, fmt.Errorf("resolve the key path: %w", err)
+		return false, fmt.Errorf("resolve the key path: %w", withoutPath(err))
 	}
 	relative, err := filepath.Rel(resolvedDir, resolvedPath)
 	if err != nil {

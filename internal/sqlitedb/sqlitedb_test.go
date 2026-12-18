@@ -439,7 +439,7 @@ CREATE INDEX source_observation_by_message ON source_observation (message_id, id
 	}
 }
 
-func TestSchemaHasTheFifteenTables(t *testing.T) {
+func TestSchemaTables(t *testing.T) {
 	db, _ := openCatalog(t)
 
 	rows, err := db.Reader.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
@@ -460,7 +460,7 @@ func TestSchemaHasTheFifteenTables(t *testing.T) {
 	}
 
 	want := "account collected_message_count imap_folder imap_message_problem imap_source " +
-		"message message_problem message_summary search_generation search_needs_rebuild search_rebuild " +
+		"message message_problem message_summary mime_recheck problem_item problem_operation processing_counter search_generation search_needs_rebuild search_rebuild " +
 		"session sign_in_block sign_in_failure source_observation"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("tables = %v, want %s", got, want)

@@ -158,10 +158,11 @@ async function launch(
   ];
   // The server reads SSL_CERT_FILE in place of the host's trusted
   // certificates, so it trusts the test mail server and nothing else.
-  let env = { ...process.env, ...program.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...program.env };
+  delete env.MAILARKIV_KEY_FILE;
   if (collection !== null) {
     args.push("--key-file", collection.keyFile);
-    env = { ...env, SSL_CERT_FILE: collection.caFile };
+    env.SSL_CERT_FILE = collection.caFile;
   }
   const child = spawn(program.binary, args, {
     env,

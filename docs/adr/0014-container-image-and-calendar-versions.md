@@ -1,6 +1,6 @@
 # ADR 0014: Release a container image with calendar versions
 
-**Status:** Adopted, 2026-12-11
+**Status:** Adopted, 2026-12-11 (amended 2026-12-13)
 
 ## Context
 
@@ -17,7 +17,7 @@ MailArkiv had no release packages. Operators built it from source with mise, and
 - The build stages start from the same digest-pinned `ubuntu:24.04` and mise as `dev/linux/Dockerfile`, and run `mise install` and the existing `search:build` and `server:build` tasks. `mise.lock` stays the one place that pins Go, Rust, bun, and Node, instead of one official image per language with its own version. `MISE_AUTO_INSTALL=false` keeps the lint and audit tools out.
 - The search program builds in its own stage, so only a change under `mailarkiv-search/` repeats its LTO build.
 - The final stage is `gcr.io/distroless/static-debian13:nonroot`, pinned by digest. Both binaries are static, so it needs only the CA certificates for IMAP over TLS, which it has. It has no shell and runs as uid 65532.
-- `/data` and `/etc/mailarkiv` are created owned by 65532 with mode 0700, so new named volumes start out that way. `CMD` runs `serve --data-dir /data --listen :8080`, because `serve`'s default address, `127.0.0.1`, can't be reached through a published port.
+- `/data` is created owned by 65532 with mode 0700, so a new named volume starts out that way. The IMAP password key is mounted read-only as a secret file (referenced via `MAILARKIV_KEY_FILE` or `--key-file`) instead of stored in a second named volume. `CMD` runs `serve --data-dir /data --listen :8080`, because `serve`'s default address, `127.0.0.1`, can't be reached through a published port.
 - There is no `HEALTHCHECK`: the image has no curl and the server has no health command.
 
 **Each platform builds on its own runner**, `ubuntu-24.04` for amd64 and `ubuntu-24.04-arm` for arm64, as [ADR 0010](0010-platforms.md) requires.

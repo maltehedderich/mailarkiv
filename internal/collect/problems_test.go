@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // threeInInbox holds three messages for INBOX, received an hour apart.

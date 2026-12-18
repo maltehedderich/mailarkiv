@@ -153,18 +153,23 @@
       class="button large submit"
       type="submit"
       aria-disabled={searching ? "true" : undefined}
-      ><span class:unused={searching}>Search</span><span
-        class:unused={!searching}>Searching…</span
-      ></button
     >
+      <span class:unused={searching}>Search</span><span
+        class:unused={!searching}
+      >
+        Searching…
+      </span>
+    </button>
     <!-- Always there, and off until there is something to clear, so Search
          never moves between two clicks. -->
     <button
       class="button large ghost clear"
       type="button"
       disabled={!canClear}
-      onclick={clear}>Clear</button
+      onclick={clear}
     >
+      Clear
+    </button>
   </form>
 
   <!-- In the order the outcome line names them. -->
@@ -239,8 +244,9 @@
       class:set={form.hasAttachments}
       aria-pressed={form.hasAttachments}
       onclick={() => apply({ hasAttachments: !form.hasAttachments })}
-      >{#if form.hasAttachments}<CheckIcon />{/if}Has attachments</button
     >
+      {#if form.hasAttachments}<CheckIcon />{/if}Has attachments
+    </button>
   </div>
 </div>
 

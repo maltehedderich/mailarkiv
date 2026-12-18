@@ -15,7 +15,10 @@ var wordDecoder = &mime.WordDecoder{CharsetReader: charset.NewReaderLabel}
 func readFields(m *Message, header textproto.MIMEHeader, problems *problemList) {
 	if from, ok := firstValue(header, "From"); ok && strings.TrimSpace(from) != "" {
 		addresses, err := parseAddresses(from)
-		if err != nil || len(addresses) == 0 {
+		if err != nil && len(header["From"]) == 1 {
+			addresses = retrySender(from)
+		}
+		if len(addresses) == 0 {
 			text := decodeHeader(from)
 			m.FromText = &text
 			problems.add("", "", MalformedHeader)
@@ -34,6 +37,28 @@ func readFields(m *Message, header textproto.MIMEHeader, problems *problemList) 
 	m.To = recipients(header, "To")
 	m.Cc = recipients(header, "Cc")
 	m.Bcc = recipients(header, "Bcc")
+}
+
+// net/mail rejects spaces and tabs after the domain inside angle brackets.
+// Retry the whole field so a display name cannot supply a missing mailbox.
+func retrySender(from string) []Address {
+	before, rest, ok := strings.Cut(from, "<")
+	if !ok || strings.Contains(before, ">") {
+		return nil
+	}
+	mailbox, after, ok := strings.Cut(rest, ">")
+	if !ok || strings.ContainsAny(mailbox, `<"`) || strings.ContainsAny(after, "<>") {
+		return nil
+	}
+	trimmed := strings.TrimRight(mailbox, " \t")
+	if trimmed == mailbox {
+		return nil
+	}
+	addresses, err := parseAddresses(before + "<" + trimmed + ">" + after)
+	if err != nil || len(addresses) != 1 {
+		return nil
+	}
+	return addresses
 }
 
 // firstValue is the first instance of a header field.

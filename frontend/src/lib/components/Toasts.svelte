@@ -7,6 +7,7 @@
   import FileName from "#lib/components/FileName.svelte";
   import Sender from "#lib/components/Sender.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
+  import { forgetOperation } from "#lib/problems.svelte.js";
   import { isRunning } from "#lib/export/poll.js";
   import { exports } from "#lib/export/store.svelte.js";
   import { rowDisplay } from "#lib/format/row.js";
@@ -66,6 +67,7 @@
       (neighbour?.querySelector<HTMLElement>("button, a") ?? region).focus();
     }
     dismissToast(key);
+    if (toast.kind === "operation") forgetOperation();
     if (toast.kind === "export") exports.drop(toast.export.id);
   }
 
@@ -115,9 +117,10 @@
       {@const cancellable =
         toast.kind === "downloading" || toast.kind === "download_waiting"}
       {@const running =
-        toast.kind === "export" &&
-        toast.note !== "restarted" &&
-        isRunning(toast.export)}
+        (toast.kind === "operation" && toast.running) ||
+        (toast.kind === "export" &&
+          toast.note !== "restarted" &&
+          isRunning(toast.export))}
       <li class="toast" data-toast-key={key}>
         <span class="dot {words.tone}"></span>
         <div class="text">
@@ -149,20 +152,22 @@
                 {@const shown = rowDisplay(message)}
                 <li>
                   {#if shown.kind === "capture"}
-                    <span class="line strong"
-                      ><EntryName entry={shown.entry} /></span
-                    >
+                    <span class="line strong">
+                      <EntryName entry={shown.entry} />
+                    </span>
                   {:else}
-                    <span class="line strong"
-                      ><Sender shown={shown.sender} /></span
-                    >
-                    <span class="line"
-                      >{#if shown.subject.kind === "missing"}<span
-                          class="missing">{shown.subject.text}</span
-                        >{:else}<UntrustedText
+                    <span class="line strong">
+                      <Sender shown={shown.sender} />
+                    </span>
+                    <span class="line">
+                      {#if shown.subject.kind === "missing"}<span
+                          class="missing"
+                        >
+                          {shown.subject.text}
+                        </span>{:else}<UntrustedText
                           split={shown.subject.subject}
-                        />{/if}</span
-                    >
+                        />{/if}
+                    </span>
                   {/if}
                   <span class="reason">{reason}</span>
                 </li>
@@ -177,8 +182,10 @@
               class="button offer"
               type="button"
               aria-describedby={stateId(key)}
-              onclick={toast.offer}>{words.offer}</button
+              onclick={toast.offer}
             >
+              {words.offer}
+            </button>
           {/if}
           {#if words.fraction !== undefined}
             {@const percent = Math.floor(words.fraction * 100)}
@@ -202,8 +209,10 @@
             <!-- Keeping focus here lets the drawer give it back to this link. -->
             <a
               href={historyHref(page.url, words.historyId)}
-              data-sveltekit-reset="false">Open import history</a
+              data-sveltekit-reset="false"
             >
+              Open import history
+            </a>
           {/if}
         </div>
         <!-- Keep the control mounted when Cancel becomes Dismiss, so keyboard

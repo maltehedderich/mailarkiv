@@ -11,7 +11,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 var faultBodies = [][]byte{

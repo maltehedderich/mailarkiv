@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,9 +34,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// sharedVocabulary is built once for the tests that only read it. Building
+// its words takes seconds under the race detector.
+var sharedVocabulary = sync.OnceValue(newVocabulary)
+
 func TestGeneratorGivesTheSameMessagesForTheSameSeed(t *testing.T) {
 	// seed and measure each build the vocabulary, so it must repeat too.
-	vocab := newVocabulary()
+	vocab := sharedVocabulary()
 	first := newGenerator(7, vocab)
 	again := newGenerator(7, newVocabulary())
 	other := newGenerator(8, vocab)
@@ -52,7 +57,7 @@ func TestGeneratorGivesTheSameMessagesForTheSameSeed(t *testing.T) {
 // Generated mail is German and English, about 8 KB on average, with a small
 // attachment on one in ten, so the index resembles a small office's.
 func TestGeneratedMail(t *testing.T) {
-	g := newGenerator(1, newVocabulary())
+	g := newGenerator(1, sharedVocabulary())
 	const n = 2000
 	var total, attachments, german, english int
 	ids := map[string]bool{}

@@ -678,6 +678,12 @@ func TestMigrateVersion3Catalog(t *testing.T) {
 		}
 	})
 
+	t.Run("sequence starts above existing results", func(t *testing.T) {
+		var last int64
+		if err := db.Reader.QueryRow("SELECT last_seq FROM processing_counter").Scan(&last); err != nil || last != 2 {
+			t.Fatalf("counter = %d, %v", last, err)
+		}
+	})
 	t.Run("processing state is unchanged", func(t *testing.T) {
 		for id, m := range messages {
 			var firstArchived, listDate int64

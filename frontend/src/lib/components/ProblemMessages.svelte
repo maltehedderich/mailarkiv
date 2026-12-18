@@ -46,32 +46,32 @@
         {#each list.items as message, index (index)}
           <li>
             <p class="line">
-              <span class="folder"
-                ><span class="visually-hidden">{"Folder "}</span><UntrustedText
+              <span class="folder">
+                <span class="visually-hidden">{"Folder "}</span><UntrustedText
                   value={message.folder}
-                /></span
-              >
-              <span class="reason"
-                >{CATEGORY_WORDS[message.category].label}</span
-              >
+                />
+              </span>
+              <span class="reason">
+                {CATEGORY_WORDS[message.category].label}
+              </span>
             </p>
             <p class="note">
-              <span
-                >{message.size === null
+              <span>
+                {message.size === null
                   ? "Size unknown"
-                  : formatBytes(message.size)}</span
-              >
-              <span
-                >{#if message.receivedAt === null}Received time unknown{:else}Received
-                  <time datetime={message.receivedAt}
-                    >{formatTime(message.receivedAt)}</time
-                  >{/if}</span
-              >
-              <span
-                >Recorded <time datetime={message.recordedAt}
-                  >{formatTime(message.recordedAt)}</time
-                ></span
-              >
+                  : formatBytes(message.size)}
+              </span>
+              <span>
+                {#if message.receivedAt === null}Received time unknown{:else}Received
+                  <time datetime={message.receivedAt}>
+                    {formatTime(message.receivedAt)}
+                  </time>{/if}
+              </span>
+              <span>
+                Recorded <time datetime={message.recordedAt}>
+                  {formatTime(message.recordedAt)}
+                </time>
+              </span>
             </p>
           </li>
         {/each}

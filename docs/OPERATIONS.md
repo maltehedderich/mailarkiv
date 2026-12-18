@@ -24,20 +24,22 @@ Each release publishes an image for Linux on amd64 and arm64:
 
 Name a version in your setup, so that MailArkiv changes only when you change it.
 
-The image holds the server and the search program, and nothing else: no shell and no package manager. It runs as user 65532, not root, and keeps everything it writes in two volumes:
+The image holds the server and the search program, and nothing else: no shell and no package manager. It runs as user 65532, not root, and writes only to one volume at `/data` (the catalog, the originals, and the search index). For IMAP collection, mount the [key](#the-key) read-only as a secret file outside `/data`.
 
-| Path             | Holds                                                                                                |
-| ---------------- | ---------------------------------------------------------------------------------------------------- |
-| `/data`          | The data directory: the catalog, the originals, and the search index                                 |
-| `/etc/mailarkiv` | The [key](#the-key) for IMAP collection, which must sit outside the data directory. Back it up apart |
-
-Create the first account and the key. The first command asks for the password twice, and both create their volume:
+Create the first account on the data volume and the key on the host. The first command asks for the password twice and creates `mailarkiv-data`:
 
 ```sh
 docker run --rm -it -v mailarkiv-data:/data \
-  ghcr.io/maltehedderich/mailarkiv:2026.12.0 account create --data-dir /data admin@example.test
-docker run --rm -v mailarkiv-data:/data -v mailarkiv-key:/etc/mailarkiv \
-  ghcr.io/maltehedderich/mailarkiv:2026.12.0 key create --data-dir /data /etc/mailarkiv/mailarkiv.key
+  ghcr.io/maltehedderich/mailarkiv:2026.12.1 account create --data-dir /data admin@example.test
+sudo install -d -o 65532 -g 65532 -m 0700 /etc/mailarkiv
+docker run --rm -v /etc/mailarkiv:/etc/mailarkiv \
+  ghcr.io/maltehedderich/mailarkiv:2026.12.1 key create --data-dir /data /etc/mailarkiv/mailarkiv.key
+```
+
+To store the key in a secret manager, Docker Swarm, Podman, or Kubernetes instead of a host file, print a new key with no mounts:
+
+```sh
+docker run --rm ghcr.io/maltehedderich/mailarkiv:2026.12.1 key create --stdout
 ```
 
 Then run the server with Compose. A `compose.yaml`:
@@ -45,13 +47,15 @@ Then run the server with Compose. A `compose.yaml`:
 ```yaml
 services:
   mailarkiv:
-    image: ghcr.io/maltehedderich/mailarkiv:2026.12.0
-    command: serve --data-dir /data --listen :8080 --key-file /etc/mailarkiv/mailarkiv.key
+    image: ghcr.io/maltehedderich/mailarkiv:2026.12.1
+    environment:
+      MAILARKIV_KEY_FILE: /run/secrets/mailarkiv_key
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
       - mailarkiv-data:/data
-      - mailarkiv-key:/etc/mailarkiv
+    secrets:
+      - mailarkiv_key
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -60,8 +64,10 @@ services:
 volumes:
   mailarkiv-data:
     external: true
-  mailarkiv-key:
-    external: true
+
+secrets:
+  mailarkiv_key:
+    file: /etc/mailarkiv/mailarkiv.key
 ```
 
 ```sh
@@ -70,10 +76,11 @@ docker compose logs mailarkiv
 ```
 
 - **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [built from source](#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](#https-and-the-reverse-proxy). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
-- **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to its two volumes and needs no capabilities.
+- **The key:** `MAILARKIV_KEY_FILE` names the mounted secret path without replacing the image's default `serve` command. Docker Compose bind-mounts `file:` secrets read-only at `/run/secrets/<name>` and ignores `uid` and `mode` attributes on them, so `/etc/mailarkiv/mailarkiv.key` on the host must belong to user 65532 (mode `0600` or `0400`). Compose `environment:` secrets don't work with `read_only: true`. Back up `/etc/mailarkiv/mailarkiv.key` apart from `/data`.
+- **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to `/data` and needs no capabilities.
 - **Accounts:** while the server runs, `docker compose exec mailarkiv mailarkiv account set-password --data-dir /data EMAIL` sets a password, and `account create` works the same way. See [Accounts and passwords](#accounts-and-passwords).
 - **Archive files:** `docker compose exec` also runs [an archive file import](#in-the-container), with the file in a mounted directory.
-- **Directories instead of volumes:** a host directory mounted at `/data` or `/etc/mailarkiv` must belong to user 65532: `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/data /srv/mailarkiv/key`. With another owner, `serve` exits with `startup failed`, cause `lock`, and `permission denied` in `error`, because it can't create its lock file. `account create` refuses with "Run this as the user that owns the data directory."
+- **Directories instead of volumes:** a host directory mounted at `/data` must belong to user 65532: `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/data`. With another owner, `serve` exits with `startup failed`, cause `lock`, and `permission denied` in `error`, because it can't create its lock file. `account create` refuses with "Run this as the user that owns the data directory."
 - **Stopping:** `docker compose stop` sends SIGTERM, and the server stops [as described below](#run-it-as-a-service) within Docker's 10 seconds.
 - **Upgrading:** change the version in `compose.yaml`, then run `docker compose pull` and `docker compose up -d`. A newer version can update the catalog's tables at its first start. An older version then refuses to start on that catalog, with `startup failed` and cause `catalog`, so going back to the old tag doesn't work after such an upgrade.
 
@@ -222,11 +229,13 @@ In the [systemd unit](#run-it-as-a-service), the line becomes:
 ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv --key-file /etc/mailarkiv/mailarkiv.key
 ```
 
-The key command refuses to overwrite an existing file and creates new files with mode 0600. Keep the key readable only by the service user, and back it up separately from the archive. Anyone who can read both the key and the archive can read the saved IMAP passwords. Paths inside the data directory, including symbolic links into it, are refused; hard links into it are not detected.
+The key command refuses to overwrite an existing file and creates new files with mode 0600. To print a new key to standard output instead of writing a file—for example to paste into a secret store or pipe into a container secret—run `mailarkiv key create --stdout`. Keep the key readable only by the service user, and back it up separately from the archive. Anyone who can read both the key and the archive can read the saved IMAP passwords. Paths inside the data directory, including symbolic links into it, are refused; hard links into it are not detected.
+
+You can also pass the key file path in `MAILARKIV_KEY_FILE` instead of `--key-file`; `--key-file` takes precedence when both are set. `serve` accepts a key line ending in `\n`, `\r\n`, or no trailing newline.
 
 Open **Sources → Add a source**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
 
-Without `--key-file`, Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
+Without `--key-file` or `MAILARKIV_KEY_FILE`, Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
 
 If the key is lost, every source's IMAP password must be saved again. To replace it, stop the server, create a key at a new path outside the data directory, and start with that path. Each source shows **Needs attention** until you save its password again. Archived messages remain available. There is no command to re-encrypt saved passwords under a new key.
 
@@ -268,12 +277,11 @@ sudo -u mailarkiv mailarkiv import --data-dir /var/lib/mailarkiv --source MailAr
 
 ### In the container
 
-The archive file must be inside the container. Mount a host directory for it read-only, next to the volumes in `compose.yaml`:
+The archive file must be inside the container. Mount a host directory for it read-only, next to `/data` in `compose.yaml`:
 
 ```yaml
 volumes:
   - mailarkiv-data:/data
-  - mailarkiv-key:/etc/mailarkiv
   - /srv/mailarkiv/import:/import:ro
 ```
 
@@ -412,7 +420,7 @@ An [export](#exports) is a ZIP file, so the command reads it like any other. Eac
 
 After each capture, MailArkiv reads the message in the background: sender, recipients, subject, date, bodies, and attachments. Messages that [the import command](#importing-an-archive-file) stores are found within 5 seconds while processing is idle. After an upgrade, messages archived by an earlier version are read the same way. Until a message is read, its row shows the capture data and Not processed yet. At 5,000,000 messages, reading everything and building the first index took 6 hours on the [sizing host](#supported-size).
 
-Each message is processed once and ends in one of three states:
+After processing, each message has one of three states.
 
 | State                   | What it means                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -424,7 +432,21 @@ A message whose stored original is missing or damaged stays Not processed yet. I
 
 The status screen counts the messages in each state and links to **Processing problems**, the list of messages Processed with problems or Couldn't be read. They don't add to the problem count: malformed mail, mostly spam, is common and permanent, and counting it would hide real failures.
 
+MailArkiv ignores empty MIME parts with no headers. It also accepts a redundant boundary on successfully decoded text and a downloadable attachment with both a name and a filename but no media type. These cases alone no longer put a message on **Processing problems**. Real files keep their original part numbers, including files that are empty.
+
+MailArkiv also recognizes a single sender such as `Anna Schmidt <anna@example.test >` with spaces or tabs before the closing `>`. You can search for the full address or its domain in **From**. A missing mailbox name before `@` still raises a warning.
+
+When the catalog upgrades to version 5, MailArkiv queues older messages with potentially affected warnings. After new captures, the server rechecks them in the background. Old warnings stay visible until the check succeeds. If MailArkiv recovers a sender address or the attachment mark changes, search catches up automatically. You don't need to reimport mail or rebuild search. If an original is unavailable or the worker cannot read it, the old result stays in place. The server retries on restart or when it detects a restored original.
+
 Processing never changes, moves, or deletes an original or a history entry, and it never delays or refuses a capture.
+
+### Retry processing or permanently delete messages
+
+On **Processing problems**, select individual messages, a page, or **Select all** for up to 10,000 messages. **Retry processing** reads the stored originals again. It leaves capture history intact. Messages that clear leave the list and selection. Review the remaining selection before taking another action. If a worker stops or an original is unavailable, the previous result stays. Restore a missing or damaged original before retrying.
+
+**Delete** permanently removes the selected originals, attachments and all their history across sources. You can skip retrying. Export first if you need a copy and wait for the export to finish. For multiple messages, type the exact count. Confirm with **Permanently delete**. If any selection is out of date, nothing is deleted. Review the refreshed selection and confirm again.
+
+Accepted deletions leave the list immediately. Search pauses while the index removes them. The notification follows progress after a reload, and the server resumes unfinished work after restart. If progress stops, check **Status** for index or storage failures. Resolve the cause so cleanup can finish. There is no trash or undo. Existing backups keep copies until rotation, exports keep their own copies, and deleted text can remain in index segments until a merge. Source mailboxes are unchanged. Identical bytes arriving again can be archived again.
 
 ### Parse workers
 
@@ -485,11 +507,11 @@ The preview guarantees, in Chromium, the only browser it has been tested in:
 
 - No script or plugin runs, no form submits, and no window or dialog opens. The preview can't navigate MailArkiv, change the page around it, or read the session or any other MailArkiv data.
 - Nothing loads from the internet: no images, style sheets, fonts, frames, or prefetch hints. Opening the preview's own address, `/api/messages/<id>/html`, in a tab gives the same isolation.
-- Links don't open. MailArkiv removes their targets. To follow a link, copy it from the plain text, which shows addresses as text.
+- Links don't open, because opening one would load a page from the internet inside the preview. MailArkiv removes their targets. To follow a link, copy its address from the plain text, which shows addresses as text. When the message has no plain text, or its plain text doesn't show the address, download the original and open it in a mail app.
 - Embedded images in PNG, JPEG, GIF, and WebP show in place, up to 10,000,000 decoded bytes per message. The preview says when some were left out for the limit. Other formats, such as SVG and TIFF, and damaged images don't show. Every embedded image is listed as an attachment either way.
-- Styles written inside the message apply.
+- Styles written inside the message apply in the light color scheme. The preview always sits on a white surface, so MailArkiv rewrites `prefers-color-scheme` rules and `color-scheme` declarations in the message as light. Mail with its own dark-mode styles keeps its light-theme colors in both themes.
 
-When the HTML refers to images on the internet, the view says they aren't loaded and offers **Load images**. The choice covers only that view of that message and isn't remembered. After loading:
+While the HTML shows, **Why don't links open?** beside the HTML and Plain text switch opens that reason and how to follow a link. When the HTML refers to images on the internet, a band above the preview says they aren't loaded, with **Why?** after that, which opens the reason, and **Load images** at its end. The choice to load images covers only that view of that message and isn't remembered. After loading:
 
 - Only images load, always over HTTPS, and without the preview's address in a `Referer` header.
 - Loading can tell the sender, or a tracking service, when and from which network address the message was opened. For phishing and spam, it confirms that someone reads the mailbox. Open other people's mail with that in mind.
@@ -505,11 +527,11 @@ An export saves selected messages as one ZIP file, with each original's exact by
 
 ### Exporting
 
-Select rows in the list or in search results, then press **Export**. The browser saves the file into its own download list, and the page stays where it is.
+Select rows in Messages, in search results, or on Processing problems, then press **Export**. The browser saves the file into its own download list, and the page stays where it is.
 
 - One export holds 1 to 10,000 messages. The page refuses a selection past 10,000 and says why.
-- **Select all** takes every message of the list, or every result of a search, when there are 10,000 or fewer. It takes the messages that match at that moment. A search with more results says to narrow it. Messages that search results can't include yet aren't selected, and the page says so.
-- The selection belongs to one list or search in one tab. It lasts across pages, opening a message, other screens, and a reload. Clear, a changed search, and signing out empty it. Exporting doesn't.
+- **Select all** takes every message of Messages or Processing problems, or every result of a search, when there are 10,000 or fewer. It takes the messages that match at that moment. A search with more results says to narrow it. Messages that search results can't include yet aren't selected, and the page says so.
+- The selection belongs to one list or search in one tab, so selections on Messages, search results, and Processing problems stay separate. It lasts across pages, opening a message, other screens, and a reload. Clear, a changed search, selecting in another list, and signing out empty it. Exporting doesn't.
 - The file goes only to the session that started the export, once, and only if the browser asks for it within 60 seconds. MailArkiv writes the file as it sends it and keeps no copy.
 
 Before the download starts, MailArkiv checks that each selected original exists with its recorded size. If any doesn't, nothing downloads. The page names those messages with Stored original missing or Stored original damaged, and offers to export the others. Each failed original also shows on the status screen, as it does for a download.
@@ -923,12 +945,12 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 - **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught when someone downloads it, not prevented.
 - **No encryption of archived mail by MailArkiv.** Originals are plain files and the catalog is a plain SQLite database. Only saved IMAP passwords are encrypted with the separate key. Use disk encryption if you need it.
 - **No backup** until Slice 6.
-- **No deletion** until Slice 5. An imported message can't be removed through MailArkiv, and the import screen says so before each import.
+- **Limited deletion.** Only messages on [Processing problems](#retry-processing-or-permanently-delete-messages) can be deleted.
 - **No splitting of mbox files.** An mbox file is stored as one message.
 - **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
 - **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.
 - **No search of attachment contents** or of attached messages' contents.
-- **No second reading of a message.** Each message is processed once. A later version that reads mail better won't reread messages already processed.
+- **No general reprocessing.** The one-time MIME check applies only to messages selected during the version 5 catalog upgrade.
 - **No signed exports.** An export's manifest can't prove that nobody changed the file after it left MailArkiv. See [What an export guarantees](#what-an-export-guarantees).
 - **No check of who sent a message.** Rows show the From address, and it can be forged as easily as the name. MailArkiv doesn't read SPF, DKIM, or DMARC results.
 

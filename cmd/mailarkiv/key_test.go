@@ -116,4 +116,53 @@ func TestKeyCreate(t *testing.T) {
 			t.Errorf("key create = %d, stdout %q, stderr %q, want 2 and the usage text", code, stdout, stderr)
 		}
 	})
+
+	t.Run("--stdout prints a loadable key and nothing on stderr", func(t *testing.T) {
+		code, first, stderr := runAccount(t, "", "key", "create", "--stdout")
+		if code != 0 || stderr != "" {
+			t.Fatalf("key create --stdout = %d, stderr %q, want 0 and nothing", code, stderr)
+		}
+		if len(first) != 62 || !strings.HasPrefix(first, "mailarkiv-key-v1:") || !strings.HasSuffix(first, "\n") {
+			t.Fatalf("stdout holds %d bytes %q, want a 62-byte key line", len(first), first)
+		}
+
+		code, second, stderr := runAccount(t, "", "key", "create", "--stdout")
+		if code != 0 || stderr != "" {
+			t.Fatalf("second key create --stdout = %d, stderr %q, want 0 and nothing", code, stderr)
+		}
+		if first == second {
+			t.Error("two --stdout keys are the same")
+		}
+
+		path := filepath.Join(t.TempDir(), "mailarkiv.key")
+		if err := os.WriteFile(path, []byte(first), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := passwordkey.Load(path); err != nil {
+			t.Errorf("the printed key doesn't load: %v", err)
+		}
+	})
+
+	t.Run("--stdout rejects --data-dir and path arguments", func(t *testing.T) {
+		dataDir := t.TempDir()
+		path := filepath.Join(t.TempDir(), "mailarkiv.key")
+		tests := []struct {
+			name string
+			args []string
+		}{
+			{"with --data-dir", []string{"key", "create", "--stdout", "--data-dir", dataDir}},
+			{"with empty --data-dir", []string{"key", "create", "--stdout", "--data-dir", ""}},
+			{"with path", []string{"key", "create", "--stdout", path}},
+			{"with --data-dir and path", []string{"key", "create", "--stdout", "--data-dir", dataDir, path}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				code, stdout, stderr := runAccount(t, "", tt.args...)
+				if code != 2 || stdout != "" || !strings.Contains(stderr, "Usage:") {
+					t.Errorf("%v = %d, stdout %q, stderr %q, want 2 and the usage text", tt.args, code, stdout, stderr)
+				}
+				assertNoFile(t, path)
+			})
+		}
+	})
 }

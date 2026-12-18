@@ -79,7 +79,13 @@ The character limits apply to rows. The view and preview read the full values fr
 | `declared_type` | TEXT | The part's declared media type, lowercased, without parameters. At most 255 characters. NULL when the part declares none |
 | `kind` | TEXT NOT NULL | One of the [problem kinds](#problem-kinds) |
 
-Primary key `(message_id, position, kind)`, so one problem appears once per part. Rows are written with the message's result and never change.
+Primary key `(message_id, position, kind)`, so one problem appears once per part. Only the MIME recheck below can replace these rows.
+
+### `mime_recheck` (owner: `archive`)
+
+Migration 0005 queues each existing `processed_with_problems` message once if a multipart has a structural warning, a numbered part with no declared type has a header warning, or the whole message has a header warning and a saved sender name without an address. The primary key is `message_id`, a reference to `message`. The stage starts at `parse`.
+
+A successful recheck replaces the problems and attachment flag in one transaction. If the parser recovers a sender address, the decoded name and address replace the fallback text in the same transaction. With no remaining problems the state becomes `processed`. Dates, history, and `processed_seq` stay fixed. The transaction removes the queue entry unless the flag or sender changed. In that case the stage becomes `index`. Search acknowledges the entry through the archive after committing replacements in every generation that already received the document. Later batches read the corrected summary. Interrupted work stays queued.
 
 ### `search_generation` (owner: `search`)
 
@@ -132,7 +138,7 @@ At most one row, present while the index is marked Needs rebuild. It survives re
 | `processed_with_problems` | Processed with problems | The header was read, and at least one problem was found |
 | `unreadable` | Couldn't be read | The header couldn't be read, processing passed 60 s, or two workers in a row died on the message |
 
-The only transition is from `not_processed` to one of the other three, once (FR-006). The update checks `processing_state = 'not_processed'`, so a duplicate result changes nothing.
+Normal processing moves from `not_processed` to one of the other three, once (FR-006). The update checks `processing_state = 'not_processed'`, so a duplicate result changes nothing.
 
 When the original is missing or damaged, `archive.OpenVerified` records the Slice 1 failure event, and processing leaves the message `not_processed`. Processing keeps such IDs in memory and skips them until the next start, or until a capture restores an original, which clears the whole set.
 
@@ -211,7 +217,7 @@ Derived in memory from the search process's state, the generation rows, `search_
 | Paused | `paused` | Free space fell below 2 GiB and hasn't reached 3 GiB since |
 | Rebuilding | `rebuilding` | A `building` generation has a rebuild |
 | Building | `building` | A `building` generation has no rebuild |
-| Catching up | `catching_up` | The highest `processed_seq` is above the active cursor |
+| Catching up | `catching_up` | The highest `processed_seq` is above the active cursor or MIME index corrections are pending |
 | Up to date | `up_to_date` | Otherwise |
 
 Searches go to the active generation, or to the building one when no active one exists. While search is Needs rebuild, only a rebuild's generation receives batches, so a rebuild started from that state shows Rebuilding with its progress. FR-044's table doesn't say which state applies then, and Rebuilding is the one that shows progress.

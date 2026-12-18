@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -243,13 +246,17 @@ func TestIndexCrashMatrix(t *testing.T) {
 				}
 			}
 
-			faults := startFaultsWith(t, dataDir, row.point+"=kill", "", nil)
 			if row.setup == indexed {
+				faults := startFaultsWith(t, dataDir, row.point+"=kill", "", nil)
 				token := signInOverHTTP(t, faults.baseURL, adminAddress)
 				faults.waitForState("available", "up_to_date")
 				faults.startRebuild(token)
+				faults.waitForKill()
+			} else {
+				// Processing and indexing start with the server, so the fault
+				// can end it before it listens.
+				runFaultsUntilKilled(t, dataDir, row.point+"=kill")
 			}
-			faults.waitForKill()
 			kept := row.before(t, dataDir, readIndexCatalog(t, dataDir))
 
 			server := startServer(t, dataDir)
@@ -260,6 +267,55 @@ func TestIndexCrashMatrix(t *testing.T) {
 				row.after(t, dataDir, server, kept)
 			}
 			server.assertEachFoundOnce(token, words)
+		})
+	}
+}
+
+func TestDeleteCrashMatrix(t *testing.T) {
+	for _, point := range []string{"delete-before-commit", "delete-after-commit", "delete-after-index-commit", "delete-after-index-ack", "delete-after-unlink", "delete-after-sync", "delete-after-done"} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			createAdmin(t, dir)
+			broken, err := os.ReadFile("../../internal/mailparse/testdata/malformed/broken-base64.eml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			keep := indexMail("behalten")
+			ids := captureUnprocessed(t, dir, keep, broken)
+			faults := startFaultsWith(t, dir, point+"=kill", "", nil)
+			token := signInOverHTTP(t, faults.baseURL, adminAddress)
+			faults.waitForAllIndexed(token, "Bericht", 1)
+			req, err := http.NewRequest("POST", faults.baseURL+"/api/processing-problems/delete", bytes.NewBufferString(fmt.Sprintf(`{"message_ids":[%d]}`, ids[1])))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Cookie", "__Host-mailarkiv_session="+token)
+			req.Header.Set("Content-Type", "application/json")
+			if res, err := (&http.Client{Timeout: 10 * time.Second}).Do(req); err == nil {
+				res.Body.Close()
+				if res.StatusCode != 202 {
+					t.Fatal(res.Status)
+				}
+			}
+			faults.waitForKill()
+			server := startServer(t, dir)
+			token = signInOverHTTP(t, server.baseURL, adminAddress)
+			want := 0
+			if point == "delete-before-commit" {
+				want = 1
+			}
+			server.waitForAllIndexed(token, "Bericht", want)
+			server.waitForAllIndexed(token, "behalten", 1)
+			if data, err := os.ReadFile(blobPath(dir, contentHash(keep))); err != nil || !bytes.Equal(keep, data) {
+				t.Fatalf("unrelated original changed: %v", err)
+			}
+			path := blobPath(dir, contentHash(broken))
+			if want == 0 {
+				waitForNoDir(t, path)
+			} else if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, broken) {
+				t.Fatalf("uncommitted deletion: %v", err)
+			}
 		})
 	}
 }

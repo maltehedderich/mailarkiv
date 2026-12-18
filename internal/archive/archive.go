@@ -31,6 +31,7 @@ type Archive struct {
 	// Tests wrap the real inspector to hold concurrent captures at this boundary.
 	inspectBlob func(path, contentHash string) blobState
 	// captured and restored hold at most one waiting signal each.
+	deleting chan struct{}
 	captured chan struct{}
 	restored chan struct{}
 }
@@ -47,8 +48,8 @@ func Open(dataDir string, db *sqlitedb.DB, status *opstatus.Status, logger *slog
 		logger:      logger,
 		now:         now,
 		inspectBlob: inspectBlob,
-		captured:    make(chan struct{}, 1),
-		restored:    make(chan struct{}, 1),
+		deleting:    make(chan struct{}, 1), captured: make(chan struct{}, 1),
+		restored: make(chan struct{}, 1),
 	}
 	for _, dir := range []string{a.tmpDir, a.blobsDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 const noSession = `{"error":"no_session"}`
@@ -148,6 +148,7 @@ func createdID(t *testing.T, body string) int64 {
 // Generated from the route table, so a new route is covered as soon as it's
 // added.
 func TestEveryRouteDeniesWithoutSession(t *testing.T) {
+	t.Parallel()
 	h, double, sourceID := withSource(t)
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "second@example.test")
@@ -333,6 +334,7 @@ func (h *harness) rebuildCount(t *testing.T) int {
 // carries anything from the message. With a valid session, the same requests
 // return the markers, so a leak would show.
 func TestPreviewWithoutSession(t *testing.T) {
+	t.Parallel()
 	// Room for a rebuild, so one that got through would start.
 	disk := &fakeDisk{free: 100 * gib}
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read, views: "1"})
@@ -448,6 +450,7 @@ func TestPreviewWithoutSession(t *testing.T) {
 // start a rebuild. The same rebuild from this site starts one, so the refusal
 // is what kept the row out.
 func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
+	t.Parallel()
 	// Room for a rebuild, so one that got through would start.
 	disk := &fakeDisk{free: 100 * gib}
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read})
@@ -466,6 +469,7 @@ func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
 	}
 	for _, route := range []struct{ path, body string }{
 		{"/api/search/rebuild", ""},
+		{"/api/processing-problems/retry", exportBody(1)}, {"/api/processing-problems/delete", exportBody(1)},
 		{"/api/search", searchBody(leakSubject, 1)},
 	} {
 		for _, forgery := range forgeries {
@@ -495,6 +499,7 @@ func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
 // Only sign-in and the static application files are reachable without a
 // session. Adding another Public route, or one with no rule, fails here.
 func TestOnlyTheAllowlistIsPublic(t *testing.T) {
+	t.Parallel()
 	allowlist := map[string]bool{
 		"POST /api/session": true,
 		"/":                 true, // The static files. Their handler takes GET and HEAD only.
@@ -527,6 +532,7 @@ func TestOnlyTheAllowlistIsPublic(t *testing.T) {
 // A route with no declared rule answers 403, even to a caller with a valid
 // session.
 func TestUndeclaredRouteRefusesASignedInCaller(t *testing.T) {
+	t.Parallel()
 	var ran atomic.Bool
 	h := newHarness(t, append(Routes(),
 		Route{Method: http.MethodGet, Path: "/api/undeclared", Handler: recordRun(&ran)},
@@ -545,6 +551,7 @@ func TestUndeclaredRouteRefusesASignedInCaller(t *testing.T) {
 // Contract: a path under /api/ with no route answers 401 without a session and
 // 404 with one.
 func TestUnknownAPIPath(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -578,6 +585,7 @@ func withHeader(name, value string) func(*http.Request) {
 // with the session-ended message, and returns to the page it came from. Any
 // other request without a session gets 401.
 func TestDownloadWithoutSessionRedirectsANavigation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	expired := h.signInToken(t, "admin@example.test")
@@ -641,6 +649,7 @@ func TestDownloadWithoutSessionRedirectsANavigation(t *testing.T) {
 // Contract: a failed session lookup answers 500 and doesn't run the route. It
 // never answers 401 or redirects, because the session may still be valid.
 func TestEverySignedInRouteFailsClosedWhenTheCatalogFails(t *testing.T) {
+	t.Parallel()
 	var ran atomic.Bool
 	routes := Routes()
 	for i := range routes {

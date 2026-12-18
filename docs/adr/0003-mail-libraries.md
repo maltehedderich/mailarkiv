@@ -48,3 +48,19 @@ Revisit `go-imap` when v2 reaches a stable release, and `enmime` if it stops bei
 ## Amendment, 2026-12-11
 
 The first release will show a journal report as the original message attached to it ([#32](https://github.com/maltehedderich/mailarkiv/issues/32)). Exchange Server, Exchange Online, and AWS WorkMail share the report format, so Microsoft 365 journal reports need only SMTP journal capture. Collecting Microsoft 365 mailboxes still needs OAuth 2.0 for IMAP and stays out of the first release.
+
+## Recoverable MIME parts
+
+The parser checks three diagnostics against the decoded parts before recording problems. A blanket exception for malformed headers or structure would hide damaged mail.
+
+- enmime reports a boundary on a text part against its parent. Ignore this diagnostic only when every report has a corresponding nonempty, error-free plain text or HTML leaf with no delimiter for that boundary in the decoded text.
+- An empty nested leaf without headers or errors beyond the missing type is a placeholder. Skip it while keeping subsequent part numbers and counting it toward the part limit.
+- A file can have a header such as `Content-Type: ; name="event.ics"`. Accept the missing type when the disposition is attachment with a filename, the decoded bytes are nonempty, and no other diagnostic affects the part. Keep the type unspecified regardless of the extension.
+
+## Sender addresses
+
+Go's `net/mail` rejects whitespace after a domain in `Anna Schmidt <anna@example.test >`. [RFC 5322 section 3.2.3](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.2.3) permits it. If parsing fails on a single From field with one pair of angle brackets and an unquoted local part, remove only spaces and tabs immediately before `>`. Parse the entire field again and accept exactly one mailbox. This keeps the decoded name and prevents an address in the display name from standing in for a missing mailbox. Recipient fields use the original parser alone.
+
+## Existing archives
+
+The catalog stores broad problem kinds. Only rereading the original can distinguish these cases from damage. Migration 0005 queues a [one-time recheck](../../specs/003-search-preview/data-model.md) through the existing workers. This includes whole-message header warnings where the saved sender has a name but no address. A recovered sender triggers the same search update as a changed attachment mark.

@@ -51,7 +51,7 @@ type runningRebuild struct {
 	generationID int64
 }
 
-// Progress is a build's cursor out of the highest processed_seq.
+// Progress counts surviving processed messages reached and in total.
 type Progress struct {
 	Done int64
 	ToDo int64

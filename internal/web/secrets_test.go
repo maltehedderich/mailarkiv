@@ -34,6 +34,7 @@ func encodedForms(marker string) []string {
 // body and headers are searched for it, as are the answers that show
 // collected mail, the session, and the status.
 func TestSourceResponsesHaveNoPassword(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	if err := double.AddFolder("Archiv"); err != nil {
 		t.Fatal(err)

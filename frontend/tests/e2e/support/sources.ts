@@ -17,7 +17,7 @@ export const MAILBOX = {
 
 /** The removal warning, shown before Save and on adding a folder. */
 export const REMOVAL_WARNING =
-  "Archived mail can't be removed in this version.";
+  "Only messages with processing problems can be deleted.";
 
 export async function signIn(page: Page, server: TestServer): Promise<void> {
   await page.goto(server.origin);

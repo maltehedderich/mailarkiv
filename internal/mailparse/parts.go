@@ -23,6 +23,10 @@ func walkParts(root *enmime.Part, problems *problemList) []leaf {
 	var leaves []leaf
 	var visit func(part *enmime.Part, position string)
 	visit = func(part *enmime.Part, position string) {
+		// Leave a gap in the numbering so later downloads keep their positions.
+		if part != root && len(part.Header) == 0 && len(part.Content) == 0 && part.FirstChild == nil && missingTypeOnly(part) {
+			return
+		}
 		problems.addPart(part, position)
 		if strings.HasPrefix(part.ContentType, "multipart/") && part.Boundary == "" {
 			// enmime finds no parts in it and reports nothing.

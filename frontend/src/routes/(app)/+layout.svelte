@@ -18,6 +18,7 @@
     restoreExports,
     stopFollowing,
   } from "#lib/export/follow.js";
+  import { followOperation, forgetOperation } from "#lib/problems.svelte.js";
   import { selection } from "#lib/selection/selection.svelte.js";
   import { clearSignedIn, signInPath, watchSession } from "#lib/session.js";
 
@@ -56,7 +57,11 @@
   // the next sign-in. Sign-in is outside this layout, so polling stops there.
   onMount(() => {
     restoreExports(sessionEnded);
-    return stopFollowing;
+    const stop = followOperation(sessionEnded);
+    return () => {
+      stopFollowing();
+      stop();
+    };
   });
 
   // Separators, as the pager shows totals.
@@ -96,6 +101,7 @@
     // with the session.
     clearSignedIn();
     selection.clear();
+    forgetOperation();
     forgetExports();
     await goto("/sign-in");
   }
@@ -143,11 +149,11 @@
         <ActivityIcon />
         Status
         {#if problemCount > 0}
-          <span class="count"
-            >{numbers.format(problemCount)}<span class="visually-hidden"
-              >{problemCount === 1 ? " problem" : " problems"}</span
-            ></span
-          >
+          <span class="count">
+            {numbers.format(problemCount)}<span class="visually-hidden">
+              {problemCount === 1 ? " problem" : " problems"}
+            </span>
+          </span>
         {/if}
       </a>
 

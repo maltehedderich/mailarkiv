@@ -100,17 +100,17 @@
                       class="dot"
                       class:warn={problemTone(source.category) === "warn"}
                     ></span>
-                    <a class="name" href="/sources/{source.id}"
-                      ><UntrustedText value={source.name} /></a
-                    >
+                    <a class="name" href="/sources/{source.id}">
+                      <UntrustedText value={source.name} />
+                    </a>
                   </h3>
                   <p class="what">{CATEGORY_WORDS[source.category].label}</p>
                   <p class="when">
-                    <span
-                      >Since <time datetime={source.since}
-                        >{formatTime(source.since)}</time
-                      ></span
-                    >
+                    <span>
+                      Since <time datetime={source.since}>
+                        {formatTime(source.since)}
+                      </time>
+                    </span>
                     {#if source.failedAttempts !== null}
                       <span>
                         {numbers.format(source.failedAttempts)}
@@ -149,16 +149,17 @@
                         event.messageId === null && event.contentHash !== null}
                       <li class:full>
                         <p class="when">
-                          <time datetime={event.at}>{formatTime(event.at)}</time
-                          >
+                          <time datetime={event.at}>
+                            {formatTime(event.at)}
+                          </time>
                           {#if event.repeats > 1}
                             <!-- The server keeps a run of one failure as one
                                  event, from its first time to its last. -->
                             <span>
                               {numbers.format(event.repeats)} times, last
-                              <time datetime={event.lastAt}
-                                >{formatTime(event.lastAt)}</time
-                              >
+                              <time datetime={event.lastAt}>
+                                {formatTime(event.lastAt)}
+                              </time>
                             </span>
                           {/if}
                           {#each detailFacts(event.detail) as fact (fact)}
@@ -167,19 +168,21 @@
                           {#if event.source !== null}
                             <!-- A message event names its source, never the
                                  folder or the message. -->
-                            <span class="source"
-                              ><span class="visually-hidden">{"Source "}</span
-                              ><UntrustedText value={event.source.name} /></span
-                            >
+                            <span class="source">
+                              <span class="visually-hidden">
+                                {"Source "}
+                              </span><UntrustedText value={event.source.name} />
+                            </span>
                           {/if}
                           {#if event.messageId !== null}
                             <!-- The short hash has a fixed width, so it goes
                                  first and the links line up. -->
                             {#if event.contentHash !== null}
-                              <span class="hash"
-                                ><span class="visually-hidden">{"Hash "}</span
-                                >{event.contentHash.slice(0, 8)}</span
-                              >
+                              <span class="hash">
+                                <span class="visually-hidden">
+                                  {"Hash "}
+                                </span>{event.contentHash.slice(0, 8)}
+                              </span>
                             {/if}
                             <a href={historyHref(page.url, event.messageId)}>
                               Message {event.messageId}
@@ -252,6 +255,17 @@
               <dd>{numbers.format(processing.unreadable)}</dd>
             </div>
           </dl>
+          {#if processing.pendingDeletions}<p role="status">
+              {numbers.format(processing.pendingDeletions)} pending deletion{processing.pendingDeletions ===
+              1
+                ? ""
+                : "s"}.
+              {#if processing.cleanupFailures}MailArkiv couldn't remove {numbers.format(
+                  processing.cleanupFailures,
+                )} stored original{processing.cleanupFailures === 1 ? "" : "s"}.
+                Check storage permissions. Cleanup retries automatically.{:else}Check
+                search and indexing if progress stops.{/if}
+            </p>{/if}
           {#if processing.processedWithProblems > 0 || processing.unreadable > 0}
             <p><a href="/problems">Processing problems</a></p>
           {/if}
@@ -283,9 +297,9 @@
           {/if}
           <p class="note">
             Finished at
-            <time datetime={recovery.finishedAt}
-              >{formatTime(recovery.finishedAt)}</time
-            >
+            <time datetime={recovery.finishedAt}>
+              {formatTime(recovery.finishedAt)}
+            </time>
           </p>
         </div>
       </section>

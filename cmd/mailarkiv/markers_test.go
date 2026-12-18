@@ -20,9 +20,9 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 // Each marker sits in one place that mail content or an address could leak
@@ -209,10 +209,22 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 		})
 	}
 
-	t.Run("collection", testCollectionMarkers)
-	t.Run("search", testSearchMarkers)
-	t.Run("export", testExportMarkers)
-	t.Run("archive import", testArchiveImportMarkers)
+	// Each group has its own data directory, and a case in each waits out a
+	// limit of 12 to 30 seconds, so the groups run side by side.
+	for _, group := range []struct {
+		name string
+		test func(t *testing.T)
+	}{
+		{"collection", testCollectionMarkers},
+		{"search", testSearchMarkers},
+		{"export", testExportMarkers},
+		{"archive import", testArchiveImportMarkers},
+	} {
+		t.Run(group.name, func(t *testing.T) {
+			t.Parallel()
+			group.test(t)
+		})
+	}
 }
 
 // createMarkerAccount creates the account whose address is a marker.

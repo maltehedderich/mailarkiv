@@ -109,3 +109,22 @@ fn after_commit_fail_answers_write_failed() {
     assert_eq!(answer["ok"], json!({"committed": false}), "answer {answer}");
     search.stop();
 }
+
+#[test]
+fn replay_removal_after_lost_commit_answer() {
+    let dir = DataDir::new();
+    let mut search = Search::start(&dir);
+    search.open(1, true);
+    search.index(1, vec![document(1, "Apfel"), document(2, "Apfel")], true);
+    search.stop();
+    let request = json!({"op":"index","generation":1,"documents":[],"remove":[1],"commit":true});
+    let mut search = Search::start_with_faults(&dir, "after-commit=fail");
+    search.open(1, false);
+    assert_eq!(search.call(request.clone())["error"], "write_failed");
+    search.stop();
+    let mut search = Search::start(&dir);
+    search.open(1, false);
+    assert_eq!(search.call(request)["ok"]["committed"], true);
+    assert_eq!(search.ids(1, "apfel"), vec![2]);
+    search.stop();
+}

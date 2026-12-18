@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 )
 
@@ -292,5 +294,196 @@ func TestCallLimitValues(t *testing.T) {
 		if got := callLimit(tt.operation); got != tt.want {
 			t.Errorf("%s: limit %s, want %s", tt.operation, got, tt.want)
 		}
+	}
+}
+
+// Keep the original unavailable so indexing reads the saved sender even
+// when the current parser would already recover it from the original.
+func (f *fixture) seedFallbackSender() {
+	f.t.Helper()
+	id := f.importBytes([]byte("From: Ben <ben@sender.test >\r\nSubject: Another\r\n\r\nBody"))
+	f.runProcessing()
+	f.waitForProcessed(2)
+	hash := f.archiveHash(id)
+	if err := os.Remove(filepath.Join(f.dataDir, "blobs", hash[:2], hash[2:4], hash)); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.db.Writer.Exec("UPDATE message_summary SET sender_name='Ben <ben@sender.test >', sender_address=NULL WHERE message_id=?", id); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+const correctSummaries = `
+UPDATE message_summary SET has_attachments=0 WHERE message_id=1;
+UPDATE message_summary SET sender_name='Ben', sender_address='ben@sender.test' WHERE message_id=2;
+INSERT INTO mime_recheck VALUES (1,'index'), (2,'index')`
+
+func (f *fixture) checkSenderFilters(want int) {
+	f.t.Helper()
+	for _, from := range []string{"ben@sender.test", "sender.test"} {
+		matches, err := f.matching(Query{From: from}, 10)
+		if err != nil || matches.Total != want {
+			f.t.Fatalf("From %q gave %v, %v, want %d", from, matches, err, want)
+		}
+	}
+}
+
+func TestMIMEIndexUpdate(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	id := f.importFixture("plain-text.eml")
+	f.seedFallbackSender()
+	if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=1 WHERE message_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	stop := f.startSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	check := func(want int) {
+		t.Helper()
+		matches, err := f.matching(Query{HasAttachments: true}, 10)
+		if err != nil || matches.Total != want {
+			t.Fatalf("attachment filter %v, %v, want %d", matches, err, want)
+		}
+		if ids := f.ids("wochenplan"); !slices.Equal(ids, []int64{id}) {
+			t.Fatalf("word matches %v", ids)
+		}
+	}
+	check(1)
+	f.checkSenderFilters(0)
+	stop()
+	for range 2 {
+		// The second pass replays an update committed before acknowledgement.
+		if _, err := f.db.Writer.Exec(correctSummaries); err != nil {
+			t.Fatal(err)
+		}
+		f.newModule()
+		stop = f.startSearch()
+		f.waitForIndexing(IndexingUpToDate)
+		check(0)
+		f.checkSenderFilters(1)
+		if pending, err := f.archive.MIMEIndexUpdates(t.Context(), 1); err != nil || len(pending) != 0 {
+			t.Fatalf("pending updates %v, %v", pending, err)
+		}
+		stop()
+	}
+}
+
+func TestMIMEUpdateDuringRebuild(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	account := f.account()
+	id := f.importFixture("plain-text.eml")
+	f.seedFallbackSender()
+	if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=1 WHERE message_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	// The second batch has just committed the old flag to the rebuild.
+	batches := 0
+	f.module.batchSent = func(b sentBatch) {
+		batches++
+		if batches == 2 {
+			if _, err := f.db.Writer.Exec(correctSummaries); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	f.runSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	f.checkSenderFilters(0)
+	old := f.activeID()
+	if _, err := f.module.StartRebuild(t.Context(), account); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFor("rebuilt generation", func() bool { return f.activeID() != old })
+	f.waitForIndexing(IndexingUpToDate)
+	f.checkSenderFilters(1)
+	if matches, err := f.matching(Query{HasAttachments: true}, 10); err != nil || matches.Total != 0 {
+		t.Fatalf("attachment filter after swap %v, %v", matches, err)
+	}
+	if ids := f.ids("wochenplan"); !slices.Equal(ids, []int64{id}) {
+		t.Fatalf("word matches %v", ids)
+	}
+}
+
+func TestDeleteDuringRebuild(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	ctx := t.Context()
+	account := f.account()
+	broken, err := os.ReadFile("../mailparse/testdata/malformed/broken-base64.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.importBytes(broken)
+	f.runProcessing()
+	f.waitForProcessed(1)
+	batches := 0
+	f.module.batchSent = func(b sentBatch) {
+		batches++
+		if batches != 2 {
+			return
+		}
+		if err := f.archive.StartOperation(ctx, "delete", account, archive.Delete, []int64{id}); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := f.module.Search(ctx, Query{Words: "bericht", Page: 1}); !errors.Is(err, ErrDeleting) {
+			t.Errorf("search while deleting: %v", err)
+		}
+		if _, err := f.module.MatchingIDs(ctx, Query{Words: "bericht"}, 10); !errors.Is(err, ErrDeleting) {
+			t.Errorf("selection while deleting: %v", err)
+		}
+	}
+	f.runSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	if !slices.Equal(f.ids("bericht"), []int64{id}) {
+		t.Fatal("missing initial document")
+	}
+	old := f.activeID()
+	if _, err := f.module.StartRebuild(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFor("rebuilt generation", func() bool { return f.activeID() != old })
+	f.waitFor("cleanup", func() bool { op, err := f.archive.Operation(ctx, "delete", account); return err == nil && op.Done == 1 })
+	if result := f.search("bericht"); result.Total != 0 || result.NotIncluded != 0 {
+		t.Fatalf("deleted document in rebuild: %+v", result)
+	}
+	next := f.importBytes(broken)
+	f.waitForProcessed(2)
+	f.waitFor("recapture indexed", func() bool { return slices.Equal(f.ids("bericht"), []int64{next}) })
+}
+
+func TestRetryRemovesUnreadableDocumentAheadOfCursor(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	ctx := t.Context()
+	account := f.account()
+	broken, err := os.ReadFile("../mailparse/testdata/malformed/broken-base64.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.importBytes(broken)
+	if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{
+		State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{}, Problems: []archive.Problem{{Kind: "invalid_encoding"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stop := f.startSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	if !slices.Equal(f.ids("bericht"), []int64{id}) {
+		t.Fatal("missing initial document")
+	}
+	stop()
+	// Simulate a crash after the search commit, before saving the cursor.
+	if _, err := f.db.Writer.Exec("UPDATE search_generation SET cursor=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.StartOperation(ctx, "retry", account, archive.Retry, []int64{id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.RecordRetry(ctx, id, archive.ProcessingResult{State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
+		t.Fatal(err)
+	}
+	f.newModule()
+	f.runSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	if result := f.search("bericht"); result.Total != 0 || result.NotIncluded != 0 {
+		t.Fatalf("old document after retry: %+v", result)
 	}
 }

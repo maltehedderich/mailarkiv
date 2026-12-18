@@ -13,6 +13,7 @@
   import { startDownload } from "#lib/download/start.js";
   import { entryName } from "#lib/format/entry.js";
   import { rowDisplay, selectionName } from "#lib/format/row.js";
+  import { senderSpoken, senderTitle } from "#lib/format/sender.js";
   import { formatSize } from "#lib/format/size.js";
   import { formatListDate, formatTime } from "#lib/format/time.js";
   import { sheetHref } from "#lib/list/pages.js";
@@ -35,6 +36,9 @@
   // names itself by its latest entry, beside its state. The label has its
   // codes in place, so it can't be reordered either.
   const shown = $derived(rowDisplay(message));
+  const fromTitle = $derived(
+    shown.kind === "summary" ? senderTitle(shown.sender) : null,
+  );
   const listDate = $derived(formatListDate(message.listDate));
 
   // The row the sheet or a history over the list is about stays marked
@@ -73,14 +77,32 @@
     </label>
   {/if}
   {#if shown.kind === "summary"}
-    <span class="sender"><Sender shown={shown.sender} /></span>
+    {#if fromTitle !== null}
+      <!-- A second link to the message, above the row's, so a pointer resting
+           on the sender shows its full name and address. A click still opens
+           the message, and the hidden text below gives screen readers the
+           sender once. -->
+      <a
+        class="sender"
+        href={viewHref}
+        data-sveltekit-reset="false"
+        title={fromTitle}
+        tabindex="-1"
+        aria-hidden="true"
+      >
+        <Sender shown={shown.sender} columns spoken={false} />
+      </a>
+      <span class="visually-hidden">{senderSpoken(shown.sender)}</span>
+    {:else}
+      <span class="sender"><Sender shown={shown.sender} columns /></span>
+    {/if}
   {/if}
   <!-- The title is the subject, or the entry's name when processing hasn't
        read the message. It is one element in both, so focus stays on the link
        when processing finishes and the list refreshes. The link's label
        replaces its content, so the marks sit beside it. -->
-  <span class="title" class:entry={shown.kind === "capture"}
-    ><!-- Its ::after stretches over the row, so the whole row opens the
+  <span class="title" class:entry={shown.kind === "capture"}>
+    <!-- Its ::after stretches over the row, so the whole row opens the
          message. The ID lets the sheet or a history closed over the list give
          focus back here. The list keeps its scroll and focus, so the sheet
          opens over it where it was. --><a
@@ -89,26 +111,27 @@
       href={viewHref}
       data-sveltekit-reset="false"
       aria-label="Open {shown.label}"
-      >{#if shown.kind === "capture"}<EntryName
+    >
+      {#if shown.kind === "capture"}<EntryName
           entry={shown.entry}
-        />{:else if shown.subject.kind === "missing"}<span class="missing"
-          >{shown.subject.text}</span
-        >{:else}<UntrustedText split={shown.subject.subject} />{/if}</a
-    >{#if shown.kind === "summary" && shown.problems !== null}<span
+        />{:else if shown.subject.kind === "missing"}<span class="missing">
+          {shown.subject.text}
+        </span>{:else}<UntrustedText split={shown.subject.subject} />{/if}
+    </a>{#if shown.kind === "summary" && shown.problems !== null}<span
         class="problems"
         title={shown.problems}
-        ><ProblemsIcon /><span class="visually-hidden">{shown.problems}</span
-        ></span
-      >{/if}{#if shown.kind === "summary" && message.hasAttachments}<span
+      >
+        <ProblemsIcon /><span class="visually-hidden">{shown.problems}</span>
+      </span>{/if}{#if shown.kind === "summary" && message.hasAttachments}<span
         class="attachments"
-        ><PaperclipIcon /><span class="visually-hidden">Has attachments</span
-        ></span
-      >{/if}</span
-  >
+      >
+        <PaperclipIcon /><span class="visually-hidden">Has attachments</span>
+      </span>{/if}
+  </span>
   {#if shown.kind === "capture"}
-    <span class="state"
-      ><span class="dot {shown.tone}"></span><span>{shown.state}</span></span
-    >
+    <span class="state">
+      <span class="dot {shown.tone}"></span><span>{shown.state}</span>
+    </span>
   {/if}
   <!-- A second link to the message, above the row's, so a pointer resting on
        the date shows the full time with its offset. A click still opens the
@@ -123,18 +146,20 @@
     title={formatTime(message.listDate)}
     tabindex="-1"
     aria-hidden="true"
-    ><span
+  >
+    <span
       class="mark"
       title={message.listDateIsArchiveTime ? "Archive time" : undefined}
-      >{#if message.listDateIsArchiveTime}<ArchiveTimeIcon />{/if}</span
-    ><time datetime={message.listDate}>{listDate}</time></a
-  >
+    >
+      {#if message.listDateIsArchiveTime}<ArchiveTimeIcon />{/if}
+    </span><time datetime={message.listDate}>{listDate}</time>
+  </a>
   <!-- The column heads are hidden from screen readers, so values that don't
        name themselves carry their head. -->
-  <span class="visually-hidden"
-    >{message.listDateIsArchiveTime ? "Archive time" : "Date"}
-    {listDate}</span
-  >
+  <span class="visually-hidden">
+    {message.listDateIsArchiveTime ? "Archive time" : "Date"}
+    {listDate}
+  </span>
   <span class="size">{formatSize(message.size)}</span>
   <!-- The page fetches the file, so a failure shows as a toast here. -->
   <button
@@ -182,7 +207,7 @@
   }
 
   /* Pressed, or the one a history over the list is about. */
-  li:has(.link:active, .date:active),
+  li:has(.link:active, .sender:active, .date:active),
   li.marked {
     background: var(--fill-2);
     transition: none;
@@ -195,7 +220,6 @@
     transition: none;
   }
 
-  .sender,
   .title {
     display: flex;
     align-items: center;
@@ -205,9 +229,23 @@
 
   /* Placed by column, because a row processing hasn't read has no sender
      cell. Columns count from the end, so they hold whether or not the list
-     starts with the selection column. */
+     starts with the selection column. Above 1040 px the sender spans From and
+     Address as a subgrid, so names and addresses share the table's tracks. */
   .sender {
-    grid-column: -6 / -5;
+    grid-column: -7 / -5;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: center;
+    align-self: stretch;
+    min-width: 0;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  /* Above the link's ::after, so a hover shows the full sender. */
+  a.sender {
+    position: relative;
+    z-index: 1;
   }
 
   .title,
@@ -227,10 +265,10 @@
     grid-column: -2 / -1;
   }
 
-  /* The entry's name takes the sender's place, and the state the
+  /* The entry's name spans the sender columns, and the state takes the
      subject's. */
   .title.entry {
-    grid-column: -6 / -5;
+    grid-column: -7 / -5;
   }
 
   /* The box sits on the column's start, and its hit area, a control's
@@ -312,6 +350,12 @@
   }
 
   @media (max-width: 1040px) {
+    .sender {
+      display: flex;
+      align-items: center;
+      align-self: auto;
+    }
+
     .state,
     .title.entry {
       margin-inline: 0;
@@ -387,7 +431,12 @@
     color: var(--text-3);
   }
 
-  li:is(:has(:focus-visible), :has(.link:active, .date:active), .open, .marked)
+  li:is(
+      :has(:focus-visible),
+      :has(.link:active, .sender:active, .date:active),
+      .open,
+      .marked
+    )
     .download {
     color: var(--text-2);
   }

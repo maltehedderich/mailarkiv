@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -444,6 +445,10 @@ func TestEntryNamesAreOnlyRecorded(t *testing.T) {
 	}
 
 	t.Run("archive name", func(t *testing.T) {
+		// macOS refuses to create a file whose name isn't UTF-8.
+		if runtime.GOOS != "linux" {
+			t.Skip("needs a file system that stores any bytes in a name")
+		}
 		fileName := "export\x1b\xff.tar"
 		f := newFixture(t)
 		report := f.importFile(t, writeArchive(t, fileName, newTar(t).file("a.eml", message(1)).bytes()))

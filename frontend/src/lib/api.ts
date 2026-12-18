@@ -126,6 +126,7 @@ export type SearchResult =
       /** RFC 3339 in UTC, or null while a start is under way. */
       nextStartAt: string | null;
     }
+  | { kind: "deletion_pending" }
   | { kind: "search_did_not_answer" };
 
 /** The source column's CHECK constraint enforces the same set on the server. */
@@ -407,6 +408,8 @@ export interface FailureDetail {
 
 /** Messages by how processing went. */
 export interface ProcessingCounts {
+  pendingDeletions?: number;
+  cleanupFailures?: number;
   notProcessed: number;
   processedWithProblems: number;
   unreadable: number;
@@ -957,7 +960,21 @@ export type SearchSelection =
 export async function selectAllMessages(
   fetch: Fetch = globalThis.fetch,
 ): Promise<ListSelection> {
-  const reply = await send(fetch, "GET", "/api/messages/ids");
+  return selectAllFrom("/api/messages/ids", fetch);
+}
+
+/** Every message on Processing problems, for Select all. */
+export async function selectAllProcessingProblems(
+  fetch: Fetch = globalThis.fetch,
+): Promise<ListSelection> {
+  return selectAllFrom("/api/processing-problems/ids", fetch);
+}
+
+async function selectAllFrom(
+  path: string,
+  fetch: Fetch,
+): Promise<ListSelection> {
+  const reply = await send(fetch, "GET", path);
   if (reply.kind === "timed_out") return { kind: "unavailable" };
   if (reply.kind !== "answer") return reply;
   if (reply.status === 200) {
@@ -1741,7 +1758,10 @@ function parseSearchRefusal(
   if (status === 400 && error === "page_too_deep") return { kind: error };
   if (status === 422 && error === "search_took_too_long")
     return { kind: error };
-  if (status === 503 && error === "search_did_not_answer")
+  if (
+    status === 503 &&
+    (error === "search_did_not_answer" || error === "deletion_pending")
+  )
     return { kind: error };
   if (status === 503 && error === "search_unavailable") {
     const cause = field(body, "cause");
@@ -2007,6 +2027,10 @@ function parseStatus(body: unknown): ServerStatus | null {
 }
 
 function parseProcessingCounts(value: unknown): ProcessingCounts | null {
+  const cleanupFailures = field(value, "cleanup_failures");
+  if (cleanupFailures !== undefined && !isCount(cleanupFailures)) return null;
+  const pendingDeletions = field(value, "pending_deletions");
+  if (pendingDeletions !== undefined && !isCount(pendingDeletions)) return null;
   const notProcessed = field(value, "not_processed");
   const processedWithProblems = field(value, "processed_with_problems");
   const unreadable = field(value, "unreadable");
@@ -2017,7 +2041,13 @@ function parseProcessingCounts(value: unknown): ProcessingCounts | null {
   ) {
     return null;
   }
-  return { notProcessed, processedWithProblems, unreadable };
+  return {
+    notProcessed,
+    processedWithProblems,
+    unreadable,
+    ...(cleanupFailures === undefined ? {} : { cleanupFailures }),
+    ...(pendingDeletions === undefined ? {} : { pendingDeletions }),
+  };
 }
 
 /** A state word the interface doesn't know makes the whole status unreadable. */
@@ -2538,4 +2568,70 @@ function isCount(value: unknown): value is number {
 
 function isCountOrNull(value: unknown): value is number | null {
   return value === null || isCount(value);
+}
+
+export type ProblemAction = "retry" | "delete";
+export interface ProblemOperation {
+  id: string;
+  action: ProblemAction;
+  total: number;
+  done: number;
+  remaining: number;
+  original: number;
+  worker: number;
+  removed: number[];
+}
+
+type OperationResult =
+  | ApiResult<ProblemOperation>
+  | { kind: "stale"; removed: number[] }
+  | { kind: "busy" }
+  | { kind: "missing" };
+
+export async function problemOperation(
+  id: string,
+  start?: { action: ProblemAction; ids: number[] },
+  fetch: Fetch = globalThis.fetch,
+): Promise<OperationResult> {
+  const base = "/api/processing-problems/";
+  const reply = start
+    ? await send(fetch, "POST", base + start.action, {
+        body: { request_id: id, message_ids: start.ids },
+      })
+    : await send(fetch, "GET", base + "operations/" + encodeURIComponent(id));
+  if (reply.kind !== "answer")
+    return reply.kind === "session_ended" ? reply : { kind: "unavailable" };
+  const { body, status } = reply;
+  if (status === 404 && !start) return { kind: "missing" };
+  if (status === 409 && field(body, "error") === "selection_busy")
+    return { kind: "busy" };
+  const removed = parseAll(field(body, "removed_ids"), (v) =>
+    isCount(v) && v > 0 ? v : null,
+  );
+  if (!removed) return { kind: "unavailable" };
+  if (status === 409 && field(body, "error") === "stale_selection")
+    return { kind: "stale", removed };
+  const action = field(body, "action"),
+    total = field(body, "total"),
+    done = field(body, "done"),
+    remaining = field(body, "remaining"),
+    original = field(body, "original"),
+    worker = field(body, "worker");
+  if (
+    status !== (start ? 202 : 200) ||
+    field(body, "id") !== id ||
+    (action !== "retry" && action !== "delete") ||
+    !isCount(total) ||
+    !isCount(done) ||
+    done > total ||
+    !isCount(remaining) ||
+    !isCount(original) ||
+    !isCount(worker) ||
+    removed.length + remaining + original + worker > total
+  )
+    return { kind: "unavailable" };
+  return {
+    kind: "ok",
+    value: { id, action, total, done, remaining, original, worker, removed },
+  };
 }

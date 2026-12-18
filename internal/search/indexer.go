@@ -1,10 +1,12 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -163,6 +165,7 @@ func (m *Module) indexUntilFailure(ctx context.Context, s *session, wait *backof
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-processed:
+		case <-m.config.Archive.DeleteSignal():
 		case <-m.wake:
 		case <-tick.C:
 			m.checkDisk()
@@ -180,6 +183,52 @@ func (m *Module) indexUntilFailure(ctx context.Context, s *session, wait *backof
 		highest, err := m.config.Archive.HighestProcessedSeq(ctx)
 		if err != nil {
 			return err
+		}
+		if !m.mayBeIncomplete() {
+			ids, err := m.config.Archive.Removals(ctx, m.batchMessages)
+			if err != nil {
+				return err
+			}
+			if len(ids) > 0 && len(feeds) > 0 {
+				m.setProgress(IndexingCatchingUp)
+				for _, f := range feeds {
+					b := batch{messages: ids, remove: ids, documents: []json.RawMessage{}, commit: true}
+					if err := m.send(ctx, s.client, f.gen.id, &b); err != nil {
+						m.countRebuildFailure(ctx, s, f, err)
+						return err
+					}
+					if err := fault.At("delete-after-index-commit"); err != nil {
+						return err
+					}
+					if err := m.commit(ctx, f); err != nil {
+						return err
+					}
+					m.maybeMaintain(ctx, s, f)
+				}
+				if err := m.config.Archive.FinishRemovals(ctx, ids); err != nil {
+					return err
+				}
+				wait.reset()
+				continue
+			}
+			updates, err := m.config.Archive.MIMEIndexUpdates(ctx, m.batchMessages)
+			if err != nil {
+				return err
+			}
+			if len(updates) > 0 {
+				m.setProgress(IndexingCatchingUp)
+				if m.checkDisk() {
+					if err := waitFor(m.config.Processor.Processed()); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := m.refreshDocuments(ctx, s, feeds, updates); err != nil {
+					return err
+				}
+				wait.reset()
+				continue
+			}
 		}
 		for _, f := range feeds {
 			if f.gen.role == roleBuilding && f.gen.cursor >= highest {
@@ -211,6 +260,9 @@ func (m *Module) indexUntilFailure(ctx context.Context, s *session, wait *backof
 		}
 		if highest, err = m.config.Archive.HighestProcessedSeq(ctx); err != nil {
 			return err
+		}
+		if len(b.messages) == 0 {
+			continue
 		}
 		b.commit = b.lastSeq >= highest || f.uncommitted+len(b.messages) >= m.commitMessages ||
 			(f.uncommitted > 0 && time.Since(f.firstUncommitted) >= commitAfter)
@@ -345,12 +397,14 @@ type indexRequest struct {
 	Op         string            `json:"op"`
 	Generation int64             `json:"generation"`
 	Documents  []json.RawMessage `json:"documents"`
+	Remove     []int64           `json:"remove,omitempty"`
 	Commit     bool              `json:"commit"`
 }
 
 // batch is the messages after one cursor that one index request carries.
 // An unreadable message is in messages without a document.
 type batch struct {
+	remove    []int64
 	messages  []int64
 	documents []json.RawMessage
 	lastSeq   int64
@@ -366,12 +420,53 @@ type sentBatch struct {
 }
 
 // nextBatch reads the messages processed after sent, up to the batch
-// bounds. It always takes at least one message.
+// bounds. Deletion can empty the batch after the queue was checked.
 func (m *Module) nextBatch(ctx context.Context, sent int64) (*batch, error) {
 	processed, err := m.config.Archive.ProcessedAfter(ctx, sent, m.batchMessages)
 	if err != nil {
 		return nil, err
 	}
+	return m.encodeBatch(ctx, processed)
+}
+
+// A crash can leave committed documents beyond the saved cursor. Remove
+// unreadable IDs even there, since normal indexing skips them on replay.
+func (m *Module) refreshDocuments(ctx context.Context, s *session, feeds []*feed, updates []archive.ProcessedMessage) error {
+	slices.SortFunc(updates, func(a, b archive.ProcessedMessage) int { return cmp.Compare(a.Seq, b.Seq) })
+	b, err := m.encodeBatch(ctx, updates)
+	if err != nil {
+		return err
+	}
+	for _, f := range feeds {
+		correction := batch{commit: true}
+		readable := 0
+		for _, message := range updates[:len(b.messages)] {
+			if message.State == archive.Unreadable {
+				correction.remove = append(correction.remove, message.ID)
+			} else if message.Seq <= f.sent {
+				readable++
+			} else {
+				continue
+			}
+			correction.messages = append(correction.messages, message.ID)
+		}
+		if len(correction.messages) == 0 {
+			continue
+		}
+		correction.documents = b.documents[:readable]
+		if err := m.send(ctx, s.client, f.gen.id, &correction); err != nil {
+			m.countRebuildFailure(ctx, s, f, err)
+			return err
+		}
+		if err := m.commit(ctx, f); err != nil {
+			return err
+		}
+		m.maybeMaintain(ctx, s, f)
+	}
+	return m.config.Archive.FinishMIMEIndexUpdates(ctx, b.messages)
+}
+
+func (m *Module) encodeBatch(ctx context.Context, processed []archive.ProcessedMessage) (*batch, error) {
 	b := &batch{documents: []json.RawMessage{}}
 	size := 0
 	for _, message := range processed {
@@ -402,7 +497,7 @@ func (m *Module) nextBatch(ctx context.Context, sent int64) (*batch, error) {
 // recorded with the batch's first and last message.
 func (m *Module) send(ctx context.Context, c *client, generationID int64, b *batch) error {
 	err := c.callSent(ctx, opstatus.OperationIndex, func(id int64) any {
-		return indexRequest{ID: id, Op: "index", Generation: generationID, Documents: b.documents, Commit: b.commit}
+		return indexRequest{ID: id, Op: "index", Generation: generationID, Documents: b.documents, Remove: b.remove, Commit: b.commit}
 	}, nil, func() { _ = fault.At("after-index-send") })
 	if answer, ok := errors.AsType[*answerError](err); ok && answer.code == "write_failed" {
 		m.recordWriteFailed(generationID, b.messages, answer.cause)

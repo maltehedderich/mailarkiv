@@ -17,8 +17,11 @@ use serde_json::{Value, json};
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_mailarkiv-search");
 
-/// How long a test waits for any one frame or exit.
-pub const WAIT: Duration = Duration::from_secs(10);
+/// How long a test waits for any one frame or exit. A crashed process ends
+/// only once the system's crash handler is done with it, and Ubuntu's Apport
+/// handles one crash at a time, so several crashes at once can take many
+/// seconds.
+pub const WAIT: Duration = Duration::from_secs(60);
 
 /// A data directory under the system's temporary directory, removed on drop.
 pub struct DataDir {

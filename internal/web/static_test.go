@@ -29,6 +29,7 @@ func staticFiles() fstest.MapFS {
 // Static routes allow GET and HEAD only: known files as they are, app.html
 // for an unknown path, and 404 for a missing /_app/ file.
 func TestStaticGET(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		path        string
@@ -71,6 +72,7 @@ func TestStaticGET(t *testing.T) {
 }
 
 func TestStaticHEAD(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		path          string
@@ -105,6 +107,7 @@ func TestStaticHEAD(t *testing.T) {
 }
 
 func TestStaticRefusesOtherMethods(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		for _, path := range []string{"/", "/app.html", "/_app/immutable/start.js", "/sign-in"} {
 			t.Run(method+" "+path, func(t *testing.T) {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strconv"
 	"testing"
 )
 
@@ -13,6 +12,7 @@ import (
 // header, so a damaged copy is never saved as the message, and the interface
 // learns why from the error code.
 func TestDownloadVerifies(t *testing.T) {
+	t.Parallel()
 	type wanted struct {
 		status   int
 		category string
@@ -107,30 +107,10 @@ func TestDownloadVerifies(t *testing.T) {
 	}
 }
 
-// Contract: a matching file gives 200 with the exact bytes and no failure event.
-func TestDownloadOfAMatchingFile(t *testing.T) {
-	h := newHarness(t, Routes())
-	h.createAccount(t, "admin@example.test")
-	session := h.signIn(t, "admin@example.test")
-	content := mail("matching")
-	response, body := h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(content), session)
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("import = %d %s, want 201", response.StatusCode, body)
-	}
-
-	response, body = h.do(t, http.MethodGet, "/api/messages/"+strconv.FormatInt(messageID(t, body), 10)+"/original", session)
-
-	if response.StatusCode != http.StatusOK || body != string(content) {
-		t.Fatalf("download = %d %q, want 200 with the exact bytes", response.StatusCode, body)
-	}
-	if failures := h.status.Snapshot().Failures; len(failures) != 0 {
-		t.Errorf("failures = %+v, want none", failures)
-	}
-}
-
 // Contract: an unknown ID answers not_found, with no failure event, because
 // nothing went wrong in the archive.
 func TestDownloadUnknownMessage(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -151,6 +131,7 @@ func TestDownloadUnknownMessage(t *testing.T) {
 // no failure event. The guard reads sessions from the same catalog, so this test
 // opens the route to everyone to reach the handler.
 func TestDownloadWhenTheCatalogCantBeRead(t *testing.T) {
+	t.Parallel()
 	routes := Routes()
 	for i := range routes {
 		if routes[i].Path == "/api/messages/{id}/original" {

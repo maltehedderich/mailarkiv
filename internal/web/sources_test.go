@@ -17,7 +17,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
-	"github.com/maltehedderich/mailarkiv/internal/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
 const (
@@ -102,6 +102,7 @@ func entryJSON(id int64, port int, state, progress, lastSuccess, nextSyncAt stri
 // Contract: POST /api/sources saves a source whose sign-in worked, and starts
 // its first sync. GET /api/sources and GET /api/sources/{id} read it.
 func TestAddSource(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	if err := double.AddFolder("Archiv"); err != nil {
 		t.Fatal(err)
@@ -236,6 +237,7 @@ func TestAddSource(t *testing.T) {
 // collector with no key answers a valid body with 409 no_key, so the
 // accepted cases don't reach a mail server.
 func TestAddSourceInputRules(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -376,6 +378,7 @@ func TestAddSourceInputRules(t *testing.T) {
 // Contract: with no key, a request that would store a password answers 409
 // no_key and saves nothing, and the list says collection needs the key.
 func TestAddSourceWithoutKey(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	h := newHarnessWith(t, Routes(), harnessOptions{roots: trusting(t, double), start: true})
 	h.createAccount(t, "admin@example.test")
@@ -548,6 +551,7 @@ VALUES ('Anna', 'imap.example.test', 993, 'tls', ?, ?, X'00', ?)`, mailboxUser, 
 // first. POST /api/sources/{id}/check does the same with the stored values
 // for each field it leaves out.
 func TestCheckRoutes(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	if err := double.AddFolder("Archiv"); err != nil {
 		t.Fatal(err)
@@ -623,6 +627,7 @@ func TestCheckRoutes(t *testing.T) {
 // answers 409 source_exists with the existing source's ID, from the check
 // and from POST /api/sources, before connecting.
 func TestDuplicateSourceRefused(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	h, session := started(t, double)
 	id := h.addOverHTTP(t, session, sourceBody(t, double))
@@ -652,6 +657,7 @@ func TestDuplicateSourceRefused(t *testing.T) {
 // change. It refuses host and user name, and a failed sign-in changes
 // nothing.
 func TestEditSourceRoute(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	if err := double.AddFolder("Archiv"); err != nil {
 		t.Fatal(err)
@@ -745,6 +751,7 @@ func TestEditSourceRoute(t *testing.T) {
 // Contract: pause, resume, and sync answer the source as in the list.
 // Sync is refused while paused or syncing.
 func TestPauseResumeSyncRoutes(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	if err := double.AddFolder("Archiv"); err != nil {
 		t.Fatal(err)
@@ -801,6 +808,7 @@ func TestPauseResumeSyncRoutes(t *testing.T) {
 // Contract: without the key, sync and a PATCH that signs in answer 409
 // no_key. A rename and a pause still work.
 func TestManageWithoutKey(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{start: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -832,6 +840,7 @@ func TestManageWithoutKey(t *testing.T) {
 // Contract: DELETE /api/sources/{id} answers 204. The source is gone from
 // the list and answers 404, and history entries still name it.
 func TestRemoveSourceRoute(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	collected := mail("collected before removal")
 	if _, err := double.AddMessage("INBOX", collected, testNow); err != nil {
@@ -877,6 +886,7 @@ func TestRemoveSourceRoute(t *testing.T) {
 // folder, size, server time, and reason, and null where the server reported
 // nothing.
 func TestSourcePageListsProblems(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

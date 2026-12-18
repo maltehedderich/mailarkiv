@@ -190,7 +190,14 @@ func TestProcessedSeqQueriesReadTheIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 		usesIndex := slices.ContainsFunc(plan, func(line string) bool {
-			return strings.Contains(line, "INDEX message_by_processed_seq")
+			switch query.sql {
+			case markProcessedQuery:
+				return strings.Contains(line, "SEARCH processing_counter USING INTEGER PRIMARY KEY")
+			case countNotProcessedQuery:
+				return strings.Contains(line, "INDEX message_not_processed")
+			default:
+				return strings.Contains(line, "INDEX message_by_processed_seq")
+			}
 		})
 		readsEveryRow := slices.Contains(plan, "SCAN message") || slices.Contains(plan, "SEARCH message")
 		if !usesIndex || readsEveryRow {
@@ -565,5 +572,56 @@ func TestReadMessage(t *testing.T) {
 
 	if _, _, err := f.archive.ReadMessage(context.Background(), 999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an unknown ID gave %v, want ErrNotFound", err)
+	}
+}
+
+func TestCleanupFailureLeavesOtherFilesAndProgressIndependent(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	var path string
+	for _, subject := range []string{"blocked", "available"} {
+		stored := f.importBytes(t, []byte("Subject: "+subject+"\r\n\r\nbody"), nil).(Stored)
+		f.record(t, stored.Message.ID, unreadableAt(testNow))
+		ids = append(ids, stored.Message.ID)
+		if path == "" {
+			path = f.archive.blobPath(stored.Message.ContentHash)
+		}
+	}
+	if err := f.archive.StartOperation(ctx, "delete", 1, Delete, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.FinishRemovals(ctx, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.archive.Cleanup(ctx, 10); err == nil || n != 1 {
+		t.Fatalf("cleanup %d, %v", n, err)
+	}
+	counts, err := f.archive.ProcessingCounts(ctx)
+	if err != nil || counts.PendingDeletions != 1 || counts.CleanupFailures != 1 {
+		t.Fatalf("counts %+v, %v", counts, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".saved", path); err != nil {
+		t.Fatal(err)
+	}
+	f.archive.now = func() time.Time { return testNow.Add(time.Minute) }
+	if n, err := f.archive.Cleanup(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("cleanup retry %d, %v", n, err)
+	}
+	op, err := f.archive.Operation(ctx, "delete", 1)
+	if err != nil || op.Done != 2 {
+		t.Fatalf("operation %+v, %v", op, err)
 	}
 }

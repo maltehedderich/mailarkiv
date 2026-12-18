@@ -34,6 +34,7 @@ func plainFixture(t *testing.T, name string) []byte {
 }
 
 func TestSearchFindsWords(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -78,6 +79,7 @@ func TestSearchFindsWords(t *testing.T) {
 }
 
 func TestSearchBodyRules(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -154,6 +156,7 @@ func TestSearchBodyRules(t *testing.T) {
 }
 
 func TestSearchWhileTheProgramDoesNotStart(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: filepath.Join(t.TempDir(), "mailarkiv-search")})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -223,6 +226,7 @@ func filtered(t *testing.T, fields map[string]any) string {
 // browser there sends them, so the days around both daylight saving changes
 // in 2026 are 23 and 25 hours long.
 func TestSearchFixedSet(t *testing.T) {
+	t.Parallel()
 	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -374,8 +378,8 @@ func TestSearchFixedSet(t *testing.T) {
 }
 
 func TestSearchCallLimitAnswers(t *testing.T) {
-	answers := func(t *testing.T, faults string) (*http.Response, string, time.Duration) {
-		t.Setenv("MAILARKIV_SEARCH_FAULTS", faults)
+	t.Run("a search stopped at its deadline", func(t *testing.T) {
+		t.Setenv("MAILARKIV_SEARCH_FAULTS", "during-search=fail")
 		h := newHarnessWith(t, Routes(), harnessOptions{search: faultsSearchProgram(t)})
 		h.createAccount(t, "admin@example.test")
 		session := h.signIn(t, "admin@example.test")
@@ -383,21 +387,19 @@ func TestSearchCallLimitAnswers(t *testing.T) {
 		waitFor(t, "the message in the index", func() bool {
 			return h.search.State().Indexing == search.IndexingUpToDate && h.search.State().Search == search.SearchAvailable
 		})
-		started := time.Now()
 		response, body := h.send(t, http.MethodPost, "/api/search", strings.NewReader(searchBody("wochenplan", 1)), session)
-		return response, body, time.Since(started)
-	}
-
-	t.Run("a search stopped at its deadline", func(t *testing.T) {
-		response, body, _ := answers(t, "during-search=fail")
 		assertJSONResponse(t, response, body, http.StatusUnprocessableEntity, `{"error":"search_took_too_long"}`)
 	})
 
+	// The search module's tests make a search pass its call limit. Only the
+	// answer to that error is the handler's, so a route gives it the error.
 	t.Run("a search that doesn't answer", func(t *testing.T) {
-		response, body, took := answers(t, "during-search=hang")
+		h := newHarness(t, append(Routes(),
+			Route{Method: http.MethodGet, Path: "/api/unanswered", Access: Public, Handler: func(s *server, w http.ResponseWriter, r *http.Request) {
+				s.writeSearchError(w, r, search.ErrDidNotAnswer)
+			}},
+		))
+		response, body := h.do(t, http.MethodGet, "/api/unanswered", nil)
 		assertJSONResponse(t, response, body, http.StatusServiceUnavailable, `{"error":"search_did_not_answer"}`)
-		if took > 13*time.Second {
-			t.Errorf("the answer took %s, want at most 13 s", took)
-		}
 	})
 }

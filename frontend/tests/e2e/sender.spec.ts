@@ -1,19 +1,44 @@
+import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { startServer, type TestServer } from "./support/server";
+import { messageSheet } from "./support/view";
+import { expectAccessible } from "./support/wcag";
 
-// A sender shares one line between its name and its address. The name gives
-// way first, and the address keeps all but 4em of the line, so a long name
-// can't push the domain out of view. A cut never shows part of a "…": the
-// local part shows with room for one or goes, and a domain cut at its front
-// starts with one.
+// Above 1040 px, senders split into From and Address columns; a lone address
+// spans both. At 1040 px and below and in the export toast, name and address
+// share one line evenly, with the shorter part giving its spare room to the
+// other. Hovering a sender shows its full name and address and clicking still
+// opens the message. Cut addresses leave no gap between "…" and "@", and cut
+// names drop any trailing space before "…".
 
 const EMAIL = "admin@example.test";
 const PASSWORD = "correct horse battery";
 
 const SENDERS = {
-  longName: {
-    from: `"Dr. Maximiliane Alexandra von Hohenzollern-Sigmaringen, Leiterin Konzernfinanzen und Treasury" <m.hohenzollern@finanz.example-holding.de>`,
+  hideMyEmail: {
+    from: "Example Shop <noreply_at_shop_example_com_k9m2p7x4q1@icloud.com>",
+    subject: "Your order has shipped",
+  },
+  spaceName: {
+    // At 1041 px wide, "Example Bill " fits with "…" while "Example Bill W"
+    // doesn't, which used to leave a trailing space before "…".
+    from: "Example Bill Workshop <news_digest_weekly@updates.example.org>, team@example.org, editor@example.org",
+    subject: "Weekly summary",
+  },
+  shortBoth: {
+    from: "Anna Berg <notifications@github.com>",
+    subject: "Run failed",
+  },
+  longNameShortAddress: {
+    from: `"${"Langername".repeat(50)}" <lang@example.com>`,
+    subject: "Five hundred characters",
+  },
+  bothLong: {
+    from: `"Dr. Maximiliane Alexandra von Hohenzollern-Sigmaringen, Leiterin Konzernfinanzen und Treasury" <noreply_at_treasury_holding_example_com_token99@finanz.example-holding.de>`,
     subject: "Freigabe Zahlungslauf KW 48",
   },
   longDomain: {
@@ -25,6 +50,9 @@ const SENDERS = {
     subject: "Dringend: Überweisung heute noch freigeben",
   },
 };
+
+const rawMessage = (from: string, subject: string) =>
+  Buffer.from(`From: ${from}\r\nSubject: ${subject}\r\n\r\nHello.\r\n`);
 
 let server: TestServer;
 
@@ -51,9 +79,7 @@ async function importSenders(page: Page) {
   for (const [name, { from, subject }] of Object.entries(SENDERS)) {
     const response = await page.request.post(`${server.origin}/api/imports`, {
       headers: { "MailArkiv-File-Name": `${name}.eml` },
-      data: Buffer.from(
-        `From: ${from}\r\nSubject: ${subject}\r\n\r\nHello.\r\n`,
-      ),
+      data: rawMessage(from, subject),
     });
     expect(response.status()).toBe(201);
   }
@@ -73,110 +99,319 @@ function rowOf(page: Page, subject: string): Locator {
     .filter({ has: page.getByRole("link", { name: `Open ${subject}` }) });
 }
 
-/** Where a row's sender cell, its parts, and the address's halves sit. */
-function measure(row: Locator) {
-  return row.evaluate((item) => {
+/** Measures a sender container's parts, cuts, ellipsis gaps, and trailing spaces. */
+function measureSender(container: Locator) {
+  return container.evaluate((root) => {
     const box = (element: Element | Range) => {
       const { left, right, top, width } = element.getBoundingClientRect();
       return { left, right, top, width };
     };
-    const cell = item.querySelector(".sender") as HTMLElement;
-    const name = cell.querySelector(".name");
-    const address = cell.querySelector(".address") as HTMLElement;
-    const start = address.querySelector(".start") as HTMLElement;
-    const end = address.querySelector(".end") as HTMLElement;
-    const ending = end.firstElementChild as HTMLElement;
+    const visibleText = (element: Element) => {
+      let text = "";
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (parent?.closest(".rest, .hidden")) continue;
+        text += node.textContent ?? "";
+      }
+      return text;
+    };
 
-    // The address's last character, wherever the cut left it.
+    const name = root.querySelector(".name");
+    const tail = root.querySelector(".tail");
+    const address = root.querySelector(".address") as HTMLElement;
+    const more = root.querySelector(".more");
+    const addrBdi = address.querySelector("bdi") as HTMLElement;
+    const addrStart = address.querySelector(".start") as HTMLElement;
+    const addrEnd = address.querySelector(".end") as HTMLElement;
+    const addrEllipsis = addrBdi.querySelector(".ellipsis");
+    const nameBdi = name?.querySelector("bdi") ?? null;
+    const nameStart = name?.querySelector(".start") ?? null;
+    const nameEllipsis = nameBdi?.querySelector(".ellipsis") ?? null;
+
+    // The address's last visible character, wherever the cut left it.
+    const ending = addrEnd.firstElementChild as HTMLElement;
     const walker = document.createTreeWalker(ending, NodeFilter.SHOW_TEXT);
     let lastText: Text | null = null;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement?.closest(".rest")) continue;
       if ((node as Text).length > 0) lastText = node as Text;
     }
     const last = document.createRange();
     last.setStart(lastText!, lastText!.length - 1);
     last.setEnd(lastText!, lastText!.length);
 
-    // A start with no room moves off the address's one visible line.
-    const startShown = box(start).top === box(end).top;
+    const startHidden = addrStart.classList.contains("hidden");
+    const endCut = addrEnd.querySelector(".rest") !== null;
+    const startCut = startHidden || addrStart.querySelector(".rest") !== null;
+    const nameCut = nameStart?.querySelector(".rest") !== null;
+
     return {
-      em: parseFloat(getComputedStyle(cell).fontSize),
-      cell: box(cell),
+      root: box(root),
       name: name === null ? null : box(name),
-      start: box(start),
-      startShown,
-      startCut: !startShown || start.scrollWidth > start.clientWidth,
-      // The ending overflows at its front, which scrollWidth doesn't count.
-      endCut: box(ending).width > box(end).width + 0.5,
-      // The browser draws the "…" where a cut ending starts.
-      endMarked: getComputedStyle(end).textOverflow === "ellipsis",
+      nameVisible: nameStart === null ? null : visibleText(nameStart),
+      nameCut,
+      nameHasEllipsis: nameEllipsis !== null,
+      tail: tail === null ? null : box(tail),
+      address: box(address),
+      more: more === null ? null : box(more),
+      start: box(addrStart),
+      end: box(addrEnd),
+      ellipsis: addrEllipsis === null ? null : box(addrEllipsis),
+      startHidden,
+      startCut,
+      endCut,
+      endVisible: visibleText(addrEnd),
       last: box(last),
     };
   });
 }
 
-test("a long name gives way to the address, down to 4em", async ({ page }) => {
-  await signIn(page);
-  await importSenders(page);
-
-  const shown = await measure(rowOf(page, SENDERS.longName.subject));
-  expect(shown.name).not.toBeNull();
-  const name = shown.name!;
-  expect(name.width).toBeGreaterThanOrEqual(4 * shown.em - 0.5);
-  // The address shows whole, or the name has given all it can.
-  if (shown.startCut || shown.endCut) {
-    expect(name.width).toBeLessThanOrEqual(4 * shown.em + 0.5);
-  }
-  // A local part that shows cut has room for a character and a whole "…".
-  if (shown.startShown && shown.startCut) {
-    expect(shown.start.width).toBeGreaterThanOrEqual(2 * shown.em - 0.5);
-  }
-  expect(shown.last.width).toBeGreaterThan(0);
-  expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
-});
-
-test('a domain too long for its cell starts with a "…"', async ({ page }) => {
-  await signIn(page);
-  await importSenders(page);
-
-  const shown = await measure(rowOf(page, SENDERS.longDomain.subject));
-  expect(shown.name).toBeNull();
-  expect(shown.endCut).toBe(true);
-  // The local part gave the domain all its room, and the domain's cut front
-  // is marked.
-  expect(shown.startShown).toBe(false);
-  expect(shown.endMarked).toBe(true);
-  expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
-});
-
-test("a name that looks like an address leaves the real domain whole", async ({
+test("senders split into From and Address above 1040 px, share one line below, and cut cleanly", async ({
   page,
 }) => {
   await signIn(page);
   await importSenders(page);
 
-  const row = rowOf(page, SENDERS.nameIsAddress.subject);
-  await expect(row).toContainText("ceo@example.com");
-  await expect(row).toContainText("x@attacker.example");
-  const shown = await measure(row);
-  expect(shown.startCut).toBe(false);
-  expect(shown.endCut).toBe(false);
-  expect(shown.last.right).toBeLessThanOrEqual(shown.cell.right + 0.5);
-});
+  await test.step("wide layout aligns From, Address, Subject, and skeleton columns", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
 
-// A screen reader hears who sent a message as one line, with the name and the
-// address set apart. It used to hear "ceo@example.com x @attacker.example",
-// with no boundary after the name and a break inside the address.
-test("a screen reader hears a sender as one line", async ({ page }) => {
-  await signIn(page);
-  await importSenders(page);
+    const heads = await page.evaluate(() => {
+      const find = (text: string) => {
+        const el = [...document.querySelectorAll(".heads .name")].find(
+          (node) => node.textContent === text,
+        )!;
+        return el.getBoundingClientRect().left;
+      };
+      return {
+        from: find("From"),
+        address: find("Address"),
+        subject: find("Subject"),
+      };
+    });
 
-  await expect(rowOf(page, SENDERS.nameIsAddress.subject)).toMatchAriaSnapshot(`
-    - listitem:
-      - text: From ceo@example.com, x@attacker.example
-  `);
-  await expect(rowOf(page, SENDERS.longDomain.subject)).toMatchAriaSnapshot(`
-    - listitem:
-      - text: From ${SENDERS.longDomain.from}
-  `);
+    // Every name and lone address starts on the From edge; every separate
+    // address starts on the Address edge.
+    const hme = await measureSender(
+      rowOf(page, SENDERS.hideMyEmail.subject).locator(".sender").first(),
+    );
+    const short = await measureSender(
+      rowOf(page, SENDERS.shortBoth.subject).locator(".sender").first(),
+    );
+    const alone = await measureSender(
+      rowOf(page, SENDERS.longDomain.subject).locator(".sender").first(),
+    );
+    expect(hme.name!.left).toBeCloseTo(heads.from, 0);
+    expect(short.name!.left).toBeCloseTo(heads.from, 0);
+    expect(alone.address.left).toBeCloseTo(heads.from, 0);
+    expect(hme.address.left).toBeCloseTo(heads.address, 0);
+    expect(short.address.left).toBeCloseTo(heads.address, 0);
+
+    // Hide My Email leaves a fitting name whole and has zero gap between "…"
+    // and "@".
+    expect(hme.nameCut).toBe(false);
+    expect(hme.nameVisible).toBe("Example Shop");
+    expect(hme.startCut).toBe(true);
+    expect(hme.startHidden).toBe(false);
+    expect(hme.endCut).toBe(false);
+    expect(hme.ellipsis).not.toBeNull();
+    expect(Math.abs(hme.ellipsis!.left - hme.start.right)).toBeLessThan(0.5);
+    expect(Math.abs(hme.end.left - hme.ellipsis!.right)).toBeLessThan(0.5);
+
+    // A lone address spans both columns and front-cuts its domain behind "…".
+    expect(alone.name).toBeNull();
+    expect(alone.startHidden).toBe(true);
+    expect(alone.endCut).toBe(true);
+    expect(alone.ellipsis).not.toBeNull();
+    expect(alone.ellipsis!.left).toBeCloseTo(heads.from, 0);
+    expect(alone.last.right).toBeLessThanOrEqual(alone.root.right + 0.5);
+
+    // A 500-character name never hides the domain, and a further-address count
+    // stays whole in the Address column.
+    const longName = await measureSender(
+      rowOf(page, SENDERS.longNameShortAddress.subject)
+        .locator(".sender")
+        .first(),
+    );
+    expect(longName.nameCut).toBe(true);
+    expect(longName.endCut).toBe(false);
+    expect(longName.endVisible).toBe("@example.com");
+
+    const more = await measureSender(
+      rowOf(page, SENDERS.spaceName.subject).locator(".sender").first(),
+    );
+    expect(more.more).not.toBeNull();
+    expect(more.more!.right).toBeLessThanOrEqual(more.tail!.right + 0.5);
+
+    // Skeleton rows line up with From, Address, and Subject when loading.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      "**/api/messages*",
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const reload = page.reload();
+    await expect(page.locator(".skeleton li").first()).toBeVisible();
+    const bones = await page.evaluate(() => {
+      const li = document.querySelector(".skeleton li")!;
+      return {
+        from: li.querySelector(".bone.sender")!.getBoundingClientRect().left,
+        address: li.querySelector(".bone.address")!.getBoundingClientRect()
+          .left,
+        subject: li.querySelector(".bone.subject")!.getBoundingClientRect()
+          .left,
+      };
+    });
+    expect(bones.from).toBeCloseTo(heads.from, 0);
+    expect(bones.address).toBeCloseTo(heads.address, 0);
+    expect(bones.subject).toBeCloseTo(heads.subject, 0);
+    release();
+    await reload;
+    await expect(rowOf(page, SENDERS.hideMyEmail.subject)).toBeVisible();
+  });
+
+  await test.step("cut names drop any trailing space before the ellipsis", async () => {
+    await page.setViewportSize({ width: 1041, height: 800 });
+    const cell = rowOf(page, SENDERS.spaceName.subject)
+      .locator(".sender")
+      .first();
+    await expect
+      .poll(async () => {
+        const cut = await measureSender(cell);
+        return { cut: cut.nameCut, visible: cut.nameVisible };
+      })
+      .toEqual({ cut: true, visible: "Example Bill" });
+    await expectAccessible(page, "Messages at 1041 px");
+  });
+
+  await test.step("hovering a sender shows its full name and address, clicking opens the message, and screen readers hear it once", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const hmeRow = rowOf(page, SENDERS.hideMyEmail.subject);
+    const senderLink = hmeRow.locator("a.sender");
+    await expect(senderLink).toHaveAttribute(
+      "title",
+      "Example Shop\nnoreply_at_shop_example_com_k9m2p7x4q1@icloud.com",
+    );
+    await expect(
+      rowOf(page, SENDERS.longDomain.subject).locator("a.sender"),
+    ).toHaveAttribute("title", SENDERS.longDomain.from);
+
+    // Clicking the sender opens the message sheet.
+    await senderLink.click();
+    await expect(
+      messageSheet(page).getByRole("heading", {
+        name: SENDERS.hideMyEmail.subject,
+      }),
+    ).toBeVisible();
+    await messageSheet(page).getByRole("button", { name: "Close" }).click();
+    await expect(messageSheet(page)).toBeHidden();
+
+    // Screen readers still hear each sender once as one line.
+    await expect(rowOf(page, SENDERS.nameIsAddress.subject))
+      .toMatchAriaSnapshot(`
+      - listitem:
+        - text: From ceo@example.com, x@attacker.example
+    `);
+    await expect(rowOf(page, SENDERS.longDomain.subject)).toMatchAriaSnapshot(`
+      - listitem:
+        - text: From ${SENDERS.longDomain.from}
+    `);
+  });
+
+  await test.step("at 1040 px and 360 px, name and address share one line evenly", async () => {
+    for (const viewport of [
+      { width: 1040, height: 820 },
+      { width: 360, height: 820 },
+    ]) {
+      await page.setViewportSize(viewport);
+      // Wait for ResizeObserver to refit after the viewport change.
+      const bothCell = rowOf(page, SENDERS.bothLong.subject)
+        .locator(".sender")
+        .first();
+      await expect
+        .poll(async () => {
+          const both = await measureSender(bothCell);
+          return (
+            both.nameCut &&
+            (both.startCut || both.endCut) &&
+            Math.abs(both.name!.width - both.tail!.width) < 2
+          );
+        })
+        .toBe(true);
+
+      // Both fit -> both whole.
+      const short = await measureSender(
+        rowOf(page, SENDERS.shortBoth.subject).locator(".sender").first(),
+      );
+      expect(short.nameCut).toBe(false);
+      expect(short.startCut).toBe(false);
+      expect(short.endCut).toBe(false);
+
+      // Short name + long Hide My Email address -> name stays whole, address
+      // takes the rest with zero gap before "@".
+      const hme = await measureSender(
+        rowOf(page, SENDERS.hideMyEmail.subject).locator(".sender").first(),
+      );
+      expect(hme.nameCut).toBe(false);
+      expect(hme.nameVisible).toBe("Example Shop");
+      if (hme.startCut && !hme.startHidden) {
+        expect(Math.abs(hme.ellipsis!.left - hme.start.right)).toBeLessThan(
+          0.5,
+        );
+        expect(Math.abs(hme.end.left - hme.ellipsis!.right)).toBeLessThan(0.5);
+      }
+
+      // 500-char name + short address -> domain stays whole.
+      const longName = await measureSender(
+        rowOf(page, SENDERS.longNameShortAddress.subject)
+          .locator(".sender")
+          .first(),
+      );
+      expect(longName.nameCut).toBe(true);
+      expect(longName.endCut).toBe(false);
+      expect(longName.endVisible).toBe("@example.com");
+
+      await expectAccessible(page, `Messages at ${viewport.width} px`);
+    }
+  });
+
+  await test.step("export toast failed messages share one line evenly too", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const sender of [SENDERS.hideMyEmail, SENDERS.bothLong]) {
+      const hash = createHash("sha256")
+        .update(rawMessage(sender.from, sender.subject))
+        .digest("hex");
+      await rm(
+        join(server.dataDir, "blobs", hash.slice(0, 2), hash.slice(2, 4), hash),
+      );
+    }
+    await page.getByRole("checkbox", { name: "Select this page" }).check();
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const failed = page
+      .getByRole("list", { name: "Messages not exported" })
+      .getByRole("listitem");
+    await expect(failed).toHaveCount(2);
+
+    const hmeItem = failed.filter({ hasText: SENDERS.hideMyEmail.subject });
+    const hme = await measureSender(hmeItem.locator(".sender"));
+    expect(hme.nameCut).toBe(false);
+    expect(hme.nameVisible).toBe("Example Shop");
+    expect(hme.startCut).toBe(true);
+    expect(Math.abs(hme.ellipsis!.left - hme.start.right)).toBeLessThan(0.5);
+    expect(Math.abs(hme.end.left - hme.ellipsis!.right)).toBeLessThan(0.5);
+
+    const bothItem = failed.filter({ hasText: SENDERS.bothLong.subject });
+    const both = await measureSender(bothItem.locator(".sender"));
+    expect(both.nameCut).toBe(true);
+    expect(both.startCut || both.endCut).toBe(true);
+    expect(Math.abs(both.name!.width - both.tail!.width)).toBeLessThan(2);
+
+    await expectAccessible(page, "Export failed toast");
+  });
 });

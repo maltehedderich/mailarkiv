@@ -65,7 +65,7 @@ func captureUnprocessed(t *testing.T, dataDir string, contents ...[]byte) []int6
 func startWithoutSearch(t *testing.T, dataDir string) *serverProcess {
 	t.Helper()
 	alone := filepath.Join(t.TempDir(), "mailarkiv")
-	if err := copyFile(serverBinary, alone, 0o755); err != nil {
+	if err := placeBinary(serverBinary, alone); err != nil {
 		t.Fatal(err)
 	}
 	return startProcess(t, exec.Command(alone, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0"))

@@ -22,14 +22,13 @@ const retryWait = time.Second
 // a signal here.
 const pollInterval = 5 * time.Second
 
-// Processor reads each message once, newest capture first, and records what
-// it found.
+// Processor reads new captures first, then checks older MIME warnings.
 type Processor struct {
 	archive   *archive.Archive
 	pool      *Pool
 	logger    *slog.Logger
 	processed chan struct{}
-	// skipped holds messages whose original was missing or damaged, so each
+	// skipped holds messages with unavailable originals or failed rechecks, so each
 	// records its failure event once. A restore in this process clears it,
 	// and so does a restart. A restore by another process sends no signal
 	// here, so its message waits for the restart. Only Run's goroutine
@@ -89,20 +88,60 @@ func (p *Processor) Run(ctx context.Context) {
 
 // runOnce processes one batch and returns how many messages it took.
 func (p *Processor) runOnce(ctx context.Context) (int, error) {
+	// A storage failure must not stop new captures from being processed.
+	cleaned, cleanupErr := p.archive.Cleanup(ctx, batchSize)
+	retries, err := p.archive.Retries(ctx, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range retries {
+		answer, first, err := p.readOriginal(ctx, id, false)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			_, original := skipCategory(err)
+			if !original {
+				p.logger.Warn("retry failed", "message_id", id, "category", "worker")
+			}
+			if err := p.archive.FailRetry(ctx, id, original); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if err := p.archive.RecordRetry(ctx, id, resultOf(answer.Message, first)); err != nil {
+			return 0, err
+		}
+		delete(p.skipped, id)
+		select {
+		case p.processed <- struct{}{}:
+		default:
+		}
+	}
 	ids, err := p.archive.NotProcessed(ctx, batchSize, p.skipped)
 	if err != nil {
 		return 0, err
 	}
-	for _, id := range ids {
-		if err := p.process(ctx, id); err != nil {
+	recheck := len(ids) == 0
+	if recheck {
+		ids, err = p.archive.MIMERechecks(ctx, batchSize, p.skipped)
+		if err != nil {
 			return 0, err
 		}
 	}
-	return len(ids), nil
+	for _, id := range ids {
+		if err := p.process(ctx, id, recheck); err != nil {
+			return 0, err
+		}
+	}
+	return len(ids) + len(retries) + cleaned, cleanupErr
 }
 
-func (p *Processor) process(ctx context.Context, id int64) error {
+func (p *Processor) process(ctx context.Context, id int64, recheck bool) error {
 	answer, firstArchivedAt, err := p.readOriginal(ctx, id, false)
+	if recheck && errors.Is(err, archive.ErrNotFound) {
+		return nil
+	}
 	if category, ok := skipCategory(err); ok {
 		p.skipped[id] = true
 		p.logger.Warn("processing skipped", "message_id", id, "category", category)
@@ -116,7 +155,17 @@ func (p *Processor) process(ctx context.Context, id int64) error {
 	} else {
 		result = resultOf(answer.Message, firstArchivedAt)
 	}
-	if _, err := p.archive.RecordProcessed(ctx, id, result); err != nil {
+	if recheck {
+		if result.State == archive.Unreadable {
+			p.skipped[id] = true
+			p.logger.Warn("MIME recheck skipped", "message_id", id, "category", "unreadable")
+			return nil
+		}
+		err = p.archive.RecordMIMERecheck(ctx, id, result.Problems, *result.Summary)
+	} else {
+		_, err = p.archive.RecordProcessed(ctx, id, result)
+	}
+	if err != nil {
 		return err
 	}
 	_ = fault.At("after-processing-commit")

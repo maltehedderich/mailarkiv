@@ -58,6 +58,13 @@ describe("pastTheEndHref", () => {
         total: 50,
       }),
     ).toBe("/");
+    // An old link to page 3 of a list that now has one message.
+    expect(
+      pastTheEndHref(new URL("http://localhost/?page=3"), {
+        ...empty,
+        total: 1,
+      }),
+    ).toBe("/");
   });
 });
 

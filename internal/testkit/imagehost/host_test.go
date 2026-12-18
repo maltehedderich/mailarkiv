@@ -1,4 +1,4 @@
-package imagetest
+package main
 
 import (
 	"bytes"
@@ -12,14 +12,14 @@ import (
 	"time"
 )
 
-func startHost(t *testing.T) (*Host, *http.Client) {
+func startHost(t *testing.T) (*host, *http.Client) {
 	t.Helper()
-	host, err := Start()
+	h, err := start()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := host.Close(); err != nil {
+		if err := h.close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -28,19 +28,19 @@ func startHost(t *testing.T) (*Host, *http.Client) {
 		Timeout:   10 * time.Second,
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 	}
-	return host, client
+	return h, client
 }
 
 func get(t *testing.T, client *http.Client, url string, headers map[string]string) (*http.Response, []byte) {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodGet, url, nil)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, value := range headers {
-		request.Header.Set(name, value)
+		req.Header.Set(name, value)
 	}
-	response, err := client.Do(request)
+	response, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +53,8 @@ func get(t *testing.T, client *http.Client, url string, headers map[string]strin
 }
 
 func TestHostServesImagesAndRecords(t *testing.T) {
-	host, client := startHost(t)
-	base := "https://" + host.Addr()
+	h, client := startHost(t)
+	base := "https://" + h.addr()
 
 	response, body := get(t, client, base+"/img/logo.png", map[string]string{
 		"Referer": "http://localhost:8080/preview", "Cookie": "a=b", "Sec-Fetch-Dest": "image",
@@ -74,17 +74,17 @@ func TestHostServesImagesAndRecords(t *testing.T) {
 		t.Errorf("/style.css = %d, want 404", response.StatusCode)
 	}
 
-	want := []Request{
+	want := []request{
 		{Method: "GET", Path: "/img/logo.png", Referer: "http://localhost:8080/preview", Cookie: true, SecFetchDest: "image"},
 		{Method: "GET", Path: "/style.css"},
 	}
-	if got := host.Requests(); !reflect.DeepEqual(got, want) {
+	if got := h.requests(); !reflect.DeepEqual(got, want) {
 		t.Errorf("recorded %+v, want %+v", got, want)
 	}
 
-	response, body = get(t, client, base+LogPath, nil)
+	response, body = get(t, client, base+logPath, nil)
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "application/json" {
-		t.Fatalf("%s = %d %s, want 200 JSON", LogPath, response.StatusCode, response.Header.Get("Content-Type"))
+		t.Fatalf("%s = %d %s, want 200 JSON", logPath, response.StatusCode, response.Header.Get("Content-Type"))
 	}
 	var served []map[string]any
 	if err := json.Unmarshal(body, &served); err != nil {
@@ -97,7 +97,7 @@ func TestHostServesImagesAndRecords(t *testing.T) {
 	if !reflect.DeepEqual(served, wantServed) {
 		t.Errorf("the log serves %v, want %v", served, wantServed)
 	}
-	if got := len(host.Requests()); got != 2 {
+	if got := len(h.requests()); got != 2 {
 		t.Errorf("reading the log recorded it: %d requests, want 2", got)
 	}
 }
@@ -105,10 +105,10 @@ func TestHostServesImagesAndRecords(t *testing.T) {
 // A host that has seen nothing serves an empty list, so a reader can tell it
 // from a broken log.
 func TestHostLogStartsEmpty(t *testing.T) {
-	host, client := startHost(t)
-	response, body := get(t, client, "https://"+host.Addr()+LogPath, nil)
+	h, client := startHost(t)
+	response, body := get(t, client, "https://"+h.addr()+logPath, nil)
 	if response.StatusCode != http.StatusOK {
-		t.Fatalf("%s = %d, want 200", LogPath, response.StatusCode)
+		t.Fatalf("%s = %d, want 200", logPath, response.StatusCode)
 	}
 	if got := string(bytes.TrimSpace(body)); got != "[]" {
 		t.Errorf("the empty log serves %s, want []", got)
@@ -117,8 +117,8 @@ func TestHostLogStartsEmpty(t *testing.T) {
 
 // Browsers reach the host by either name, so the certificate names both.
 func TestHostCertificate(t *testing.T) {
-	host, _ := startHost(t)
-	connection, err := tls.Dial("tcp", host.Addr(), &tls.Config{InsecureSkipVerify: true})
+	h, _ := startHost(t)
+	connection, err := tls.Dial("tcp", h.addr(), &tls.Config{InsecureSkipVerify: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -69,6 +69,8 @@ func newFailureDetailJSON(d *opstatus.Detail) *failureDetailJSON {
 }
 
 type processingJSON struct {
+	CleanupFailures       int `json:"cleanup_failures,omitempty"`
+	PendingDeletions      int `json:"pending_deletions,omitempty"`
 	NotProcessed          int `json:"not_processed"`
 	ProcessedWithProblems int `json:"processed_with_problems"`
 	Unreadable            int `json:"unreadable"`
@@ -218,7 +220,7 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		Failures     []failureJSON       `json:"failures"`
 	}{
 		formatTime(snapshot.StartedAt),
-		processingJSON{counts.NotProcessed, counts.ProcessedWithProblems, counts.Unreadable},
+		processingJSON{counts.CleanupFailures, counts.PendingDeletions, counts.NotProcessed, counts.ProcessedWithProblems, counts.Unreadable},
 		newSearchStatusJSON(report),
 		recovery, sources, unreferenced, failures,
 	})

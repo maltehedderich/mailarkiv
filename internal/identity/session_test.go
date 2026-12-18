@@ -42,7 +42,7 @@ func (f *fixture) assertSession(t *testing.T, token, email string) {
 func TestSignOut(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 	first := f.startSession(t, "admin@example.test", goodPassword)
 	second := f.startSession(t, "admin@example.test", goodPassword)
 
@@ -69,7 +69,7 @@ func TestSignOut(t *testing.T) {
 func TestSessionEndsAfterTwelveHours(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 	token := f.startSession(t, "admin@example.test", goodPassword)
 	expiresAt := f.sessions(t)[0].expiresAt
 
@@ -228,7 +228,7 @@ func (f *fixture) keyOfToken(t *testing.T, token string) SessionKey {
 func TestLookupSessionGivesTheKey(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 	token := f.startSession(t, "admin@example.test", goodPassword)
 
 	if got, want := f.keyOfToken(t, token), SessionKey(sha256.Sum256([]byte(token))); got != want {
@@ -242,7 +242,7 @@ func TestSessionActive(t *testing.T) {
 	t.Run("ends with sign-out", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.create(t, "admin@example.test", goodPassword)
+		f.seedAccount(t, "admin@example.test")
 		token := f.startSession(t, "admin@example.test", goodPassword)
 		key := f.keyOfToken(t, token)
 		f.assertActive(t, key, true, "for a live session")
@@ -256,8 +256,8 @@ func TestSessionActive(t *testing.T) {
 	t.Run("ends with a new password for its account only", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.create(t, "admin@example.test", goodPassword)
-		f.create(t, "other@example.test", goodPassword)
+		f.seedAccount(t, "admin@example.test")
+		f.seedAccount(t, "other@example.test")
 		key := f.keyOfToken(t, f.startSession(t, "admin@example.test", goodPassword))
 		other := f.keyOfToken(t, f.startSession(t, "other@example.test", goodPassword))
 
@@ -271,7 +271,7 @@ func TestSessionActive(t *testing.T) {
 	t.Run("ends when the clock reaches its expiry", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.create(t, "admin@example.test", goodPassword)
+		f.seedAccount(t, "admin@example.test")
 		key := f.keyOfToken(t, f.startSession(t, "admin@example.test", goodPassword))
 		before := f.sessions(t)
 
@@ -291,7 +291,7 @@ func TestSessionActive(t *testing.T) {
 	t.Run("is false for a key with no row", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.create(t, "admin@example.test", goodPassword)
+		f.seedAccount(t, "admin@example.test")
 		f.startSession(t, "admin@example.test", goodPassword)
 		f.assertActive(t, SessionKey(sha256.Sum256([]byte("never issued"))), false, "for an unknown key")
 		f.assertActive(t, SessionKey{}, false, "for the zero key")

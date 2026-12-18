@@ -226,3 +226,35 @@ fn more_than_500_documents_exits_3() {
     );
     assert_eq!(search.wait().code(), Some(3));
 }
+
+#[test]
+fn removal_is_durable_and_replayable_in_both_generations() {
+    let dir = DataDir::new();
+    let mut search = Search::start(&dir);
+    for generation in [1, 2] {
+        search.open(generation, true);
+        search.index(
+            generation,
+            vec![
+                document(1, "Apfel"),
+                document(2, "Apfel"),
+                document(3, "Apfel"),
+            ],
+            true,
+        );
+        for _ in 0..2 {
+            let answer=search.call(json!({"op":"index","generation":generation,"documents":[],"remove":[1,3],"commit":true}));
+            assert_eq!(answer["ok"]["committed"], true);
+            assert_eq!(search.ids(generation, "apfel"), vec![2]);
+        }
+    }
+    search.stop();
+    let mut search = Search::start(&dir);
+    for generation in [1, 2] {
+        search.open(generation, false);
+        assert_eq!(search.ids(generation, "apfel"), vec![2]);
+        search.index(generation, vec![document(4, "Birne")], true);
+        assert_eq!(search.ids(generation, "birne"), vec![4]);
+    }
+    search.stop();
+}

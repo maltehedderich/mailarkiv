@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 )
 
 // exportView is the export record the API answers with.
@@ -146,6 +146,7 @@ func idList(first int64, count int) string {
 // The checks run in a fixed order, so each body breaks one rule and passes
 // the ones before it. None reads the catalog except the last, and none logs.
 func TestExportRequestRefused(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -215,6 +216,7 @@ func TestExportRequestRefused(t *testing.T) {
 }
 
 func TestStartExport(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -261,6 +263,7 @@ func TestStartExport(t *testing.T) {
 }
 
 func TestFileClaim(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "other@example.test")
@@ -294,6 +297,7 @@ func TestFileClaim(t *testing.T) {
 }
 
 func TestFileHeaders(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")

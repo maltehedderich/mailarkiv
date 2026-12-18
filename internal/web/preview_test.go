@@ -53,6 +53,7 @@ func assertPreviewHeaders(t *testing.T, response *http.Response, policy string) 
 }
 
 func TestPreviewHeaders(t *testing.T) {
+	t.Parallel()
 	h, session := newViewHarness(t, harnessOptions{})
 	id := h.importMail(t, session, htmlMail(`<p><a href="https://leak.example.test/">Link</a></p>`), "html.eml")
 	plain := h.importMail(t, session, mail("Nur Text"), "plain.eml")
