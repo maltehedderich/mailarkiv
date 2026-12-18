@@ -10,7 +10,7 @@ import (
 
 // MIMERechecks lists candidates selected by the upgrade, newest first.
 func (a *Archive) MIMERechecks(ctx context.Context, limit int, skip map[int64]bool) ([]int64, error) {
-	return a.pendingIDs(ctx, "SELECT message_id FROM mime_recheck WHERE stage = 'parse' ORDER BY message_id DESC LIMIT ?", limit, skip)
+	return a.pendingIDs(ctx, "SELECT message_id FROM mime_recheck WHERE stage = 'parse' AND message_id NOT IN (SELECT message_id FROM problem_item WHERE stage <> 'done') ORDER BY message_id DESC LIMIT ?", limit, skip)
 }
 
 // RecordMIMERecheck preserves the processing sequence so index cursors stay valid.
@@ -65,12 +65,12 @@ FROM message_summary WHERE message_id=?`, id).Scan(&oldAttachments, &fallbackSen
 	return nil
 }
 
-// MIMEIndexUpdates returns messages whose sender or attachment flag changed during the upgrade.
+// MIMEIndexUpdates returns corrected messages and completed administrator retries.
 func (a *Archive) MIMEIndexUpdates(ctx context.Context, limit int) ([]ProcessedMessage, error) {
 	rows, err := a.db.Reader.QueryContext(ctx, `
 SELECT m.id, m.processed_seq, m.processing_state, m.first_archived_at, m.list_date, `+summaryColumns+`
 FROM mime_recheck r JOIN message m ON m.id=r.message_id
-JOIN message_summary s ON s.message_id=m.id
+LEFT JOIN message_summary s ON s.message_id=m.id
 WHERE r.stage='index' ORDER BY r.message_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read MIME index updates: %w", err)
@@ -82,6 +82,9 @@ WHERE r.stage='index' ORDER BY r.message_id LIMIT ?`, limit)
 func (a *Archive) FinishMIMEIndexUpdates(ctx context.Context, ids []int64) error {
 	return sqlitedb.InTx(ctx, a.db.Writer, func(tx *sql.Tx) error {
 		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, "UPDATE problem_item SET stage='done' WHERE stage <> 'done' AND stage='refresh' AND message_id=?", id); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM mime_recheck WHERE message_id=? AND stage='index'", id); err != nil {
 				return fmt.Errorf("finish MIME index update for %d: %w", id, err)
 			}

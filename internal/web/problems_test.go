@@ -1,8 +1,10 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,4 +77,36 @@ func TestListProcessingProblems(t *testing.T) {
 		})
 	}
 
+}
+
+func TestProblemOperations(t *testing.T) {
+	h := newHarness(t, Routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	id := h.importMail(t, session, mail("Broken"), "broken.eml")
+	h.recordProcessed(t, id, unreadable())
+	post := func(action string, want int, ids ...int64) string {
+		t.Helper()
+		res, body := h.send(t, "POST", "/api/processing-problems/"+action, strings.NewReader(exportBody(ids...)), session)
+		if res.StatusCode != want {
+			t.Fatalf("%s = %d %s", action, res.StatusCode, body)
+		}
+		return body
+	}
+	if body := post("delete", 409, id, 999); !strings.Contains(body, `"removed_ids":[999]`) {
+		t.Fatal(body)
+	}
+	started := h.startExport(t, session, id)
+	post("delete", 409, id)
+	h.fetchExport(t, session, started)
+	body := post("delete", 202, id)
+	var op archive.Operation
+	if err := json.Unmarshal([]byte(body), &op); err != nil || op.ID == "" || op.Total != 1 || op.Action != archive.Delete {
+		t.Fatal(body)
+	}
+	res, _ := h.send(t, "GET", "/api/processing-problems/operations/"+op.ID, nil, session)
+	if res.StatusCode != 200 {
+		t.Fatal(res.Status)
+	}
+	post("retry", 409, id)
 }

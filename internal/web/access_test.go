@@ -469,6 +469,7 @@ func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
 	}
 	for _, route := range []struct{ path, body string }{
 		{"/api/search/rebuild", ""},
+		{"/api/processing-problems/retry", exportBody(1)}, {"/api/processing-problems/delete", exportBody(1)},
 		{"/api/search", searchBody(leakSubject, 1)},
 	} {
 		for _, forgery := range forgeries {

@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 )
 
@@ -398,5 +400,90 @@ func TestMIMEUpdateDuringRebuild(t *testing.T) {
 	}
 	if ids := f.ids("wochenplan"); !slices.Equal(ids, []int64{id}) {
 		t.Fatalf("word matches %v", ids)
+	}
+}
+
+func TestDeleteDuringRebuild(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	ctx := t.Context()
+	account := f.account()
+	broken, err := os.ReadFile("../mailparse/testdata/malformed/broken-base64.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.importBytes(broken)
+	f.runProcessing()
+	f.waitForProcessed(1)
+	batches := 0
+	f.module.batchSent = func(b sentBatch) {
+		batches++
+		if batches != 2 {
+			return
+		}
+		if err := f.archive.StartOperation(ctx, "delete", account, archive.Delete, []int64{id}); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := f.module.Search(ctx, Query{Words: "bericht", Page: 1}); !errors.Is(err, ErrDeleting) {
+			t.Errorf("search while deleting: %v", err)
+		}
+		if _, err := f.module.MatchingIDs(ctx, Query{Words: "bericht"}, 10); !errors.Is(err, ErrDeleting) {
+			t.Errorf("selection while deleting: %v", err)
+		}
+	}
+	f.runSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	if !slices.Equal(f.ids("bericht"), []int64{id}) {
+		t.Fatal("missing initial document")
+	}
+	old := f.activeID()
+	if _, err := f.module.StartRebuild(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFor("rebuilt generation", func() bool { return f.activeID() != old })
+	f.waitFor("cleanup", func() bool { op, err := f.archive.Operation(ctx, "delete", account); return err == nil && op.Done == 1 })
+	if result := f.search("bericht"); result.Total != 0 || result.NotIncluded != 0 {
+		t.Fatalf("deleted document in rebuild: %+v", result)
+	}
+	next := f.importBytes(broken)
+	f.waitForProcessed(2)
+	f.waitFor("recapture indexed", func() bool { return slices.Equal(f.ids("bericht"), []int64{next}) })
+}
+
+func TestRetryRemovesUnreadableDocumentAheadOfCursor(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	ctx := t.Context()
+	account := f.account()
+	broken, err := os.ReadFile("../mailparse/testdata/malformed/broken-base64.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.importBytes(broken)
+	if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{
+		State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{}, Problems: []archive.Problem{{Kind: "invalid_encoding"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stop := f.startSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	if !slices.Equal(f.ids("bericht"), []int64{id}) {
+		t.Fatal("missing initial document")
+	}
+	stop()
+	// Simulate a crash after the search commit, before saving the cursor.
+	if _, err := f.db.Writer.Exec("UPDATE search_generation SET cursor=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.StartOperation(ctx, "retry", account, archive.Retry, []int64{id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.RecordRetry(ctx, id, archive.ProcessingResult{State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
+		t.Fatal(err)
+	}
+	f.newModule()
+	f.runSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	if result := f.search("bericht"); result.Total != 0 || result.NotIncluded != 0 {
+		t.Fatalf("old document after retry: %+v", result)
 	}
 }

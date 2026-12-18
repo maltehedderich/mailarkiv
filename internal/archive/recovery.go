@@ -118,7 +118,7 @@ func validBlobPath(relative string) bool {
 // the unreferenced list. It logs only the count of invalid names, because they
 // aren't ours and could hold anything.
 func (a *Archive) findUnreferenced(ctx context.Context) (int, error) {
-	lookup, err := a.db.Reader.PrepareContext(ctx, "SELECT 1 FROM message WHERE content_hash = ?")
+	lookup, err := a.db.Reader.PrepareContext(ctx, "SELECT 1 FROM message WHERE content_hash = ?1 UNION ALL SELECT 1 FROM problem_item WHERE blob=?1")
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
 	}

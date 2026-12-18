@@ -121,10 +121,11 @@ fn main() -> ExitCode {
             Request::Index {
                 generation,
                 documents,
+                remove,
                 commit,
                 ..
             } => match open_index(generation) {
-                Some(index) => index.write(id, documents, commit),
+                Some(index) => index.write(id, documents, remove, commit),
                 None => {
                     let _ = answers.send(unknown().into());
                 }

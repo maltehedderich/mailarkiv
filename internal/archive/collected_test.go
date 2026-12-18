@@ -401,3 +401,58 @@ func TestStoreCollectedSetsTheFirstArchiveTime(t *testing.T) {
 	}
 	f.assertArchiveTimes(t, stored.Message.ID, testNow)
 }
+
+func TestDeleteAndRecapture(t *testing.T) {
+	f := newFixture(t)
+	f.addSources(t)
+	ctx := t.Context()
+	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("Subject: recapture\r\n\r\nbody")
+	first := f.collectBytes(t, body, CollectedMeta{SourceID: sourceAnna, FolderID: annaInbox}).(Stored)
+	f.collectBytes(t, body, CollectedMeta{SourceID: sourceAnna, FolderID: annaArchive})
+	f.collectBytes(t, body, CollectedMeta{SourceID: sourceOffice, FolderID: officeInbox})
+	id := first.Message.ID
+	f.record(t, id, unreadableAt(testNow))
+	ids := []int64{id}
+	for range 2 {
+		if err := f.archive.StartOperation(ctx, "deletion", 1, Delete, ids); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.collectedCount(t, sourceAnna) != 0 || f.collectedCount(t, sourceOffice) != 0 {
+		t.Fatal("deleted message still counted")
+	}
+	if _, err := f.archive.OpenVerified(ctx, id); err != ErrNotFound {
+		t.Fatalf("deleted original: %v", err)
+	}
+	if n, err := f.archive.Cleanup(ctx, 1); err != nil || n != 0 {
+		t.Fatalf("premature cleanup %d %v", n, err)
+	}
+	if err := f.archive.FinishRemovals(ctx, ids); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	result := make(chan error, 1)
+	go func() { <-start; _, err := f.archive.Cleanup(ctx, 1); result <- err }()
+	close(start)
+	again := f.importBytes(t, body, nil).(Stored)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	original, err := f.archive.OpenVerified(ctx, again.Message.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original.File.Close()
+	f.record(t, again.Message.ID, readSummary(testNow))
+	if seq, err := f.archive.HighestProcessedSeq(ctx); err != nil || seq != 2 {
+		t.Fatalf("recapture sequence %d %v", seq, err)
+	}
+	var audit int
+	if err := f.db.Reader.QueryRow(`SELECT count(*) FROM problem_operation o JOIN problem_item i ON i.operation_id=o.id
+ WHERE account_id=1 AND started_at=? AND message_id=? AND outcome='deleted' AND blob IS NULL`, testNow.UnixMilli(), id).Scan(&audit); err != nil || audit != 1 {
+		t.Fatalf("audit %d %v", audit, err)
+	}
+}

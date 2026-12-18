@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  problemOperation,
   addSource,
   attachmentAddress,
   checkNewSource,
@@ -3568,4 +3569,34 @@ describe("readExport", () => {
       kind,
     });
   });
+});
+
+test("operation progress distinguishes remaining problems, failures and stale IDs", async () => {
+  const body = {
+    id: "job",
+    action: "retry",
+    total: 4,
+    done: 3,
+    remaining: 1,
+    worker: 1,
+    original: 0,
+    removed_ids: [8],
+  };
+  expect(
+    await problemOperation("job", undefined, answer(200, body).fetch),
+  ).toMatchObject({ kind: "ok", value: { done: 3, removed: [8], worker: 1 } });
+  expect(
+    await problemOperation(
+      "job",
+      undefined,
+      answer(200, { ...body, done: 5 }).fetch,
+    ),
+  ).toEqual({ kind: "unavailable" });
+  expect(
+    await problemOperation(
+      "job",
+      { action: "delete", ids: [8, 9] },
+      answer(409, { error: "stale_selection", removed_ids: [9] }).fetch,
+    ),
+  ).toEqual({ kind: "stale", removed: [9] });
 });

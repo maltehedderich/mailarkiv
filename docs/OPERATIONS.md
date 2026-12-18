@@ -440,6 +440,14 @@ When the catalog upgrades to version 5, MailArkiv queues older messages with pot
 
 Processing never changes, moves, or deletes an original or a history entry, and it never delays or refuses a capture.
 
+### Retry processing or permanently delete messages
+
+On **Processing problems**, select individual messages, a page, or **Select all** for up to 10,000 messages. **Retry processing** reads the stored originals again. It leaves capture history intact. Messages that clear leave the list and selection. Review the remaining selection before taking another action. If a worker stops or an original is unavailable, the previous result stays. Restore a missing or damaged original before retrying.
+
+**Delete** permanently removes the selected originals, attachments and all their history across sources. You can skip retrying. Export first if you need a copy and wait for the export to finish. For multiple messages, type the exact count. Confirm with **Permanently delete**. If any selection is out of date, nothing is deleted. Review the refreshed selection and confirm again.
+
+Accepted deletions leave the list immediately. Search pauses while the index removes them. The notification follows progress after a reload, and the server resumes unfinished work after restart. If progress stops, check **Status** for index or storage failures. Resolve the cause so cleanup can finish. There is no trash or undo. Existing backups keep copies until rotation, exports keep their own copies, and deleted text can remain in index segments until a merge. Source mailboxes are unchanged. Identical bytes arriving again can be archived again.
+
 ### Parse workers
 
 Mail is read in worker processes, so a hostile message can't hang or crash the server. A worker is the server's own binary, started as `mailarkiv parse-worker`. It reads only what the server sends it and opens no file or connection. Don't run it yourself.
@@ -937,7 +945,7 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 - **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught when someone downloads it, not prevented.
 - **No encryption of archived mail by MailArkiv.** Originals are plain files and the catalog is a plain SQLite database. Only saved IMAP passwords are encrypted with the separate key. Use disk encryption if you need it.
 - **No backup** until Slice 6.
-- **No deletion** until Slice 5. An imported message can't be removed through MailArkiv, and the import screen says so before each import.
+- **Limited deletion.** Only messages on [Processing problems](#retry-processing-or-permanently-delete-messages) can be deleted.
 - **No splitting of mbox files.** An mbox file is stored as one message.
 - **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
 - **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.

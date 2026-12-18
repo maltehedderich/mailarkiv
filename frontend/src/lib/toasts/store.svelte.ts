@@ -7,6 +7,11 @@ import type { ImportResult } from "#lib/import/classify.js";
 // key, so they can't disappear before the administrator reads them.
 
 export type Toast =
+  | {
+      kind: "operation";
+      running: boolean;
+      words: import("./words.js").ToastWords;
+    }
   /** The latest import's result, with the name of the file sent. */
   | { kind: "import"; fileName: string; result: ImportResult }
   /** A download that has run long enough to show. */
@@ -90,6 +95,8 @@ export const EXPORT_NOT_STARTED_KEY = "export-not-started";
 
 function keyOf(toast: Toast): string {
   switch (toast.kind) {
+    case "operation":
+      return "operation";
     case "import":
       return IMPORT_KEY;
     case "export":

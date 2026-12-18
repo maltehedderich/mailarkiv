@@ -97,6 +97,12 @@ func (a *Archive) capture(ctx context.Context, head []byte, rest io.Reader, kind
 		return result, nil
 	}
 
+	lock, err := a.lockBlobs(syscall.LOCK_SH)
+	if err != nil {
+		a.removeTemp(temp.Name())
+		return kind.fail(opstatus.StorageWriteFailed, contentHash, err), nil
+	}
+	defer lock.Close()
 	// Read the row before checking the blob. Two imports of the same new bytes
 	// can both find no blob, and this separates that race from a blob that
 	// really went missing. This isn't Catalog write failed, because that

@@ -49,6 +49,7 @@
     searchScope,
     selection,
   } from "#lib/selection/selection.svelte.js";
+  import { problems } from "#lib/problems.svelte.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
@@ -226,11 +227,21 @@
     );
   }
 
+  let revision = problems.revision;
+  $effect(() => {
+    const next = problems.revision;
+    if (next === revision) return;
+    revision = next;
+    untrack(() => {
+      if (search) void runSearch(search.query, null);
+    });
+  });
   // Back to this page, from another page or a message's history, shows the
   // same search without asking again. SvelteKit keeps this in the tab's
   // session storage, so a reload restores it too.
   snapshot({
     capture: () => ({
+      revision: problems.revision,
       form: $state.snapshot(form),
       nothingToSearch,
       search: $state.snapshot(search),
@@ -240,6 +251,10 @@
       form = value.form;
       dayProblem = null;
       nothingToSearch = value.nothingToSearch;
+      if (value.search && value.revision !== problems.revision) {
+        void runSearch(value.search.query, null);
+        return;
+      }
       search = value.search;
       // A reload, or in Chromium opening the same address again, enters the
       // page with an answer that may be old, so the search runs again. Back

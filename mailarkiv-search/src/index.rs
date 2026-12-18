@@ -44,6 +44,7 @@ pub enum Job {
     Write {
         id: u64,
         documents: Vec<Document>,
+        remove: Vec<u64>,
         commit: bool,
     },
     /// Starts a maintenance run. `writer` is this thread's own queue, for the
@@ -86,11 +87,12 @@ impl Drop for Searching {
 
 impl OpenIndex {
     /// Queues documents for the writer thread, which answers on its own.
-    pub fn write(&self, id: u64, documents: Vec<Document>, commit: bool) {
+    pub fn write(&self, id: u64, documents: Vec<Document>, remove: Vec<u64>, commit: bool) {
         // The writer thread only stops once every sender is gone.
         let _ = self.jobs.send(Job::Write {
             id,
             documents,
+            remove,
             commit,
         });
     }
@@ -287,8 +289,9 @@ impl Writer {
                 Job::Write {
                     id,
                     documents,
+                    remove,
                     commit,
-                } => Some(match self.write(&documents, commit) {
+                } => Some(match self.write(&documents, &remove, commit) {
                     Ok(()) => Answer::ok(id, Done::Indexed { committed: commit }),
                     Err(cause) => Answer::failed(id, Failure::write_failed(cause)),
                 }),
@@ -321,13 +324,16 @@ impl Writer {
         Ok(self.writer.as_mut().expect("set above"))
     }
 
-    fn write(&mut self, documents: &[Document], commit: bool) -> Result<(), Cause> {
+    fn write(&mut self, documents: &[Document], remove: &[u64], commit: bool) -> Result<(), Cause> {
         // A failure from an earlier request isn't this one's cause.
         self.directory.take_failure();
         if let Err(err) = self.writer() {
             return Err(cause_of(&err, Some(&self.directory)));
         }
         let writer = self.writer.as_mut().expect("made above");
+        for id in remove {
+            writer.delete_term(Term::from_field_u64(self.fields.id, *id));
+        }
         let result = add(writer, &self.fields, documents).and_then(|()| {
             if commit {
                 writer.commit()?;

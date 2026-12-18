@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol's one version. Server and search process change together.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The most documents one index request may carry.
 pub const MAX_DOCUMENTS: usize = 500;
@@ -24,6 +24,8 @@ pub enum Request {
         id: u64,
         generation: u64,
         documents: Vec<Document>,
+        #[serde(default)]
+        remove: Vec<u64>,
         commit: bool,
     },
     Search(Search),
@@ -61,7 +63,12 @@ impl Request {
             | Request::Maintain { .. }
             | Request::Close { .. }
             | Request::Size { .. } => true,
-            Request::Index { documents, .. } => documents.len() <= MAX_DOCUMENTS,
+            Request::Index {
+                documents,
+                remove,
+                commit,
+                ..
+            } => documents.len() + remove.len() <= MAX_DOCUMENTS && (remove.is_empty() || *commit),
             Request::Search(search) => {
                 search.limit > 0 && search.offset.saturating_add(search.limit) <= MAX_RESULTS
             }

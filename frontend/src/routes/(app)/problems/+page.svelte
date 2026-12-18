@@ -19,6 +19,7 @@
     PROBLEMS_SCOPE,
     selection,
   } from "#lib/selection/selection.svelte.js";
+  import { problems, startOperation } from "#lib/problems.svelte.js";
   import { signInPath } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
@@ -164,6 +165,47 @@
     url.searchParams.delete("message");
     await goto(url.pathname + url.search, { reset: false });
   }
+  $effect.pre(() => {
+    if (
+      selection.count === 0 &&
+      document.activeElement?.closest(".selection-bar")
+    ) {
+      void tick().then(() => {
+        if (document.activeElement === document.body) heading?.focus();
+      });
+    }
+  });
+  let dialog: HTMLDialogElement;
+  let cancel: HTMLButtonElement;
+  let typed = $state("");
+  let chosen = $state.raw<number[]>([]);
+  let notice = $state("");
+  let sending = $state(false);
+  function confirmDelete() {
+    chosen = selection.ids;
+    typed = "";
+    notice = "";
+    dialog.showModal();
+    cancel.focus();
+  }
+  async function submit(action: "delete" | "retry") {
+    if (sending || problems.busy) return;
+    if (
+      action === "delete" &&
+      (chosen.length === 0 ||
+        (chosen.length > 1 && typed !== String(chosen.length)))
+    )
+      return;
+    sending = true;
+    notice = await startOperation(
+      action,
+      action === "delete" ? chosen : selection.ids,
+    );
+    sending = false;
+    if (dialog?.open) dialog.close();
+    await tick();
+    if (document.activeElement === document.body) heading?.focus();
+  }
 </script>
 
 <svelte:head>
@@ -184,8 +226,30 @@
     </p>
 
     {#if tableShown}
-      <SelectionBar oncleared={() => heading?.focus()} />
+      <SelectionBar oncleared={() => heading?.focus()}>
+        {#snippet actions()}
+          <button
+            class="button"
+            disabled={!selection.count}
+            aria-disabled={problems.busy}
+            onclick={() => submit("retry")}
+          >
+            Retry processing
+          </button>
+          <button
+            class="button"
+            disabled={!selection.count}
+            aria-disabled={problems.busy}
+            onclick={() => {
+              if (!problems.busy) confirmDelete();
+            }}
+          >
+            Delete
+          </button>
+        {/snippet}
+      </SelectionBar>
     {/if}
+    <p role="status">{notice}</p>
     {#if data.session.kind !== "ok" || list?.kind === "unavailable"}
       <FailedLoad retry={retryList} />
     {:else if list?.kind === "ok" && list.value.total === 0}
@@ -202,6 +266,55 @@
   </div>
 </main>
 
+<dialog
+  bind:this={dialog}
+  aria-labelledby="delete-title"
+  aria-describedby="delete-text"
+  oncancel={(event) => {
+    if (sending) event.preventDefault();
+  }}
+>
+  <h2 id="delete-title">
+    Permanently delete {chosen.length}
+    {chosen.length === 1 ? "message" : "messages"}?
+  </h2>
+  <div id="delete-text">
+    <p>
+      MailArkiv will delete the selected originals, their attachments, and their
+      entire archive history. Messages in source mailboxes are unaffected.
+    </p>
+    <p>This cannot be undone. Export the messages first if you need a copy.</p>
+  </div>
+  {#if chosen.length > 1}
+    <label class="field">
+      <span>Type <strong>{chosen.length}</strong> to confirm.</span>
+      <input
+        inputmode="numeric"
+        autocomplete="off"
+        bind:value={typed}
+        disabled={sending}
+      />
+    </label>
+  {/if}
+  <div class="buttons">
+    <button
+      class="button large"
+      bind:this={cancel}
+      onclick={() => dialog.close()}
+      disabled={sending}
+    >
+      Cancel
+    </button>
+    <button
+      class="button large primary"
+      disabled={sending ||
+        (chosen.length > 1 && typed !== String(chosen.length))}
+      onclick={() => submit("delete")}
+    >
+      {sending ? "Deleting…" : "Permanently delete"}
+    </button>
+  </div>
+</dialog>
 <MessageSheet
   id={sheet.openId}
   row={sheet.row}
@@ -216,6 +329,42 @@
 <HistoryDrawer history={data.history} onclose={closeHistory} />
 
 <style>
+  dialog {
+    width: min(var(--dialog-width), calc(100% - 2 * var(--space-16)));
+    margin: auto;
+    padding: var(--space-20);
+    background: var(--raised);
+    color: var(--text-1);
+    border: 1px solid transparent;
+    border-radius: var(--radius-large);
+    box-shadow: var(--shadow-pop);
+  }
+  dialog::backdrop {
+    background: var(--scrim);
+  }
+  dialog[open],
+  #delete-text {
+    display: grid;
+    gap: var(--space-12);
+  }
+  dialog input {
+    display: block;
+    width: 100%;
+  }
+  dialog h2 {
+    font-size: var(--size-section);
+    font-weight: var(--weight-strong);
+  }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-8);
+  }
+  p[role="status"]:empty {
+    display: none;
+  }
+
   /* The same five columns as Messages, so the same width. The header
      follows, because --header-inset reads this width. */
   main {

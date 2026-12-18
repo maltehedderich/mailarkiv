@@ -113,6 +113,8 @@ export function failureWords(
 
 export function toastWords(toast: Toast): ToastWords {
   switch (toast.kind) {
+    case "operation":
+      return toast.words;
     case "import":
       return importWords(toast.fileName, toast.result);
     case "downloading":

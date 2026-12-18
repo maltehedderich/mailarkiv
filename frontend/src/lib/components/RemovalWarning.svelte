@@ -1,7 +1,7 @@
 <!-- Shown before saving a new source's folders or added folders, because
      what they collect stays. -->
 <div class="notice">
-  <p class="what">Archived mail can't be removed in this version.</p>
+  <p class="what">Only messages with processing problems can be deleted.</p>
   <p class="next">
     Messages stay in the archive after you remove a folder or the source.
   </p>

@@ -19,7 +19,7 @@
     onimport: () => void;
   } = $props();
 
-  const WARNING = "Imported mail can't be removed in this version.";
+  const WARNING = "Only messages with processing problems can be deleted.";
 
   // Browser refusals must make clear that nothing was uploaded.
   const REFUSALS: Record<BrowserRefusal, string> = {

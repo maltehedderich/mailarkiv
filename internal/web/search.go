@@ -138,6 +138,8 @@ func (s *server) writeSearchError(w http.ResponseWriter, r *http.Request, err er
 		return
 	}
 	switch {
+	case errors.Is(err, search.ErrDeleting):
+		writeError(w, http.StatusServiceUnavailable, "deletion_pending")
 	case errors.Is(err, search.ErrTookTooLong):
 		writeError(w, http.StatusUnprocessableEntity, "search_took_too_long")
 	case errors.Is(err, search.ErrDidNotAnswer):
