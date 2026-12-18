@@ -1,130 +1,50 @@
-# Quickstart: Validate Permanent Deletion
+# Review deletion from the message sheet
 
-Use this guide to validate the feature. Automated checks cover most of it. The manual scenarios let a reviewer see the outcomes on the real screens, look at what is left on disk, and time one deletion. All mail here is synthetic, at `example.test`.
+Use this guide once the feature is implemented. Use a disposable archive and synthetic mail only. The [plan](plan.md#required-checks) lists the automated checks. Run `mise run check` for the implementation.
 
-[The API](contracts/http-api.md), [the search protocol](contracts/search-process.md), and [the data model](data-model.md) hold the details. Risk numbers are those of the [plan](plan.md#credible-failures).
+## Prepare a fresh archive
 
-## Prerequisites
-
-- Linux on amd64 or arm64, with [mise](https://mise.jdx.dev), `strace`, `musl-gcc`, `unzip`, and `bsdtar` installed, as for earlier slices. On macOS, `mise run linux:check` runs the automated checks on Linux.
-- `sqlite3`, `sha256sum`, and `bash` for the manual scenarios.
+On a configured development checkout, use a free port 8080. Run these commands from the repository root in one terminal. Keep the shell open for the audit check.
 
 ```sh
-mise trust
-mise install
-mise run setup
-```
-
-## Automated checks
-
-```sh
-mise run check
-```
-
-Expected: exit 0.
-
-| Command | Covers |
-| ------- | ------ |
-| `mise run search:test` | `remove` and `exclude`, protocol 2, and a process stopped after a removal's commit |
-| `mise run server:test` | The migration, the catalog change, the audit triggers, the blob lock, `processed_seq`, the indexer's removal pass, the export hold, the route, and the status. Process tests: a kill at each step, the import command beside the server, search unavailable, storage that refuses a removal, and markers |
-| `mise run frontend:test` | The delete outcomes, the status and export parsers, and the removed notices |
-| `mise run test:e2e` | `delete.spec.ts`: the confirmation, each outcome, the selection and export, the status screen, keyboard use, and 360 px |
-
-## Setup for the manual scenarios
-
-Use two terminals in the repository root, in bash. Stop any development server on port 8080 first.
-
-```bash
 mise run build
-mkdir -p -m 700 .data/del
-bin/mailarkiv account create --data-dir .data/del admin@example.test
+work=$(mktemp -d)
+mkdir -m 700 "$work/archive"
+bin/mailarkiv account create --data-dir "$work/archive" admin@example.test
+printf 'From: anna@example.test\r\nTo: archive@example.test\r\nSubject: Erase me\r\n\r\nquickerase1z\r\n' > "$work/erase.eml"
+printf 'From: ben@example.test\r\nTo: archive@example.test\r\nSubject: Keep me\r\n\r\nquickkeep1z\r\n' > "$work/keep.eml"
+echo "$work"
+bin/mailarkiv serve --data-dir "$work/archive"
 ```
 
-In the second terminal:
+Sign in at <http://localhost:8080> and import both files from the printed directory. Wait until both marker words are searchable.
 
-```bash
-bin/mailarkiv serve --data-dir .data/del 2>> .data/del.log
+## Confirm and follow one deletion
+
+1. Select both messages. Open **Erase me** and save its link. Use the keyboard to open Delete. Verify the identity, permanence, backup and reimport warnings. Press Escape with Cancel focused. Both messages must remain selected.
+2. Confirm deletion of **Erase me**. Check that focus returns to the list and only **Keep me** remains selected. The notification may go directly to Deleted on a fast machine. No second confirmation should be possible during submission.
+3. After completion, open the saved link and search for `quickerase1z`. Neither should reveal the message. Search for `quickkeep1z` and compare the downloaded original with `keep.eml`.
+4. Stop the server. Open `sqlite3 -readonly "$work/archive/catalog.db"` and run the [audit query](data-model.md#audit). Expect one row for the signed-in account, acceptance time and old message ID. Verify cleanup separately.
+
+```sql
+SELECT stage, outcome, blob IS NULL AS hash_cleared
+FROM problem_item;
 ```
 
-Sign in at <http://localhost:8080>. Then write two messages and import both through the Import screen:
+In this fresh archive the only row should read `done|deleted|1`. Restart with the same serve command and import `erase.eml` again. The new ID must differ and the download must match the imported bytes. The old link stays unavailable.
 
-```bash
-printf 'From: anna@example.test\r\nTo: archive@example.test\r\nSubject: Erase me\r\nDate: Sat, 12 Dec 2026 10:00:00 +0000\r\n\r\nThe word quickerase1z appears only here.\r\n' > .data/erase.eml
-printf 'From: ben@example.test\r\nTo: archive@example.test\r\nSubject: Keep me\r\nDate: Sat, 12 Dec 2026 10:05:00 +0000\r\n\r\nThe word quickkeep1z appears only here.\r\n' > .data/keep.eml
-hash=$(sha256sum < .data/erase.eml | cut -c1-64)
-```
+## Exercise failure paths
 
-## 1. Delete a message
+Use deterministic fixtures in the server and browser suites for timing-sensitive cases.
 
-Open "Erase me", note the number after `open=` in the address bar, and press Delete.
+| Arrange | Verify |
+| --- | --- |
+| Start a retry and a deletion from Processing problems and a deletion from the sheet, one at a time | For each action, read `GET /api/operations/{id}` with its request key. Expect the matching snapshot for the initiating account and 404 `unknown_operation` for a second account. |
+| Hold index removal, then reload the tab | Deleting resumes. Status shows pending work. Search and Select all cannot return stale results. Release the indexer and verify completion. |
+| Delay storage cleanup after index removal | Search works without the message. Progress remains incomplete. Reimport the same bytes and verify that cleanup preserves the new owner's file. |
+| Drop the start response after commit | The client looks up the original key. A second audit entry is never written. |
+| Start an export first, then reverse the order | An active export blocks deletion. A stale selection cannot download a partial export. The administrator can review missing IDs and export the remainder. |
+| Repair a selected problem message before a bulk action | Both problem actions reject the stale selection. The sheet can still delete the repaired message. |
+| Open a direct link with a failed preview at 360 px | Identify the message from capture details, cancel and confirm by keyboard, and check announcements and horizontal fit. |
 
-Expected: a confirmation that names the subject, sender, date, and size, says the deletion is permanent, that earlier backups keep a copy until rotation, and that a source delivering the same bytes archives them again. Cancel has focus. Escape closes it and changes nothing.
-
-Press Delete again and confirm.
-
-Expected within 5 seconds: the page shows Deleted, the sheet closes, and the list holds one message fewer. Searching `quickerase1z` finds nothing. `/?open=<id>` says the message isn't in the archive.
-
-## 2. What is left
-
-```bash
-find .data/del -name "$hash"
-sqlite3 -readonly .data/del/catalog.db 'SELECT message_id, account_id, deleted_at FROM deletion_audit'
-sqlite3 -readonly .data/del/catalog.db 'SELECT count(*) FROM deletion_pending'
-grep -E 'message deleted|deletion finished' .data/del.log
-grep -cE "quickerase1z|Erase me|anna@example.test|$hash" .data/del.log
-```
-
-Expected: `find` prints nothing. One audit row with the noted ID and account 1. The pending count is 0. Two log lines, each with `message_id` and `account_id`. The last command prints 0.
-
-## 3. The same bytes again
-
-Import `.data/erase.eml` again.
-
-Expected: Archived, not Already archived. The message has a new, higher ID and one history entry, and searching `quickerase1z` finds it within 60 seconds.
-
-## 4. Search unavailable
-
-Stop the server, move `bin/mailarkiv-search` aside, and start the server again. Delete "Erase me".
-
-Expected: after at most 25 seconds the page shows Finishing. The message is gone from the list. The status screen lists the deletion with its ID, waiting for the search entry, and the problem count includes it.
-
-Move the program back.
-
-Expected: within 60 seconds the status screen no longer lists it, the problem count drops, and the log has `deletion finished`.
-
-## 5. A stored original that can't be removed
-
-Import `.data/erase.eml` once more, then take write permission from its directory:
-
-```bash
-dir=.data/del/blobs/${hash:0:2}/${hash:2:2}
-chmod 500 "$dir"
-```
-
-Delete the message.
-
-Expected: Finishing. The status screen lists it, waiting for the stored original. The log has a `delete_unfinished` failure line about once a minute, with no path and no hash.
-
-```bash
-chmod 700 "$dir"
-```
-
-Expected: within 60 seconds the file is gone and the deletion leaves the status screen.
-
-## 6. Export and selection
-
-Import `.data/erase.eml` again, so the list holds two messages, and select both. In a second browser tab, delete "Keep me". Press Export in the first tab.
-
-Expected: nothing downloads. The page names the deleted message by its number, removes it from the selection, and offers to export the other. Accepting downloads a ZIP with one message.
-
-## 7. Time at 10,000 messages
-
-Import 10,000 small synthetic messages with [the archive import](../005-import-archive/quickstart.md#6-interrupt-and-kill-then-run-again)'s generator, wait until processing and indexing finish, and delete one. Record the time from confirming to Deleted in [research.md](research.md#the-server-answers-within-25-seconds).
-
-Expected: under 5 seconds.
-
-## Clean up
-
-```bash
-rm -rf .data/del .data/del.log .data/erase.eml .data/keep.eml
-```
+Use the [existing crash tests](../../cmd/mailarkiv/index_crash_test.go) for the shared cleanup boundaries. Check the [success criteria](spec.md#success-criteria) before marking the feature complete.
