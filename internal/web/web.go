@@ -66,7 +66,7 @@ func Routes() []Route {
 		{Method: http.MethodGet, Path: "/api/processing-problems/ids", Access: SignedIn, Handler: listProcessingProblemIDs},
 		{Method: http.MethodPost, Path: "/api/processing-problems/retry", Access: SignedIn, Handler: startOperation(archive.Retry)},
 		{Method: http.MethodPost, Path: "/api/processing-problems/delete", Access: SignedIn, Handler: startOperation(archive.Delete)},
-		{Method: http.MethodGet, Path: "/api/processing-problems/operations/{id}", Access: SignedIn, Handler: readOperation},
+		{Method: http.MethodGet, Path: "/api/operations/{id}", Access: SignedIn, Handler: readOperation},
 		{Method: http.MethodGet, Path: "/api/messages/{id}", Access: SignedIn, Handler: readHistory},
 		{Method: http.MethodPost, Path: "/api/search", Access: SignedIn, Handler: searchMessages},
 		{Method: http.MethodPost, Path: "/api/search/ids", Access: SignedIn, Handler: selectSearchResults},

@@ -3571,6 +3571,35 @@ describe("readExport", () => {
   });
 });
 
+test.each(["retry", "delete"] as const)(
+  "starts %s on Processing problems with the request key and selection",
+  async (action) => {
+    const id = "saved-operation-key-" + action;
+    const ids = [8, 9];
+    const { fetch, calls } = answer(202, {
+      id,
+      action,
+      total: 2,
+      done: 0,
+      remaining: 0,
+      original: 0,
+      worker: 0,
+      removed_ids: action === "delete" ? ids : [],
+    });
+    expect(await problemOperation(id, { action, ids }, fetch)).toMatchObject({
+      kind: "ok",
+      value: { id, action },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/processing-problems/" + action);
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      request_id: id,
+      message_ids: ids,
+    });
+  },
+);
+
 test("operation progress distinguishes remaining problems, failures and stale IDs", async () => {
   const body = {
     id: "job",

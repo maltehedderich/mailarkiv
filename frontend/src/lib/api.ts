@@ -2593,12 +2593,11 @@ export async function problemOperation(
   start?: { action: ProblemAction; ids: number[] },
   fetch: Fetch = globalThis.fetch,
 ): Promise<OperationResult> {
-  const base = "/api/processing-problems/";
   const reply = start
-    ? await send(fetch, "POST", base + start.action, {
+    ? await send(fetch, "POST", "/api/processing-problems/" + start.action, {
         body: { request_id: id, message_ids: start.ids },
       })
-    : await send(fetch, "GET", base + "operations/" + encodeURIComponent(id));
+    : await send(fetch, "GET", "/api/operations/" + encodeURIComponent(id));
   if (reply.kind !== "answer")
     return reply.kind === "session_ended" ? reply : { kind: "unavailable" };
   const { body, status } = reply;
