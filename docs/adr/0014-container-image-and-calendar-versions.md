@@ -1,6 +1,6 @@
 # ADR 0014: Release a container image with calendar versions
 
-**Status:** Adopted, 2026-12-11 (amended 2026-12-13)
+**Status:** Adopted, 2026-12-11 (amended 2026-12-13, 2026-12-19)
 
 ## Context
 
@@ -10,11 +10,11 @@ MailArkiv had no release packages. Operators built it from source with mise, and
 
 **Versions** are `YYYY.M.N`, such as `2026.12.0`, `2026.12.1`, then `2027.1.0`. N counts the month's releases from 0. MailArkiv makes no compatibility promise that semantic versions could express: the catalog updates itself and refuses an older binary, and the export format has its own `format_version`. A date tells an operator how old their version is. Tags have no leading `v`, so Go's version stamping ignores them.
 
-**The version is set at link time.** `internal/buildinfo` holds `release`, which `mise run server:build` sets with `-ldflags -X` from `MAILARKIV_VERSION`. `Version()` returns it when set, else the version Go recorded, else `(devel)`. The manifest and the `listening` log line both use it. A wrong `-X` path fails silently, so the smoke test checks the logged version.
+**The version is set at link time.** `internal/buildinfo` holds `release`, which `mise run server:build` sets with `-ldflags -X` from `MAILARKIV_VERSION`. `Version()` returns it when set, else the version Go recorded, else `(devel)`. The manifest and the `listening` log line both use it. A wrong `-X` path fails silently, so the smoke test (`scripts/smoke-test-image.sh`, run through `mise run image:test`) checks the logged version.
 
 **The image** comes from `Dockerfile` at the repository root, with `Dockerfile.dockerignore` as an allowlist:
 
-- The build stages start from the same digest-pinned `ubuntu:24.04` and mise as `dev/linux/Dockerfile`, and run `mise install` and the existing `search:build` and `server:build` tasks. `mise.lock` stays the one place that pins Go, Rust, bun, and Node, instead of one official image per language with its own version. `MISE_AUTO_INSTALL=false` keeps the lint and audit tools out.
+- The build stages start from digest-pinned `ubuntu:24.04` (matching CI's runners) and digest-pinned `ghcr.io/jdx/mise`, and run `mise install` and the existing `search:build` and `server:build` tasks. `mise.lock` stays the one place that pins Go, Rust, bun, and Node, instead of one official image per language with its own version. `MISE_AUTO_INSTALL=false` keeps the lint and audit tools out.
 - The search program builds in its own stage, so only a change under `mailarkiv-search/` repeats its LTO build.
 - The final stage is `gcr.io/distroless/static-debian13:nonroot`, pinned by digest. Both binaries are static, so it needs only the CA certificates for IMAP over TLS, which it has. It has no shell and runs as uid 65532.
 - `/data` is created owned by 65532 with mode 0700, so a new named volume starts out that way. The IMAP password key is mounted read-only as a secret file (referenced via `MAILARKIV_KEY_FILE` or `--key-file`) instead of stored in a second named volume. `CMD` runs `serve --data-dir /data --listen :8080`, because `serve`'s default address, `127.0.0.1`, can't be reached through a published port.
@@ -35,7 +35,7 @@ A concurrency group keeps two runs from picking the same version. If `test` fail
 
 **The registry** is GHCR, pushed with the workflow's `GITHUB_TOKEN`, so no secret needs managing.
 
-**New dependencies,** all from Docker and pinned: the actions `docker/setup-buildx-action@v4`, `docker/build-push-action@v7`, and `docker/login-action@v4`, the reusable workflow `docker/github-builder@v1`, and the base image `gcr.io/distroless/static-debian13:nonroot`. The repository has no Renovate or Dependabot, so the digests of `ubuntu`, `mise`, and distroless are updated by hand.
+**New dependencies,** all from Docker and pinned: the actions `docker/setup-buildx-action@v4`, `docker/build-push-action@v7`, and `docker/login-action@v4`, the reusable workflow `docker/github-builder@v1`, and the base image `gcr.io/distroless/static-debian13:nonroot`. Dependabot updates the `FROM` base images (`ubuntu:24.04` and distroless) and the GitHub Actions ([ADR 0016](0016-dependency-updates-with-dependabot.md)); the `mise` image enters through `COPY --from=` and stays manual.
 
 We rejected:
 

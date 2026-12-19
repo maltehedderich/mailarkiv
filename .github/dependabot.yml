@@ -1,14 +1,14 @@
-# Version updates. ADR 0014 explains each setting.
+# Version updates. ADR 0016 explains each setting.
 #
 # Every ecosystem waits 7 days after a release before proposing it, so a
 # hijacked release is usually caught first. Minor and patch updates share one
-# pull request per ecosystem, so they start CI's six jobs once; major updates
+# pull request per ecosystem, so they start CI's nine jobs once; major updates
 # come one per pull request. Security updates are on in the repository
 # settings: they open when an advisory is published, one per advisory, and
 # skip the cooldown.
 #
 # Dependabot can't read mise.toml, so the tools pinned there and the mise image
-# that dev/linux/Dockerfile copies are updated by hand.
+# that Dockerfile copies are updated by hand.
 version: 2
 
 updates:
@@ -74,10 +74,10 @@ updates:
       actions:
         patterns: ["*"]
 
-  # Monthly: CI doesn't build this image, so each pull request starts six jobs
-  # that never use it. `mise run linux:build` does.
+  # Monthly: base image digests move often, and each pull request starts CI's
+  # nine jobs, including building and testing the image on both architectures.
   - package-ecosystem: docker
-    directory: /dev/linux
+    directory: /
     schedule:
       interval: monthly
     cooldown:
@@ -86,7 +86,7 @@ updates:
       prefix: build
       include: scope
     ignore:
-      # The container matches CI's ubuntu-24.04 runners. Move both together, by
-      # hand. New digests of 24.04 still arrive.
+      # The build stage matches CI's ubuntu-24.04 runners. Move both together,
+      # by hand. New digests of 24.04 still arrive.
       - dependency-name: ubuntu
         update-types: ["version-update:semver-major", "version-update:semver-minor"]

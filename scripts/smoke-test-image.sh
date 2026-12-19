@@ -5,7 +5,7 @@
 # server reports the expected version, loads the key file, starts the search
 # program, serves the interface and a sign-in, and stops cleanly on SIGTERM.
 #
-# Usage: dev/image/smoke-test.sh IMAGE EXPECTED_VERSION
+# Usage: scripts/smoke-test-image.sh IMAGE EXPECTED_VERSION
 set -euo pipefail
 
 if [ $# -ne 2 ]; then

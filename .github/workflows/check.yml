@@ -25,7 +25,7 @@ jobs:
         # Together the amd64 parts are the tasks of `mise run check`. unit and
         # server also run on arm64, because the SQLite driver and the search
         # program compile to different code there. Ubuntu 24.04 is also what
-        # dev/linux/Dockerfile uses.
+        # Dockerfile uses.
         include:
           - part: static
             arch: amd64

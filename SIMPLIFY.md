@@ -1,0 +1,178 @@
+# Repository Simplification Plan
+
+Working checklist for the `simplify-repo` branch. Each phase is an independent batch that keeps `main` releasable and ends with the required `mise run` checks passing.
+
+## Before starting
+
+- [x] **Sync `simplify-repo` with `origin/main`** (and sync again once PR #57 `006-delete-message` merges).
+  - Fast-forwarded `simplify-repo` from `c18cdb0` (`2026.12.1`) to `origin/main` (`ff0b184`).
+  - Staying on `origin/main` for now; Phases 1–3 apply cleanly, and `simplify-repo` will sync `origin/main` again once PR #57 (`006-delete-message`) lands before Phase 4/5 items touching `DeleteMessage.svelte` and sheet deletion.
+- [x] **Confirm three scope choices:**
+  1. `dev/linux/`: **drop** `dev/linux/` and `linux:build`/`linux:check`/`linux:shell` (rely on CI's amd64/arm64 runners for the 8 `_linux_test.go` files, amend ADR 0010).
+  2. `specs/001`–`005` (~11,195 lines): **prune** completed specs after decoupling links from `README.md` and ADRs `0003`, `0006`, and `0012`.
+  3. `.agents/skills/` vs `.claude/skills/`: **keep both**.
+
+---
+
+## Phase 1: Remove `dev/`, fix Docker & Dependabot drift, reconcile ADR 0014
+
+Fixes active digest drift between `Dockerfile` and `dev/linux/Dockerfile`, puts the production `Dockerfile` under Dependabot, and resolves the duplicate ADR 0014 numbering.
+
+- [x] Move `dev/image/smoke-test.sh` to `scripts/smoke-test-image.sh` (it is a release-gating CI test, not a dev helper).
+  - Update `mise.toml` (`tasks."image:test"`), `AGENTS.md`, `scripts/smoke-test-image.sh` usage comment, and `docs/adr/0014-container-image-and-calendar-versions.md`.
+- [x] Drop `dev/linux/`:
+  - Delete `dev/linux/Dockerfile`, `dev/linux/Dockerfile.dockerignore`, and the `linux:build`/`linux:check`/`linux:shell` tasks + `linux_run` var in `mise.toml`; update `AGENTS.md` and amend `docs/adr/0010-platforms.md`.
+- [x] Delete the empty `dev/` directory.
+- [x] Sync the `ubuntu:24.04` digest in root `Dockerfile` (currently stale `562111b8` vs `168a88cc`).
+- [x] Update `.github/dependabot.yml`:
+  - Replace `directory: /dev/linux` with `directory: /` so Dependabot updates both `ubuntu:24.04` and `gcr.io/distroless/static-debian13:nonroot` in the shipped `Dockerfile`.
+  - Keep `ubuntu` major/minor ignored so it stays aligned with CI's `ubuntu-24.04` runners.
+  - Fix stale comments saying CI runs "six jobs" (it runs 9: 6 `part` + 2 `image` + 1 `check`).
+- [x] Renumber `docs/adr/0014-dependency-updates-with-dependabot.md` to `docs/adr/0016-dependency-updates-with-dependabot.md`.
+  - Update references in `AGENTS.md` and `.github/dependabot.yml`.
+  - Amend `docs/adr/0014-container-image-and-calendar-versions.md` (line 38 still claims the repo has no Dependabot).
+- [x] **Verify:**
+  - `mise run image:build && mise run image:test` (if Docker is running — skipped locally: Docker daemon not running)
+  - `mise run lint`
+  - Validate `.github/dependabot.yml` (`uvx check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml`)
+
+---
+
+## Phase 2: Speed up `mise.toml` and CI workflows
+
+Stops non-E2E jobs and source builds from downloading Chromium, removes redundant `frontend:build` triggers, and stops running non-fault Rust suites twice.
+
+- [ ] Split Playwright browser installation out of `mise run setup`:
+  - Move `bunx playwright install chromium` into a dedicated `e2e:setup` task (or run it in `test:e2e` / `check.yml`'s `e2e` job only).
+  - Move the Linux `musl-gcc` check to `search:build` / `search:build:faults`, and `unzip`/`bsdtar` checks to `server:test` and `test:e2e`.
+  - Update `.github/workflows/check.yml` (install `strace`/`musl-tools`/`unzip`/`libarchive-tools` only in parts that need them) and `.github/workflows/audit.yml` (remove unnecessary `apt-get` + Chromium download).
+  - Update `AGENTS.md` and `docs/OPERATIONS.md` (remove the caveat about `setup` downloading Chromium for source builds).
+- [ ] Remove unnecessary `depends = ["frontend:build"]` from `tasks.typecheck` and `tasks."frontend:test"` in `mise.toml` (keep it on Go tasks that embed `frontend/build`).
+- [ ] Narrow the fault-feature pass in `mise.toml` (`tasks."search:test"`):
+  - Change `cargo test --locked --features faults` to `cargo test --locked --features faults --test faults --test output` so the 5 non-fault integration suites and unit tests don't run twice on amd64 and arm64.
+- [ ] **Verify:**
+  - `mise run lint`, `mise run typecheck`, `mise run search:test`, `mise run frontend:test`
+  - Confirm `check.yml` and `audit.yml` pass on PR in CI.
+
+---
+
+## Phase 3: Rust search daemon & Go `internal/search/`
+
+Simplifies the search IPC boundary, fixes two subtle edge cases (`stdout.Close()` race and unhandled `schema_mismatch`), and removes dead code and production test-fault leakage.
+
+- [ ] **Remove the `Size` RPC:**
+  - Replace the IPC call in `internal/search/rebuild.go` with a direct `os.ReadDir` sum on `filepath.Join(m.config.DataDir, "index", ...)`.
+  - Delete `Request::Size`, `Done::Sized`, `Control::Size`, `index::size`, and its test in `mailarkiv-search/src/{protocol,main,index}.rs`.
+  - Delete `sizeRequest`, `sizeAnswer`, `opstatus.OperationSize`, and its `callLimit` case in `internal/search/{rebuild,client}.go` and `internal/opstatus/`.
+- [ ] **Deduplicate `Search` and `MatchingIDs`:**
+  - Extract a shared `m.runSearch(ctx, q, offset, limit)` helper from `internal/search/search.go` and `internal/search/matching.go` (removes ~40 lines of duplicated epoch-check, locking, and error-mapping code).
+- [ ] **Remove `MAILARKIV_SEARCH_FAULTS` plumbing from production Go builds:**
+  - Gate `faultsGiven` / `os.LookupEnv("MAILARKIV_SEARCH_FAULTS")` in `internal/search/supervisor.go` behind `//go:build faults` (matching `internal/fault/`) or inject via `m.command` in tests.
+  - Migrate Go tests that only need canned hangs/failures/panics (`internal/search/limit_test.go`, `internal/search/supervisor_test.go`, `internal/web/search_test.go`, `internal/web/selectall_test.go`) from `bin/faults/mailarkiv-search` to `fakeSearchProgram` (and `internal/search/needs_rebuild_test.go` to real FS corruption/chmod). Keep `bin/faults/mailarkiv-search` only for true mid-commit fault points (`after-commit=fail`/`exit`).
+- [ ] **Fix the `stdout.Close()` race in `internal/search/supervisor.go`:**
+  - Pass `stdout` (`io.ReadCloser`) into `newClient` and `defer stdout.Close()` in `c.read` instead of closing `stdout` from a separate goroutine on `<-p.exited`.
+- [ ] **Clean up Rust search internals (`mailarkiv-search/src/`):**
+  - Remove the dead `if scoring` branch in `collector.rs` (add `debug_assert!(!self.inner.requires_scoring())`).
+  - Reconcile `schema_mismatch`: either handle `schema_mismatch` in `internal/search/indexer.go` (triggering replacement/rebuild) or remove the extra `schema_version` file + `ErrorCode::SchemaMismatch` and rely on `index.schema() != schema::schema()` + SQLite `search_generation.schema_version`.
+  - Replace `Done::Indexed { committed: bool }` with `Done::Empty {}` (Go ignores `committed`).
+  - Move `to_tantivy` / `add_address` from `index.rs` to `schema.rs` and introduce a `MailboxFields { words, address, domain }` struct.
+  - Evaluate whether `directory.rs` (125 lines) is still needed given Go's `disk.go` space check; remove if mid-batch `ErrorInThread` `permission_denied` classification isn't required.
+- [ ] **Minor `internal/search/` cleanups:**
+  - Group scattered wire structs (`openRequest`, `indexRequest`, `searchRequest`, `maintainRequest`, `closeRequest`) into `internal/search/protocol.go` (or `client.go`).
+  - Replace `regexp` log-level/target checks in `internal/search/client.go` with plain checks.
+  - Replace `session.searchID` nested lock (`s.searching.Lock()` -> `s.mu.Lock()`) with `atomic.Int64`.
+- [ ] **Verify:**
+  - `mise run lint`, `mise run search:test`, `mise run server:test`, `mise run test:e2e`
+
+---
+
+## Phase 4: Go backend & test infrastructure
+
+Removes cross-package test duplication, consolidates `cmd/mailarkiv/` test sprawl, deletes vestigial wiring, and closes two architecture-boundary leaks.
+
+- [ ] **Create `internal/testkit/testutil`** (keep blocked from production imports in `archtest`):
+  - Move duplicated helpers there and remove package-local copies:
+    - `LockedBuffer` (7 copies)
+    - `SHA256Hex` / `contentHash` (7 copies)
+    - `FakeClock` (3 copies)
+    - `RepoRoot` / `SearchBinary` / `FaultsSearchBinary` (2–3 copies)
+    - Tar/gzip fixture builders (`internal/bulkimport`, `cmd/mailarkiv`)
+    - Small-buffer `SO_RCVBUF` HTTP dialer (`internal/web`, `cmd/mailarkiv`)
+    - Parse-worker `TestMain` re-exec helper (`internal/processing`, `internal/search`, `internal/web`)
+  - Expose a test-only fast-account helper (in `identity` or `testkit`) so `internal/export` and `internal/web` tests stop importing `argon2` and writing raw SQL to `identity`'s `account` table.
+- [ ] **Consolidate `cmd/mailarkiv/` test harness & files (33 files -> ~12):**
+  - Unify 5 import helpers (`tryImport`, `postImport`, `importNamed`, `importFixture`, `importAll`) into `importMail` / `tryImport`.
+  - Unify 5 server-launch helpers into `startServerWith(t, serverOpts{...})` (also replace inline `startWithoutSearch` in `search_test.go`).
+  - Unify 4 CLI-runner helpers into `runCLI(t, cliOpts{...})`.
+  - Group the 33 fragmented test files (including 7 small `_linux_test.go` files) by subsystem: `serve`, `account`, `key`, `import`, `collect`, `search`, `export`, `crash`, `markers`, `linux_syscall`.
+- [ ] **Remove vestigial `collect.Labeler`:**
+  - Move `Labels` and `SourceNames` onto `*collect.Collector` and delete `internal/collect/labels.go`'s `Labeler` / `NewLabeler`.
+  - Remove the duplicate `Labels` wiring from `cmd/mailarkiv/serve.go`, `internal/web/web.go`, and `internal/export/export.go`.
+- [ ] **Fix boundary leaks and `archtest` drift:**
+  - `internal/archive/operations.go`: return `archive.ErrNotFound` instead of `sql.ErrNoRows` (drop `database/sql` import from `internal/web/operations.go`), move HTTP JSON tags to `internal/web/`, and reuse `scanIDs` from `snapshot.go`.
+  - `internal/testkit/archtest/archtest_test.go`: add the 4 missing tables from migrations `0005`–`0006` (`mime_recheck`, `processing_counter`, `problem_operation`, `problem_item`) to `tableOwners`, complete the `visited` package list, and replace the 186 lines of hand-mirrored import-rule tables with focused tests against `checkFile` + `allowedImports`.
+- [ ] **Clean up `internal/web/` and minor Go redundancies:**
+  - Unify the 5 `SetWriteDeadline` helpers into `s.setWriteDeadline(w, r, d)`.
+  - Unify `{id}` path parsing (`messages.go`, `sources.go`, `operations.go`) and deduplicate regex `^[1-9][0-9]*$`.
+  - Use `optionalTime` in `messages.go`, `search.go`, `status.go`; inline single-caller `problemSources` in `status.go`.
+  - Deduplicate `UnknownMessagesError`/`ErrBusy` error mapping between `startOperation` and `deleteMessage` in `operations.go`.
+  - Unexport internal web route symbols (`Static`, `Access`, `Undeclared`, `Public`, `SignedIn`, `Route`, `Routes`).
+  - Standardize `errors.AsType` across `internal/web/` and `internal/collect/`.
+  - `internal/processing/`: remove duplicate `htmlFlags`/`textFlags` structs (`worker.go` vs `read.go`).
+  - `internal/export/export.go`: collapse `Reason` interface + `StopReason` + 1-value `NotStartedReason` into a single `Reason` value type.
+  - `internal/archive/capture.go`: merge `syncFile` and `syncDir`; remove stale comment saying no operation deletes message rows.
+  - `cmd/mailarkiv/`: add a shared `newFlagSet(name)` helper so `serve` and `key` handle flag errors like `account` and `import`.
+- [ ] **Verify:**
+  - `mise run lint`, `mise run server:test` (plus Linux tests in CI)
+
+---
+
+## Phase 5: Frontend (`frontend/`)
+
+Breaks up the 6,600-line `api.ts`/`api.test.ts` pair, consolidates duplicated confirmation dialogs, drawers, list pages, CSS utilities, and Playwright E2E helpers.
+
+- [ ] **Refactor and split `src/lib/api.ts` (2,710L) and `src/lib/api.test.ts` (3,903L):**
+  - Collapse the 5 fetch wrappers (`getJSON`, `send`, `getView`, `signIn`, `signOut`) onto one transport helper handling `AbortSignal.timeout`, `isMarked`, `discard`, and `401`/`session_ended` normalization.
+  - Split by domain under `src/lib/api/` (`http.ts`, `session.ts`, `messages.ts`, `search.ts`, `exports.ts`, `sources.ts`, `status.ts`, `problems.ts`).
+  - Unexport the ~55 internal constants/types that have no external callers.
+  - Test the shared transport error matrix once in `http.test.ts` instead of repeating it across 28 `describe` blocks.
+- [ ] **Consolidate the 5 confirmation dialogs:**
+  - Extract shared `dialog.confirm` styles in `src/lib/styles/global.css` and/or a `ConfirmDialog.svelte` shell (handling `opener` focus restoration, Escape-while-busy prevention, `aria-disabled`, and `.problem` slot).
+  - Migrate `DiscardSource.svelte`, `RemoveSource.svelte`, `RebuildConfirm.svelte`, `DeleteMessage.svelte`, and the inline bulk-delete dialog in `src/routes/(app)/problems/+page.svelte` (fixing its missing focus restoration and `disabled` vs `aria-disabled` drift).
+- [ ] **Extract shared CSS patterns and formatters:**
+  - Move repeated CSS into `src/lib/styles/global.css`: `.button.swap` (6 components), `.view-header` / `.view-body` (7 files), and `.notice` (4 files).
+  - Export one shared `formatCount` (`Intl.NumberFormat("en-US")`) from `src/lib/format/` and replace the 20 per-file/per-instance allocations.
+- [ ] **Deduplicate list pages and modal drawers:**
+  - Extract shared list-page settlement, pager derivation, and `focusRow`/`closeSheet`/`closeHistory` logic from `src/routes/(app)/+page.svelte` and `src/routes/(app)/problems/+page.svelte` (plus shared load helper for their `+page.ts` files).
+  - Extract shared modal-drawer lifecycle (`showModal`, `inert`, `aria-hidden`, `setModalOpen`, scrim click guard) from `AddSource.svelte`, `HistoryDrawer.svelte`, and `MessageSheet.svelte`.
+  - Reuse `FailedLoad`'s retry/settle pattern in `routes/+error.svelte` and share the "focus `<h1>` after recovery" helper across list/sources/status pages.
+- [ ] **Consolidate Playwright E2E helpers (`frontend/tests/e2e/support/`):**
+  - Create `support/app.ts` exporting shared credentials, `signIn`, `importFile`/`importMany`, `tabTo`, `expectNoSidewaysScroll`, `hold`, `blobPath`, and the 2 nav helpers from `support/views.ts`.
+  - Delete `support/views.ts`, narrow `support/sources.ts` to IMAP/source helpers, and replace the duplicated local helpers across ~20 `.spec.ts` files.
+- [ ] **Minor frontend cleanups:**
+  - Remove unused `retry` prop from `src/lib/components/HistoryDrawer.svelte`.
+  - Remove broken `"#lib": "./src/lib/index.js"` export from `frontend/package.json`.
+  - Inline tiny single-use wrappers: `PlainText.svelte`, `Standalone.svelte` (remove unused `title` branch), `ResultsHeader.svelte` (if thin), `download/original.ts`, `export/start.ts`, `import/step.ts`, and `format/entry.ts` + `format/file-name.ts` (drop redundant `NamePart` alias).
+- [ ] **Verify:**
+  - `mise run lint`, `mise run typecheck`, `mise run frontend:test`, `mise run test:e2e`
+
+---
+
+## Phase 6: Docs, brand assets, `specs/`, and repo hygiene
+
+Removes unused assets, reconciles stale docs, and cleans up duplicated agent/tool files.
+
+- [ ] **Prune unused `docs/brand/` assets (~310 KB, 18+ files):**
+  - Delete `docs/brand/ios/`, `docs/brand/android/`, `docs/brand/logo/png/`, and `docs/brand/favicon/favicon-{16,32,48}.png`.
+  - Keep the 9 files checked by `frontend/src/lib/components/Logo.test.ts` and the 2 SVGs embedded in `docs/brand/README.md`, and update `docs/brand/README.md`.
+- [ ] **Update stale docs and trim cross-doc duplication:**
+  - `README.md`: update "Slices 1 to 4 of 7" and move permanent deletion out of "Planned features"; move the Dovecot dev setup out of `specs/002-imap-incremental-archive/quickstart.md` into `README.md` or `docs/DEVELOPMENT.md`.
+  - `docs/ARCHITECTURE.md`: remove hardcoded patch versions (`go-imap`, `x/net`, Go 1.27.3) that drift from `go.mod`, and tighten the Deletion section to architectural contracts rather than endpoint-level notes.
+  - `AGENTS.md`: trim prose that duplicates `.github/workflows/*.yml`, `prek.toml`, and `.github/dependabot.yml` down to the check table and short pointers.
+- [ ] **Prune `specs/001`–`005` and clean up untracked tool state:**
+  - Replace the 3 ADR links into `specs/` (`docs/adr/0003-mail-libraries.md`, `0006-frontend-and-task-tooling.md`, `0012-export-file-format.md`) so `docs/` doesn't depend on historical specs.
+  - Remove `specs/001`–`005` (git history preserves them).
+  - Keep both `.agents/skills/` and `.claude/skills/`.
+  - Delete untracked local `.claude/.cc-writes/` directories scattered in source folders, and decide whether `.playwright-cli/` should be added to `.gitignore`.
+- [ ] **Verify:**
+  - `mise run frontend:test` (`Logo.test.ts`), `mise run lint`, and check all local markdown links in `README.md`, `AGENTS.md`, and `docs/`.

@@ -17,15 +17,6 @@ prek = "0.6"
 # The search program is a static musl binary on Linux. On macOS, where
 # MailArkiv is only developed, it builds for the Mac.
 search_target = "{% if arch() == 'arm64' %}aarch64{% else %}x86_64{% endif %}-{% if os() == 'linux' %}unknown-linux-musl{% else %}apple-darwin{% endif %}"
-# The Linux container for macOS. The checkout is mounted at /work. Builds,
-# dependencies, and tools live in volumes, so no Linux file reaches the Mac's
-# checkout. --init reaps the processes that tests orphan.
-linux_run = """docker run --rm --init \
-  --mount type=bind,src="$PWD",dst=/work \
-  --mount type=volume,src=mailarkiv-linux-home,dst=/home/ubuntu \
-  --mount type=volume,src=mailarkiv-linux-bin,dst=/work/bin \
-  --mount type=volume,src=mailarkiv-linux-node-modules,dst=/work/frontend/node_modules \
-  --mount type=volume,src=mailarkiv-linux-target,dst=/work/mailarkiv-search/target"""
 
 [tasks.setup]
 description = "Install project dependencies from the lockfiles"
@@ -39,7 +30,7 @@ run = [
   "cd mailarkiv-search && cargo fetch --locked",
 ]
 
-# Separate from setup, which CI and the Linux container also run. The hooks
+# Separate from setup, which CI also runs. The hooks
 # start prek through mise, so they find the project's tools even when a Git
 # client runs outside a mise-activated shell.
 [tasks."hooks:setup"]
@@ -198,24 +189,6 @@ depends = ["search:test", "server:test", "frontend:test", "test:e2e"]
 description = "Run everything CI gates on"
 depends = ["lint", "typecheck", "test", "audit"]
 
-[tasks."linux:build"]
-description = "Build the image that linux:check and linux:shell run in"
-hide = true
-run = "docker build --tag mailarkiv-linux --file dev/linux/Dockerfile ."
-
-# One task at a time: run together on one machine, the suites slow each other
-# down until timing-bound tests fail. CI gives each part its own runner.
-[tasks."linux:check"]
-description = "Run the checks on Linux in a container, from macOS"
-depends = ["linux:build"]
-run = "{{vars.linux_run}} mailarkiv-linux bash -c 'mise install && mise run setup && mise run --jobs 1 check'"
-
-[tasks."linux:shell"]
-description = "Open a shell on Linux in a container, from macOS"
-depends = ["linux:build"]
-interactive = true
-run = "{{vars.linux_run}} --interactive --tty mailarkiv-linux bash"
-
 # Outside check, because Linux development needs no Docker. CI builds and
 # tests the image in its own job, and the release workflow publishes it.
 [tasks."image:build"]
@@ -226,7 +199,7 @@ run = 'docker build --tag mailarkiv:dev --build-arg VERSION="${MAILARKIV_VERSION
 [tasks."image:test"]
 description = "Run the container image the way the operator guide does, and check that it starts, serves, and stops"
 usage = 'arg "[image]" default="mailarkiv:dev" help="Image to test"'
-run = 'dev/image/smoke-test.sh "$usage_image" "${MAILARKIV_VERSION:-(devel)}"'
+run = 'scripts/smoke-test-image.sh "$usage_image" "${MAILARKIV_VERSION:-(devel)}"'
 
 # Outside check: it takes most of a day and about 80 GB of disk. A built
 # binary, because measure starts itself as its parse workers and records the

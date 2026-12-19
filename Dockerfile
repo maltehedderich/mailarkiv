@@ -5,7 +5,7 @@
 # uid 65532. The build stages run the same mise tasks as development, with the
 # tool versions mise.lock pins. See docs/adr/0014-container-image-and-calendar-versions.md.
 
-FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS base
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS base
 COPY --from=ghcr.io/jdx/mise:2026.11.14@sha256:7178a0bc7eb30d5090f81237fc0a7830f57e52126b9d8df656e24547437a1e53 /usr/local/bin/mise /usr/local/bin/mise
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl unzip xz-utils \
