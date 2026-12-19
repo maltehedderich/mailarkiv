@@ -10,7 +10,6 @@ MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are d
 - Docker with Compose, to run the [container image](#run-the-container-image). To [build from source](#build-from-source) instead:
   - `git` and [mise](https://mise.jdx.dev). mise installs Go, Rust, bun, and Node for the build.
   - `musl-gcc`, which builds the search program. On Debian or Ubuntu, run `sudo apt-get install musl-tools`.
-  - `unzip` and `bsdtar`, which the tests run on export files. On Debian or Ubuntu, run `sudo apt-get install unzip libarchive-tools`.
 - A local filesystem for the archive that honors flush requests. See [Storage](#storage).
 - HTTPS through a reverse proxy, unless people only use MailArkiv on the server itself. See [HTTPS and the reverse proxy](#https-and-the-reverse-proxy).
 - For up to 5,000,000 messages, 4 cores and 8 GiB of memory. See [Supported size](#supported-size).
@@ -97,7 +96,7 @@ mise run setup
 mise run build
 ```
 
-`mise run setup` stops with an install hint when `musl-gcc`, `unzip`, or `bsdtar` is missing, and also downloads Chromium for the browser tests. The build writes two static binaries:
+`mise run build` stops with an install hint when `musl-gcc` is missing. It writes two static binaries:
 
 - `bin/mailarkiv`, the server, with the web interface inside it.
 - `bin/mailarkiv-search`, the search program, which the server starts and supervises.

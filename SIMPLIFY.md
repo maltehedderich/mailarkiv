@@ -42,17 +42,17 @@ Fixes active digest drift between `Dockerfile` and `dev/linux/Dockerfile`, puts 
 
 Stops non-E2E jobs and source builds from downloading Chromium, removes redundant `frontend:build` triggers, and stops running non-fault Rust suites twice.
 
-- [ ] Split Playwright browser installation out of `mise run setup`:
-  - Move `bunx playwright install chromium` into a dedicated `e2e:setup` task (or run it in `test:e2e` / `check.yml`'s `e2e` job only).
+- [x] Split Playwright browser installation out of `mise run setup`:
+  - Move `bunx playwright install chromium` into a dedicated `e2e:setup` task (and run it in `check.yml`'s `e2e` job only).
   - Move the Linux `musl-gcc` check to `search:build` / `search:build:faults`, and `unzip`/`bsdtar` checks to `server:test` and `test:e2e`.
   - Update `.github/workflows/check.yml` (install `strace`/`musl-tools`/`unzip`/`libarchive-tools` only in parts that need them) and `.github/workflows/audit.yml` (remove unnecessary `apt-get` + Chromium download).
-  - Update `AGENTS.md` and `docs/OPERATIONS.md` (remove the caveat about `setup` downloading Chromium for source builds).
-- [ ] Remove unnecessary `depends = ["frontend:build"]` from `tasks.typecheck` and `tasks."frontend:test"` in `mise.toml` (keep it on Go tasks that embed `frontend/build`).
-- [ ] Narrow the fault-feature pass in `mise.toml` (`tasks."search:test"`):
+  - Update `AGENTS.md`, `docs/OPERATIONS.md`, and `README.md` (remove the caveat about `setup` downloading Chromium for source builds, and document `e2e:setup`).
+- [x] Remove unnecessary `depends = ["frontend:build"]` from `tasks.typecheck` and `tasks."frontend:test"` in `mise.toml` (replaced with `wait_for` so parallel runs with `frontend:build` don't race on `.svelte-kit/`; kept `depends` on Go tasks that embed `frontend/build`).
+- [x] Narrow the fault-feature pass in `mise.toml` (`tasks."search:test"`):
   - Change `cargo test --locked --features faults` to `cargo test --locked --features faults --test faults --test output` so the 5 non-fault integration suites and unit tests don't run twice on amd64 and arm64.
 - [ ] **Verify:**
-  - `mise run lint`, `mise run typecheck`, `mise run search:test`, `mise run frontend:test`
-  - Confirm `check.yml` and `audit.yml` pass on PR in CI.
+  - [x] `mise run lint`, `mise run typecheck`, `mise run search:test`, `mise run frontend:test` (plus `mise run setup`, `mise run search:build:faults`, `mise tasks validate`, and workflow YAML check)
+  - [ ] Confirm `check.yml` and `audit.yml` pass on PR in CI.
 
 ---
 
