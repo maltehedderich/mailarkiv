@@ -165,6 +165,23 @@ export function notStartedWords(reason: NotStarted): ExportWords {
   };
 }
 
+/**
+ * What the toast says when selected messages were deleted since they were
+ * chosen. They have left the selection, and others counts those still in it.
+ */
+export function missingWords(missing: number, others: number): ExportWords {
+  const one = missing === 1;
+  return {
+    tone: "bad",
+    word: "Not started",
+    what: `Nothing was exported. ${one ? "1 selected message is" : `${numbers.format(missing)} selected messages are`} no longer in the archive, so ${one ? "it was" : "they were"} removed from the selection.`,
+    next:
+      others === 0
+        ? "Select the messages again and export."
+        : `Review the ${others === 1 ? "message" : messages(others)} still selected, then export again.`,
+  };
+}
+
 export interface UnavailableWords extends ExportWords {
   /** Each failed message's reason, in the order of the messages. */
   reasons: string[];

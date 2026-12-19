@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  deleteMessage,
   problemOperation,
   addSource,
   attachmentAddress,
@@ -3401,6 +3402,40 @@ describe("startExport", () => {
     });
   });
 
+  test("reads 409 unknown_message with the selected IDs that are gone", async () => {
+    const { fetch } = answer(409, {
+      error: "unknown_message",
+      removed_ids: [12, Number.MAX_SAFE_INTEGER],
+    });
+    expect(await startExport([17, 12, Number.MAX_SAFE_INTEGER], fetch)).toEqual(
+      {
+        kind: "unknown_messages",
+        removed: [12, Number.MAX_SAFE_INTEGER],
+      },
+    );
+  });
+
+  // Only IDs that were sent can leave the selection. Anything else names no
+  // message, so the selection stays as it was.
+  test.each([
+    ["no IDs", []],
+    ["an ID that wasn't selected", [12, 99]],
+    ["a repeated ID", [12, 12]],
+    ["an ID as text", ["12"]],
+    ["zero", [0]],
+    ["a fraction", [12.5]],
+    ["not a list", 12],
+  ])("reads 409 unknown_message with %s as refused", async (_name, removed) => {
+    const { fetch } = answer(409, {
+      error: "unknown_message",
+      removed_ids: removed,
+    });
+    expect(await startExport([17, 12, 9], fetch)).toEqual({
+      kind: "refused",
+      code: "unknown_message",
+    });
+  });
+
   // The rows are the list's, so the page names each message as its row does.
   const missingRow = {
     id: 17,
@@ -3628,4 +3663,136 @@ test("operation progress distinguishes remaining problems, failures and stale ID
       answer(409, { error: "stale_selection", removed_ids: [9] }).fetch,
     ),
   ).toEqual({ kind: "stale", removed: [9] });
+});
+
+describe("deleteMessage", () => {
+  const key = "f10c81f5588445cf9519c21c2f948bba";
+  const accepted = {
+    id: key,
+    action: "delete",
+    total: 1,
+    done: 0,
+    remaining: 0,
+    original: 0,
+    worker: 0,
+    removed_ids: [17],
+  };
+
+  test("posts only the key to the message's own address", async () => {
+    const { fetch, calls } = answer(202, accepted);
+    expect(await deleteMessage(key, 17, fetch)).toEqual({
+      kind: "ok",
+      value: {
+        id: key,
+        action: "delete",
+        total: 1,
+        done: 0,
+        remaining: 0,
+        original: 0,
+        worker: 0,
+        removed: [17],
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/messages/17/delete");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      request_id: key,
+    });
+  });
+
+  test("reads a snapshot whose cleanup already finished", async () => {
+    const { fetch } = answer(202, { ...accepted, done: 1 });
+    expect(await deleteMessage(key, 17, fetch)).toMatchObject({
+      kind: "ok",
+      value: { done: 1, total: 1, removed: [17] },
+    });
+  });
+
+  test.each([
+    [
+      "stale_selection for the target",
+      409,
+      { error: "stale_selection", removed_ids: [17] },
+      "stale",
+    ],
+    ["selection_busy", 409, { error: "selection_busy" }, "busy"],
+    [
+      "a proven rollback",
+      500,
+      { error: "catalog_write_failed" },
+      "rolled_back",
+    ],
+  ] as const)(
+    "reads a marked %s as a refusal",
+    async (_name, status, body, kind) => {
+      expect(await deleteMessage(key, 17, answer(status, body).fetch)).toEqual({
+        kind,
+      });
+    },
+  );
+
+  test("reads a marked 401 as an ended session", async () => {
+    expect(
+      await deleteMessage(key, 17, answer(401, { error: "no_session" }).fetch),
+    ).toEqual({ kind: "session_ended" });
+  });
+
+  // Anything that doesn't prove the outcome leaves it unknown, so the tab
+  // follows the key instead of claiming success or failure.
+  test.each([
+    [
+      "another operation's key",
+      answer(202, { ...accepted, id: "other-key-0123456789" }).fetch,
+    ],
+    ["a retry", answer(202, { ...accepted, action: "retry" }).fetch],
+    [
+      "two targets",
+      answer(202, { ...accepted, total: 2, removed_ids: [17, 18] }).fetch,
+    ],
+    ["another target", answer(202, { ...accepted, removed_ids: [18] }).fetch],
+    ["no removed target", answer(202, { ...accepted, removed_ids: [] }).fetch],
+    ["more done than total", answer(202, { ...accepted, done: 2 }).fetch],
+    ["a 200 instead of 202", answer(200, accepted).fetch],
+    ["an unmarked 202", answer(202, accepted, { marked: false }).fetch],
+    [
+      "stale_selection for another message",
+      answer(409, { error: "stale_selection", removed_ids: [18] }).fetch,
+    ],
+    [
+      "an unmarked rollback",
+      answer(500, { error: "catalog_write_failed" }, { marked: false }).fetch,
+    ],
+    ["an internal error", answer(500, { error: "internal_error" }).fetch],
+    ["a 502 from a proxy", answer(502, "Bad gateway", { marked: false }).fetch],
+    ["a body that isn't JSON", answer(202, "{").fetch],
+    ["a timeout", failing(timeout)],
+    ["a network error", failing(networkError)],
+  ])("reads %s as unknown", async (_name, fetch) => {
+    expect(await deleteMessage(key, 17, fetch)).toEqual({
+      kind: "unavailable",
+    });
+  });
+
+  test("a one-message problem selection keeps its own address and body", async () => {
+    const { fetch, calls } = answer(202, accepted);
+    expect(
+      await problemOperation(key, { action: "delete", ids: [17] }, fetch),
+    ).toMatchObject({ kind: "ok", value: { removed: [17] } });
+    expect(calls[0].url).toBe("/api/processing-problems/delete");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      request_id: key,
+      message_ids: [17],
+    });
+  });
+
+  test("progress reads the deletion by its key after the message is gone", async () => {
+    const { fetch, calls } = answer(200, { ...accepted, done: 1 });
+    expect(await problemOperation(key, undefined, fetch)).toMatchObject({
+      kind: "ok",
+      value: { id: key, done: 1, removed: [17] },
+    });
+    expect(calls[0].url).toBe("/api/operations/" + key);
+    expect(calls[0].init?.method).toBe("GET");
+  });
 });

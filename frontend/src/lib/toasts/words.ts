@@ -2,6 +2,7 @@ import type { Message } from "#lib/api.js";
 import type { DownloadFailure } from "#lib/download/original.js";
 import {
   exportWords,
+  missingWords,
   notStartedWords,
   unavailableWords,
 } from "#lib/export/words.js";
@@ -163,6 +164,8 @@ export function toastWords(toast: Toast): ToastWords {
       };
     case "export_not_started":
       return notStartedWords(toast.reason);
+    case "export_missing":
+      return missingWords(toast.missing, toast.others);
     case "export_unavailable": {
       const { reasons, ...words } = unavailableWords(
         toast.messages,

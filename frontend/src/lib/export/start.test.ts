@@ -102,6 +102,16 @@ describe("startExport", () => {
     expect(steps).toEqual([]);
   });
 
+  test("answers deleted messages with their IDs, and fetches nothing", async () => {
+    expect(
+      await startExport(
+        [17, 12, 9],
+        answer(409, { error: "unknown_message", removed_ids: [17, 9] }),
+      ),
+    ).toEqual({ kind: "unknown_messages", removed: [17, 9] });
+    expect(steps).toEqual([]);
+  });
+
   test("answers failed originals with their rows, and fetches nothing", async () => {
     const row = {
       id: 12,

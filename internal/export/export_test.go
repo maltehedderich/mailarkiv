@@ -573,3 +573,65 @@ func TestSend(t *testing.T) {
 		t.Errorf("view = %+v, want sent with 4 of 4 and %d bytes", view, len(file))
 	}
 }
+
+// An export holds its snapshot's messages from its start until it ends, so a
+// deletion of any of them is refused while it waits for the browser or sends.
+func TestWithoutExport(t *testing.T) {
+	f := newFixture(t)
+	session := f.session(t, "admin@example.test")
+	held, free := f.importMail(t, mail("held")), f.importMail(t, mail("free"))
+	removed := 0
+	remove := func() error {
+		removed++
+		return nil
+	}
+
+	e := f.start(t, session, []int64{held})
+	refuse := func(state State) {
+		t.Helper()
+		if got := e.View().State; got != state {
+			t.Fatalf("state = %v, want %v", got, state)
+		}
+		before := removed
+		if err := f.module.WithoutExport([]int64{free, held}, remove); !errors.Is(err, archive.ErrBusy) || removed != before {
+			t.Errorf("deletion while %v = %v, removal ran %t; want ErrBusy without it", state, err, removed != before)
+		}
+	}
+	refuse(Waiting)
+	if err := f.module.WithoutExport([]int64{free}, remove); err != nil || removed != 1 {
+		t.Errorf("deletion of a message outside the export = %v after %d removals, want one", err, removed)
+	}
+	claimed := f.claim(t, e, session)
+	refuse(Sending)
+
+	if err := f.module.Send(context.Background(), claimed, &recordingConn{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.module.WithoutExport([]int64{held}, remove); err != nil || removed != 2 {
+		t.Errorf("deletion after the export = %v after %d removals, want a second", err, removed)
+	}
+}
+
+// A deletion before the snapshot leaves its ID unknown to the export, which
+// names every missing ID in the order given and doesn't start.
+func TestDeletionBeforeSnapshot(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	session := f.session(t, "admin@example.test")
+	kept, deleted := f.importMail(t, mail("kept")), f.importMail(t, mail("deleted"))
+	err := f.module.WithoutExport([]int64{deleted}, func() error {
+		return f.archive.DeleteMessage(ctx, "sheet-deletion-key-0001", session.Account.ID, deleted)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e, err := f.module.Start(ctx, session, []int64{9_223_372_036_854_775_807, kept, deleted})
+	unknown, ok := errors.AsType[*archive.UnknownMessagesError](err)
+	if e != nil || !ok || !slices.Equal(unknown.IDs, []int64{9_223_372_036_854_775_807, deleted}) {
+		t.Errorf("Start = %v, %v; want unknown messages 2^63-1 and %d", e, err, deleted)
+	}
+	if lines := f.log.lines(t, "export started"); len(lines) != 0 {
+		t.Errorf("%d exports started, want none", len(lines))
+	}
+}

@@ -39,6 +39,16 @@ export async function exportMessages(
     case "unavailable":
       showToast({ kind: "export_not_started", reason: "unavailable" });
       return;
+    // Another tab or screen deleted them. The rest stay selected, and only
+    // a new press of Export sends them.
+    case "unknown_messages":
+      selection.remove(result.removed);
+      showToast({
+        kind: "export_missing",
+        missing: result.removed.length,
+        others: ids.length - result.removed.length,
+      });
+      return;
     case "originals_unavailable": {
       const failed = new Set(result.messages.map(({ row }) => row.id));
       const others = ids.filter((id) => !failed.has(id));

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -22,6 +23,10 @@ const (
 )
 
 var ErrBusy = errors.New("selection already in use")
+
+// ErrRolledBack marks an error from inside an operation's transaction, which
+// therefore wrote nothing. A failed commit stays unmarked: it may have written.
+var ErrRolledBack = errors.New("operation rolled back")
 
 type Operation struct {
 	ID        string  `json:"id"`
@@ -72,91 +77,37 @@ func (a *Archive) Operation(ctx context.Context, id string, account int64) (Oper
 	return op, nil
 }
 
-// StartOperation accepts the whole selection or none. A repeated request key
-// can only replay the same account, action and set of messages.
+// StartOperation starts an action on a Processing problems selection. It
+// accepts the whole selection or none, and only while every message still has
+// processing problems. A repeated request key can only replay the same
+// account, action and set of messages.
 func (a *Archive) StartOperation(ctx context.Context, id string, account int64, action Action, ids []int64) error {
+	return a.start(ctx, id, account, action, ids, withProblems)
+}
+
+// DeleteMessage deletes one message in any processing state, with the same
+// transaction, replay and cleanup as a deletion from Processing problems.
+func (a *Archive) DeleteMessage(ctx context.Context, id string, account, message int64) error {
+	return a.start(ctx, id, account, Delete, []int64{message}, "TRUE")
+}
+
+// start resolves a replay before eligibility, so a matching request can
+// return its operation after the message is gone. eligible is an SQL
+// condition on the selected message m.
+func (a *Archive) start(ctx context.Context, id string, account int64, action Action, ids []int64, eligible string) error {
 	raw, err := json.Marshal(ids)
 	if err != nil {
 		return err
 	}
 	selection := string(raw)
+	var inner error
 	err = sqlitedb.InTx(ctx, a.db.Writer, func(tx *sql.Tx) error {
-		inserted, err := tx.ExecContext(ctx, "INSERT INTO problem_operation VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING", id, account, a.now().UnixMilli(), action)
-		if err != nil {
-			return err
-		}
-		n, err := inserted.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			var same bool
-			err = tx.QueryRowContext(ctx, `SELECT count(*)=? AND count(*) FILTER (WHERE i.message_id IN (SELECT value FROM json_each(?)))=?
- FROM problem_operation o JOIN problem_item i ON i.operation_id=o.id
- WHERE o.id=? AND account_id=? AND action=?`, len(ids), selection, len(ids), id, account, action).Scan(&same)
-			if err != nil {
-				return err
-			}
-			if !same {
-				return ErrBusy
-			}
-			return nil
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT j.value FROM json_each(?) j LEFT JOIN message m ON m.id=j.value AND `+withProblems+` WHERE m.id IS NULL`, selection)
-		if err != nil {
-			return err
-		}
-		var stale []int64
-		for rows.Next() {
-			var mid int64
-			if err := rows.Scan(&mid); err != nil {
-				rows.Close()
-				return err
-			}
-			stale = append(stale, mid)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if len(stale) > 0 {
-			return &UnknownMessagesError{IDs: stale}
-		}
-		var busy bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM problem_item WHERE stage <> 'done' AND message_id IN (SELECT value FROM json_each(?)))`, selection).Scan(&busy); err != nil {
-			return err
-		}
-		if busy {
-			return ErrBusy
-		}
-		if action == Retry {
-			_, err = tx.ExecContext(ctx, `INSERT INTO problem_item(operation_id,message_id,stage) SELECT ?,value,'parse' FROM json_each(?)`, id, selection)
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO problem_item(operation_id,message_id,stage,blob) SELECT ?,id,'remove',content_hash FROM message WHERE id IN (SELECT value FROM json_each(?))`, id, selection); err != nil {
-			return err
-		}
-		const selected = " IN (SELECT value FROM json_each(?))"
-		for _, query := range []string{
-			"UPDATE message SET latest_observation_id=NULL WHERE id" + selected,
-			"DELETE FROM mime_recheck WHERE message_id" + selected,
-			"DELETE FROM message_problem WHERE message_id" + selected,
-			"DELETE FROM message_summary WHERE message_id" + selected,
-			`WITH removed AS (
- SELECT imap_source_id,COUNT(DISTINCT message_id) AS n FROM source_observation
- WHERE message_id IN (SELECT value FROM json_each(?)) AND imap_source_id IS NOT NULL GROUP BY imap_source_id)
- UPDATE collected_message_count AS c SET messages=messages-removed.n FROM removed WHERE c.imap_source_id=removed.imap_source_id`,
-			"DELETE FROM source_observation WHERE message_id" + selected,
-			"DELETE FROM message WHERE id" + selected,
-		} {
-			if _, err = tx.ExecContext(ctx, query, selection); err != nil {
-				return err
-			}
-		}
-		return fault.At("delete-before-commit")
+		inner = a.startIn(ctx, tx, id, account, action, selection, len(ids), eligible)
+		return inner
 	})
+	if inner != nil {
+		err = fmt.Errorf("%w: %w", ErrRolledBack, err)
+	}
 	if err == nil {
 		if action == Delete {
 			_ = fault.At("delete-after-commit")
@@ -166,6 +117,84 @@ func (a *Archive) StartOperation(ctx context.Context, id string, account int64, 
 		}
 	}
 	return err
+}
+
+func (a *Archive) startIn(ctx context.Context, tx *sql.Tx, id string, account int64, action Action, selection string, count int, eligible string) error {
+	inserted, err := tx.ExecContext(ctx, "INSERT INTO problem_operation VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING", id, account, a.now().UnixMilli(), action)
+	if err != nil {
+		return err
+	}
+	n, err := inserted.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		var same bool
+		err = tx.QueryRowContext(ctx, `SELECT count(*)=? AND count(*) FILTER (WHERE i.message_id IN (SELECT value FROM json_each(?)))=?
+ FROM problem_operation o JOIN problem_item i ON i.operation_id=o.id
+ WHERE o.id=? AND account_id=? AND action=?`, count, selection, count, id, account, action).Scan(&same)
+		if err != nil {
+			return err
+		}
+		if !same {
+			return ErrBusy
+		}
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT j.value FROM json_each(?) j LEFT JOIN message m ON m.id=j.value AND `+eligible+` WHERE m.id IS NULL`, selection)
+	if err != nil {
+		return err
+	}
+	var stale []int64
+	for rows.Next() {
+		var mid int64
+		if err := rows.Scan(&mid); err != nil {
+			rows.Close()
+			return err
+		}
+		stale = append(stale, mid)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(stale) > 0 {
+		return &UnknownMessagesError{IDs: stale}
+	}
+	var busy bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM problem_item WHERE stage <> 'done' AND message_id IN (SELECT value FROM json_each(?)))`, selection).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return ErrBusy
+	}
+	if action == Retry {
+		_, err = tx.ExecContext(ctx, `INSERT INTO problem_item(operation_id,message_id,stage) SELECT ?,value,'parse' FROM json_each(?)`, id, selection)
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO problem_item(operation_id,message_id,stage,blob) SELECT ?,id,'remove',content_hash FROM message WHERE id IN (SELECT value FROM json_each(?))`, id, selection); err != nil {
+		return err
+	}
+	const selected = " IN (SELECT value FROM json_each(?))"
+	for _, query := range []string{
+		"UPDATE message SET latest_observation_id=NULL WHERE id" + selected,
+		"DELETE FROM mime_recheck WHERE message_id" + selected,
+		"DELETE FROM message_problem WHERE message_id" + selected,
+		"DELETE FROM message_summary WHERE message_id" + selected,
+		`WITH removed AS (
+ SELECT imap_source_id,COUNT(DISTINCT message_id) AS n FROM source_observation
+ WHERE message_id IN (SELECT value FROM json_each(?)) AND imap_source_id IS NOT NULL GROUP BY imap_source_id)
+ UPDATE collected_message_count AS c SET messages=messages-removed.n FROM removed WHERE c.imap_source_id=removed.imap_source_id`,
+		"DELETE FROM source_observation WHERE message_id" + selected,
+		"DELETE FROM message WHERE id" + selected,
+	} {
+		if _, err = tx.ExecContext(ctx, query, selection); err != nil {
+			return err
+		}
+	}
+	return fault.At("delete-before-commit")
 }
 
 func (a *Archive) DeleteSignal() <-chan struct{} { return a.deleting }

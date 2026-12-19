@@ -147,8 +147,14 @@
     return true;
   }
 
-  async function closeSheet(last: string | null) {
+  async function closeSheet(last: string | null, deleted: boolean) {
     await sheet.close();
+    // A deleted message's row goes when the list refreshes, so the list's
+    // heading takes focus.
+    if (deleted) {
+      heading?.focus();
+      return;
+    }
     if (last === null || focusRow(last)) return;
     if (list === null) rowToFocus = last;
     else heading?.focus();

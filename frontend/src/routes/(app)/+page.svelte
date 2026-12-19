@@ -424,8 +424,14 @@
   // after a step isn't the one that opened it. A reload streams the list, so
   // the row may not be there yet, and gets focus when it arrives. A page
   // turn can leave the row on no page shown, so the heading takes focus.
-  async function closeSheet(last: string | null) {
+  async function closeSheet(last: string | null, deleted: boolean) {
     await sheet.close();
+    // A deleted message's row goes when the list refreshes, so the list's
+    // heading takes focus.
+    if (deleted) {
+      heading?.focus();
+      return;
+    }
     if (last === null || focusRow(last)) return;
     if (!showingResults && list === null) rowToFocus = last;
     else heading?.focus();

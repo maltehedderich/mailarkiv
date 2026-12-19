@@ -1185,7 +1185,12 @@ export type StartExportResult =
   | ApiResult<ExportRecord>
   | { kind: "refused"; code: Exclude<ExportRefusal, "originals_unavailable"> }
   /** In list order. */
-  | { kind: "originals_unavailable"; messages: FailedOriginal[] };
+  | { kind: "originals_unavailable"; messages: FailedOriginal[] }
+  /**
+   * Selected messages no longer in the archive, each one of those sent. An
+   * answer that names others, or none, reads as refused unknown_message.
+   */
+  | { kind: "unknown_messages"; removed: number[] };
 
 /** Checks a selection and starts its export. The file comes separately. */
 export async function startExport(
@@ -1209,10 +1214,17 @@ export async function startExport(
       ? { kind: "unavailable" }
       : { kind: "originals_unavailable", messages };
   }
-  if (
-    (reply.status === 400 && isOneOf(error, EXPORT_BAD_REQUEST)) ||
-    (reply.status === 409 && error === "unknown_message")
-  ) {
+  if (reply.status === 409 && error === "unknown_message") {
+    const removed = parseRemoved(reply.body);
+    const sent = new Set(ids);
+    return removed !== null &&
+      removed.length > 0 &&
+      new Set(removed).size === removed.length &&
+      removed.every((id) => sent.has(id))
+      ? { kind: "unknown_messages", removed }
+      : { kind: "refused", code: error };
+  }
+  if (reply.status === 400 && isOneOf(error, EXPORT_BAD_REQUEST)) {
     return { kind: "refused", code: error };
   }
   return { kind: "unavailable" };
@@ -2604,12 +2616,67 @@ export async function problemOperation(
   if (status === 404 && !start) return { kind: "missing" };
   if (status === 409 && field(body, "error") === "selection_busy")
     return { kind: "busy" };
-  const removed = parseAll(field(body, "removed_ids"), (v) =>
+  if (status === 409 && field(body, "error") === "stale_selection") {
+    const removed = parseRemoved(body);
+    return removed ? { kind: "stale", removed } : { kind: "unavailable" };
+  }
+  const value =
+    status === (start ? 202 : 200) ? parseOperation(body, id) : null;
+  return value ? { kind: "ok", value } : { kind: "unavailable" };
+}
+
+/**
+ * What starting a deletion from the message sheet ends in. Only a marked
+ * answer proves a refusal. Anything else, a lost reply included, is
+ * unavailable: the deletion may have been accepted, so the tab follows the
+ * key instead.
+ */
+export type DeletionStart =
+  | ApiResult<ProblemOperation>
+  | { kind: "stale" }
+  | { kind: "busy" }
+  | { kind: "rolled_back" };
+
+export async function deleteMessage(
+  id: string,
+  messageId: number,
+  fetch: Fetch = globalThis.fetch,
+): Promise<DeletionStart> {
+  const reply = await send(fetch, "POST", `/api/messages/${messageId}/delete`, {
+    body: { request_id: id },
+  });
+  if (reply.kind !== "answer")
+    return reply.kind === "session_ended" ? reply : { kind: "unavailable" };
+  const { body, status } = reply;
+  const error = field(body, "error");
+  if (status === 409 && error === "selection_busy") return { kind: "busy" };
+  if (status === 500 && error === "catalog_write_failed")
+    return { kind: "rolled_back" };
+  if (status === 409 && error === "stale_selection") {
+    const removed = parseRemoved(body);
+    return removed?.length === 1 && removed[0] === messageId
+      ? { kind: "stale" }
+      : { kind: "unavailable" };
+  }
+  const value = status === 202 ? parseOperation(body, id) : null;
+  // Acceptance removes the one target from the catalog at once.
+  return value !== null &&
+    value.action === "delete" &&
+    value.total === 1 &&
+    value.removed.length === 1 &&
+    value.removed[0] === messageId
+    ? { kind: "ok", value }
+    : { kind: "unavailable" };
+}
+
+function parseRemoved(body: unknown): number[] | null {
+  return parseAll(field(body, "removed_ids"), (v) =>
     isCount(v) && v > 0 ? v : null,
   );
-  if (!removed) return { kind: "unavailable" };
-  if (status === 409 && field(body, "error") === "stale_selection")
-    return { kind: "stale", removed };
+}
+
+function parseOperation(body: unknown, id: string): ProblemOperation | null {
+  const removed = parseRemoved(body);
   const action = field(body, "action"),
     total = field(body, "total"),
     done = field(body, "done"),
@@ -2617,7 +2684,7 @@ export async function problemOperation(
     original = field(body, "original"),
     worker = field(body, "worker");
   if (
-    status !== (start ? 202 : 200) ||
+    removed === null ||
     field(body, "id") !== id ||
     (action !== "retry" && action !== "delete") ||
     !isCount(total) ||
@@ -2628,9 +2695,6 @@ export async function problemOperation(
     !isCount(worker) ||
     removed.length + remaining + original + worker > total
   )
-    return { kind: "unavailable" };
-  return {
-    kind: "ok",
-    value: { id, action, total, done, remaining, original, worker, removed },
-  };
+    return null;
+  return { id, action, total, done, remaining, original, worker, removed };
 }

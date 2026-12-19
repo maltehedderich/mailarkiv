@@ -837,20 +837,29 @@ async function visitExportScreens(
     await dismiss();
   }
 
-  await page.route("**/api/exports", (route) =>
-    route.fulfill({
+  // Another tab deleted the first selected message. It leaves the
+  // selection, and the other waits for a new press of Export.
+  await page.route("**/api/exports", (route) => {
+    const { message_ids: sent } = route.request().postDataJSON() as {
+      message_ids: number[];
+    };
+    return route.fulfill({
       status: 409,
       headers: { "MailArkiv-Response": "1" },
-      json: { error: "unknown_message" },
-    }),
-  );
+      json: { error: "unknown_message", removed_ids: [sent[0]] },
+    });
+  });
   await exportButton.click();
   await expect(live).toContainText(
-    "A selected message is no longer in the archive.",
+    "1 selected message is no longer in the archive",
   );
-  await check("the export toast when MailArkiv refused the selection");
+  await expect(selectionCount(page)).toContainText("1 selected");
+  await check("the export toast when a selected message was deleted");
   await dismiss();
   await page.unroute("**/api/exports");
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await expect(selectionCount(page)).toContainText("2 selected");
 
   // short.eml's stored original goes missing, so the check before the
   // download names it and offers the other message.

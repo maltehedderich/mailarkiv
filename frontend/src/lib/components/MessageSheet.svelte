@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import NextIcon from "~icons/lucide/chevron-down";
   import PreviousIcon from "~icons/lucide/chevron-up";
   import DownloadIcon from "~icons/lucide/download";
   import HistoryIcon from "~icons/lucide/history";
+  import DeleteIcon from "~icons/lucide/trash-2";
   import CloseIcon from "~icons/lucide/x";
 
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
 
   import type { Message } from "#lib/api.js";
+  import DeleteMessage from "#lib/components/DeleteMessage.svelte";
   import MessageView from "#lib/components/MessageView.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
@@ -18,10 +20,12 @@
   import { positionWords } from "#lib/list/steps.js";
   import {
     downloadOriginal,
+    identify,
     loadMessage,
     messageName,
     type LoadedMessage,
   } from "#lib/message/load.js";
+  import { problems } from "#lib/problems.svelte.js";
   import { signInPath } from "#lib/session.js";
   import { setModalOpen } from "#lib/toasts/store.svelte.js";
 
@@ -58,8 +62,11 @@
     turning: boolean;
     onstep: (direction: 1 | -1) => void;
     onhistory: (id: string) => void;
-    /** The sheet has closed. `last` is the message it was last open on. */
-    onclose: (last: string | null) => void;
+    /**
+     * The sheet has closed. `last` is the message it was last open on, and
+     * `deleted` says a deletion removed it, so its row is going.
+     */
+    onclose: (last: string | null, deleted: boolean) => void;
   } = $props();
 
   const SUBJECT_ID = "sheet-subject";
@@ -67,6 +74,9 @@
   let dialog: HTMLDialogElement;
   let closeButton: HTMLButtonElement;
   let body: HTMLDivElement;
+  let confirmation: DeleteMessage | undefined;
+  /** The sheet is closing because its message was deleted. */
+  let deleted = false;
 
   /**
    * The message on screen. It stays while the next one loads, so a step on a
@@ -85,6 +95,9 @@
   // The address decides whether the sheet is open, so Back, a reload, and a
   // pasted address work.
   $effect(() => {
+    // A confirmation names the message it opened for, so any change of
+    // message ends it, and it closes before the sheet under it does.
+    confirmation?.dismiss();
     if (id !== null && !dialog.open) {
       shown = null;
       announcement = "";
@@ -288,6 +301,13 @@
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
       return;
     }
+    // Not from a dialog over the sheet, such as the deletion's confirmation.
+    if (
+      event.target instanceof Element &&
+      event.target.closest("dialog") !== dialog
+    ) {
+      return;
+    }
     const key = event.key.toLowerCase();
     if (key !== "j" && key !== "k") return;
     event.preventDefault();
@@ -307,6 +327,36 @@
     !missing &&
       ((current !== null && current.original !== null) || row !== null),
   );
+
+  // The ID the server gave, from either read or the row, so a deletion names
+  // the message as the archive does and not as the address spells it.
+  const deletable = $derived(
+    current === null || missing
+      ? null
+      : (current.original?.id ?? row?.id ?? null),
+  );
+
+  function confirmDelete() {
+    if (current === null || deletable === null) return;
+    confirmation?.open(deletable, identify(current, row));
+  }
+
+  // A deletion accepted for the message on screen closes the sheet, also when
+  // the tab learns of it later by reading the operation, or from another tab.
+  // A sheet still loading, or showing that the message is gone, stays open.
+  let seen = problems.revision;
+  $effect(() => {
+    const revision = problems.revision;
+    if (revision === seen) return;
+    seen = revision;
+    untrack(() => {
+      if (!dialog.open || deletable === null) return;
+      if (!problems.deleted.includes(deletable)) return;
+      confirmation?.dismiss();
+      deleted = true;
+      dialog.close();
+    });
+  });
 
   function download() {
     if (current !== null && current.original !== null) {
@@ -329,7 +379,9 @@
     dialog.inert = true;
     dialog.setAttribute("aria-hidden", "true");
     setModalOpen("sheet", false);
-    onclose(last);
+    const removed = deleted;
+    deleted = false;
+    onclose(last, removed);
   }
 
   // As on the drawers: the press must start on the scrim too, so selecting
@@ -422,6 +474,16 @@
         <DownloadIcon class="icon narrow" />
         <span class="label">Download original</span>
       </button>
+      <button
+        class="button"
+        type="button"
+        aria-label="Delete"
+        disabled={deletable === null}
+        onclick={confirmDelete}
+      >
+        <DeleteIcon class="icon narrow" />
+        <span class="label">Delete</span>
+      </button>
     </div>
     <button
       bind:this={closeButton}
@@ -464,6 +526,7 @@
   </div>
 
   <p class="visually-hidden" role="status">{announcement}</p>
+  <DeleteMessage bind:this={confirmation} />
 </dialog>
 
 <style>
@@ -609,14 +672,20 @@
     width: 40%;
   }
 
-  /* 16 px gutters, History and Download original become icons, and the
-     frame leaves part of the screen to swipe the sheet on. */
+  /* 16 px gutters, the actions become icons, and the frame leaves part of
+     the screen to swipe the sheet on. The tighter gaps keep a five-digit
+     place, such as "18,342 of 18,342", beside six buttons at 360 px. */
   @media (max-width: 720px) {
     header {
+      gap: var(--space-4);
       padding: 0 var(--space-12) 0
         calc(
           var(--space-16) - (var(--control-height-touch) - var(--icon-size)) / 2
         );
+    }
+
+    .actions {
+      gap: var(--space-4);
     }
 
     .actions .button {

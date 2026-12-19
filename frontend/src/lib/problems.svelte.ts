@@ -1,5 +1,6 @@
 import { refreshAll } from "$app/navigation";
 import {
+  deleteMessage,
   problemOperation,
   type ProblemAction,
   type ProblemOperation,
@@ -14,7 +15,12 @@ let current = "";
 let lastRemoved = 0;
 let channel: BroadcastChannel | undefined;
 let ended: () => void;
-export const problems = $state({ busy: false, revision: 0 });
+export const problems = $state({
+  busy: false,
+  revision: 0,
+  /** The messages the last reconciled deletion removed from the catalog. */
+  deleted: [] as number[],
+});
 
 function remember(id: string) {
   current = id;
@@ -104,6 +110,7 @@ async function poll(id: string) {
 function reconcile(removed: number[], action: ProblemAction) {
   if (action === "delete" || selection.scope.kind === "problems")
     selection.remove(removed);
+  problems.deleted = action === "delete" ? removed : [];
   problems.revision++;
   void refreshAll();
 }
@@ -165,14 +172,33 @@ function accept(op: ProblemOperation) {
   if (!finished) timer = setTimeout(() => void poll(op.id), POLL_MS);
 }
 
-export async function startOperation(action: ProblemAction, ids: number[]) {
-  if (problems.busy) return "";
+/**
+ * Claims the tab's one operation and remembers a new random key before
+ * anything is sent, so a lost answer can still be followed by that key.
+ */
+function begin(): string {
   problems.busy = true;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
   dismissToast("operation");
   remember(id);
+  return id;
+}
+
+/** The answer didn't prove either outcome, so the tab reads the key instead. */
+function follow(id: string) {
+  showToast({
+    kind: "operation",
+    running: true,
+    words: { tone: "warn", word: "Checking whether the operation started" },
+  });
+  timer = setTimeout(() => void poll(id), POLL_MS);
+}
+
+export async function startOperation(action: ProblemAction, ids: number[]) {
+  if (problems.busy) return "";
+  const id = begin();
   const result = await problemOperation(id, { action, ids });
   if (current !== id) return "";
   if (result.kind === "ok") {
@@ -184,12 +210,7 @@ export async function startOperation(action: ProblemAction, ids: number[]) {
     return "";
   }
   if (result.kind === "unavailable") {
-    showToast({
-      kind: "operation",
-      running: true,
-      words: { tone: "warn", word: "Checking whether the operation started" },
-    });
-    timer = setTimeout(() => void poll(id), POLL_MS);
+    follow(id);
     return "";
   }
   forgetOperation();
@@ -200,4 +221,53 @@ export async function startOperation(action: ProblemAction, ids: number[]) {
     return "Some messages disappeared or no longer have problems. No action was taken. Review the updated selection and try again.";
   }
   return "A selected message is in use. Wait for the export or processing to finish, then try again.";
+}
+
+/**
+ * What a deletion from the message sheet came to. Only `refused` proves that
+ * nothing was deleted. `unknown` means the tab follows the key, or stopped
+ * following it, and the outcome arrives as a toast.
+ */
+export type DeletionOutcome =
+  | { kind: "accepted" }
+  | { kind: "unknown" }
+  | { kind: "refused"; reason: string }
+  | { kind: "ended" };
+
+export const DELETION_REFUSED = {
+  occupied:
+    "Another deletion or retry is still running in this tab, so nothing was deleted. Wait for it to finish, then try again.",
+  stale:
+    "This message is no longer in the archive, so nothing was deleted. Close it and review the list.",
+  busy: "An export or processing is using this message, so nothing was deleted. Wait for it to finish, then try again.",
+  rolled_back:
+    "MailArkiv couldn't save the deletion, so nothing was deleted. Try again. If this repeats, check the server log.",
+} as const;
+
+export async function startDeletion(
+  messageId: number,
+): Promise<DeletionOutcome> {
+  if (problems.busy)
+    return { kind: "refused", reason: DELETION_REFUSED.occupied };
+  const id = begin();
+  const result = await deleteMessage(id, messageId);
+  if (current !== id) return { kind: "unknown" };
+  switch (result.kind) {
+    case "ok":
+      accept(result.value);
+      return { kind: "accepted" };
+    case "session_ended":
+      ended();
+      return { kind: "ended" };
+    case "unavailable":
+      follow(id);
+      return { kind: "unknown" };
+  }
+  forgetOperation();
+  if (result.kind === "stale") {
+    selection.remove([messageId]);
+    problems.revision++;
+    void refreshAll();
+  }
+  return { kind: "refused", reason: DELETION_REFUSED[result.kind] };
 }

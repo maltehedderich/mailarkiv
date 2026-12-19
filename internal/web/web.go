@@ -268,14 +268,19 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(body)
 }
 
-// writeInternalError logs the route pattern and the error, and nothing the
-// request supplied, then answers 500 internal_error.
+// writeInternalError logs the failure, then answers 500 internal_error.
 func (s *server) writeInternalError(w http.ResponseWriter, r *http.Request, err error) {
+	s.logFailure(r, err)
+	writeError(w, http.StatusInternalServerError, "internal_error")
+}
+
+// logFailure logs the route pattern and the error, and nothing the request
+// supplied.
+func (s *server) logFailure(r *http.Request, err error) {
 	s.logger.LogAttrs(r.Context(), slog.LevelError, "request failed",
 		slog.String("route", r.Pattern),
 		slog.String("error", err.Error()),
 	)
-	writeError(w, http.StatusInternalServerError, "internal_error")
 }
 
 // formatTime writes a time the way the API contract does: RFC 3339 in UTC with
