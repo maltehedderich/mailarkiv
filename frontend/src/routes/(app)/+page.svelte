@@ -28,6 +28,7 @@
   import SearchForm from "#lib/components/SearchForm.svelte";
   import SelectAll from "#lib/components/SelectAll.svelte";
   import SelectionBar from "#lib/components/SelectionBar.svelte";
+  import { DeletionFocus } from "#lib/list/deletion-focus.svelte.js";
   import {
     pageHref,
     pastTheEndHref,
@@ -103,6 +104,7 @@
         await tick();
         if (document.activeElement === document.body) heading?.focus();
       }
+      await deletionFocus.arrived();
     });
     return () => {
       current = false;
@@ -424,12 +426,32 @@
   // after a step isn't the one that opened it. A reload streams the list, so
   // the row may not be there yet, and gets focus when it arrives. A page
   // turn can leave the row on no page shown, so the heading takes focus.
-  async function closeSheet(last: string | null) {
+  // After a deletion, the row that takes the deleted one's place does.
+  async function closeSheet(last: string | null, deleted: boolean) {
     await sheet.close();
+    if (deleted) {
+      deletionFocus.closed(last);
+      return;
+    }
     if (last === null || focusRow(last)) return;
     if (!showingResults && list === null) rowToFocus = last;
     else heading?.focus();
   }
+
+  // Search results refresh from scratch, so there the heading takes focus.
+  const deletionFocus = new DeletionFocus({
+    rows: () =>
+      showingResults
+        ? null
+        : list === null
+          ? undefined
+          : list.kind === "ok"
+            ? list.value
+            : null,
+    openId: () => sheet.openId,
+    focusRow,
+    heading: () => heading,
+  });
 
   // The dialog has closed, by Escape, Close, Back, or a click on the scrim.
   async function closeHistory() {

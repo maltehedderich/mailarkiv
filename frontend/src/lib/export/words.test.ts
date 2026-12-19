@@ -2,7 +2,12 @@ import { describe, expect, test } from "vitest";
 
 import type { ExportRecord, FailedOriginal, Message } from "#lib/api.js";
 
-import { exportWords, notStartedWords, unavailableWords } from "./words";
+import {
+  exportWords,
+  missingWords,
+  notStartedWords,
+  unavailableWords,
+} from "./words";
 
 // Each export state tells the administrator what happened: Sending counts
 // messages, Sent and Incomplete say what the file holds, and Stopped and Not
@@ -244,5 +249,29 @@ describe("unavailableWords", () => {
     expect(
       unavailableWords([failed(17, "stored_original_damaged")], 1).offer,
     ).toBe("Export the other message");
+  });
+});
+
+describe("missingWords", () => {
+  test("says the deleted messages left the selection and the rest wait for a new export", () => {
+    expect(missingWords(2, 3)).toEqual({
+      tone: "bad",
+      word: "Not started",
+      what: "Nothing was exported. 2 selected messages are no longer in the archive, so they were removed from the selection.",
+      next: "Review the 3 messages still selected, then export again.",
+    });
+    expect(missingWords(1, 1)).toEqual({
+      tone: "bad",
+      word: "Not started",
+      what: "Nothing was exported. 1 selected message is no longer in the archive, so it was removed from the selection.",
+      next: "Review the message still selected, then export again.",
+    });
+  });
+
+  test("asks for a new selection when none is left", () => {
+    expect(missingWords(1_204, 0).next).toBe(
+      "Select the messages again and export.",
+    );
+    expect(missingWords(1_204, 0).what).toContain("1,204 selected messages");
   });
 });

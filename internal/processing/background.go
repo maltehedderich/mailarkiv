@@ -139,7 +139,8 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 
 func (p *Processor) process(ctx context.Context, id int64, recheck bool) error {
 	answer, firstArchivedAt, err := p.readOriginal(ctx, id, false)
-	if recheck && errors.Is(err, archive.ErrNotFound) {
+	// A message deleted since it was listed has nothing left to process.
+	if errors.Is(err, archive.ErrNotFound) {
 		return nil
 	}
 	if category, ok := skipCategory(err); ok {

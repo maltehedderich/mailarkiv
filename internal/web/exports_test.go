@@ -198,10 +198,11 @@ func TestExportRequestRefused(t *testing.T) {
 
 		{"a repeat", `{"message_ids":[17,18,17]}`, http.StatusBadRequest, `{"error":"repeated_message_id"}`},
 
-		{"an unknown ID", exportBody(known, known+1), http.StatusConflict, `{"error":"unknown_message"}`},
-		{"2^63-1", `{"message_ids":[9223372036854775807]}`, http.StatusConflict, `{"error":"unknown_message"}`},
+		{"an unknown ID", exportBody(known+1, known), http.StatusConflict, fmt.Sprintf(`{"error":"unknown_message","removed_ids":[%d]}`, known+1)},
+		{"2^63-1", `{"message_ids":[9223372036854775807]}`, http.StatusConflict, `{"error":"unknown_message","removed_ids":[9223372036854775807]}`},
 		// The longest IDs fit the body limit: 10,000 of 19 digits each.
-		{"10,000 IDs of 19 digits", `{"message_ids":[` + idList(9_223_372_036_854_765_808, 10_000) + `]}`, http.StatusConflict, `{"error":"unknown_message"}`},
+		{"10,000 IDs of 19 digits", `{"message_ids":[` + idList(9_223_372_036_854_765_808, 10_000) + `]}`, http.StatusConflict,
+			`{"error":"unknown_message","removed_ids":[` + idList(9_223_372_036_854_765_808, 10_000) + `]}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -324,5 +325,81 @@ func TestFileHeaders(t *testing.T) {
 	result := exporttest.Check(t, []byte(body))
 	if len(result.Messages) != 2 || !bytes.Equal(result.Messages[0], mail("two")) || !bytes.Equal(result.Messages[1], mail("one")) {
 		t.Errorf("the file holds %q, want the two messages, newest first", result.Messages)
+	}
+}
+
+// An export holds its messages from its start until it ends, so neither
+// deletion path can take them while it waits for the browser or sends.
+func TestExportBeforeDeletion(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
+	h.createAccount(t, "admin@example.test")
+	admin := h.signIn(t, "admin@example.test")
+	// Larger than both socket buffers, so the run waits on its write.
+	large, _ := h.importGenerated(t, 1<<20)
+	problem := h.importMail(t, admin, mail("Problem"), "problem.eml")
+	h.recordProcessed(t, problem, unreadable())
+	started := h.startExport(t, admin, large, problem)
+
+	refuse := func(state string) {
+		t.Helper()
+		if got := h.record(t, admin, started.ID).State; got != state {
+			t.Fatalf("export state = %s, want %s", got, state)
+		}
+		response, body := h.send(t, http.MethodPost, deletePath(large), strings.NewReader(deleteBody("sheet-deletion-key-"+state)), admin)
+		assertJSONResponse(t, response, body, http.StatusConflict, `{"error":"selection_busy"}`)
+		request := fmt.Sprintf(`{"request_id":"problem-deletion-key-%s","message_ids":[%d]}`, state, problem)
+		response, body = h.send(t, http.MethodPost, "/api/processing-problems/delete", strings.NewReader(request), admin)
+		assertJSONResponse(t, response, body, http.StatusConflict, `{"error":"selection_busy"}`)
+		if n := h.rowCount(t, "SELECT COUNT(*) FROM problem_operation"); n != 0 {
+			t.Errorf("%d operations while the export is %s, want none", n, state)
+		}
+	}
+	refuse("waiting")
+	response := h.openExport(t, smallBufferClient(), admin, started)
+	refuse("sending")
+
+	file, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := exporttest.Check(t, file).Manifest.Counts; got.Exported != 2 {
+		t.Errorf("the file's counts are %+v, want both messages exported", got)
+	}
+	assertOutcome(t, h.waitForEnd(t, admin, started.ID), "sent", "")
+
+	response, body := h.send(t, http.MethodPost, deletePath(large), strings.NewReader(deleteBody("sheet-deletion-key-ended")), admin)
+	assertJSONResponse(t, response, body, http.StatusAccepted, deletedSnapshot("sheet-deletion-key-ended", large))
+	request := fmt.Sprintf(`{"request_id":"problem-deletion-key-ended","message_ids":[%d]}`, problem)
+	response, body = h.send(t, http.MethodPost, "/api/processing-problems/delete", strings.NewReader(request), admin)
+	if response.StatusCode != http.StatusAccepted {
+		t.Errorf("problem deletion after the export = %d %s, want 202", response.StatusCode, body)
+	}
+}
+
+// An export of a selection that a deletion overtook names every missing ID
+// and starts nothing. The rest can be exported once chosen again.
+func TestDeletionBeforeExport(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, Routes())
+	h.createAccount(t, "admin@example.test")
+	admin := h.signIn(t, "admin@example.test")
+	first := h.importMail(t, admin, mail("First"), "first.eml")
+	deleted := h.importMail(t, admin, mail("Deleted"), "deleted.eml")
+	last := h.importMail(t, admin, mail("Last"), "last.eml")
+	response, body := h.send(t, http.MethodPost, deletePath(deleted), strings.NewReader(deleteBody("sheet-deletion-key-0001")), admin)
+	assertJSONResponse(t, response, body, http.StatusAccepted, deletedSnapshot("sheet-deletion-key-0001", deleted))
+
+	request := `{"message_ids":[9223372036854775807,` + fmt.Sprint(first, ",", deleted, ",", last) + `]}`
+	response, body = h.send(t, http.MethodPost, "/api/exports", strings.NewReader(request), admin)
+	assertJSONResponse(t, response, body, http.StatusConflict,
+		fmt.Sprintf(`{"error":"unknown_message","removed_ids":[9223372036854775807,%d]}`, deleted))
+	if lines := h.logLines(t, "export started"); len(lines) != 0 {
+		t.Errorf("%d exports started, want none", len(lines))
+	}
+
+	started := h.startExport(t, admin, first, last)
+	if got := exporttest.Check(t, h.fetchExport(t, admin, started)).Manifest.Counts; got.Exported != 2 {
+		t.Errorf("the remaining messages' file counts %+v, want 2 exported", got)
 	}
 }

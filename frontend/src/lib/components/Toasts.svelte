@@ -12,6 +12,7 @@
   import { exports } from "#lib/export/store.svelte.js";
   import { rowDisplay } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
+  import { displayParts } from "#lib/format/untrusted.js";
   import { historyHref } from "#lib/history.js";
   import {
     dismissToast,
@@ -128,10 +129,16 @@
             <strong>{words.word}</strong>
             {#if words.name !== undefined}
               <span class="subject">
-                <span class="file"><FileName name={words.name} /></span>
+                <span class="name"><FileName name={words.name} /></span>
                 {#if words.size !== undefined}
                   <span class="size">{formatSize(words.size)}</span>
                 {/if}
+              </span>
+            {:else if words.subject !== undefined}
+              <span class="subject">
+                <span class="name">
+                  <UntrustedText split={displayParts(words.subject)} />
+                </span>
               </span>
             {/if}
           </p>
@@ -190,10 +197,14 @@
           {#if words.fraction !== undefined}
             {@const percent = Math.floor(words.fraction * 100)}
             <div class="progress">
+              <!-- An operation's bar is named by its state word, such as
+                   Deleting, so it isn't heard as a download. -->
               <div
                 class="bar"
                 role="progressbar"
-                aria-label="Download"
+                aria-label={toast.kind === "operation"
+                  ? words.word
+                  : "Download"}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent}
@@ -391,7 +402,7 @@
     min-width: 0;
   }
 
-  .file {
+  .name {
     display: flex;
     min-width: 0;
     color: var(--text-2);
@@ -403,6 +414,11 @@
     color: var(--text-3);
     font-size: var(--size-label);
     font-variant-numeric: tabular-nums;
+  }
+
+  .what,
+  .next {
+    text-wrap: pretty;
   }
 
   .what {

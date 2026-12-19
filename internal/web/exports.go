@@ -123,8 +123,13 @@ func startExport(s *server, w http.ResponseWriter, r *http.Request) {
 	}
 
 	started, err := s.exports.Start(r.Context(), signedInSession(r), ids)
-	if _, unknown := errors.AsType[*archive.UnknownMessagesError](err); unknown {
-		writeError(w, http.StatusConflict, "unknown_message")
+	if unknown, ok := errors.AsType[*archive.UnknownMessagesError](err); ok {
+		// The browser removes these from its selection and asks again, so
+		// a deletion it missed never exports a silent subset.
+		writeJSON(w, http.StatusConflict, struct {
+			Error string  `json:"error"`
+			IDs   []int64 `json:"removed_ids"`
+		}{"unknown_message", unknown.IDs})
 		return
 	}
 	if unavailable, ok := errors.AsType[*export.UnavailableError](err); ok {

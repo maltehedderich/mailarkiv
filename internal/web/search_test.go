@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -402,4 +403,90 @@ func TestSearchCallLimitAnswers(t *testing.T) {
 		response, body := h.do(t, http.MethodGet, "/api/unanswered", nil)
 		assertJSONResponse(t, response, body, http.StatusServiceUnavailable, `{"error":"search_did_not_answer"}`)
 	})
+}
+
+// processingCounts reads the processing object of GET /api/status.
+func (h *harness) processingCounts(t *testing.T, session func(*http.Request)) map[string]int {
+	t.Helper()
+	response, body := h.do(t, http.MethodGet, "/api/status", session)
+	var answer struct {
+		Processing map[string]int `json:"processing"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil {
+		t.Fatalf("GET /api/status = %d %s", response.StatusCode, body)
+	}
+	return answer.Processing
+}
+
+// A search or Select all that would overlap a removal the index hasn't made
+// answers 503 deletion_pending rather than a stale page or total. Once the
+// index has removed the message, both answer without it while the original's
+// cleanup still waits, and Status counts that cleanup as pending.
+func TestSearchDuringDeletion(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), holdSearch: true})
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	kept := h.importMail(t, session, []byte("Subject: Keep\r\n\r\nquickkeep1z quickboth1z\r\n"), "keep.eml")
+	erased := h.importMail(t, session, []byte("Subject: Erase\r\n\r\nquickerase1z quickboth1z\r\n"), "erase.eml")
+	waitFor(t, "both messages processed", func() bool {
+		counts, err := h.archive.ProcessingCounts(t.Context())
+		return err == nil && counts.NotProcessed == 0
+	})
+
+	const key = "sheet-deletion-key-0001"
+	response, body := h.send(t, http.MethodPost, deletePath(erased), strings.NewReader(deleteBody(key)), session)
+	assertJSONResponse(t, response, body, http.StatusAccepted, deletedSnapshot(key, erased))
+	for _, words := range []string{"quickboth1z", "--"} {
+		response, body = h.send(t, http.MethodPost, "/api/search", strings.NewReader(searchBody(words, 1)), session)
+		assertJSONResponse(t, response, body, http.StatusServiceUnavailable, `{"error":"deletion_pending"}`)
+		response, body = h.send(t, http.MethodPost, "/api/search/ids", strings.NewReader(idsBody(t, map[string]any{"words": words})), session)
+		assertJSONResponse(t, response, body, http.StatusServiceUnavailable, `{"error":"deletion_pending"}`)
+	}
+	if counts := h.processingCounts(t, session); counts["pending_deletions"] != 1 {
+		t.Errorf("Status counts %v while the index waits, want 1 pending deletion", counts)
+	}
+
+	// Taking the lock cleanup needs holds the original in place.
+	blobs, err := os.Open(filepath.Join(h.dataDir, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blobs.Close()
+	if err := syscall.Flock(int(blobs.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	h.startSearch()
+	waitFor(t, "the kept message in the index", func() bool {
+		response, body := h.send(t, http.MethodPost, "/api/search", strings.NewReader(searchBody("quickboth1z", 1)), session)
+		return response.StatusCode == http.StatusOK && strings.Contains(body, `"not_included":0`)
+	})
+	response, body = h.send(t, http.MethodPost, "/api/search", strings.NewReader(searchBody("quickboth1z", 1)), session)
+	if ids := listedIDs(t, response, body); !slices.Equal(ids, []int64{kept}) || !strings.Contains(body, `"total":1,`) {
+		t.Errorf("quickboth1z finds %s, want only %d", body, kept)
+	}
+	response, body = h.send(t, http.MethodPost, "/api/search", strings.NewReader(searchBody("quickerase1z", 1)), session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"items":[],"page":1,"page_size":50,"total":0,"not_included":0,"full_list":false,"may_be_incomplete":false}`)
+	response, body = h.send(t, http.MethodPost, "/api/search/ids", strings.NewReader(idsBody(t, map[string]any{"words": "quickboth1z"})), session)
+	if ids := listedIDs(t, response, body); !slices.Equal(ids, []int64{kept}) {
+		t.Errorf("Select all for quickboth1z = %s, want only %d", body, kept)
+	}
+	_, body = h.do(t, http.MethodGet, "/api/operations/"+key, session)
+	if !strings.Contains(body, `"done":0`) {
+		t.Errorf("the operation while cleanup waits = %s, want not done", body)
+	}
+	if counts := h.processingCounts(t, session); counts["pending_deletions"] != 1 {
+		t.Errorf("Status counts %v while cleanup waits, want 1 pending deletion", counts)
+	}
+
+	if err := syscall.Flock(int(blobs.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "cleanup", func() bool {
+		_, body := h.do(t, http.MethodGet, "/api/operations/"+key, session)
+		return strings.Contains(body, `"done":1`)
+	})
+	if counts := h.processingCounts(t, session); counts["pending_deletions"] != 0 {
+		t.Errorf("Status counts %v after cleanup, want no pending deletion", counts)
+	}
 }

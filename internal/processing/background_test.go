@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -466,6 +467,71 @@ func TestRetryWorkerFailureKeepsResult(t *testing.T) {
 		row, problems, err := f.archive.ReadMessage(ctx, id)
 		if err != nil || row.Summary == nil || row.Summary.Subject == nil || *row.Summary.Subject != subject || len(problems) != 1 || problems[0].Kind != "invalid_encoding" || !row.ListDate.Equal(result.ListDate) {
 			t.Fatalf("result changed: %+v %+v %v", row, problems, err)
+		}
+	}
+}
+
+// A message deleted while a worker reads it doesn't come back through the
+// late result, and one deleted while it waits later in the same batch isn't
+// reported missing. Processing logs no error and records no failure.
+func TestDeletionDuringProcessing(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "reading")
+	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand(marker, "pause"))
+	ctx := t.Context()
+	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+		t.Fatal(err)
+	}
+	waiting := f.importBytes([]byte("Subject: waiting\r\n\r\nbody")).Message
+	// Processing takes the newest capture first.
+	reading := f.importBytes([]byte("Subject: reading\r\n\r\nbody")).Message
+	result := make(chan error, 1)
+	go func() {
+		_, err := f.processor.runOnce(ctx)
+		result <- err
+	}()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no worker took the message within 30 s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	ids := []int64{reading.ID, waiting.ID}
+	for _, id := range ids {
+		if err := f.archive.DeleteMessage(ctx, fmt.Sprintf("sheet-deletion-key-%04d", id), 1, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.archive.FinishRemovals(ctx, ids); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.archive.Cleanup(ctx, 10); err != nil || n != 2 {
+		t.Fatalf("cleanup = %d, %v; want 2", n, err)
+	}
+	if err := os.WriteFile(marker+".go", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Errorf("processing after the deletions: %v", err)
+	}
+
+	var messages int
+	if err := f.db.Reader.QueryRow("SELECT COUNT(*) FROM message").Scan(&messages); err != nil || messages != 0 {
+		t.Errorf("%d messages after the deletions, %v; want none", messages, err)
+	}
+	if highest, err := f.archive.HighestProcessedSeq(ctx); err != nil || highest != 0 {
+		t.Errorf("the highest processed sequence is %d, %v; want 0", highest, err)
+	}
+	if failures := f.status.Snapshot().Failures; len(failures) != 0 {
+		t.Errorf("failure events %+v, want none", failures)
+	}
+	for _, entry := range f.log.entries(t) {
+		if entry["level"] == "ERROR" || entry["level"] == "WARN" {
+			t.Errorf("the log holds %v, want no error or warning", entry)
 		}
 	}
 }

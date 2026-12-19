@@ -104,9 +104,54 @@ func TestProblemOperations(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &op); err != nil || op.ID == "" || op.Total != 1 || op.Action != archive.Delete {
 		t.Fatal(body)
 	}
-	res, _ := h.send(t, "GET", "/api/processing-problems/operations/"+op.ID, nil, session)
-	if res.StatusCode != 200 {
-		t.Fatal(res.Status)
-	}
+	res, snapshot := h.do(t, http.MethodGet, "/api/operations/"+op.ID, session)
+	assertJSONResponse(t, res, snapshot, http.StatusOK, body)
 	post("retry", 409, id)
+}
+
+func TestOperationProgress(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, Routes())
+	h.createAccount(t, "admin@example.test")
+	h.createAccount(t, "other@example.test")
+	owner := h.signIn(t, "admin@example.test")
+	other := h.signIn(t, "other@example.test")
+
+	for _, action := range []string{"retry", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			id := h.importMail(t, owner, mail(action), action+".eml")
+			h.recordProcessed(t, id, unreadable())
+			key := "saved-operation-key-" + action
+			request := fmt.Sprintf(`{"request_id":%q,"message_ids":[%d]}`, key, id)
+			res, body := h.send(t, http.MethodPost, "/api/processing-problems/"+action, strings.NewReader(request), owner)
+			if res.StatusCode != http.StatusAccepted {
+				t.Fatalf("start %s = %d %s", action, res.StatusCode, body)
+			}
+
+			// Deletion already removed the message. Finish the retry so
+			// neither target still appears on Processing problems.
+			done := 0
+			if action == "retry" {
+				result := archive.ProcessingResult{State: archive.Processed, ListDate: testNow, Summary: &archive.Summary{}}
+				if err := h.archive.RecordRetry(t.Context(), id, result); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.archive.FinishMIMEIndexUpdates(t.Context(), []int64{id}); err != nil {
+					t.Fatal(err)
+				}
+				done = 1
+			}
+
+			path := "/api/operations/" + key
+			want := fmt.Sprintf(`{"id":%q,"action":%q,"total":1,"done":%d,"remaining":0,"original":0,"worker":0,"removed_ids":[%d]}`, key, action, done, id)
+			res, body = h.do(t, http.MethodGet, path, owner)
+			assertJSONResponse(t, res, body, http.StatusOK, want)
+			res, body = h.do(t, http.MethodGet, path, nil)
+			assertJSONResponse(t, res, body, http.StatusUnauthorized, noSession)
+			res, body = h.do(t, http.MethodGet, path, other)
+			assertJSONResponse(t, res, body, http.StatusNotFound, `{"error":"unknown_operation"}`)
+		})
+	}
+	res, body := h.do(t, http.MethodGet, "/api/operations/absent-operation-key", owner)
+	assertJSONResponse(t, res, body, http.StatusNotFound, `{"error":"unknown_operation"}`)
 }

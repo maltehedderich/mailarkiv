@@ -2,7 +2,7 @@
 
 This guide is for the person who runs MailArkiv on a server. It covers running the container image or building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
-MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are done. MailArkiv imports `.eml` files one at a time in the browser or a whole tar or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, and exports selected messages as a ZIP file with a manifest. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Deletion and backup come in later slices. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are done. MailArkiv imports `.eml` files one at a time in the browser or a whole tar or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Backup comes in a later slice. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
@@ -444,9 +444,9 @@ Processing never changes, moves, or deletes an original or a history entry, and 
 
 On **Processing problems**, select individual messages, a page, or **Select all** for up to 10,000 messages. **Retry processing** reads the stored originals again. It leaves capture history intact. Messages that clear leave the list and selection. Review the remaining selection before taking another action. If a worker stops or an original is unavailable, the previous result stays. Restore a missing or damaged original before retrying.
 
-**Delete** permanently removes the selected originals, attachments and all their history across sources. You can skip retrying. Export first if you need a copy and wait for the export to finish. For multiple messages, type the exact count. Confirm with **Permanently delete**. If any selection is out of date, nothing is deleted. Review the refreshed selection and confirm again.
+**Delete** permanently removes the selected messages. You can skip retrying. For multiple messages, type the exact count. Confirm with **Permanently delete**. Every selected message must still have processing problems when MailArkiv accepts the deletion. If a retry repaired one, or it was deleted, since you selected it, nothing is deleted. Review the refreshed selection and confirm again. To delete a repaired message, open it and press **Delete** there.
 
-Accepted deletions leave the list immediately. Search pauses while the index removes them. The notification follows progress after a reload, and the server resumes unfinished work after restart. If progress stops, check **Status** for index or storage failures. Resolve the cause so cleanup can finish. There is no trash or undo. Existing backups keep copies until rotation, exports keep their own copies, and deleted text can remain in index segments until a merge. Source mailboxes are unchanged. Identical bytes arriving again can be archived again.
+Both kinds of deletion follow the same steps and limits. [Deleting messages](#deleting-messages) describes them.
 
 ### Parse workers
 
@@ -744,6 +744,88 @@ Every export logs two lines, without addresses, names, subjects, file names, or 
 
 A broken transfer doesn't count as a failure. An original that fails its check does: it logs `stored_original_missing` or `stored_original_damaged` with its `message_id`, and shows on the status screen.
 
+## Deleting messages
+
+Deletion removes a message for good: its stored original, its attachments, its search entry, and its history across every source. There is no trash or undo. If you need a copy, export the message first and wait for the export to finish.
+
+- **One message, in any state.** Open it from Messages, search results, Processing problems, or a link, and press **Delete**. This works before and after processing, with processing problems, for mail that couldn't be read, and when the stored original is missing or damaged. The confirmation names the message by subject, sender, date, and size. When the message can't be shown, it names it from its history instead: the file name, or the source and folder, with the archive time. **Cancel** has focus first, and Cancel or Escape changes nothing. Press **Permanently delete** to confirm.
+- **A selection on Processing problems.** See [Retry processing or permanently delete messages](#retry-processing-or-permanently-delete-messages). Messages and search results have no Delete for a selection.
+
+### When MailArkiv refuses
+
+When MailArkiv refuses a deletion, nothing changes, and the confirmation stays open with **Couldn't delete** and the reason:
+
+| Reason                                                   | Next step                                                                                                                    |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| An export or processing is using this message            | An export that waits for the browser or is sending holds its messages, and so does an unfinished retry. Wait, then try again |
+| Another deletion or retry from this tab is still running | A tab follows one at a time. Wait until its notification shows the outcome                                                   |
+| This message is no longer in the archive                 | It was deleted already, for example in another tab. Close the message and review the list                                    |
+| MailArkiv couldn't save the deletion                     | The catalog write failed and rolled back. Try again. If this repeats, check the server log                                   |
+
+While another deletion or retry from this tab is running, the confirmation says so as it opens, and **Permanently delete** stays off until it ends. Once MailArkiv says the message is no longer in the archive, the confirmation offers only **Close**, and the sheet behind it shows that the message isn't in the archive.
+
+A selection in another tab can still hold a deleted message. **Export** then downloads nothing and says how many selected messages are no longer in the archive. It removes only those from the selection and keeps the others selected. Press **Export** again to export them. MailArkiv never exports part of a selection without a new press of Export.
+
+### Progress
+
+MailArkiv accepts a deletion in one catalog transaction. From then on, no list, history, preview, attachment, download, selection, or export shows the message, though a download that had already started may finish. Cleanup then runs in order: search removes the message from the index, then MailArkiv removes the stored original, unless a message archived since then has the same bytes.
+
+A notification follows the deletion on every screen:
+
+| State               | What it means                                                                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unconfirmed         | No answer arrived, or the answer wasn't MailArkiv's, so the deletion may or may not have started. The page asks MailArkiv by the request key it saved before sending, and sends nothing again |
+| Deleting            | MailArkiv accepted the deletion, and the message is gone from the archive. Its search entry or stored original is still being removed                                                         |
+| Deleted             | The search entry and the stored original are gone too. A deletion that finished before its answer arrived shows Deleted at once                                                               |
+| Deletion not found  | MailArkiv has no record of the deletion, so it may never have arrived. Refresh the page and check whether the message is still there before you delete it again                               |
+| Operation not found | The same, after a reload, or for a deletion or retry of a selection on Processing problems                                                                                                    |
+
+A deletion from the message sheet names the message in its notification. The tab keeps that name in memory only, so after a reload the notification counts the message instead.
+
+While MailArkiv can't be reached, the notification keeps its state, says it can't show progress, and keeps asking. After a reload, the tab follows the same deletion again, unless the browser blocks site storage. Closing the tab, signing out, or restarting the server doesn't stop a deletion: the server finishes accepted work and resumes unfinished cleanup at the next start.
+
+Until the index has removed the message, search and **Select all** on search results answer `Search is removing deleted messages.` instead of results, so they never show or count a deleted message. Once the index has removed it, search answers again, even while the original's removal waits.
+
+The status screen's **Processing** section counts pending deletions. If a deletion stays at Deleting, it says why:
+
+- `Check search and indexing if progress stops.`: the index hasn't removed the message. Search may be Unavailable or show Needs rebuild, or the search process may not answer. Fix that as [The search index](#the-search-index) describes, and cleanup continues.
+- `MailArkiv couldn't remove 1 stored original. Check storage permissions.`: the original's directory under `blobs/` isn't writable. Fix its permissions. Cleanup tries again every 30 seconds. An original that is already missing counts as removed.
+
+### Audit
+
+Each accepted deletion, pending ones included, leaves a record in the catalog: the internal ID of the administrator who confirmed it, the time MailArkiv accepted it, and the deleted message's ID. The interface doesn't show it. To read it, stop the server. In the data directory, as the user that owns it, open the catalog with writes turned off:
+
+```sh
+sqlite3 -cmd 'PRAGMA query_only = ON;' catalog.db
+```
+
+SQLite can leave `catalog.db-wal` and `catalog.db-shm` beside the catalog, and the server must be able to open them, so don't run this as another user. `sqlite3 -readonly` doesn't work here: after a clean stop it can't create `catalog.db-shm` and answers `unable to open database file`. Then run:
+
+```sql
+SELECT o.account_id, o.started_at, i.message_id
+FROM problem_operation AS o
+JOIN problem_item AS i ON i.operation_id = o.id
+WHERE o.action = 'delete'
+ORDER BY o.started_at, i.message_id;
+```
+
+- `account_id` is the `id` of a row in the `account` table, whose `email` is the administrator's address.
+- `started_at` is the acceptance time in milliseconds since 1970-01-01 UTC. `datetime(o.started_at / 1000, 'unixepoch')` shows it as a UTC date and time.
+- `message_id` is the ID the message had, as in a link such as `/?open=17`. MailArkiv never reuses an ID.
+
+The record holds no subject, address, file name, hash, or message text. Select only these columns: the operation's `id` is a key the browser chose, and a pending item's `blob` holds the original's hash until cleanup clears it. Retries share these tables, so keep `action = 'delete'`.
+
+The record is MailArkiv's own history, not tamper-proof storage. Anyone who can write to the data directory can change it, as they can the rest of the archive.
+
+### What deletion doesn't remove
+
+- Backups and copies of the data directory made before the deletion. They keep the message until you rotate them out, and restoring one brings it back.
+- Files already downloaded or exported, and a download that had already started.
+- The message in its source mailbox. MailArkiv never changes a mailbox. If a source delivers the same bytes again, or you import them again, MailArkiv archives them as a new message with a new ID.
+- Words in index files. Search no longer finds the message, but its words can stay in the files until a merge or a [rebuild](#rebuild) rewrites them.
+- The disk blocks that held the original. Deletion removes the file without overwriting it. Use disk encryption if that matters.
+- Log lines written before the deletion. Like every log line, they hold no message content.
+
 ## The search index
 
 The index lives in `<data-dir>/index/`, one directory per index. It holds the words of every message's subject, addresses, bodies, and attachment names, so it needs the same protection as the rest of the data directory. The server creates it readable only by its user.
@@ -836,6 +918,8 @@ At each start, before it accepts imports, the server:
 
 Recovery never deletes a stored original. The status screen lists each unreferenced original by hash and size. Importing the same file again puts it back in the list and uses the stored copy.
 
+Only a [deletion's](#deleting-messages) cleanup removes an original. While that cleanup is pending, recovery doesn't list the original as unreferenced, and the deleted message is never reported as missing or damaged. Recovery resumes unfinished cleanup at each start.
+
 ## Status screen and log
 
 The status screen shows the latest start, what recovery found, unreferenced originals, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
@@ -847,7 +931,7 @@ Its **Search** section shows:
 - How many messages wait to be indexed, and how many times the search process restarted since the server started.
 - **Rebuild index**, unless search is Unavailable, a rebuild is running, or the first index is still being built.
 
-Its **Processing** section counts messages Not processed yet, Processed with problems, and Couldn't be read.
+Its **Processing** section counts messages Not processed yet, Processed with problems, and Couldn't be read. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
 
 The problem count adds each failure, unreferenced original, and source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
 
@@ -945,7 +1029,7 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 - **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught when someone downloads it, not prevented.
 - **No encryption of archived mail by MailArkiv.** Originals are plain files and the catalog is a plain SQLite database. Only saved IMAP passwords are encrypted with the separate key. Use disk encryption if you need it.
 - **No backup** until Slice 6.
-- **Limited deletion.** Only messages on [Processing problems](#retry-processing-or-permanently-delete-messages) can be deleted.
+- **No trash, undo, or retention rules.** [Deletion](#deleting-messages) is permanent and only on request: one message from its own view, or a selection on Processing problems. It doesn't erase backups, earlier downloads and exports, source mailboxes, or disk blocks.
 - **No splitting of mbox files.** An mbox file is stored as one message.
 - **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
 - **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.

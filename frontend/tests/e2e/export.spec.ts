@@ -231,6 +231,101 @@ test("a missing original stops the export before the download, and the offer exp
   await expect(notice).toHaveCount(0);
 });
 
+// Another tab or session deleted selected messages, and this tab missed the
+// update. Its export sends nothing, drops only those messages from the
+// selection, and the rest go out only when Export is pressed again.
+test("a selection made stale elsewhere downloads nothing until Export is pressed again", async ({
+  browser,
+  page,
+}) => {
+  await signIn(page);
+  const ids = await importRead(page, server, SAMPLES);
+  const other = await browser.newContext();
+  const otherPage = await other.newPage();
+  await signIn(otherPage);
+  async function deleteElsewhere(name: string) {
+    const answer = await otherPage.request.post(
+      `${server.origin}/api/messages/${ids.get(name)}/delete`,
+      { data: { request_id: `stale-tab-deletion-${name.replace(".", "-")}` } },
+    );
+    expect(answer.status(), name).toBe(202);
+  }
+
+  await page.reload();
+  const rows = page.getByRole("list", { name: "Messages" });
+  const box = (subject: string) =>
+    rows
+      .getByRole("listitem")
+      .filter({ hasText: subject })
+      .getByRole("checkbox");
+  for (const subject of ["Valid", "No ID", "Unfinished"]) {
+    await box(subject).check();
+  }
+  const selected = page.getByRole("status").filter({ hasText: "selected" });
+  await expect(selected).toHaveText(/^3 selected\s/);
+  await deleteElsewhere("valid.eml");
+
+  let downloads = 0;
+  page.on("download", () => (downloads += 1));
+  let starts = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/exports"
+    ) {
+      starts += 1;
+    }
+  });
+  const exportButton = page.getByRole("button", {
+    name: "Export",
+    exact: true,
+  });
+  await exportButton.click();
+  const notice = toast(page).filter({ hasText: "Not started" });
+  await expect(notice).toContainText(
+    "Nothing was exported. 1 selected message is no longer in the archive, so it was removed from the selection.",
+  );
+  await expect(notice).toContainText(
+    "Review the 2 messages still selected, then export again.",
+  );
+  await expect(selected).toHaveText(/^2 selected\s/);
+  await expect(box("No ID")).toBeChecked();
+  await expect(box("Unfinished")).toBeChecked();
+  expect(downloads).toBe(0);
+  expect(starts).toBe(1);
+
+  const saved = page.waitForEvent("download");
+  await exportButton.click();
+  const download = await saved;
+  const file = join(work, download.suggestedFilename());
+  await download.saveAs(file);
+  expect(await download.failure()).toBeNull();
+  const out = join(work, "out");
+  await run("unzip", ["-q", file, "-d", out]);
+  const names = (await readdir(join(out, "messages"))).sort();
+  const survivors = SAMPLES.filter(({ name }) =>
+    ["no-id.eml", "unfinished.eml"].includes(name),
+  ).map(({ content }) => `${sha256(content)}.eml`);
+  expect(names).toEqual(survivors.sort());
+  await expect(toast(page).filter({ hasText: "Sent" })).toContainText(
+    "The file holds 2 messages.",
+  );
+
+  // A selection whose every message is gone leaves nothing to export.
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await box("NUL").check();
+  await deleteElsewhere("nul.eml");
+  await exportButton.click();
+  await expect(notice).toContainText(
+    "1 selected message is no longer in the archive",
+  );
+  await expect(notice).toContainText("Select the messages again and export.");
+  await expect(selected).toHaveText("No messages selected");
+  expect(downloads).toBe(1);
+  expect(starts).toBe(3);
+  await other.close();
+});
+
 // The gate holds each of these files partway, so the export is still running
 // when the test acts on it.
 test.describe("an export held partway", () => {

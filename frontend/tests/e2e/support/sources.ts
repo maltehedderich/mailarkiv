@@ -17,7 +17,7 @@ export const MAILBOX = {
 
 /** The removal warning, shown before Save and on adding a folder. */
 export const REMOVAL_WARNING =
-  "Only messages with processing problems can be deleted.";
+  "Messages stay in the archive after you remove a folder or the source.";
 
 export async function signIn(page: Page, server: TestServer): Promise<void> {
   await page.goto(server.origin);

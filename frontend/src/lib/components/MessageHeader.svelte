@@ -1,8 +1,9 @@
 <script lang="ts">
   import ArchiveTimeIcon from "~icons/lucide/calendar-off";
 
-  import type { Address, MessageContent, Observation } from "#lib/api.js";
+  import type { MessageContent, Observation } from "#lib/api.js";
   import Facts from "#lib/components/Facts.svelte";
+  import FullAddress from "#lib/components/FullAddress.svelte";
   import FullHash from "#lib/components/FullHash.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatBytes } from "#lib/format/size.js";
@@ -36,14 +37,6 @@
   const archiveTime = $derived(parsed === null || content.dateReason !== null);
   const processing = $derived(STATES[content.processing]);
 
-  function sameAsAddress(address: Address): boolean {
-    return (
-      address.name !== null &&
-      address.address !== null &&
-      address.name.toLowerCase() === address.address.toLowerCase()
-    );
-  }
-
   const fields = $derived(
     parsed === null
       ? []
@@ -60,18 +53,6 @@
   /** Recipient fields showing every address. */
   let expanded = $state<Record<string, boolean>>({});
 </script>
-
-{#snippet address(entry: Address)}
-  <span class="address">
-    {#if entry.address === null || sameAsAddress(entry)}<span class="name">
-        <UntrustedText value={entry.address ?? entry.name ?? ""} full />
-      </span>{:else}{#if entry.name !== null}<span class="name">
-          <UntrustedText value={entry.name} full />
-        </span>{/if}<span class="mailbox">
-        <UntrustedText value={entry.address} full />
-      </span>{/if}
-  </span>
-{/snippet}
 
 <div class="header">
   <h2 class="subject" id={subjectId} tabindex="-1">
@@ -113,7 +94,7 @@
         <dt>{label}</dt>
         <dd class="list">
           {#each fold.shown as entry, index (index)}
-            {@render address(entry)}
+            <FullAddress name={entry.name} address={entry.address} />
           {:else}
             <span class="missing">(no sender)</span>
           {/each}
@@ -249,25 +230,6 @@
   .more {
     justify-self: start;
     margin-inline-start: calc(-1 * var(--space-10));
-  }
-
-  /* As a row shows a sender, but whole: the name in medium --text-1, then
-     the address in --text-2, each its own bdi. */
-  .address {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: var(--space-6);
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .name {
-    color: var(--text-1);
-    font-weight: var(--weight-medium);
-  }
-
-  .mailbox {
-    color: var(--text-2);
   }
 
   /* The text, not the mark or dot before it, gives the value its baseline,

@@ -2,6 +2,7 @@ import type { Message } from "#lib/api.js";
 import type { DownloadFailure } from "#lib/download/original.js";
 import {
   exportWords,
+  missingWords,
   notStartedWords,
   unavailableWords,
 } from "#lib/export/words.js";
@@ -27,6 +28,11 @@ export interface ToastWords {
    * toast about no file leaves it out.
    */
   name?: string | null;
+  /**
+   * The message the toast is about, by its subject or the name its
+   * confirmation showed. Shown as untrusted text, cut at its end.
+   */
+  subject?: string;
   /** The stored size, after the name. */
   size?: number;
   /** What happened, in `--text-2`. */
@@ -163,6 +169,8 @@ export function toastWords(toast: Toast): ToastWords {
       };
     case "export_not_started":
       return notStartedWords(toast.reason);
+    case "export_missing":
+      return missingWords(toast.missing, toast.others);
     case "export_unavailable": {
       const { reasons, ...words } = unavailableWords(
         toast.messages,

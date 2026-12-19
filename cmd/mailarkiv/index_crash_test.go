@@ -2,17 +2,22 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
 // crashSetup is how a crash matrix row's data directory gets to the point
@@ -271,51 +276,224 @@ func TestIndexCrashMatrix(t *testing.T) {
 	}
 }
 
+// deletionItem is a deletion's durable record: its stage, its outcome, and
+// whether it still holds the original's hash.
+type deletionItem struct {
+	stage   string
+	outcome sql.NullString
+	hashed  bool
+}
+
+// deletionRecords reads every deletion item and the audit query's rows from
+// a stopped server's catalog.
+func deletionRecords(t *testing.T, dataDir string) (items []deletionItem, audit [][3]int64) {
+	t.Helper()
+	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Reader.Query("SELECT stage, outcome, blob IS NOT NULL FROM problem_item ORDER BY message_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item deletionItem
+		if err := rows.Scan(&item.stage, &item.outcome, &item.hashed); err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := db.Reader.Query(`SELECT o.account_id, o.started_at, i.message_id
+FROM problem_operation AS o
+JOIN problem_item AS i ON i.operation_id = o.id
+WHERE o.action = 'delete'
+ORDER BY o.started_at, i.message_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer accepted.Close()
+	for accepted.Next() {
+		var row [3]int64
+		if err := accepted.Scan(&row[0], &row[1], &row[2]); err != nil {
+			t.Fatal(err)
+		}
+		audit = append(audit, row)
+	}
+	if err := accepted.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return items, audit
+}
+
+// postDeletion sends a deletion and returns its status and body. A lost
+// answer gives status 0.
+func postDeletion(t *testing.T, baseURL, token, path, body string) (int, string) {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodPost, baseURL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Cookie", "__Host-mailarkiv_session="+token)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
+	if err != nil {
+		return 0, ""
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		return 0, ""
+	}
+	return response.StatusCode, string(answer)
+}
+
+// operationSnapshot reads GET /api/operations/{key}.
+func operationSnapshot(t *testing.T, baseURL, token, key string) (int, string) {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodGet, baseURL+"/api/operations/"+key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Cookie", "__Host-mailarkiv_session="+token)
+	response, err := processClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, string(answer)
+}
+
+// deleteCrashStages is the durable stage each stop point leaves behind. No
+// point before the last may leave the deletion done.
+var deleteCrashStages = []struct {
+	point string
+	// stage is "" when nothing was accepted.
+	stage string
+	// unlinked means the original is already gone.
+	unlinked bool
+}{
+	{"delete-before-commit", "", false},
+	{"delete-after-commit", "remove", false},
+	{"delete-after-index-commit", "remove", false},
+	{"delete-after-index-ack", "unlink", false},
+	{"delete-after-unlink", "unlink", true},
+	{"delete-after-sync", "unlink", true},
+	{"delete-after-done", "done", true},
+}
+
+// A crash at each durable step of a deletion, from the message sheet or from
+// Processing problems, leaves the message whole or one deletion that the
+// restarted server finishes. Nothing reports the deletion done early, the
+// request key finds and replays it, and one audit row remains.
 func TestDeleteCrashMatrix(t *testing.T) {
-	for _, point := range []string{"delete-before-commit", "delete-after-commit", "delete-after-index-commit", "delete-after-index-ack", "delete-after-unlink", "delete-after-sync", "delete-after-done"} {
-		t.Run(point, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			createAdmin(t, dir)
-			broken, err := os.ReadFile("../../internal/mailparse/testdata/malformed/broken-base64.eml")
-			if err != nil {
-				t.Fatal(err)
-			}
-			keep := indexMail("behalten")
-			ids := captureUnprocessed(t, dir, keep, broken)
-			faults := startFaultsWith(t, dir, point+"=kill", "", nil)
-			token := signInOverHTTP(t, faults.baseURL, adminAddress)
-			faults.waitForAllIndexed(token, "Bericht", 1)
-			req, err := http.NewRequest("POST", faults.baseURL+"/api/processing-problems/delete", bytes.NewBufferString(fmt.Sprintf(`{"message_ids":[%d]}`, ids[1])))
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("Cookie", "__Host-mailarkiv_session="+token)
-			req.Header.Set("Content-Type", "application/json")
-			if res, err := (&http.Client{Timeout: 10 * time.Second}).Do(req); err == nil {
-				res.Body.Close()
-				if res.StatusCode != 202 {
-					t.Fatal(res.Status)
+	broken, err := os.ReadFile("../../internal/mailparse/testdata/malformed/broken-base64.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []struct {
+		name    string
+		path    func(id int64) string
+		request func(key string, id int64) string
+	}{
+		{"sheet", func(id int64) string { return fmt.Sprintf("/api/messages/%d/delete", id) },
+			func(key string, _ int64) string { return fmt.Sprintf(`{"request_id":%q}`, key) }},
+		{"problems", func(int64) string { return "/api/processing-problems/delete" },
+			func(key string, id int64) string { return fmt.Sprintf(`{"request_id":%q,"message_ids":[%d]}`, key, id) }},
+	}
+	for _, entry := range entries {
+		for _, row := range deleteCrashStages {
+			t.Run(entry.name+"/"+row.point, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				createAdmin(t, dir)
+				keep := indexMail("behalten")
+				ids := captureUnprocessed(t, dir, keep, broken)
+				target := ids[1]
+				key := "crash-deletion-key-" + entry.name
+				faults := startFaultsWith(t, dir, row.point+"=kill", "", nil)
+				token := signInOverHTTP(t, faults.baseURL, adminAddress)
+				faults.waitForAllIndexed(token, "Bericht", 1)
+				sent := time.Now().UnixMilli()
+				// The fault ends the process before or after the answer.
+				if status, body := postDeletion(t, faults.baseURL, token, entry.path(target), entry.request(key, target)); status != 0 && status != http.StatusAccepted {
+					t.Fatalf("the deletion = %d %s", status, body)
 				}
-			}
-			faults.waitForKill()
-			server := startServer(t, dir)
-			token = signInOverHTTP(t, server.baseURL, adminAddress)
-			want := 0
-			if point == "delete-before-commit" {
-				want = 1
-			}
-			server.waitForAllIndexed(token, "Bericht", want)
-			server.waitForAllIndexed(token, "behalten", 1)
-			if data, err := os.ReadFile(blobPath(dir, contentHash(keep))); err != nil || !bytes.Equal(keep, data) {
-				t.Fatalf("unrelated original changed: %v", err)
-			}
-			path := blobPath(dir, contentHash(broken))
-			if want == 0 {
+				faults.waitForKill()
+				killed := time.Now().UnixMilli()
+
+				path := blobPath(dir, contentHash(broken))
+				items, _ := deletionRecords(t, dir)
+				_, statErr := os.Stat(path)
+				switch {
+				case row.stage == "" && len(items) != 0:
+					t.Fatalf("after the crash the catalog holds %+v, want nothing accepted", items)
+				case row.stage != "" && (len(items) != 1 || items[0].stage != row.stage):
+					t.Fatalf("after the crash the catalog holds %+v, want one item at %s", items, row.stage)
+				case row.stage != "" && row.stage != "done" && (items[0].outcome.Valid || !items[0].hashed):
+					t.Errorf("the pending item is %+v, want no outcome and its hash", items[0])
+				case row.unlinked != errors.Is(statErr, fs.ErrNotExist):
+					t.Errorf("after the crash at %s the original: %v", row.point, statErr)
+				}
+
+				server := startServer(t, dir)
+				token = signInOverHTTP(t, server.baseURL, adminAddress)
+				want := 0
+				if row.stage == "" {
+					want = 1
+				}
+				server.waitForAllIndexed(token, "Bericht", want)
+				server.waitForAllIndexed(token, "behalten", 1)
+				if data, err := os.ReadFile(blobPath(dir, contentHash(keep))); err != nil || !bytes.Equal(keep, data) {
+					t.Fatalf("unrelated original changed: %v", err)
+				}
+				if row.stage == "" {
+					if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, broken) {
+						t.Fatalf("uncommitted deletion: %v", err)
+					}
+					status, body := operationSnapshot(t, server.baseURL, token, key)
+					if status != http.StatusNotFound || !strings.Contains(body, `"unknown_operation"`) {
+						t.Errorf("the key after an uncommitted deletion = %d %s, want 404 unknown_operation", status, body)
+					}
+					return
+				}
+				done := fmt.Sprintf(`{"id":%q,"action":"delete","total":1,"done":1,"remaining":0,"original":0,"worker":0,"removed_ids":[%d]}`, key, target)
+				deadline := time.Now().Add(processTimeout)
+				for {
+					status, body := operationSnapshot(t, server.baseURL, token, key)
+					if status == http.StatusOK && body == done {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("the operation = %d %s, want %s", status, body, done)
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				if status, body := postDeletion(t, server.baseURL, token, entry.path(target), entry.request(key, target)); status != http.StatusAccepted || body != done {
+					t.Errorf("a replay of the key = %d %s, want 202 %s", status, body, done)
+				}
 				waitForNoDir(t, path)
-			} else if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, broken) {
-				t.Fatalf("uncommitted deletion: %v", err)
-			}
-		})
+				if code := server.stop(syscall.SIGTERM); code != 0 {
+					t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
+				}
+				items, audit := deletionRecords(t, dir)
+				if len(items) != 1 || items[0] != (deletionItem{stage: "done", outcome: sql.NullString{String: "deleted", Valid: true}}) {
+					t.Errorf("the finished items are %+v, want one done, deleted, without a hash", items)
+				}
+				// The first account is 1, and the acceptance time falls
+				// between sending and the crash, in Unix milliseconds.
+				if len(audit) != 1 || audit[0][0] != 1 || audit[0][1] < sent || audit[0][1] > killed || audit[0][2] != target {
+					t.Errorf("the audit rows are %v, want one for account 1, accepted from %d to %d, and message %d", audit, sent, killed, target)
+				}
+			})
+		}
 	}
 }

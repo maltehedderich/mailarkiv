@@ -417,3 +417,91 @@ func TestRecovery(t *testing.T) {
 		}
 	})
 }
+
+// Recovery lists no original of a deletion as unreferenced, whatever stage
+// its cleanup reached, and a restarted cleanup finishes each from that stage:
+// a missing original counts as removed, and a failed removal waits and runs
+// again.
+func TestRecoveryDuringDeletion(t *testing.T) {
+	f := newFixture(t)
+	f.withAccounts(t)
+	ctx := t.Context()
+	finished := f.storeMail(t, "finished")
+	blocked := f.storeMail(t, "blocked cleanup")
+	acknowledged := f.storeMail(t, "waiting for cleanup")
+	missing := f.storeMail(t, "missing original")
+	waiting := f.storeMail(t, "waiting for the index")
+	control := f.storeMail(t, "control")
+	deleted := []Message{finished, blocked, acknowledged, missing, waiting}
+	for _, message := range deleted {
+		if err := f.archive.DeleteMessage(ctx, "deletion-key-"+message.ContentHash[:12], 1, message.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.archive.FinishRemovals(ctx, []int64{finished.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.archive.Cleanup(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("the first cleanup = %d, %v; want 1", n, err)
+	}
+	// A directory at the original's path can't be unlinked, by root either.
+	blockedPath := f.archive.blobPath(blocked.ContentHash)
+	saved := filepath.Join(t.TempDir(), "saved")
+	if err := os.Rename(blockedPath, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(blockedPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.FinishRemovals(ctx, []int64{blocked.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.archive.Cleanup(ctx, 10); err == nil || n != 0 {
+		t.Fatalf("the blocked cleanup = %d, %v; want an error", n, err)
+	}
+	// The server stops after the index acknowledged two more removals, one
+	// of whose originals had gone already.
+	if err := f.archive.FinishRemovals(ctx, []int64{acknowledged.ID, missing.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(f.archive.blobPath(missing.ContentHash)); err != nil {
+		t.Fatal(err)
+	}
+
+	next := f.recovered(t)
+	next.assertRecovery(t, 0, 0, 0)
+	next.assertNoFailures(t)
+	counts, err := next.archive.ProcessingCounts(ctx)
+	if err != nil || counts.PendingDeletions != 4 || counts.CleanupFailures != 1 {
+		t.Errorf("after recovery the counts are %+v, %v; want 4 pending deletions and 1 failure", counts, err)
+	}
+
+	if err := os.Remove(blockedPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(saved, blockedPath); err != nil {
+		t.Fatal(err)
+	}
+	next.archive.now = func() time.Time { return testNow.Add(time.Minute) }
+	if n, err := next.archive.Cleanup(ctx, 10); err != nil || n != 3 {
+		t.Fatalf("the restarted cleanup = %d, %v; want 3", n, err)
+	}
+	if err := next.archive.FinishRemovals(ctx, []int64{waiting.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := next.archive.Cleanup(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("the last cleanup = %d, %v; want 1", n, err)
+	}
+	for _, message := range deleted {
+		op, err := next.archive.Operation(ctx, "deletion-key-"+message.ContentHash[:12], 1)
+		if err != nil || op.Done != 1 {
+			t.Errorf("message %d's deletion = %+v, %v; want done", message.ID, op, err)
+		}
+	}
+	wantBlob := control.ContentHash[0:2] + "/" + control.ContentHash[2:4] + "/" + control.ContentHash
+	if blobs := files(t, filepath.Join(f.dataDir, "blobs")); !slices.Equal(blobs, []string{wantBlob}) {
+		t.Errorf("blobs/ holds %v, want only the control message's original", blobs)
+	}
+	next.assertNoFailures(t)
+	next.recovered(t).assertRecovery(t, 0, 0, 0)
+}

@@ -594,3 +594,88 @@ func TestStatusNextStart(t *testing.T) {
 		t.Errorf("problem_count %d, want at least the %d failed starts and 1 for Unavailable", count.ProblemCount, status.Failures[0].Repeats)
 	}
 }
+
+// From the deletion on, neither the log nor Status discloses the message's
+// subject, body, sender, file name, content hash or the path of its
+// original, nor a request key: not for a rolled-back attempt, not while
+// cleanup fails and waits, and not once it finishes.
+func TestDeletionDisclosesNothing(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	const (
+		subject    = "MARKER-SUBJECT-7a1"
+		word       = "markerbody7a1"
+		address    = "marker-7a1@example.test"
+		fileName   = "MARKER-FILE-7a1.eml"
+		key        = "MARKER-KEY-7a1-accepted"
+		rolledBack = "MARKER-KEY-7a1-rolled-back"
+	)
+	content := []byte("From: Marker <" + address + ">\r\nTo: admin@example.test\r\nSubject: " + subject + "\r\n\r\n" + word + "\r\n")
+	_, body := h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(content), both(session, withFileName(fileName)))
+	id := messageID(t, body)
+	waitFor(t, "the message in the index", func() bool {
+		response, body := h.send(t, http.MethodPost, "/api/search", strings.NewReader(searchBody(word, 1)), session)
+		return response.StatusCode == http.StatusOK && strings.Contains(body, `"total":1,"not_included":0`)
+	})
+	hash := hashOf(content)
+	original := h.blobFile(hash)
+	private := []string{subject, word, address, fileName, key, rolledBack, hash, hash[:12], original, filepath.Dir(original), h.dataDir}
+	logBefore := len(h.log.String())
+	assertPrivate := func(what, text string) {
+		t.Helper()
+		for _, value := range private {
+			if strings.Contains(text, value) {
+				t.Errorf("%s holds %q:\n%s", what, value, text)
+			}
+		}
+	}
+
+	if _, err := h.db.Writer.Exec("CREATE TRIGGER hold BEFORE DELETE ON message BEGIN SELECT RAISE(ABORT, 'held'); END"); err != nil {
+		t.Fatal(err)
+	}
+	response, body := h.send(t, http.MethodPost, deletePath(id), strings.NewReader(deleteBody(rolledBack)), session)
+	assertJSONResponse(t, response, body, http.StatusInternalServerError, `{"error":"catalog_write_failed"}`)
+	if _, err := h.db.Writer.Exec("DROP TRIGGER hold"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A directory at the original's path can't be unlinked, by root either.
+	saved := filepath.Join(t.TempDir(), "saved")
+	if err := os.Rename(original, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(original, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	response, body = h.send(t, http.MethodPost, deletePath(id), strings.NewReader(deleteBody(key)), session)
+	assertJSONResponse(t, response, body, http.StatusAccepted, deletedSnapshot(key, id))
+	var status string
+	waitFor(t, "a failed cleanup in Status", func() bool {
+		_, status = h.do(t, http.MethodGet, "/api/status", session)
+		return strings.Contains(status, `"cleanup_failures":1,"pending_deletions":1`)
+	})
+	assertPrivate("Status while cleanup fails", status)
+	assertPrivate("the log while cleanup fails", h.log.String()[logBefore:])
+
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(saved, original); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(time.Minute)
+	// A capture wakes processing, which runs the cleanup again.
+	h.importMail(t, session, mail("Wake"), "wake.eml")
+	waitFor(t, "the finished deletion", func() bool {
+		_, body := h.do(t, http.MethodGet, "/api/operations/"+key, session)
+		return strings.Contains(body, `"done":1`)
+	})
+	_, status = h.do(t, http.MethodGet, "/api/status", session)
+	if strings.Contains(status, "pending_deletions") || strings.Contains(status, "cleanup_failures") {
+		t.Errorf("Status after the deletion = %s, want no deletion counts", status)
+	}
+	assertPrivate("Status after the deletion", status)
+	assertPrivate("the log of the deletion", h.log.String()[logBefore:])
+}

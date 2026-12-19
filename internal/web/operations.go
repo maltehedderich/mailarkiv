@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/export"
@@ -43,10 +44,7 @@ func startOperation(action archive.Action) func(*server, http.ResponseWriter, *h
 			err = start()
 		}
 		if stale, ok := errors.AsType[*archive.UnknownMessagesError](err); ok {
-			writeJSON(w, http.StatusConflict, struct {
-				Error string  `json:"error"`
-				IDs   []int64 `json:"removed_ids"`
-			}{"stale_selection", stale.IDs})
+			writeStale(w, stale.IDs)
 			return
 		}
 		if errors.Is(err, archive.ErrBusy) {
@@ -59,6 +57,65 @@ func startOperation(action archive.Action) func(*server, http.ResponseWriter, *h
 		}
 		s.writeOperation(w, r, req.ID, http.StatusAccepted)
 	}
+}
+
+// deleteBodyLimit fits the request key with room for JSON whitespace.
+const deleteBodyLimit = 1 << 10
+
+// deleteMessage answers POST /api/messages/{id}/delete. The path names the
+// only target, and the browser's request key is required, so a lost answer
+// can be followed by that key.
+func deleteMessage(s *server, w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		writeInvalidFields(w, []string{})
+		return
+	}
+	raw := r.PathValue("id")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || !messageIDPattern.MatchString(raw) {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	req, ok := decodeBody[struct {
+		ID string `json:"request_id"`
+	}](w, r, deleteBodyLimit)
+	if !ok {
+		return
+	}
+	if !requestKey.MatchString(req.ID) {
+		writeError(w, http.StatusBadRequest, "bad_request_id")
+		return
+	}
+	err = s.exports.WithoutExport([]int64{id}, func() error {
+		return s.archive.DeleteMessage(r.Context(), req.ID, signedInSession(r).Account.ID, id)
+	})
+	if stale, ok := errors.AsType[*archive.UnknownMessagesError](err); ok {
+		writeStale(w, stale.IDs)
+		return
+	}
+	if errors.Is(err, archive.ErrBusy) {
+		writeError(w, http.StatusConflict, "selection_busy")
+		return
+	}
+	// Only a proven rollback is a refusal. Anything else may have committed,
+	// so the browser follows the key.
+	if errors.Is(err, archive.ErrRolledBack) {
+		s.logFailure(r, err)
+		writeError(w, http.StatusInternalServerError, "catalog_write_failed")
+		return
+	}
+	if err != nil {
+		s.writeInternalError(w, r, err)
+		return
+	}
+	s.writeOperation(w, r, req.ID, http.StatusAccepted)
+}
+
+func writeStale(w http.ResponseWriter, ids []int64) {
+	writeJSON(w, http.StatusConflict, struct {
+		Error string  `json:"error"`
+		IDs   []int64 `json:"removed_ids"`
+	}{"stale_selection", ids})
 }
 
 func readOperation(s *server, w http.ResponseWriter, r *http.Request) {

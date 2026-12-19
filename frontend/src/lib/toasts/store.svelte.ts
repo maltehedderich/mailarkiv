@@ -45,6 +45,8 @@ export type Toast =
   | { kind: "export"; export: ExportRecord; note: ExportNote | null }
   /** A selection MailArkiv refused, or a start it didn't answer. */
   | { kind: "export_not_started"; reason: NotStarted }
+  /** Selected messages that are no longer in the archive. */
+  | { kind: "export_missing"; missing: number; others: number }
   /** Selected messages whose stored originals failed the check. */
   | {
       kind: "export_unavailable";
@@ -102,6 +104,7 @@ function keyOf(toast: Toast): string {
     case "export":
       return exportKey(toast.export.id);
     case "export_not_started":
+    case "export_missing":
     case "export_unavailable":
       return EXPORT_NOT_STARTED_KEY;
     default:

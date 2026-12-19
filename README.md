@@ -38,7 +38,7 @@ in `.data/dovecot-password`. The mail container must be running separately.
 - Preserve original messages byte for byte, download individual emails, and export selected messages as a ZIP of `.eml` files.
 - Preview messages with remote content blocked by default, and limit access to local administrator accounts.
 - See collection failures and indexing delays, check stored messages for corruption, and back up and restore the archive.
-- Retry processing or permanently delete selected messages from Processing problems.
+- Permanently delete any message from its own view, and retry processing or delete selected messages from Processing problems.
 
 ## Deployment
 

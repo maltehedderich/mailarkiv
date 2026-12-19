@@ -12,6 +12,8 @@
   import MessageTable from "#lib/components/MessageTable.svelte";
   import SelectAll from "#lib/components/SelectAll.svelte";
   import SelectionBar from "#lib/components/SelectionBar.svelte";
+  import { deletionText } from "#lib/deletion/words.js";
+  import { DeletionFocus } from "#lib/list/deletion-focus.svelte.js";
   import { pageHref, pastTheEndHref, wantedPage } from "#lib/list/pages.js";
   import { ListSheet } from "#lib/list/sheet.svelte.js";
   import { selectAllOffer } from "#lib/selection/select-all.js";
@@ -68,6 +70,7 @@
         await tick();
         if (document.activeElement === document.body) heading?.focus();
       }
+      await deletionFocus.arrived();
     });
     return () => {
       current = false;
@@ -147,12 +150,26 @@
     return true;
   }
 
-  async function closeSheet(last: string | null) {
+  // As on Messages: focus goes back to the row the sheet showed last, or
+  // after a deletion to the row that takes the deleted one's place.
+  async function closeSheet(last: string | null, deleted: boolean) {
     await sheet.close();
+    if (deleted) {
+      deletionFocus.closed(last);
+      return;
+    }
     if (last === null || focusRow(last)) return;
     if (list === null) rowToFocus = last;
     else heading?.focus();
   }
+
+  const deletionFocus = new DeletionFocus({
+    rows: () =>
+      list === null ? undefined : list.kind === "ok" ? list.value : null,
+    openId: () => sheet.openId,
+    focusRow,
+    heading: () => heading,
+  });
 
   async function closeHistory() {
     if (sheet.closeHistory()) return;
@@ -278,12 +295,11 @@
     Permanently delete {chosen.length}
     {chosen.length === 1 ? "message" : "messages"}?
   </h2>
+  <!-- The message sheet's confirmation says the same. -->
   <div id="delete-text">
-    <p>
-      MailArkiv will delete the selected originals, their attachments, and their
-      entire archive history. Messages in source mailboxes are unaffected.
-    </p>
-    <p>This cannot be undone. Export the messages first if you need a copy.</p>
+    {#each deletionText(chosen.length, "export") as paragraph, index (index)}
+      <p>{paragraph}</p>
+    {/each}
   </div>
   {#if chosen.length > 1}
     <label class="field">
@@ -354,6 +370,9 @@
   dialog h2 {
     font-size: var(--size-section);
     font-weight: var(--weight-strong);
+  }
+  #delete-text p {
+    text-wrap: pretty;
   }
   .buttons {
     display: flex;
