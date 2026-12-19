@@ -424,7 +424,7 @@ func (h *harness) processingCounts(t *testing.T, session func(*http.Request)) ma
 // cleanup still waits, and Status counts that cleanup as pending.
 func TestSearchDuringDeletion(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, deletionRoutes(), harnessOptions{search: searchProgram(t), holdSearch: true})
+	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), holdSearch: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	kept := h.importMail(t, session, []byte("Subject: Keep\r\n\r\nquickkeep1z quickboth1z\r\n"), "keep.eml")

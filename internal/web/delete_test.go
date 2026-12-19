@@ -17,9 +17,6 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 )
 
-// deletionRoutes adds the message sheet's deletion to the route table.
-func deletionRoutes() []Route { return append(Routes(), deleteMessageRoute) }
-
 func deleteBody(key string) string { return fmt.Sprintf(`{"request_id":%q}`, key) }
 
 func deletePath(id int64) string { return fmt.Sprintf("/api/messages/%d/delete", id) }
@@ -51,7 +48,7 @@ func (h *harness) assertReadable(t *testing.T, session func(*http.Request), id i
 // carries the response marker.
 func TestDeleteMessageRefused(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, deletionRoutes())
+	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "other@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -155,7 +152,7 @@ func TestDeleteMessageRefused(t *testing.T) {
 // the deletion can follow it.
 func TestDeleteMessage(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, deletionRoutes())
+	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "other@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -230,7 +227,7 @@ func TestDeleteMessage(t *testing.T) {
 // catalog_write_failed. Nothing changes, and the same key works afterwards.
 func TestDeleteMessageRolledBack(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, deletionRoutes())
+	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	id := h.importMail(t, admin, mail("Held"), "held.eml")
@@ -334,7 +331,7 @@ func TestDeletedMessageUnreachable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHarnessWith(t, deletionRoutes(), harnessOptions{key: true, roots: trusting(t, double), start: true, views: "1", smallBuffers: true})
+	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: trusting(t, double), start: true, views: "1", smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	source := h.addOverHTTP(t, admin, sourceBody(t, double))

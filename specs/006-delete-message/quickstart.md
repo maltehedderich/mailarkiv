@@ -24,7 +24,7 @@ Sign in at <http://localhost:8080> and import both files from the printed direct
 1. Select both messages. Open **Erase me** and save its link. Use the keyboard to open Delete. Verify the identity, permanence, backup and reimport warnings. Press Escape with Cancel focused. Both messages must remain selected.
 2. Confirm deletion of **Erase me**. Check that focus returns to the list and only **Keep me** remains selected. The notification may go directly to Deleted on a fast machine. No second confirmation should be possible during submission.
 3. After completion, open the saved link and search for `quickerase1z`. Neither should reveal the message. Search for `quickkeep1z` and compare the downloaded original with `keep.eml`.
-4. Stop the server. Open `sqlite3 -readonly "$work/archive/catalog.db"` and run the [audit query](data-model.md#audit). Expect one row for the signed-in account, acceptance time and old message ID. Verify cleanup separately.
+4. Stop the server. Open `sqlite3 -cmd 'PRAGMA query_only = ON;' "$work/archive/catalog.db"` and run the [audit query](data-model.md#audit). `sqlite3 -readonly` can't open a catalog whose server stopped cleanly. Expect one row for the signed-in account, acceptance time and old message ID. Verify cleanup separately.
 
 ```sql
 SELECT stage, outcome, blob IS NULL AS hash_cleared

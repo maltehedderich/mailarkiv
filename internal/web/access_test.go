@@ -44,7 +44,8 @@ func routePath(route Route, messageID, sourceID int64, exportID string) string {
 // requestBody is what a direct request to the route sends, so a request
 // that got through would change or reveal something: a valid source for the
 // source routes, for the mailbox at addr; an export of messageID; a Select
-// all of every message; and new mail for any other route that takes a body.
+// all of every message; a deletion key for the path's message; and new mail
+// for any other route that takes a body.
 // The host is localhost, so a source for 127.0.0.1 isn't a duplicate. An
 // empty addr stands for port 993.
 func requestBody(t *testing.T, route Route, messageID int64, addr string) io.Reader {
@@ -77,6 +78,8 @@ func requestBody(t *testing.T, route Route, messageID int64, addr string) io.Rea
 		return strings.NewReader(exportBody(messageID))
 	case "POST /api/search/ids":
 		return strings.NewReader(idsBody(t, nil))
+	case "POST /api/messages/{id}/delete":
+		return strings.NewReader(deleteBody("direct-deletion-key-0001"))
 	}
 	if route.Method == http.MethodPost && !strings.HasPrefix(route.Path, "/api/sources/") {
 		return bytes.NewReader(mail("sent without a session"))

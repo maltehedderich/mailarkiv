@@ -96,8 +96,8 @@ Complete this move before starting the sheet path. Ship both ends of the route c
 
 ## Phase 6 — Polish and release checks
 
-- [ ] T039 Complete the [review scenarios](quickstart.md) in `specs/006-delete-message/quickstart.md` with a disposable archive and the locally wired build. Compare control and recaptured downloads byte for byte, verify the old link and search marker stay unavailable, and inspect the audit row and cleared hash separately. Check affected links and FR-001–012 against `specs/006-delete-message/spec.md` and `.specify/memory/constitution.md`.
-- [ ] T040 Once safeguards pass, include the signed-in POST in `internal/web/web.go` with the complete feature. Exercise the production route table in `internal/web/delete_test.go`. Run `mise run check` as defined in `mise.toml` and `AGENTS.md`. Report failures, skipped checks, reasons and remaining risk. Confirm Linux-only coverage in CI before declaring it passed.
+- [X] T039 Complete the [review scenarios](quickstart.md) in `specs/006-delete-message/quickstart.md` with a disposable archive and the locally wired build. Compare control and recaptured downloads byte for byte, verify the old link and search marker stay unavailable, and inspect the audit row and cleared hash separately. Check affected links and FR-001–012 against `specs/006-delete-message/spec.md` and `.specify/memory/constitution.md`.
+- [X] T040 Once safeguards pass, include the signed-in POST in `internal/web/web.go` with the complete feature. Exercise the production route table in `internal/web/delete_test.go`. Run `mise run check` as defined in `mise.toml` and `AGENTS.md`. Report failures, skipped checks, reasons and remaining risk. Confirm Linux-only coverage in CI before declaring it passed.
 
 ## Dependencies and execution order
 

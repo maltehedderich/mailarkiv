@@ -601,7 +601,7 @@ func TestStatusNextStart(t *testing.T) {
 // cleanup fails and waits, and not once it finishes.
 func TestDeletionDisclosesNothing(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, deletionRoutes(), harnessOptions{search: searchProgram(t)})
+	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	const (

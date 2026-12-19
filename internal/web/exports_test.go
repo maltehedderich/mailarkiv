@@ -332,7 +332,7 @@ func TestFileHeaders(t *testing.T) {
 // deletion path can take them while it waits for the browser or sends.
 func TestExportBeforeDeletion(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, deletionRoutes(), harnessOptions{smallBuffers: true})
+	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	// Larger than both socket buffers, so the run waits on its write.
@@ -381,7 +381,7 @@ func TestExportBeforeDeletion(t *testing.T) {
 // and starts nothing. The rest can be exported once chosen again.
 func TestDeletionBeforeExport(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, deletionRoutes())
+	h := newHarness(t, Routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	first := h.importMail(t, admin, mail("First"), "first.eml")

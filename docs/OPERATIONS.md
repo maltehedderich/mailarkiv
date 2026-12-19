@@ -788,7 +788,13 @@ The status screen's **Processing** section counts pending deletions. If a deleti
 
 ### Audit
 
-Each accepted deletion, pending ones included, leaves a record in the catalog: the internal ID of the administrator who confirmed it, the time MailArkiv accepted it, and the deleted message's ID. The interface doesn't show it. To read it, stop the server and open `catalog.db` read-only as the user that owns the data directory, such as with `sqlite3 -readonly catalog.db`, then run:
+Each accepted deletion, pending ones included, leaves a record in the catalog: the internal ID of the administrator who confirmed it, the time MailArkiv accepted it, and the deleted message's ID. The interface doesn't show it. To read it, stop the server. In the data directory, as the user that owns it, open the catalog with writes turned off:
+
+```sh
+sqlite3 -cmd 'PRAGMA query_only = ON;' catalog.db
+```
+
+SQLite can leave `catalog.db-wal` and `catalog.db-shm` beside the catalog, and the server must be able to open them, so don't run this as another user. `sqlite3 -readonly` doesn't work here: after a clean stop it can't create `catalog.db-shm` and answers `unable to open database file`. Then run:
 
 ```sql
 SELECT o.account_id, o.started_at, i.message_id

@@ -59,10 +59,6 @@ func startOperation(action archive.Action) func(*server, http.ResponseWriter, *h
 	}
 }
 
-// deleteMessageRoute deletes one message from its sheet. It stays out of
-// Routes until the feature's safeguards are verified.
-var deleteMessageRoute = Route{Method: http.MethodPost, Path: "/api/messages/{id}/delete", Access: SignedIn, Handler: deleteMessage}
-
 // deleteBodyLimit fits the request key with room for JSON whitespace.
 const deleteBodyLimit = 1 << 10
 
