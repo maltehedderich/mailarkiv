@@ -145,6 +145,26 @@ func (m *Module) Search(ctx context.Context, q Query) (Result, error) {
 		return Result{}, fmt.Errorf("search: %w", err)
 	}
 
+	var result Result
+	if answer.NoTerms {
+		page, err := m.config.Archive.List(ctx, q.Page)
+		if err != nil {
+			return Result{}, err
+		}
+		result = Result{Rows: page.Items, Total: page.Total, FullList: true, MayBeIncomplete: incomplete}
+	} else {
+		rows, err := m.config.Archive.Rows(ctx, answer.IDs)
+		if err != nil {
+			return Result{}, err
+		}
+		notIncluded, err := m.notIncluded(ctx, generationID)
+		if err != nil {
+			return Result{}, err
+		}
+		result = Result{Rows: rows, Total: answer.Total, NotIncluded: notIncluded, MayBeIncomplete: incomplete}
+	}
+	// Checked after the catalog reads, so a deletion committed while the page
+	// was read can't leave the index's total counting a row that is gone.
 	current, err := m.config.Archive.SearchEpoch(ctx)
 	if err != nil {
 		return Result{}, err
@@ -152,22 +172,7 @@ func (m *Module) Search(ctx context.Context, q Query) (Result, error) {
 	if current != epoch {
 		return Result{}, ErrDeleting
 	}
-	if answer.NoTerms {
-		page, err := m.config.Archive.List(ctx, q.Page)
-		if err != nil {
-			return Result{}, err
-		}
-		return Result{Rows: page.Items, Total: page.Total, FullList: true, MayBeIncomplete: incomplete}, nil
-	}
-	rows, err := m.config.Archive.Rows(ctx, answer.IDs)
-	if err != nil {
-		return Result{}, err
-	}
-	notIncluded, err := m.notIncluded(ctx, generationID)
-	if err != nil {
-		return Result{}, err
-	}
-	return Result{Rows: rows, Total: answer.Total, NotIncluded: notIncluded, MayBeIncomplete: incomplete}, nil
+	return result, nil
 }
 
 // openSession returns the running session once an index is open for

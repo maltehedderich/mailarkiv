@@ -814,3 +814,67 @@ func TestTerminalSafe(t *testing.T) {
 		})
 	}
 }
+
+// A host import of the same bytes, while a deletion from the message sheet
+// waits for its original's cleanup, gives a new message. The restarted
+// server's cleanup leaves the new message's original, which downloads byte
+// for byte, the old ID stays unavailable, and recovery finds nothing
+// unreferenced.
+func TestHostImportDuringDeletionCleanup(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	createAdmin(t, dir)
+	content := indexMail("wiederholt")
+	old := captureUnprocessed(t, dir, content)[0]
+	faults := startFaultsWith(t, dir, "delete-after-index-ack=kill", "", nil)
+	token := signInOverHTTP(t, faults.baseURL, adminAddress)
+	faults.waitForAllIndexed(token, "wiederholt", 1)
+	const key = "sheet-deletion-key-0001"
+	if status, body := postDeletion(t, faults.baseURL, token, fmt.Sprintf("/api/messages/%d/delete", old), fmt.Sprintf(`{"request_id":%q}`, key)); status != 0 && status != 202 {
+		t.Fatalf("the deletion = %d %s", status, body)
+	}
+	faults.waitForKill()
+	if items, _ := deletionRecords(t, dir); len(items) != 1 || items[0].stage != "unlink" {
+		t.Fatalf("after the crash the deletion is %+v, want waiting for cleanup", items)
+	}
+
+	archiveFile, _ := tarOf(t, regular("wiederholt.eml", content))
+	if result := importFileInto(t, dir, writeArchiveFile(t, "wiederholt.tar", archiveFile)); result.code != 0 {
+		t.Fatalf("the host import = %d:\n%s", result.code, result.stderr)
+	}
+	db, err := sqlitedb.Open(filepath.Join(dir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var again int64
+	err = db.Reader.QueryRow("SELECT id FROM message WHERE content_hash = ?", contentHash(content)).Scan(&again)
+	db.Close()
+	if err != nil || again == old {
+		t.Fatalf("the imported message is %d, %v; want a new ID, not %d", again, err, old)
+	}
+
+	server := startServer(t, dir)
+	token = signInOverHTTP(t, server.baseURL, adminAddress)
+	deadline := time.Now().Add(processTimeout)
+	for {
+		status, body := operationSnapshot(t, server.baseURL, token, key)
+		if status == 200 && strings.Contains(body, `"done":1`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the deletion = %d %s, want done", status, body)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if response, body := server.request("GET", fmt.Sprintf("/api/messages/%d/original", again), "", token); response.StatusCode != 200 || body != string(content) {
+		t.Errorf("the new message's original = %d, %d bytes; want the imported bytes", response.StatusCode, len(body))
+	}
+	if response, body := server.request("GET", fmt.Sprintf("/api/messages/%d/original", old), "", token); response.StatusCode != 404 {
+		t.Errorf("the old ID's original = %d %s, want 404", response.StatusCode, body)
+	}
+	server.waitForAllIndexed(token, "wiederholt", 1)
+	status := server.status(token)
+	if status.Recovery.UnreferencedFound != 0 || len(status.Unreferenced) != 0 || len(status.Failures) != 0 {
+		t.Errorf("Status after the restart = %+v, want nothing unreferenced and no failures", status)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -485,5 +486,105 @@ func TestRetryRemovesUnreadableDocumentAheadOfCursor(t *testing.T) {
 	f.waitForIndexing(IndexingUpToDate)
 	if result := f.search("bericht"); result.Total != 0 || result.NotIncluded != 0 {
 		t.Fatalf("old document after retry: %+v", result)
+	}
+}
+
+// stage is how far the deletion of message id has got.
+func (f *fixture) stage(id int64) string {
+	f.t.Helper()
+	var stage string
+	if err := f.db.Reader.QueryRow("SELECT stage FROM problem_item WHERE message_id = ?", id).Scan(&stage); err != nil {
+		f.t.Fatal(err)
+	}
+	return stage
+}
+
+// holdCleanup takes the blob directory's lock that cleanup needs to remove
+// an original, and returns its release.
+func (f *fixture) holdCleanup() (release func()) {
+	f.t.Helper()
+	dir, err := os.Open(filepath.Join(f.dataDir, "blobs"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		dir.Close()
+		f.t.Fatal(err)
+	}
+	release = sync.OnceFunc(func() { dir.Close() })
+	f.t.Cleanup(release)
+	return release
+}
+
+// A deletion accepted while the search process is down waits for it. Until
+// the index has removed the message, Search and Select all refuse, and the
+// search epoch says why. Once removed, they find the rest while only the
+// original's cleanup waits, and that cleanup changes nothing they see.
+// Deleting the newest message doesn't let the index skip a later capture.
+func TestDeletionWaitsForTheIndex(t *testing.T) {
+	f := newFixture(t, searchProgram(t))
+	ctx := t.Context()
+	account := f.account()
+	older := f.importNote(1)
+	newest := f.importNote(2)
+	f.runProcessing()
+	f.waitForProcessed(2)
+	stop := f.startSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	if ids := f.ids("notiz"); len(ids) != 2 {
+		t.Fatalf("notiz finds %v, want both notes", ids)
+	}
+	before, err := f.archive.SearchEpoch(ctx)
+	if err != nil || before < 0 {
+		t.Fatalf("the epoch before = %d, %v", before, err)
+	}
+
+	stop()
+	if err := f.archive.DeleteMessage(ctx, "sheet-deletion-key-0001", account, newest); err != nil {
+		t.Fatal(err)
+	}
+	if epoch, err := f.archive.SearchEpoch(ctx); err != nil || epoch != -1 {
+		t.Errorf("the epoch while the removal waits = %d, %v; want -1", epoch, err)
+	}
+	if _, err := f.module.Search(ctx, Query{Words: "notiz", Page: 1}); !errors.Is(err, ErrDeleting) {
+		t.Errorf("search while the removal waits: %v, want ErrDeleting", err)
+	}
+	if _, err := f.module.MatchingIDs(ctx, Query{Words: "notiz"}, 10); !errors.Is(err, ErrDeleting) {
+		t.Errorf("Select all while the removal waits: %v, want ErrDeleting", err)
+	}
+
+	release := f.holdCleanup()
+	f.newModule()
+	f.runSearch()
+	f.waitFor("the index's removal", func() bool { return f.stage(newest) == "unlink" })
+	removed, err := f.archive.SearchEpoch(ctx)
+	if err != nil || removed < 0 || removed == before {
+		t.Errorf("the epoch after the removal = %d, %v; want a new one, not %d", removed, err, before)
+	}
+	if result := f.search("notiz"); result.Total != 1 || len(result.Rows) != 1 || result.Rows[0].ID != older || result.NotIncluded != 0 {
+		t.Errorf("notiz finds %+v while cleanup waits, want only note %d", result, older)
+	}
+	if result := f.search("notiz2"); result.Total != 0 || len(result.Rows) != 0 {
+		t.Errorf("the deleted note's word finds %+v", result)
+	}
+	if matching, err := f.module.MatchingIDs(ctx, Query{Words: "notiz"}, 10); err != nil || !slices.Equal(matching.IDs, []int64{older}) || matching.Total != 1 {
+		t.Errorf("Select all while cleanup waits = %+v, %v; want only %d", matching, err, older)
+	}
+	if op, err := f.archive.Operation(ctx, "sheet-deletion-key-0001", account); err != nil || op.Done != 0 {
+		t.Errorf("the operation while cleanup waits = %+v, %v; want not done", op, err)
+	}
+
+	release()
+	f.waitFor("cleanup", func() bool {
+		op, err := f.archive.Operation(ctx, "sheet-deletion-key-0001", account)
+		return err == nil && op.Done == 1
+	})
+	if epoch, err := f.archive.SearchEpoch(ctx); err != nil || epoch != removed {
+		t.Errorf("the epoch after cleanup = %d, %v; want %d", epoch, err, removed)
+	}
+	next := f.importNote(3)
+	f.waitFor("the next capture in the index", func() bool { return slices.Equal(f.ids("notiz3"), []int64{next}) })
+	if result := f.search("notiz"); result.Total != 2 || result.NotIncluded != 0 {
+		t.Errorf("notiz finds %+v, want notes %d and %d", result, older, next)
 	}
 }

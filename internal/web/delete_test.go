@@ -1,9 +1,16 @@
 package web
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -253,4 +260,191 @@ func TestDeleteMessageRolledBack(t *testing.T) {
 	}
 	response, body = h.send(t, http.MethodPost, deletePath(id), strings.NewReader(deleteBody(key)), admin)
 	assertJSONResponse(t, response, body, http.StatusAccepted, deletedSnapshot(key, id))
+}
+
+// confidential has a text and an HTML body and, at position 2, a PDF
+// attachment, so every view route has something to show.
+func confidential() []byte {
+	return []byte("From: Anna Schmidt <anna@example.test>\r\nTo: admin@example.test\r\nSubject: Vertraulich\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n" +
+		"--mix\r\nContent-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n" +
+		"--alt\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nVertraulicher Text.\r\n" +
+		"--alt\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Vertraulicher Text.</p>\r\n--alt--\r\n" +
+		"--mix\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"bericht.pdf\"\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQKJSUlRU9GCg==\r\n--mix--\r\n")
+}
+
+// messageWithHash is the ID of the message with these bytes.
+func (h *harness) messageWithHash(t *testing.T, content []byte) int64 {
+	t.Helper()
+	var id int64
+	if err := h.db.Reader.QueryRow("SELECT id FROM message WHERE content_hash = ?", hashOf(content)).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// listedIDs reads the IDs of a list page or of Select all's answer.
+func listedIDs(t *testing.T, response *http.Response, body string) []int64 {
+	t.Helper()
+	var answer struct {
+		Items, Messages []struct {
+			ID int64 `json:"id"`
+		}
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil {
+		t.Fatalf("list = %d %s, want 200 with JSON", response.StatusCode, body)
+	}
+	var ids []int64
+	for _, row := range append(answer.Items, answer.Messages...) {
+		ids = append(ids, row.ID)
+	}
+	return ids
+}
+
+// collectedFrom is the count GET /api/sources/{id} reports.
+func (h *harness) collectedFrom(t *testing.T, session func(*http.Request), source int64) int {
+	t.Helper()
+	response, body := h.do(t, http.MethodGet, fmt.Sprintf("/api/sources/%d", source), session)
+	var answer struct {
+		Collected int `json:"collected"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil {
+		t.Fatalf("GET /api/sources/%d = %d %s", source, response.StatusCode, body)
+	}
+	return answer.Collected
+}
+
+// Once a deletion is accepted, and before its cleanup has run, no fresh read
+// finds the message: not the list, Select all, Processing problems, its
+// history, content, text, preview, attachment or original, nor a new export.
+// A download that opened the original before still finishes. The source keeps
+// its other message, the mailbox is untouched, and signing out doesn't stop
+// the cleanup.
+func TestDeletedMessageUnreachable(t *testing.T) {
+	t.Parallel()
+	double := newMailbox(t)
+	control := mail("Control")
+	for _, content := range [][]byte{confidential(), control} {
+		if _, err := double.AddMessage("INBOX", content, testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mailbox, err := double.Flags()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarnessWith(t, deletionRoutes(), harnessOptions{key: true, roots: trusting(t, double), start: true, views: "1", smallBuffers: true})
+	h.createAccount(t, "admin@example.test")
+	admin := h.signIn(t, "admin@example.test")
+	source := h.addOverHTTP(t, admin, sourceBody(t, double))
+	target, kept := h.messageWithHash(t, confidential()), h.messageWithHash(t, control)
+	h.recordProcessed(t, target, processedResult(archive.ProcessedWithProblems, testNow, &archive.Summary{Subject: text("Vertraulich")},
+		archive.Problem{Position: "2", Kind: "invalid_encoding"}))
+	large, _ := h.importGenerated(t, 1<<20)
+	if n := h.collectedFrom(t, admin, source); n != 2 {
+		t.Fatalf("the source counts %d messages, want 2", n)
+	}
+
+	reads := func(id int64) []string {
+		prefix := fmt.Sprintf("/api/messages/%d", id)
+		return []string{prefix, prefix + "/content", prefix + "/text", prefix + "/html", prefix + "/attachments/2", prefix + "/original"}
+	}
+	for _, path := range reads(target) {
+		if response, body := h.do(t, http.MethodGet, path, admin); response.StatusCode != http.StatusOK {
+			t.Fatalf("before the deletion GET %s = %d %s, want 200", path, response.StatusCode, body)
+		}
+	}
+
+	// The download has the original open once its headers arrive. The small
+	// buffers hold the rest of the megabyte on the server.
+	request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/messages/%d/original", h.server.URL, large), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin(request)
+	download, err := smallBufferClient().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Body.Close()
+	if download.StatusCode != http.StatusOK {
+		t.Fatalf("the download = %d, want 200", download.StatusCode)
+	}
+
+	keys := map[int64]string{target: "sheet-deletion-key-target", large: "sheet-deletion-key-large"}
+	for id, key := range keys {
+		response, body := h.send(t, http.MethodPost, deletePath(id), strings.NewReader(deleteBody(key)), admin)
+		assertJSONResponse(t, response, body, http.StatusAccepted, deletedSnapshot(key, id))
+	}
+
+	notFound := `{"error":"not_found"}`
+	for _, id := range []int64{target, large} {
+		for _, path := range reads(id) {
+			response, body := h.do(t, http.MethodGet, path, admin)
+			assertJSONResponse(t, response, body, http.StatusNotFound, notFound)
+		}
+	}
+	for _, path := range []string{"/api/messages", "/api/messages/ids"} {
+		response, body := h.do(t, http.MethodGet, path, admin)
+		if ids := listedIDs(t, response, body); !slices.Equal(ids, []int64{kept}) {
+			t.Errorf("GET %s lists %v, want only %d", path, ids, kept)
+		}
+	}
+	for _, path := range []string{"/api/processing-problems", "/api/processing-problems/ids"} {
+		response, body := h.do(t, http.MethodGet, path, admin)
+		if ids := listedIDs(t, response, body); len(ids) != 0 {
+			t.Errorf("GET %s lists %v, want none", path, ids)
+		}
+	}
+	response, body := h.send(t, http.MethodPost, "/api/exports", strings.NewReader(exportBody(target, kept)), admin)
+	assertJSONResponse(t, response, body, http.StatusConflict, fmt.Sprintf(`{"error":"unknown_message","removed_ids":[%d]}`, target))
+
+	if n := h.collectedFrom(t, admin, source); n != 1 {
+		t.Errorf("after the deletion the source counts %d messages, want 1", n)
+	}
+	if after, err := double.Flags(); err != nil || !reflect.DeepEqual(after, mailbox) {
+		t.Errorf("the mailbox went from %v to %v, %v", mailbox, after, err)
+	}
+
+	// The index acknowledges the removal, as the search module would, and
+	// cleanup runs after the administrator has signed out.
+	if response, body := h.do(t, http.MethodDelete, "/api/session", admin); response.StatusCode != http.StatusNoContent {
+		t.Fatalf("sign out = %d %s", response.StatusCode, body)
+	}
+	if err := h.archive.FinishRemovals(t.Context(), []int64{target, large}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.archive.Cleanup(t.Context(), 10); err != nil || n != 2 {
+		t.Fatalf("cleanup = %d, %v; want 2", n, err)
+	}
+	for _, hash := range []string{hashOf(confidential()), hashOf(control)} {
+		_, err := os.Stat(h.blobFile(hash))
+		if deleted := hash == hashOf(confidential()); deleted != errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("blob %s after cleanup: %v", hash[:8], err)
+		}
+	}
+
+	got, err := io.ReadAll(download.Body)
+	if err != nil {
+		t.Fatalf("finish the download: %v", err)
+	}
+	want, err := io.ReadAll(newGenerated(1 << 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the download got %d bytes, want the %d of the original", len(got), len(want))
+	}
+
+	admin = h.signIn(t, "admin@example.test")
+	for id, key := range keys {
+		response, body := h.do(t, http.MethodGet, "/api/operations/"+key, admin)
+		assertJSONResponse(t, response, body, http.StatusOK,
+			fmt.Sprintf(`{"id":%q,"action":"delete","total":1,"done":1,"remaining":0,"original":0,"worker":0,"removed_ids":[%d]}`, key, id))
+	}
+	response, body = h.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d/original", kept), admin)
+	if response.StatusCode != http.StatusOK || body != string(control) {
+		t.Errorf("the control message's original = %d %q, want its bytes", response.StatusCode, body)
+	}
 }

@@ -5,6 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -454,5 +457,66 @@ func TestDeleteAndRecapture(t *testing.T) {
 	if err := f.db.Reader.QueryRow(`SELECT count(*) FROM problem_operation o JOIN problem_item i ON i.operation_id=o.id
  WHERE account_id=1 AND started_at=? AND message_id=? AND outcome='deleted' AND blob IS NULL`, testNow.UnixMilli(), id).Scan(&audit); err != nil || audit != 1 {
 		t.Fatalf("audit %d %v", audit, err)
+	}
+}
+
+// Collecting the same bytes again while a deletion from the message sheet
+// waits for cleanup gives a new message whose original survives, whether the
+// collection or the cleanup comes first. The old ID stays gone, and recovery
+// reports nothing.
+func TestRecollectDuringCleanup(t *testing.T) {
+	for _, cleanupFirst := range []bool{false, true} {
+		t.Run(fmt.Sprint("cleanup first ", cleanupFirst), func(t *testing.T) {
+			f := newFixture(t)
+			f.addSources(t)
+			f.withAccounts(t)
+			ctx := t.Context()
+			body := []byte("Subject: recollected\r\n\r\nbody")
+			meta := CollectedMeta{SourceID: sourceAnna, FolderID: annaInbox}
+			old := f.collectBytes(t, body, meta).(Stored).Message
+			if err := f.archive.DeleteMessage(ctx, "sheet-deletion-key-0001", 1, old.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.archive.FinishRemovals(ctx, []int64{old.ID}); err != nil {
+				t.Fatal(err)
+			}
+			cleanup := func() {
+				t.Helper()
+				if n, err := f.archive.Cleanup(ctx, 10); err != nil || n != 1 {
+					t.Fatalf("cleanup = %d, %v; want 1", n, err)
+				}
+			}
+			if cleanupFirst {
+				cleanup()
+			}
+			again, ok := f.collectBytes(t, body, meta).(Stored)
+			if !ok || again.Outcome != Archived || again.Message.ID == old.ID {
+				t.Fatalf("the second collection = %#v, want a new message", again)
+			}
+			if !cleanupFirst {
+				cleanup()
+			}
+
+			original, err := f.archive.OpenVerified(ctx, again.Message.ID)
+			if err != nil {
+				t.Fatalf("the new message's original: %v", err)
+			}
+			got, err := io.ReadAll(original.File)
+			original.File.Close()
+			if err != nil || !bytes.Equal(got, body) {
+				t.Errorf("the new message's original = %q, %v; want the collected bytes", got, err)
+			}
+			if _, err := f.archive.OpenVerified(ctx, old.ID); !errors.Is(err, ErrNotFound) {
+				t.Errorf("the old ID's original: %v, want ErrNotFound", err)
+			}
+			if n := f.collectedCount(t, sourceAnna); n != 1 {
+				t.Errorf("the source counts %d messages, want 1", n)
+			}
+			if op, err := f.archive.Operation(ctx, "sheet-deletion-key-0001", 1); err != nil || op.Done != 1 {
+				t.Errorf("the deletion = %+v, %v; want done", op, err)
+			}
+			f.assertNoFailures(t)
+			f.recovered(t).assertRecovery(t, 0, 0, 0)
+		})
 	}
 }

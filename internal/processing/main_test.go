@@ -60,7 +60,8 @@ const exitDied = 7
 
 // runBrokenWorker takes each request, then breaks as mode says: hang never
 // answers, die exits, and die-once exits only if no worker has created
-// marker yet, and otherwise answers.
+// marker yet, and otherwise answers. pause creates marker, then answers once
+// marker.go exists, so a test can act while the worker holds a request.
 func runBrokenWorker(mode, marker string) int {
 	in := bufio.NewReader(os.Stdin)
 	for {
@@ -79,6 +80,16 @@ func runBrokenWorker(mode, marker string) int {
 			}
 		case "die":
 			return exitDied
+		case "pause":
+			if err := os.WriteFile(marker, nil, 0o600); err != nil {
+				return workerBadRequest
+			}
+			for {
+				if _, err := os.Stat(marker + ".go"); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 		case "die-once":
 			file, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err == nil {
