@@ -19,7 +19,8 @@
     onimport: () => void;
   } = $props();
 
-  const WARNING = "Only messages with processing problems can be deleted.";
+  // An import can't be undone, so the note says how to remove what it archived.
+  const REMOVING = "To remove an imported message, open it and press Delete.";
 
   // Browser refusals must make clear that nothing was uploaded.
   const REFUSALS: Record<BrowserRefusal, string> = {
@@ -74,7 +75,7 @@
         return undefined;
       case "chosen": {
         const name = displayName(now.file.name).text;
-        return `${name}, ${formatBytes(now.file.size)}. ${WARNING}`;
+        return `${name}, ${formatBytes(now.file.size)}. ${REMOVING}`;
       }
       case "uploading":
         return "Uploading";
@@ -181,17 +182,17 @@
         <span class="pointer">Drop one .eml file here</span>
         <span class="touch">Import one .eml file</span>
       </p>
-      <p class="note">Up to 150 MB. {WARNING}</p>
+      <p class="note">Up to 150 MB. {REMOVING}</p>
     {:else if step.kind === "refused"}
       <!-- Shown again on each refusal, so a second try visibly happened. -->
       {#key step}
         <p class="lead problem">{REFUSALS[step.reason]}</p>
       {/key}
-      <p class="note">Up to 150 MB. {WARNING}</p>
+      <p class="note">Up to 150 MB. {REMOVING}</p>
     {:else}
       <p class="lead"><FileName name={step.file.name} /></p>
       {#if step.kind === "chosen"}
-        <p class="note">{formatBytes(step.file.size)}. {WARNING}</p>
+        <p class="note">{formatBytes(step.file.size)}. {REMOVING}</p>
       {:else if step.kind === "uploading"}
         <div class="note progress">
           <span>Uploading</span>

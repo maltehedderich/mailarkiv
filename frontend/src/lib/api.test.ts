@@ -3796,3 +3796,108 @@ describe("deleteMessage", () => {
     expect(calls[0].init?.method).toBe("GET");
   });
 });
+
+describe("reading an operation's progress", () => {
+  const key = "f10c81f5588445cf9519c21c2f948bba";
+  const deleting = {
+    id: key,
+    action: "delete",
+    total: 1,
+    done: 0,
+    remaining: 0,
+    original: 0,
+    worker: 0,
+    removed_ids: [17],
+  };
+
+  test("reads a pending and a finished deletion by the original key", async () => {
+    for (const done of [0, 1]) {
+      const { fetch, calls } = answer(200, { ...deleting, done });
+      expect(await problemOperation(key, undefined, fetch)).toEqual({
+        kind: "ok",
+        value: {
+          id: key,
+          action: "delete",
+          total: 1,
+          done,
+          remaining: 0,
+          original: 0,
+          worker: 0,
+          removed: [17],
+        },
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toBe("/api/operations/" + key);
+      expect(calls[0].init?.method).toBe("GET");
+      expect(calls[0].init?.body).toBeUndefined();
+      expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  test("only a marked unknown_operation means MailArkiv has no such operation", async () => {
+    expect(
+      await problemOperation(
+        key,
+        undefined,
+        answer(404, { error: "unknown_operation" }).fetch,
+      ),
+    ).toEqual({ kind: "missing" });
+  });
+
+  test("a marked 401 means the session ended", async () => {
+    expect(
+      await problemOperation(
+        key,
+        undefined,
+        answer(401, { error: "no_session" }).fetch,
+      ),
+    ).toEqual({ kind: "session_ended" });
+  });
+
+  // None of these proves the operation's state, so the tab keeps reading the
+  // same key instead of claiming an outcome.
+  test.each([
+    [
+      "a 404 from a proxy",
+      answer(404, { error: "unknown_operation" }, { marked: false }).fetch,
+    ],
+    [
+      "a marked 404 for another reason",
+      answer(404, { error: "not_found" }).fetch,
+    ],
+    ["a marked 500", answer(500, { error: "internal_error" }).fetch],
+    ["a 502 from a proxy", answer(502, "Bad gateway", { marked: false }).fetch],
+    ["an unmarked snapshot", answer(200, deleting, { marked: false }).fetch],
+    ["a 202 instead of 200", answer(202, deleting).fetch],
+    ["a body that isn't JSON", answer(200, "{").fetch],
+    [
+      "another key",
+      answer(200, { ...deleting, id: "other-key-0123456789" }).fetch,
+    ],
+    ["more done than total", answer(200, { ...deleting, done: 2 }).fetch],
+    ["no removed list", answer(200, { ...deleting, removed_ids: null }).fetch],
+    [
+      "a deletion that left a message in the catalog",
+      answer(200, { ...deleting, removed_ids: [] }).fetch,
+    ],
+    [
+      "a deletion with remaining problems",
+      answer(200, { ...deleting, remaining: 1, removed_ids: [] }).fetch,
+    ],
+    [
+      "a deletion with a missing original",
+      answer(200, { ...deleting, original: 1, removed_ids: [] }).fetch,
+    ],
+    [
+      "a deletion with a stopped worker",
+      answer(200, { ...deleting, worker: 1, removed_ids: [] }).fetch,
+    ],
+    ["an unknown action", answer(200, { ...deleting, action: "erase" }).fetch],
+    ["a timeout", failing(timeout)],
+    ["a network error", failing(networkError)],
+  ])("reads %s as unavailable", async (_name, fetch) => {
+    expect(await problemOperation(key, undefined, fetch)).toEqual({
+      kind: "unavailable",
+    });
+  });
+});

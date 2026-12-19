@@ -12,6 +12,7 @@ import {
   startOperation,
 } from "./problems.svelte";
 import { LIST_SCOPE, selection } from "./selection/selection.svelte";
+import { toastsIn } from "./toasts/store.svelte";
 
 vi.mock("$app/navigation", () => ({ refreshAll: vi.fn() }));
 
@@ -167,9 +168,10 @@ test("an uncertain answer follows the same key without a second deletion", async
 
 test.each([
   ["busy", 409, { error: "selection_busy" }],
+  ["stale", 409, { error: "stale_selection", removed_ids: [8] }],
   ["rolled_back", 500, { error: "catalog_write_failed" }],
 ] as const)(
-  "a marked %s refusal ends the operation",
+  "a marked %s refusal says Couldn't delete and ends the operation",
   async (kind, status, body) => {
     vi.useFakeTimers();
     vi.stubGlobal("BroadcastChannel", undefined);
@@ -182,6 +184,9 @@ test.each([
       kind: "refused",
       reason: DELETION_REFUSED[kind],
     });
+    expect(DELETION_REFUSED[kind]).toMatch(/^Couldn't delete\. \S/);
+    // The refusal shows where it was asked for. No toast claims anything.
+    expect(shownOperation()).toBeUndefined();
     expect(storage.has(KEY)).toBe(false);
     expect(problems.busy).toBe(false);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -205,6 +210,335 @@ test("a second deletion waits for the tab's running operation", async () => {
     kind: "refused",
     reason: DELETION_REFUSED.occupied,
   });
+  expect(DELETION_REFUSED.occupied).toMatch(/^Couldn't delete\. \S/);
   expect(fetch).toHaveBeenCalledTimes(1);
+  stop();
+});
+
+/** The tab's operation toast on the page, if one shows. */
+function shownOperation() {
+  const item = toastsIn("page").find(({ key }) => key === "operation");
+  return item?.toast.kind === "operation" ? item.toast : undefined;
+}
+
+/** Every text of the operation toast, to check what it claims. */
+function operationText(): string {
+  const words = shownOperation()?.words;
+  return [words?.word, words?.what, words?.next].join(" ");
+}
+
+/**
+ * Answers the deletion's start and its reads from separate scripts, and
+ * records each request. A script throws to stand for a request that failed.
+ */
+function serve(answers: {
+  post: (key: string) => Response;
+  get: (key: string) => Response;
+}): { method: string; url: string; key: string }[] {
+  const requests: { method: string; url: string; key: string }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<Fetch>(async (input, init) => {
+      const method = init?.method ?? "GET";
+      const url = String(input);
+      const key =
+        method === "POST"
+          ? (JSON.parse(String(init?.body)) as { request_id: string })
+              .request_id
+          : decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
+      requests.push({ method, url, key });
+      return method === "POST" ? answers.post(key) : answers.get(key);
+    }),
+  );
+  return requests;
+}
+
+const networkError = () => {
+  throw new TypeError("Failed to fetch");
+};
+const timeout = () => {
+  throw new DOMException("The operation timed out.", "TimeoutError");
+};
+
+test("a deletion finished before its answer shows Deleted at once and reads nothing more", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  stubStorage();
+  const requests = serve({
+    post: (key) => Response.json(snapshot(key, 1), marked(202)),
+    get: networkError,
+  });
+  const stop = followOperation(vi.fn());
+
+  expect(await startDeletion(8)).toEqual({ kind: "accepted" });
+  expect(shownOperation()).toMatchObject({
+    running: false,
+    words: {
+      tone: "ok",
+      word: "Deleted",
+      what: "1 message permanently deleted.",
+    },
+  });
+  expect(problems.busy).toBe(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(requests).toHaveLength(1);
+  stop();
+});
+
+test("a stalled deletion stays Deleting, points to Status, and reads only its key at a bounded rate", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  stubStorage();
+  const requests = serve({
+    post: (key) => Response.json(snapshot(key, 0), marked(202)),
+    get: (key) => Response.json(snapshot(key, 0), marked(200)),
+  });
+  const stop = followOperation(vi.fn());
+
+  expect(await startDeletion(8)).toEqual({ kind: "accepted" });
+  expect(shownOperation()).toMatchObject({
+    running: true,
+    words: { tone: "neutral", word: "Deleting" },
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  expect(shownOperation()).toMatchObject({
+    running: true,
+    words: { word: "Deleting" },
+  });
+  expect(shownOperation()?.words.next).toMatch(
+    /\bStatus\b.*\bsearch or storage\b/,
+  );
+  const [start, ...reads] = requests;
+  expect(start.method).toBe("POST");
+  expect(reads.length).toBeGreaterThan(0);
+  // One read a second at most, each after the last was answered.
+  expect(reads.length).toBeLessThanOrEqual(60);
+  expect(reads.every(({ method }) => method === "GET")).toBe(true);
+  expect(reads.every(({ url }) => url === "/api/operations/" + start.key)).toBe(
+    true,
+  );
+  expect(problems.busy).toBe(true);
+  stop();
+});
+
+// Each of these leaves the deletion's fate unknown, so the tab claims
+// neither outcome and reads the key it saved before sending.
+test.each([
+  ["a network error", networkError],
+  ["a timeout", timeout],
+  ["a proxy error", () => new Response("Bad gateway", { status: 502 })],
+  [
+    "an acceptance without the marker",
+    (key: string) => Response.json(snapshot(key, 0), { status: 202 }),
+  ],
+  [
+    "a malformed snapshot",
+    (key: string) => Response.json(snapshot(key, 2), marked(202)),
+  ],
+  [
+    "an ambiguous server error",
+    () => Response.json({ error: "internal_error" }, marked(500)),
+  ],
+  [
+    "a rollback without the marker",
+    () => Response.json({ error: "catalog_write_failed" }, { status: 500 }),
+  ],
+])(
+  "%s in answer to the start follows the same key without a second deletion",
+  async (_name, post) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    stubStorage();
+    let reads = 0;
+    const requests = serve({
+      post,
+      get: (key) =>
+        Response.json(snapshot(key, reads++ < 1 ? 0 : 1), marked(200)),
+    });
+    const stop = followOperation(vi.fn());
+
+    expect(await startDeletion(8)).toEqual({ kind: "unknown" });
+    expect(shownOperation()?.running).toBe(true);
+    expect(shownOperation()?.words.tone).toBe("warn");
+    expect(operationText()).not.toMatch(/Delet|Couldn't/);
+    expect(problems.busy).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shownOperation()?.words.word).toBe("Deleting");
+    expect(problems.deleted).toEqual([8]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shownOperation()).toMatchObject({
+      running: false,
+      words: { word: "Deleted" },
+    });
+
+    const [start, ...rest] = requests;
+    expect(start.method).toBe("POST");
+    expect(rest).toEqual([
+      {
+        method: "GET",
+        url: "/api/operations/" + start.key,
+        key: start.key,
+      },
+      {
+        method: "GET",
+        url: "/api/operations/" + start.key,
+        key: start.key,
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(requests).toHaveLength(3);
+    stop();
+  },
+);
+
+// Acceptance is proven, so the toast keeps saying Deleting, and never
+// Deleted, until a read proves the cleanup finished.
+test.each([
+  ["a network error", networkError],
+  ["a timeout", timeout],
+  ["a proxy error", () => new Response("Bad gateway", { status: 502 })],
+  [
+    "a 404 from a proxy",
+    () => Response.json({ error: "unknown_operation" }, { status: 404 }),
+  ],
+  [
+    "a snapshot without the marker",
+    (key: string) => Response.json(snapshot(key, 1), { status: 200 }),
+  ],
+  [
+    "a malformed snapshot",
+    (key: string) => Response.json(snapshot(key, 2), marked(200)),
+  ],
+  [
+    "a server error",
+    () => Response.json({ error: "internal_error" }, marked(500)),
+  ],
+])(
+  "%s while reading progress keeps Deleting and reads the same key again",
+  async (_name, failure) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    stubStorage();
+    let reads = 0;
+    const requests = serve({
+      post: (key) => Response.json(snapshot(key, 0), marked(202)),
+      get: (key) =>
+        reads++ < 3
+          ? failure(key)
+          : Response.json(snapshot(key, 1), marked(200)),
+    });
+    const stop = followOperation(vi.fn());
+
+    expect(await startDeletion(8)).toEqual({ kind: "accepted" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shownOperation()).toMatchObject({
+      running: true,
+      words: { word: "Deleting" },
+    });
+    expect(shownOperation()?.words.what).toMatch(/can't be reached/);
+    expect(operationText()).not.toMatch(/Deleted|Couldn't/);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(shownOperation()).toMatchObject({
+      running: false,
+      words: { word: "Deleted" },
+    });
+    const [start, ...rest] = requests;
+    expect(rest).toHaveLength(4);
+    expect(
+      rest.every(({ method, key }) => method === "GET" && key === start.key),
+    ).toBe(true);
+    stop();
+  },
+);
+
+test("an operation MailArkiv doesn't know asks for a refresh and review, and sends nothing more", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const storage = stubStorage();
+  selection.show(LIST_SCOPE);
+  selection.clear();
+  selection.toggle(8, 10);
+  const requests = serve({
+    post: networkError,
+    get: () => Response.json({ error: "unknown_operation" }, marked(404)),
+  });
+  const stop = followOperation(vi.fn());
+
+  expect(await startDeletion(8)).toEqual({ kind: "unknown" });
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  expect(shownOperation()).toMatchObject({
+    running: false,
+    words: { tone: "warn" },
+  });
+  expect(operationText()).toMatch(/\bRefresh\b.*\breview\b/);
+  expect(operationText()).not.toMatch(/Delet|Couldn't/);
+  expect(requests.map(({ method }) => method)).toEqual(["POST", "GET"]);
+  expect(storage.has(KEY)).toBe(false);
+  expect(problems.busy).toBe(false);
+  expect(selection.has(8)).toBe(true);
+  stop();
+});
+
+test("an ended session hands over to sign-in at the start and while reading, and keeps the key", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const storage = stubStorage();
+  const noSession = () => Response.json({ error: "no_session" }, marked(401));
+  let requests = serve({ post: noSession, get: noSession });
+  const ended = vi.fn();
+  let stop = followOperation(ended);
+
+  expect(await startDeletion(8)).toEqual({ kind: "ended" });
+  expect(ended).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(requests).toHaveLength(1);
+  stop();
+  forgetOperation();
+
+  requests = serve({
+    post: (key) => Response.json(snapshot(key, 0), marked(202)),
+    get: noSession,
+  });
+  stop = followOperation(ended);
+  expect(await startDeletion(8)).toEqual({ kind: "accepted" });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(ended).toHaveBeenCalledTimes(2);
+  expect(requests.map(({ method }) => method)).toEqual(["POST", "GET"]);
+  // The next sign-in reads the same key again.
+  expect(storage.get(KEY)).toBe(requests[0].key);
+  stop();
+});
+
+test("blocked storage still follows the deletion live by its key", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const blocked = () => {
+    throw new DOMException("The operation is insecure.", "SecurityError");
+  };
+  vi.stubGlobal("sessionStorage", {
+    getItem: blocked,
+    setItem: blocked,
+    removeItem: blocked,
+  });
+  let reads = 0;
+  const requests = serve({
+    post: networkError,
+    get: (key) =>
+      Response.json(snapshot(key, reads++ < 1 ? 0 : 1), marked(200)),
+  });
+  const stop = followOperation(vi.fn());
+
+  expect(await startDeletion(8)).toEqual({ kind: "unknown" });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(shownOperation()?.words.word).toBe("Deleting");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(shownOperation()?.words.word).toBe("Deleted");
+  const [start, ...rest] = requests;
+  expect(start.key).toMatch(/^[0-9a-f]{32}$/);
+  expect(rest.map(({ key }) => key)).toEqual([start.key, start.key]);
   stop();
 });

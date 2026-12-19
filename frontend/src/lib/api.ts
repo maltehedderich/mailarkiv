@@ -2613,7 +2613,10 @@ export async function problemOperation(
   if (reply.kind !== "answer")
     return reply.kind === "session_ended" ? reply : { kind: "unavailable" };
   const { body, status } = reply;
-  if (status === 404 && !start) return { kind: "missing" };
+  // Only unknown_operation proves there is no such operation. Any other 404
+  // leaves the outcome unknown, so the tab reads the key again.
+  if (status === 404 && !start && field(body, "error") === "unknown_operation")
+    return { kind: "missing" };
   if (status === 409 && field(body, "error") === "selection_busy")
     return { kind: "busy" };
   if (status === 409 && field(body, "error") === "stale_selection") {
@@ -2694,6 +2697,13 @@ function parseOperation(body: unknown, id: string): ProblemOperation | null {
     !isCount(original) ||
     !isCount(worker) ||
     removed.length + remaining + original + worker > total
+  )
+    return null;
+  // A deletion removes every target in the transaction that accepts it, and
+  // only a retry can leave problems or fail.
+  if (
+    action === "delete" &&
+    (removed.length !== total || remaining + original + worker !== 0)
   )
     return null;
   return { id, action, total, done, remaining, original, worker, removed };

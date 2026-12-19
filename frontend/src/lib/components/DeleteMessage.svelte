@@ -60,6 +60,8 @@
     const outcome = await startDeletion(target.id);
     busy = false;
     if (outcome.kind === "refused") {
+      // Only a confirmed refusal shows here, as Couldn't delete with its
+      // reason, and the dialog stays open for another try.
       refusal = outcome.reason;
       return;
     }

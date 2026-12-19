@@ -29,7 +29,7 @@ const FILE = {
   mimeType: "message/rfc822",
   buffer: CONTENT,
 };
-const WARNING = "Only messages with processing problems can be deleted.";
+const NOTE = "To remove an imported message, open it and press Delete.";
 const SECOND = {
   ...FILE,
   name: "second.eml",
@@ -107,13 +107,15 @@ function result(page: Page) {
   return page.getByRole("region", { name: "Notifications" });
 }
 
-test("choosing a file shows its name, exact size, and the warning, and stores nothing", async ({
+test("choosing a file shows its name, exact size, and how to remove a message, and stores nothing", async ({
   page,
 }) => {
   await signIn(page);
   const imports = countImports(page);
   await expect(importBox(page)).toContainText("Drop one .eml file here");
-  await expect(importBox(page)).toContainText(WARNING);
+  await expect(importBox(page)).toContainText(NOTE);
+  // Any message can be deleted, not only those on Processing problems.
+  await expect(importBox(page)).not.toContainText("processing problems");
   await expect(importButton(page)).toBeDisabled();
   // The dialog takes one file, so only a drop can bring several.
   await expect(page.getByLabel("Choose a file")).toHaveJSProperty(
@@ -125,7 +127,7 @@ test("choosing a file shows its name, exact size, and the warning, and stores no
 
   await expect(importBox(page)).toContainText("synthetic.eml");
   await expect(importBox(page)).toContainText(`${CONTENT.length} bytes`);
-  await expect(importBox(page)).toContainText(WARNING);
+  await expect(importBox(page)).toContainText(NOTE);
   await expect(importButton(page)).toBeEnabled();
   // The choice alone sends nothing: the list, read after it, is still empty.
   await openMessages(page);
@@ -161,7 +163,7 @@ test("an import shows progress, then a separate storing state, takes one submiss
   await test.step("choosing a file is heard and moves neither button", async () => {
     await page.getByLabel("Choose a file").setInputFiles(FILE);
     await expect(said).toHaveText(
-      `synthetic.eml, ${CONTENT.length} bytes. ${WARNING}`,
+      `synthetic.eml, ${CONTENT.length} bytes. ${NOTE}`,
     );
     await expectSameLayout();
 

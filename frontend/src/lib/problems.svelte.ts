@@ -7,12 +7,17 @@ import {
 } from "#lib/api.js";
 import { selection } from "#lib/selection/selection.svelte.js";
 import { dismissToast, showToast } from "#lib/toasts/store.svelte.js";
+import type { ToastWords } from "#lib/toasts/words.js";
 import { POLL_MS } from "#lib/export/poll.js";
 
 const key = "mailarkiv:problem-operation";
+/** The wait before reading again after an answer that proved nothing. */
+const RETRY_MS = 5_000;
 let timer: ReturnType<typeof setTimeout>;
 let current = "";
 let lastRemoved = 0;
+/** The last snapshot read for the current key, which proves acceptance. */
+let known: ProblemOperation | null = null;
 let channel: BroadcastChannel | undefined;
 let ended: () => void;
 export const problems = $state({
@@ -25,6 +30,7 @@ export const problems = $state({
 function remember(id: string) {
   current = id;
   lastRemoved = 0;
+  known = null;
   try {
     if (id) sessionStorage.setItem(key, id);
     else sessionStorage.removeItem(key);
@@ -53,6 +59,7 @@ export function followOperation(onEnded: () => void) {
       reconcile(data.removed, data.action);
     };
   }
+  known = null;
   try {
     current = sessionStorage.getItem(key) ?? "";
   } catch {
@@ -74,37 +81,53 @@ export function followOperation(onEnded: () => void) {
 async function poll(id: string) {
   const result = await problemOperation(id);
   if (id !== current) return;
-  if (result.kind === "session_ended") {
-    ended();
-    return;
+  switch (result.kind) {
+    case "session_ended":
+      ended();
+      return;
+    case "missing":
+      // The start may never have reached MailArkiv, or it rolled back. Only
+      // the messages themselves can tell, so the administrator looks first.
+      forgetOperation();
+      showToast({
+        kind: "operation",
+        running: false,
+        words: {
+          tone: "warn",
+          word: "Operation not found",
+          what: "MailArkiv has no record of the last deletion or retry from this tab.",
+          next: "Refresh the page and review the messages before trying again.",
+        },
+      });
+      return;
+    case "ok":
+      accept(result.value);
+      return;
   }
-  if (result.kind === "missing") {
-    forgetOperation();
-    showToast({
-      kind: "operation",
-      running: false,
-      words: {
-        tone: "warn",
-        word: "Operation not found",
-        what: "Refresh the list and review your selection before trying again.",
-      },
-    });
-    return;
-  }
-  if (result.kind === "ok") {
-    accept(result.value);
-    return;
-  }
+  unanswered(id);
+}
+
+/**
+ * Nothing proved the operation's state, so the toast claims no outcome the
+ * tab hasn't read, and the same key is read again. Nothing is sent again.
+ */
+function unanswered(id: string, wait = RETRY_MS) {
   showToast({
     kind: "operation",
     running: true,
-    words: {
-      tone: "warn",
-      word: "Checking progress",
-      what: "MailArkiv couldn't read the result. Trying again.",
-    },
+    words:
+      known === null
+        ? {
+            tone: "warn",
+            word: "Unconfirmed",
+            what: "MailArkiv hasn't confirmed whether the operation started. Checking again.",
+          }
+        : {
+            ...progressWords(known),
+            what: "MailArkiv can't be reached, so progress can't be shown. Checking again.",
+          },
   });
-  timer = setTimeout(() => void poll(id), 5000);
+  timer = setTimeout(() => void poll(id), wait);
 }
 
 function reconcile(removed: number[], action: ProblemAction) {
@@ -115,20 +138,37 @@ function reconcile(removed: number[], action: ProblemAction) {
   void refreshAll();
 }
 
-function accept(op: ProblemOperation) {
+/**
+ * A deletion says Deleting from acceptance, when its messages left the
+ * catalog, and Deleted only once their index entries and originals are gone.
+ */
+function progressWords(op: ProblemOperation): ToastWords {
   const finished = op.done === op.total;
-  problems.busy = !finished;
-  const failed = op.original + op.worker;
   const count = op.total + " message" + (op.total === 1 ? "" : "s");
-  const what =
-    op.action === "delete"
-      ? undefined
-      : op.removed.length +
-        " cleared, " +
-        op.remaining +
-        " still have problems, " +
-        failed +
-        " failed.";
+  if (op.action === "delete") {
+    return finished
+      ? { tone: "ok", word: "Deleted", what: count + " permanently deleted." }
+      : {
+          tone: "neutral",
+          word: "Deleting",
+          what: op.done + " of " + op.total + " complete.",
+          next: "If this stops, check Status for search or storage failures.",
+          fraction: op.done / op.total,
+        };
+  }
+  if (!finished) {
+    return {
+      tone: "neutral",
+      word: "Retrying processing",
+      what:
+        op.done +
+        " of " +
+        op.total +
+        " complete. Check Status if progress stops.",
+      fraction: op.done / op.total,
+    };
+  }
+  const failed = op.original + op.worker;
   const next = [
     op.original ? "Restore unavailable originals and retry." : "",
     op.worker ? "A worker stopped. Retry processing." : "",
@@ -136,33 +176,28 @@ function accept(op: ProblemOperation) {
   ]
     .filter(Boolean)
     .join(" ");
+  return {
+    tone: failed ? "warn" : "ok",
+    word: count + " reprocessed.",
+    what:
+      op.removed.length +
+      " cleared, " +
+      op.remaining +
+      " still have problems, " +
+      failed +
+      " failed.",
+    next: next || undefined,
+  };
+}
+
+function accept(op: ProblemOperation) {
+  known = op;
+  const finished = op.done === op.total;
+  problems.busy = !finished;
   showToast({
     kind: "operation",
     running: !finished,
-    words: finished
-      ? {
-          tone: failed ? "warn" : "ok",
-          word:
-            count +
-            (op.action === "delete"
-              ? " permanently deleted."
-              : " reprocessed."),
-          what,
-          next: next || undefined,
-        }
-      : {
-          tone: "neutral",
-          word:
-            op.action === "delete"
-              ? "Deleting messages"
-              : "Retrying processing",
-          what:
-            op.done +
-            " of " +
-            op.total +
-            " complete. Check Status if progress stops.",
-          fraction: op.done / op.total,
-        },
+    words: progressWords(op),
   });
   if (finished || op.removed.length !== lastRemoved) {
     lastRemoved = op.removed.length;
@@ -188,12 +223,7 @@ function begin(): string {
 
 /** The answer didn't prove either outcome, so the tab reads the key instead. */
 function follow(id: string) {
-  showToast({
-    kind: "operation",
-    running: true,
-    words: { tone: "warn", word: "Checking whether the operation started" },
-  });
-  timer = setTimeout(() => void poll(id), POLL_MS);
+  unanswered(id, POLL_MS);
 }
 
 export async function startOperation(action: ProblemAction, ids: number[]) {
@@ -234,14 +264,15 @@ export type DeletionOutcome =
   | { kind: "refused"; reason: string }
   | { kind: "ended" };
 
+/** Why a refused deletion changed nothing, and when to try again. */
 export const DELETION_REFUSED = {
   occupied:
-    "Another deletion or retry is still running in this tab, so nothing was deleted. Wait for it to finish, then try again.",
+    "Couldn't delete. Another deletion or retry from this tab is still running. Wait for it to finish, then try again.",
   stale:
-    "This message is no longer in the archive, so nothing was deleted. Close it and review the list.",
-  busy: "An export or processing is using this message, so nothing was deleted. Wait for it to finish, then try again.",
+    "Couldn't delete. This message is no longer in the archive. Close it and review the list.",
+  busy: "Couldn't delete. An export or processing is using this message. Wait for it to finish, then try again.",
   rolled_back:
-    "MailArkiv couldn't save the deletion, so nothing was deleted. Try again. If this repeats, check the server log.",
+    "Couldn't delete. MailArkiv couldn't save the deletion, so nothing changed. Try again. If this repeats, check the server log.",
 } as const;
 
 export async function startDeletion(

@@ -190,10 +190,14 @@
           {#if words.fraction !== undefined}
             {@const percent = Math.floor(words.fraction * 100)}
             <div class="progress">
+              <!-- An operation's bar is named by its state word, such as
+                   Deleting, so it isn't heard as a download. -->
               <div
                 class="bar"
                 role="progressbar"
-                aria-label="Download"
+                aria-label={toast.kind === "operation"
+                  ? words.word
+                  : "Download"}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent}
