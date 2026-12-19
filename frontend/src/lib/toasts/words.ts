@@ -28,6 +28,11 @@ export interface ToastWords {
    * toast about no file leaves it out.
    */
   name?: string | null;
+  /**
+   * The message the toast is about, by its subject or the name its
+   * confirmation showed. Shown as untrusted text, cut at its end.
+   */
+  subject?: string;
   /** The stored size, after the name. */
   size?: number;
   /** What happened, in `--text-2`. */

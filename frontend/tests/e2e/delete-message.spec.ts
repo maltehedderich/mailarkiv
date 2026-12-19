@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { importRead } from "./support/archive";
+import { importRead, readMail } from "./support/archive";
 import {
   startServer,
   type ServerOptions,
@@ -145,9 +145,20 @@ test("deletes a processed search hit from its sheet and keeps the rest of the se
   await expect(dialog).toContainText("anna@example.test");
   await expect(dialog).toContainText("10 Nov 2026");
   await expect(dialog).toContainText(`${ERASE.length} B`);
-  await expect(dialog).toContainText("This cannot be undone.");
-  await expect(dialog).toContainText("Earlier backups keep a copy");
-  await expect(dialog).toContainText("archives it again");
+  await expect(dialog).toContainText("This can't be undone.");
+  await expect(dialog).toContainText(
+    "Download the original first if you need a copy.",
+  );
+  await expect(dialog).toContainText(
+    "Backups made before now keep a copy until they rotate out.",
+  );
+  await expect(dialog).toContainText("archives it as a new message.");
+  // A screen reader hears which message before the consequences, with the
+  // sender said once under its From label.
+  await expect(dialog).toHaveAccessibleDescription(
+    /^Subject\s*Erase me\s*From\s*Anna Schmidt\s*anna@example\.test\s*Date\s*10 Nov 2026.*MailArkiv deletes/,
+  );
+  await expect(dialog).not.toHaveAccessibleDescription(/From\W*From/);
 
   // Escape and Cancel change nothing, and focus goes back to Delete.
   const deletions = countDeletions(page);
@@ -235,7 +246,10 @@ test("deletes messages whose preview fails, named from their capture", async ({
     await expect(remove).toBeEnabled();
     await remove.click();
     const dialog = confirmation(page);
-    await expect(dialog).toContainText(name);
+    // Labelled as its history labels where it came from.
+    await expect(dialog).toHaveAccessibleDescription(
+      new RegExp(`^Imported from\\s*${name.replace(".", "\\.")}`),
+    );
     await expect(dialog).toContainText("Archived");
     await expect(dialog).toContainText(`${content.length} B`);
     await dialog.getByRole("button", { name: /Permanently delete/ }).click();
@@ -266,7 +280,8 @@ test("the confirmation stays with the message it names", async ({ page }) => {
   await settledSheet(sheet);
   const remove = sheet.getByRole("button", { name: "Delete", exact: true });
 
-  // The next message's reply is held, so Delete waits for it to arrive.
+  // The next message's reply is held, so Delete waits for it to arrive. It
+  // stays focusable meanwhile, so J pressed on it keeps focus in the sheet.
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route(
@@ -276,11 +291,16 @@ test("the confirmation stays with the message it names", async ({ page }) => {
       await route.continue();
     },
   );
-  await sheet.getByRole("button", { name: "Next message" }).click();
-  await expect(remove).toBeDisabled();
+  await remove.focus();
+  await page.keyboard.press("j");
+  await expect(remove).toHaveAttribute("aria-disabled", "true");
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirmation(page)).toBeHidden();
   release();
   await settledSheet(sheet);
   await expect(remove).toBeEnabled();
+  await expect(remove).toBeFocused();
   await remove.click();
   await expect(confirmation(page)).toContainText("Keep me");
 
@@ -311,7 +331,8 @@ function notification(page: Page): Locator {
     .getByRole("region", { name: "Notifications" })
     .getByRole("listitem")
     .filter({
-      hasText: /\b(Unconfirmed|Deleting|Deleted|Operation not found)\b/,
+      hasText:
+        /\b(Unconfirmed|Deleting|Deleted|Deletion not found|Operation not found)\b/,
     });
 }
 
@@ -390,16 +411,25 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
   await expect(confirmation(page)).toBeHidden();
   await expect(sheet).toBeVisible();
   await expect(said).toContainText("Unconfirmed");
+  await expect(said).toContainText("Erase me");
+  await expect(said).toContainText(
+    "MailArkiv hasn't confirmed whether the deletion started.",
+  );
   await expect(said).not.toContainText(/Delet|Couldn't/);
 
-  // Reading the saved key finds the deletion accepted.
+  // Reading the saved key finds the deletion accepted. The row that takes
+  // the deleted one's place gets focus.
   release();
   await expect(sheet).toBeHidden();
   await expect(
-    page.getByRole("heading", { level: 1, name: "Messages" }),
+    list(page).getByRole("link", { name: "Open Keep me", exact: true }),
   ).toBeFocused();
   await expect(said).toContainText("Deleting");
-  await expect(said).toContainText("0 of 1 complete.");
+  // One message has no count of done or bar, and is named while the tab
+  // holds its name.
+  await expect(said).toContainText("Erase me");
+  await expect(said).not.toContainText("0 of 1");
+  await expect(said.getByRole("progressbar")).toHaveCount(0);
   await expect(said).toContainText(
     "If this stops, check Status for search or storage failures.",
   );
@@ -413,6 +443,31 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
     page.getByText("Search is removing deleted messages."),
   ).toBeVisible();
 
+  // While it runs, the tab can't start another. The confirmation says so as
+  // it opens, without claiming a failed try, and Permanently delete stays
+  // off but focusable. Nothing is typed after this, because the sheet closes
+  // by going back, and the list's saved search form returns once that lands.
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await list(page)
+    .getByRole("link", { name: /Keep me/ })
+    .click();
+  await settledSheet(sheet);
+  await sheet.getByRole("button", { name: "Delete", exact: true }).click();
+  const waiting = confirmation(page);
+  await expect(waiting.getByRole("status")).toHaveText(
+    "Another deletion or retry from this tab is still running. Wait for it to finish, then delete this message.",
+  );
+  await expect(waiting).toHaveAccessibleDescription(/still running/);
+  const blocked = waiting.getByRole("button", { name: "Permanently delete" });
+  await expect(blocked).toHaveAttribute("aria-disabled", "true");
+  await blocked.focus();
+  await page.keyboard.press("Enter");
+  await expect(waiting).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(waiting).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+
   await openStatus(page);
   await expect(processing(page)).toContainText("1 pending deletion.");
   await expect(processing(page)).toContainText(
@@ -420,10 +475,12 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
   );
   await expect(said).toContainText("Deleting");
 
-  // A reload follows the same deletion by its saved key.
+  // A reload follows the same deletion by its saved key. The tab no longer
+  // holds the message's name, so it counts it instead.
   await page.reload();
   await expect(said).toContainText("Deleting");
-  await expect(said).toContainText("0 of 1 complete.");
+  await expect(said).toContainText("1 message is being deleted.");
+  await expect(said).not.toContainText("Erase me");
 
   // The original's folder is read-only, so storage cleanup fails and waits.
   const folder = dirname(blobPath(ERASE));
@@ -441,7 +498,7 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
     }).toPass({ timeout: 60_000 });
     await expect(processing(page)).toContainText("1 pending deletion.");
     await expect(said).toContainText("Deleting");
-    await expect(said).toContainText("0 of 1 complete.");
+    await expect(said).toContainText("1 message is being deleted.");
   } finally {
     await chmod(folder, 0o700);
   }
@@ -503,9 +560,10 @@ test("deletes by keyboard at 360 px from a direct link whose preview failed", as
   ).toBeFocused();
   await page.keyboard.press("Enter");
 
+  // The row that takes the deleted one's place gets focus.
   await expect(sheet).toBeHidden();
   await expect(
-    page.getByRole("heading", { level: 1, name: "Messages" }),
+    list(page).getByRole("link", { name: "Open Keep me", exact: true }),
   ).toBeFocused();
   const said = notification(page);
   await expect(said).toContainText("Deleted", { timeout: 30_000 });
@@ -523,6 +581,141 @@ test("deletes by keyboard at 360 px from a direct link whose preview failed", as
   await page.keyboard.press("Enter");
   await expect(said).toHaveCount(0);
   await expect(page.locator("body")).not.toBeFocused();
+});
+
+/** A message with its own subject and date, so the list orders it. */
+function dated(
+  subject: string,
+  hour: number,
+): { name: string; content: Buffer } {
+  return {
+    name: `${subject.toLowerCase()}.eml`,
+    content: Buffer.from(
+      `From: ben@example.test\r\nTo: archive@example.test\r\nSubject: ${subject}\r\n` +
+        `Date: Tue, 10 Nov 2026 ${String(hour).padStart(2, "0")}:00:00 +0000\r\n\r\n${subject}\r\n`,
+    ),
+  };
+}
+
+test("after a deletion, the row that takes the message's place gets focus", async ({
+  page,
+}) => {
+  await start();
+  await signIn(page, server);
+  const malformed = new URL(
+    "../../../internal/mailparse/testdata/malformed/",
+    import.meta.url,
+  );
+  await importRead(page, server, [
+    dated("First", 9),
+    dated("Second", 8),
+    dated("Third", 7),
+    await readMail(malformed, "cut-off.eml"),
+    await readMail(malformed, "broken-base64.eml"),
+  ]);
+  const said = notification(page);
+
+  async function remove(rows: Locator, name: string) {
+    await rows.getByRole("link", { name: `Open ${name}`, exact: true }).click();
+    const sheet = messageSheet(page);
+    await settledSheet(sheet);
+    await sheet.getByRole("button", { name: "Delete", exact: true }).click();
+    await confirmation(page)
+      .getByRole("button", { name: "Permanently delete" })
+      .click();
+    await expect(sheet).toBeHidden();
+  }
+
+  // A middle row's place goes to the row below it.
+  await page.goto(`${server.origin}/`);
+  const messages = list(page);
+  await expect(messages.getByRole("listitem")).toHaveCount(5);
+  await remove(messages, "Second");
+  await expect(
+    messages.getByRole("link", { name: "Open Third", exact: true }),
+  ).toBeFocused();
+  await expect(messages.getByRole("listitem")).toHaveCount(4);
+  await expect(said).toContainText("Deleted", { timeout: 30_000 });
+
+  // On Processing problems too, where the last row's place goes to the row
+  // above it.
+  await page.goto(`${server.origin}/problems`);
+  const problems = page.getByRole("list", { name: "Processing problems" });
+  await expect(problems.getByRole("listitem")).toHaveCount(2);
+  await remove(problems, "Bericht mit kaputtem Anhang");
+  await expect(
+    problems.getByRole("link", { name: "Open Abgeschnitten", exact: true }),
+  ).toBeFocused();
+  await expect(problems.getByRole("listitem")).toHaveCount(1);
+});
+
+test("at 360 px the sheet's toolbar fits a seven-digit place beside Delete", async ({
+  page,
+}) => {
+  await start();
+  await page.setViewportSize({ width: 360, height: 780 });
+  await signIn(page, server);
+  const ids = await importRead(page, server, [
+    { name: "erase.eml", content: ERASE },
+    { name: "keep.eml", content: KEEP },
+  ]);
+  // The list answers as the last page of 5,000,000 messages.
+  await page.route("**/api/messages*", async (route) => {
+    const real = await route.fetch();
+    const body = (await real.json()) as { page_size: number };
+    const total = 5_000_000;
+    await route.fulfill({
+      response: real,
+      json: { ...body, total, page: Math.ceil(total / body.page_size) },
+    });
+  });
+  await page.goto(`${server.origin}/?open=${ids.get("keep.eml")}`);
+  const sheet = messageSheet(page);
+  await settledSheet(sheet);
+  // Boxes are final once the sheet has slid in.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  );
+
+  // The number shows alone and whole, and screen readers still hear the
+  // total.
+  const place = sheet.getByText(/^Message [\d,]+ of [\d,]+$/);
+  await expect(place).toHaveText(/^Message \d,\d{3},\d{3} of 5,000,000$/);
+  const widths = await place.evaluate((element) => {
+    const number = Array.from(element.childNodes).find(
+      (node) =>
+        node.nodeType === Node.TEXT_NODE && /\d/.test(node.textContent ?? ""),
+    );
+    const range = document.createRange();
+    range.selectNodeContents(number!);
+    return {
+      number: range.getBoundingClientRect().width,
+      shown: element.getBoundingClientRect().width,
+    };
+  });
+  expect(widths.number).toBeGreaterThan(0);
+  expect(widths.number).toBeLessThanOrEqual(widths.shown + 0.5);
+  await expectNoSidewaysScroll(page, "the sheet at 360 px");
+
+  // Close stays on screen, and the buttons keep at least 8 px between them.
+  const boxes = await Promise.all(
+    ["History", "Download original", "Delete", "Close"].map(async (name) => {
+      const box = await sheet
+        .getByRole("button", { name, exact: true })
+        .boundingBox();
+      return box!;
+    }),
+  );
+  const close = boxes.at(-1)!;
+  expect(close.x + close.width).toBeLessThanOrEqual(360);
+  for (let index = 1; index < boxes.length; index++) {
+    const before = boxes[index - 1];
+    expect(boxes[index].x - (before.x + before.width)).toBeGreaterThanOrEqual(
+      8,
+    );
+  }
 });
 
 test("a proven rollback says Couldn't delete, and an unknown operation asks for a review", async ({
@@ -563,11 +756,15 @@ test("a proven rollback says Couldn't delete, and an unknown operation asks for 
   await confirm.click();
   await expect(dialog).toBeHidden();
   const said = notification(page);
-  await expect(said).toContainText("Operation not found");
+  await expect(said).toContainText("Deletion not found");
+  await expect(said).toContainText("Erase me");
   await expect(said).toContainText(
-    "Refresh the page and review the messages before trying again.",
+    "MailArkiv has no record of this deletion. The message may still be in the archive.",
   );
-  await expect(said).not.toContainText(/Deleted|Couldn't/);
+  await expect(said).toContainText(
+    "Refresh the page and review the message before trying again.",
+  );
+  await expect(said).not.toContainText(/Deleting|Deleted|Couldn't/);
   await expect(sheet).toBeVisible();
   expect(
     (
@@ -576,4 +773,58 @@ test("a proven rollback says Couldn't delete, and an unknown operation asks for 
       )
     ).status(),
   ).toBe(200);
+});
+
+test("a message deleted elsewhere can't be confirmed again", async ({
+  page,
+}) => {
+  await start();
+  await signIn(page, server);
+  const ids = await importRead(page, server, [
+    { name: "erase.eml", content: ERASE },
+  ]);
+  await page.goto(`${server.origin}/?open=${ids.get("erase.eml")}`);
+  const sheet = messageSheet(page);
+  await settledSheet(sheet);
+  await sheet.getByRole("button", { name: "Delete", exact: true }).click();
+  const dialog = confirmation(page);
+  await expect(dialog).toBeVisible();
+
+  // Another tab deletes it while this confirmation is open.
+  const answer = await page.request.post(
+    `${server.origin}/api/messages/${ids.get("erase.eml")}/delete`,
+    { data: { request_id: "deleted-in-another-tab" } },
+  );
+  expect(answer.status()).toBe(202);
+  const deletions = countDeletions(page);
+  const confirm = dialog.getByRole("button", { name: "Permanently delete" });
+  await confirm.click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "This message is no longer in the archive.",
+  );
+
+  // Nothing is left to delete, so only Close acts.
+  await expect(confirm).toHaveAttribute("aria-disabled", "true");
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
+  expect(deletions.sent).toBe(1);
+  await expect(dialog.getByRole("status")).toContainText(
+    "Close the message and review the list.",
+  );
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+
+  // The sheet has read the message again and shows that it's gone, with
+  // its actions off. Focus stays in the sheet, on its Close.
+  await expect(sheet).toContainText("This message isn't in the archive.");
+  await expect(
+    sheet.getByRole("button", { name: "Delete", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    sheet.getByRole("button", { name: "History", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    sheet.getByRole("button", { name: "Close", exact: true }),
+  ).toBeFocused();
 });

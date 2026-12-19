@@ -759,8 +759,10 @@ When MailArkiv refuses a deletion, nothing changes, and the confirmation stays o
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | An export or processing is using this message            | An export that waits for the browser or is sending holds its messages, and so does an unfinished retry. Wait, then try again |
 | Another deletion or retry from this tab is still running | A tab follows one at a time. Wait until its notification shows the outcome                                                   |
-| This message is no longer in the archive                 | It was deleted already, for example in another tab. Close it and review the list                                             |
+| This message is no longer in the archive                 | It was deleted already, for example in another tab. Close the message and review the list                                    |
 | MailArkiv couldn't save the deletion                     | The catalog write failed and rolled back. Try again. If this repeats, check the server log                                   |
+
+While another deletion or retry from this tab is running, the confirmation says so as it opens, and **Permanently delete** stays off until it ends. Once MailArkiv says the message is no longer in the archive, the confirmation offers only **Close**, and the sheet behind it shows that the message isn't in the archive.
 
 A selection in another tab can still hold a deleted message. **Export** then downloads nothing and says how many selected messages are no longer in the archive. It removes only those from the selection and keeps the others selected. Press **Export** again to export them. MailArkiv never exports part of a selection without a new press of Export.
 
@@ -775,7 +777,10 @@ A notification follows the deletion on every screen:
 | Unconfirmed         | No answer arrived, or the answer wasn't MailArkiv's, so the deletion may or may not have started. The page asks MailArkiv by the request key it saved before sending, and sends nothing again |
 | Deleting            | MailArkiv accepted the deletion, and the message is gone from the archive. Its search entry or stored original is still being removed                                                         |
 | Deleted             | The search entry and the stored original are gone too. A deletion that finished before its answer arrived shows Deleted at once                                                               |
-| Operation not found | MailArkiv has no record of the deletion, so it may never have arrived. Refresh the page and check whether the message is still there before you delete it again                               |
+| Deletion not found  | MailArkiv has no record of the deletion, so it may never have arrived. Refresh the page and check whether the message is still there before you delete it again                               |
+| Operation not found | The same, after a reload, or for a deletion or retry of a selection on Processing problems                                                                                                    |
+
+A deletion from the message sheet names the message in its notification. The tab keeps that name in memory only, so after a reload the notification counts the message instead.
 
 While MailArkiv can't be reached, the notification keeps its state, says it can't show progress, and keeps asking. After a reload, the tab follows the same deletion again, unless the browser blocks site storage. Closing the tab, signing out, or restarting the server doesn't stop a deletion: the server finishes accepted work and resumes unfinished cleanup at the next start.
 

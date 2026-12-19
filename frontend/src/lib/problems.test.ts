@@ -467,19 +467,174 @@ test("an operation MailArkiv doesn't know asks for a refresh and review, and sen
   });
   const stop = followOperation(vi.fn());
 
-  expect(await startDeletion(8)).toEqual({ kind: "unknown" });
+  expect(await startDeletion(8, "Erase me")).toEqual({ kind: "unknown" });
   await vi.advanceTimersByTimeAsync(60_000);
 
   expect(shownOperation()).toMatchObject({
     running: false,
-    words: { tone: "warn" },
+    words: {
+      tone: "warn",
+      word: "Deletion not found",
+      subject: "Erase me",
+      what: "MailArkiv has no record of this deletion. The message may still be in the archive.",
+      next: "Refresh the page and review the message before trying again.",
+    },
   });
-  expect(operationText()).toMatch(/\bRefresh\b.*\breview\b/);
-  expect(operationText()).not.toMatch(/Delet|Couldn't/);
+  expect(operationText()).not.toMatch(/Deleting|Deleted|Couldn't/);
   expect(requests.map(({ method }) => method)).toEqual(["POST", "GET"]);
   expect(storage.has(KEY)).toBe(false);
   expect(problems.busy).toBe(false);
   expect(selection.has(8)).toBe(true);
+  stop();
+});
+
+test("an unknown operation from Processing problems keeps the wording for any operation", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  stubStorage();
+  serve({
+    post: networkError,
+    get: () => Response.json({ error: "unknown_operation" }, marked(404)),
+  });
+  const stop = followOperation(vi.fn());
+
+  await startOperation("delete", [8, 9]);
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  expect(shownOperation()?.words).toEqual({
+    tone: "warn",
+    word: "Operation not found",
+    what: "MailArkiv has no record of the last deletion or retry from this tab.",
+    next: "Refresh the page and review the messages before trying again.",
+  });
+  stop();
+});
+
+test.each([
+  ["a sheet deletion", () => startDeletion(8), "deletion"],
+  [
+    "a deletion of a selection",
+    () => startOperation("delete", [8]),
+    "deletion",
+  ],
+  ["a retry", () => startOperation("retry", [8]), "retry"],
+] as const)(
+  "an unconfirmed start of %s says what the tab started",
+  async (_name, begin, noun) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    stubStorage();
+    serve({ post: networkError, get: networkError });
+    const stop = followOperation(vi.fn());
+
+    await begin();
+    expect(shownOperation()?.words).toEqual({
+      tone: "warn",
+      word: "Unconfirmed",
+      what: `MailArkiv hasn't confirmed whether the ${noun} started. Checking again.`,
+    });
+    stop();
+  },
+);
+
+test("after a reload, an unconfirmed operation could be either kind", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const storage = stubStorage();
+  storage.set(KEY, "0123456789abcdef0123456789abcdef");
+  serve({ post: networkError, get: networkError });
+
+  const stop = followOperation(vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(shownOperation()?.words.what).toBe(
+    "MailArkiv hasn't confirmed whether the deletion or retry started. Checking again.",
+  );
+  stop();
+});
+
+test("a sheet deletion names its message while the tab holds the name, and never stores it", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const storage = stubStorage();
+  let reads = 0;
+  serve({
+    post: (key) => Response.json(snapshot(key, 0), marked(202)),
+    get: (key) =>
+      Response.json(snapshot(key, reads++ < 1 ? 0 : 1), marked(200)),
+  });
+  let stop = followOperation(vi.fn());
+
+  // One message has no count of done and no bar.
+  expect(await startDeletion(8, "Erase me")).toEqual({ kind: "accepted" });
+  expect(shownOperation()?.words).toEqual({
+    tone: "neutral",
+    word: "Deleting",
+    subject: "Erase me",
+    next: "If this stops, check Status for search or storage failures.",
+  });
+  expect([...storage.values()].join(" ")).not.toContain("Erase me");
+
+  // A reload keeps only the key, so the toast counts the message instead.
+  stop();
+  stop = followOperation(vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(shownOperation()?.words).toEqual({
+    tone: "neutral",
+    word: "Deleting",
+    what: "1 message is being deleted.",
+    next: "If this stops, check Status for search or storage failures.",
+  });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(shownOperation()?.words).toEqual({
+    tone: "ok",
+    word: "Deleted",
+    what: "1 message permanently deleted.",
+  });
+  stop();
+});
+
+test("a finished sheet deletion names its message beside Deleted", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  stubStorage();
+  serve({
+    post: (key) => Response.json(snapshot(key, 1), marked(202)),
+    get: networkError,
+  });
+  const stop = followOperation(vi.fn());
+
+  expect(await startDeletion(8, "Erase me")).toEqual({ kind: "accepted" });
+  expect(shownOperation()?.words).toEqual({
+    tone: "ok",
+    word: "Deleted",
+    subject: "Erase me",
+    what: "1 message permanently deleted.",
+  });
+  stop();
+});
+
+test("a selection's deletion keeps its count of done and its bar", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  stubStorage();
+  serve({
+    post: (key) =>
+      Response.json(
+        { ...snapshot(key, 1), total: 4, removed_ids: [8, 9, 10, 11] },
+        marked(202),
+      ),
+    get: networkError,
+  });
+  const stop = followOperation(vi.fn());
+
+  await startOperation("delete", [8, 9, 10, 11]);
+  expect(shownOperation()?.words).toEqual({
+    tone: "neutral",
+    word: "Deleting",
+    what: "1 of 4 complete.",
+    next: "If this stops, check Status for search or storage failures.",
+    fraction: 0.25,
+  });
   stop();
 });
 

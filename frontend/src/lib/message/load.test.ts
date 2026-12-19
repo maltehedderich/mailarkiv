@@ -123,8 +123,14 @@ function server(status: number, content: unknown): string[] {
 }
 
 const FROM_HISTORY = {
+  parsed: false,
   subject: null,
-  entry: "second.eml",
+  entry: {
+    sourceType: "manual_import",
+    observedAt: "2026-11-08T09:10:04.123Z",
+    accountEmail: "admin@example.test",
+    fileName: "second.eml",
+  },
   sender: null,
   date: "2026-11-06T15:50:52.123Z",
   dateIsArchiveTime: true,
@@ -162,6 +168,7 @@ test("a processed message is named by its own fields without its history", async
   expect(asked).not.toContain("/api/messages/17");
   if (result.kind !== "loaded") throw new Error(result.kind);
   expect(identify(result.message, null)).toEqual({
+    parsed: true,
     subject: "Quartalsbericht",
     entry: null,
     sender: { name: "Anna Schmidt", address: "anna@example.test", more: 1 },
@@ -196,12 +203,45 @@ test("a failed read with its row still names the message from the row", async ()
     },
   };
   expect(identify(result.message, row)).toEqual({
+    parsed: true,
     subject: "From the row",
-    entry: "row.eml",
+    entry: null,
     sender: row.sender,
     date: row.listDate,
     dateIsArchiveTime: false,
     size: 99,
+  });
+
+  // A row processing hasn't read is named by its newest entry.
+  const unread = {
+    ...row,
+    processing: "not_processed" as const,
+    listDateIsArchiveTime: true,
+    sender: null,
+    subject: null,
+  };
+  expect(identify(result.message, unread)).toEqual({
+    parsed: false,
+    subject: null,
+    entry: row.latest,
+    sender: null,
+    date: row.listDate,
+    dateIsArchiveTime: true,
+    size: 99,
+  });
+});
+
+// The list and the sheet say "(no subject)" for it, so its entry must not
+// stand in for the subject.
+test("a processed message without a subject isn't named by its entry", async () => {
+  const asked = server(200, { ...READ, subject: null });
+  const result = await loadMessage("17");
+  expect(asked).not.toContain("/api/messages/17");
+  if (result.kind !== "loaded") throw new Error(result.kind);
+  expect(identify(result.message, null)).toMatchObject({
+    parsed: true,
+    subject: null,
+    entry: null,
   });
 });
 
@@ -218,6 +258,7 @@ test("a message the archive doesn't hold names nothing", async () => {
     reason: "not_found",
   });
   expect(identify(result.message, null)).toEqual({
+    parsed: false,
     subject: null,
     entry: null,
     sender: null,

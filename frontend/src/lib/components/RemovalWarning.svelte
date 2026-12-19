@@ -4,7 +4,9 @@
   <p class="what">
     Messages stay in the archive after you remove a folder or the source.
   </p>
-  <p class="next">To remove a message, open it and press Delete.</p>
+  <p class="next">
+    To remove a message, open it from Messages and delete it there.
+  </p>
 </div>
 
 <style>

@@ -114,7 +114,54 @@ export function stopsShort(rows: RowsPage, id: string): number | null {
 
 const numbers = new Intl.NumberFormat("en-US");
 
+/**
+ * The sheet's position in two parts, such as "12" and "of 1,284", so a
+ * narrow toolbar can show the number alone.
+ */
+export function positionParts(
+  number: number,
+  total: number,
+): { number: string; of: string } {
+  return { number: numbers.format(number), of: `of ${numbers.format(total)}` };
+}
+
 /** The sheet's position, such as "12 of 1,284". */
 export function positionWords(number: number, total: number): string {
-  return `${numbers.format(number)} of ${numbers.format(total)}`;
+  const parts = positionParts(number, total);
+  return `${parts.number} ${parts.of}`;
+}
+
+/**
+ * Where focus goes after the message sheet's message was deleted, from the
+ * rows the list shows and the message's place in the whole list, counted
+ * from 1.
+ */
+export type FocusAfterDeletion =
+  /**
+   * The rows still hold the message, or the page it emptied is moving back.
+   * `hold` keeps focus near its place meanwhile: the row below it, or above
+   * it at the page's end, or null for the list's heading.
+   */
+  | { kind: "waiting"; hold: number | null }
+  /** The row now at its place, or the new last row when it was the last. */
+  | { kind: "row"; id: number }
+  /** No row on this page takes its place, so the list's heading does. */
+  | { kind: "heading" };
+
+export function focusAfterDeletion(
+  rows: RowsPage,
+  id: string,
+  place: number,
+): FocusAfterDeletion {
+  const index = indexOf(rows, id);
+  if (index !== -1) {
+    const neighbour = rows.items[index + 1] ?? rows.items[index - 1];
+    return { kind: "waiting", hold: neighbour?.id ?? null };
+  }
+  if (rows.items.length === 0 && rows.total > 0) {
+    return { kind: "waiting", hold: null };
+  }
+  const wanted = Math.min(place, rows.total);
+  const row = rows.items[wanted - 1 - (rows.page - 1) * rows.pageSize];
+  return row === undefined ? { kind: "heading" } : { kind: "row", id: row.id };
 }

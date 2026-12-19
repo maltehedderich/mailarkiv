@@ -18,6 +18,16 @@ let current = "";
 let lastRemoved = 0;
 /** The last snapshot read for the current key, which proves acceptance. */
 let known: ProblemOperation | null = null;
+/**
+ * What this tab started under the current key. It stays in memory only, so
+ * a message's name never reaches storage, and after a reload the words fall
+ * back to a count.
+ */
+let started: {
+  action: ProblemAction;
+  /** A deletion from the message sheet, with the name its dialog showed. */
+  sheet: { name: string | null } | null;
+} | null = null;
 let channel: BroadcastChannel | undefined;
 let ended: () => void;
 export const problems = $state({
@@ -31,6 +41,7 @@ function remember(id: string) {
   current = id;
   lastRemoved = 0;
   known = null;
+  started = null;
   try {
     if (id) sessionStorage.setItem(key, id);
     else sessionStorage.removeItem(key);
@@ -60,6 +71,7 @@ export function followOperation(onEnded: () => void) {
     };
   }
   known = null;
+  started = null;
   try {
     current = sessionStorage.getItem(key) ?? "";
   } catch {
@@ -85,21 +97,32 @@ async function poll(id: string) {
     case "session_ended":
       ended();
       return;
-    case "missing":
+    case "missing": {
       // The start may never have reached MailArkiv, or it rolled back. Only
       // the messages themselves can tell, so the administrator looks first.
+      const named = subjectOf();
+      const sheet = Boolean(started?.sheet);
       forgetOperation();
       showToast({
         kind: "operation",
         running: false,
-        words: {
-          tone: "warn",
-          word: "Operation not found",
-          what: "MailArkiv has no record of the last deletion or retry from this tab.",
-          next: "Refresh the page and review the messages before trying again.",
-        },
+        words: sheet
+          ? {
+              tone: "warn",
+              word: "Deletion not found",
+              ...named,
+              what: "MailArkiv has no record of this deletion. The message may still be in the archive.",
+              next: "Refresh the page and review the message before trying again.",
+            }
+          : {
+              tone: "warn",
+              word: "Operation not found",
+              what: "MailArkiv has no record of the last deletion or retry from this tab.",
+              next: "Refresh the page and review the messages before trying again.",
+            },
       });
       return;
+    }
     case "ok":
       accept(result.value);
       return;
@@ -120,7 +143,8 @@ function unanswered(id: string, wait = RETRY_MS) {
         ? {
             tone: "warn",
             word: "Unconfirmed",
-            what: "MailArkiv hasn't confirmed whether the operation started. Checking again.",
+            ...subjectOf(),
+            what: `MailArkiv hasn't confirmed whether the ${startedNoun()} started. Checking again.`,
           }
         : {
             ...progressWords(known),
@@ -128,6 +152,21 @@ function unanswered(id: string, wait = RETRY_MS) {
           },
   });
   timer = setTimeout(() => void poll(id), wait);
+}
+
+/** What the tab started, or either kind after a reload. */
+function startedNoun(): string {
+  if (started === null) return "deletion or retry";
+  return started.action === "delete" ? "deletion" : "retry";
+}
+
+/**
+ * The name of the message a sheet deletion removes, while this tab holds
+ * it. Without it, the toast falls back to a count.
+ */
+function subjectOf(): { subject?: string } {
+  const name = started?.sheet?.name;
+  return name ? { subject: name } : {};
 }
 
 function reconcile(removed: number[], action: ProblemAction) {
@@ -141,20 +180,36 @@ function reconcile(removed: number[], action: ProblemAction) {
 /**
  * A deletion says Deleting from acceptance, when its messages left the
  * catalog, and Deleted only once their index entries and originals are gone.
+ * One message has no count of done or bar, since it can only jump to done.
  */
 function progressWords(op: ProblemOperation): ToastWords {
   const finished = op.done === op.total;
   const count = op.total + " message" + (op.total === 1 ? "" : "s");
   if (op.action === "delete") {
-    return finished
-      ? { tone: "ok", word: "Deleted", what: count + " permanently deleted." }
-      : {
-          tone: "neutral",
-          word: "Deleting",
-          what: op.done + " of " + op.total + " complete.",
-          next: "If this stops, check Status for search or storage failures.",
-          fraction: op.done / op.total,
-        };
+    const named = subjectOf();
+    if (finished) {
+      return {
+        tone: "ok",
+        word: "Deleted",
+        ...named,
+        what: count + " permanently deleted.",
+      };
+    }
+    const deleting = {
+      tone: "neutral",
+      word: "Deleting",
+      next: "If this stops, check Status for search or storage failures.",
+    } as const;
+    if (op.total === 1) {
+      return named.subject === undefined
+        ? { ...deleting, what: "1 message is being deleted." }
+        : { ...deleting, ...named };
+    }
+    return {
+      ...deleting,
+      what: op.done + " of " + op.total + " complete.",
+      fraction: op.done / op.total,
+    };
   }
   if (!finished) {
     return {
@@ -229,6 +284,7 @@ function follow(id: string) {
 export async function startOperation(action: ProblemAction, ids: number[]) {
   if (problems.busy) return "";
   const id = begin();
+  started = { action, sheet: null };
   const result = await problemOperation(id, { action, ids });
   if (current !== id) return "";
   if (result.kind === "ok") {
@@ -264,23 +320,37 @@ export type DeletionOutcome =
   | { kind: "refused"; reason: string }
   | { kind: "ended" };
 
+/**
+ * Why the confirmation can't delete yet, shown as it opens while the tab
+ * follows another operation. Nothing was tried, so it isn't a refusal.
+ */
+export const DELETION_WAITING =
+  "Another deletion or retry from this tab is still running. Wait for it to finish, then delete this message.";
+
 /** Why a refused deletion changed nothing, and when to try again. */
 export const DELETION_REFUSED = {
   occupied:
     "Couldn't delete. Another deletion or retry from this tab is still running. Wait for it to finish, then try again.",
   stale:
-    "Couldn't delete. This message is no longer in the archive. Close it and review the list.",
+    "Couldn't delete. This message is no longer in the archive. Close the message and review the list.",
   busy: "Couldn't delete. An export or processing is using this message. Wait for it to finish, then try again.",
   rolled_back:
     "Couldn't delete. MailArkiv couldn't save the deletion, so nothing changed. Try again. If this repeats, check the server log.",
 } as const;
 
+/**
+ * Deletes one message from its sheet. `name` is what the confirmation called
+ * it, such as its subject: the toasts name the message by it while this tab
+ * holds it, and it is never stored.
+ */
 export async function startDeletion(
   messageId: number,
+  name?: string | null,
 ): Promise<DeletionOutcome> {
   if (problems.busy)
     return { kind: "refused", reason: DELETION_REFUSED.occupied };
   const id = begin();
+  started = { action: "delete", sheet: { name: name ?? null } };
   const result = await deleteMessage(id, messageId);
   if (current !== id) return { kind: "unknown" };
   switch (result.kind) {

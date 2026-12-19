@@ -20,7 +20,9 @@
   } = $props();
 
   // An import can't be undone, so the note says how to remove what it archived.
-  const REMOVING = "To remove an imported message, open it and press Delete.";
+  // It names no button, because narrow screens show Delete as an icon.
+  const REMOVING =
+    "To remove an imported message, open it from Messages and delete it there.";
 
   // Browser refusals must make clear that nothing was uploaded.
   const REFUSALS: Record<BrowserRefusal, string> = {

@@ -29,7 +29,8 @@ const FILE = {
   mimeType: "message/rfc822",
   buffer: CONTENT,
 };
-const NOTE = "To remove an imported message, open it and press Delete.";
+const NOTE =
+  "To remove an imported message, open it from Messages and delete it there.";
 const SECOND = {
   ...FILE,
   name: "second.eml",

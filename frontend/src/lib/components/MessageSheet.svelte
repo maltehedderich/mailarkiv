@@ -17,7 +17,7 @@
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { startDownload } from "#lib/download/start.js";
   import { entryName } from "#lib/format/entry.js";
-  import { positionWords } from "#lib/list/steps.js";
+  import { positionParts, positionWords } from "#lib/list/steps.js";
   import {
     downloadOriginal,
     identify,
@@ -214,8 +214,9 @@
       if (untouched && document.activeElement === closeButton) {
         subject?.focus();
       }
-    } else if (!dialog.contains(document.activeElement)) {
-      // What had focus left with the last message, such as Try again.
+    } else if (focusLeft()) {
+      // What had focus left with the last message, such as Try again, or
+      // turned off, as Delete does for a message that is gone.
       (subject ?? closeButton).focus();
     }
     if (stepped) {
@@ -336,9 +337,45 @@
       : (current.original?.id ?? row?.id ?? null),
   );
 
+  // While the next message loads, Delete waits for it, because the
+  // confirmation must name the message on screen. It stays focusable, so J
+  // pressed on it keeps focus in the sheet.
   function confirmDelete() {
-    if (current === null || deletable === null) return;
+    if (busy || current === null || deletable === null) return;
     confirmation?.open(deletable, identify(current, row));
+  }
+
+  /**
+   * MailArkiv answered that the message is no longer in the archive. Reading
+   * it again shows that, with its actions off.
+   */
+  function deletedElsewhere() {
+    void retry();
+  }
+
+  // A dialog over the sheet, such as the deletion's confirmation, gives
+  // focus back to what opened it. When that has turned off meanwhile, as
+  // Delete does once the message is gone, focus moves on to the subject or
+  // Close. The check waits for the dialog's own close handler to run.
+  function overClosed(event: Event) {
+    if (event.target === dialog) return;
+    setTimeout(() => {
+      if (dialog.open && focusLeft()) {
+        (document.getElementById(SUBJECT_ID) ?? closeButton).focus();
+      }
+    });
+  }
+
+  /**
+   * Focus is outside the sheet, in a dialog over it that has closed, or on
+   * a control that has turned off. The browser moves such focus to the page
+   * only later, so each case is checked here.
+   */
+  function focusLeft(): boolean {
+    const focused = document.activeElement;
+    if (focused === null || !dialog.contains(focused)) return true;
+    const holder = focused.closest("dialog");
+    return holder === null || !holder.open || focused.matches(":disabled");
   }
 
   // A deletion accepted for the message on screen closes the sheet, also when
@@ -404,6 +441,7 @@
   aria-labelledby={named ? SUBJECT_ID : undefined}
   aria-label={named ? undefined : "Message"}
   onclose={closed}
+  onclosecapture={overClosed}
   onpointerdown={pressed}
   onclick={clicked}
   onkeydown={keyed}
@@ -439,9 +477,10 @@
       </button>
     </div>
     {#if position !== null}
+      {@const place = positionParts(position.number, position.total)}
       <p class="position">
         <span class="visually-hidden">Message</span>
-        {positionWords(position.number, position.total)}
+        {place.number}<span class="of">{" "}{place.of}</span>
       </p>
     {/if}
     {#if subjectGone && toolbarName !== null}
@@ -478,7 +517,8 @@
         class="button"
         type="button"
         aria-label="Delete"
-        disabled={deletable === null}
+        disabled={!busy && deletable === null}
+        aria-disabled={busy ? "true" : undefined}
         onclick={confirmDelete}
       >
         <DeleteIcon class="icon narrow" />
@@ -526,7 +566,7 @@
   </div>
 
   <p class="visually-hidden" role="status">{announcement}</p>
-  <DeleteMessage bind:this={confirmation} />
+  <DeleteMessage bind:this={confirmation} ongone={deletedElsewhere} />
 </dialog>
 
 <style>
@@ -555,17 +595,23 @@
     gap: var(--space-2);
   }
 
+  /* Gives way only once the title has none left, and then is cut, so Close
+     stays on screen however long the number. */
   .position {
+    min-width: 0;
+    overflow: hidden;
     color: var(--text-3);
     font-size: var(--size-label);
     line-height: var(--leading-label);
     font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  /* The subject, once its heading has scrolled away, cut at its end. */
+  /* The subject, once its heading has scrolled away, cut at its end. It
+     starts from nothing, so the place keeps its width before this gets any. */
   .title {
-    flex: auto;
+    flex: 1 1 0;
     min-width: 0;
     margin-inline-start: var(--space-8);
     overflow: hidden;
@@ -673,19 +719,25 @@
   }
 
   /* 16 px gutters, the actions become icons, and the frame leaves part of
-     the screen to swipe the sheet on. The tighter gaps keep a five-digit
-     place, such as "18,342 of 18,342", beside six buttons at 360 px. */
+     the screen to swipe the sheet on. */
   @media (max-width: 720px) {
     header {
-      gap: var(--space-4);
       padding: 0 var(--space-12) 0
         calc(
           var(--space-16) - (var(--control-height-touch) - var(--icon-size)) / 2
         );
     }
 
-    .actions {
-      gap: var(--space-4);
+    /* The place shows its number alone, so six buttons keep their 8 px gaps
+       at 360 px with a seven-digit place, such as "5,000,000". Screen readers
+       still hear the total, as global.css's .visually-hidden hides it. */
+    .of {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
 
     .actions .button {

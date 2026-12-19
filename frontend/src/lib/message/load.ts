@@ -109,9 +109,15 @@ export function downloadOriginal(message: LoadedMessage): void {
  * failed. Every text field is untrusted, and each is null when unknown.
  */
 export interface Identity {
+  /**
+   * Processing read the message, so its subject names it, or "(no subject)"
+   * as its row says. Otherwise its newest entry names it.
+   */
+  parsed: boolean;
+  /** Null when the message has no subject, or isn't parsed. */
   subject: string | null;
-  /** The newest entry's name, for a message without a readable subject. */
-  entry: string | null;
+  /** The newest entry, for a message that isn't parsed. */
+  entry: Observation | null;
   sender: Sender | null;
   /** RFC 3339 in UTC. */
   date: string | null;
@@ -127,7 +133,14 @@ export function identify(
   const content = message.content.kind === "ok" ? message.content.value : null;
   const parsed = content?.parsed ?? null;
   const from = parsed?.from[0];
-  const newest = message.entry ?? row?.latest ?? null;
+  // Without the content, only the row knows whether processing read it.
+  const summary =
+    content === null &&
+    (row?.processing === "processed" ||
+      row?.processing === "processed_with_problems")
+      ? row
+      : null;
+  const bySubject = parsed !== null || summary !== null;
   const date =
     content !== null
       ? {
@@ -138,8 +151,9 @@ export function identify(
         ? { date: row.listDate, dateIsArchiveTime: row.listDateIsArchiveTime }
         : { date: message.firstArchived, dateIsArchiveTime: true };
   return {
-    subject: parsed?.subject ?? row?.subject ?? null,
-    entry: newest === null ? null : entryName(newest),
+    parsed: bySubject,
+    subject: parsed?.subject ?? summary?.subject ?? null,
+    entry: bySubject ? null : (message.entry ?? row?.latest ?? null),
     sender:
       from === undefined
         ? (row?.sender ?? null)
