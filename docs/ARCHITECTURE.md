@@ -81,7 +81,7 @@ A journal report is the raw message. Exchange Server, Exchange Online, and AWS W
 | Raw storage     | Local filesystem, SHA-256 content-addressed blobs at `blobs/ab/cd/<hash>`, plain files without compression | Users require object storage or retention guarantees        |
 | Email protocols | `go-smtp`, `go-imap/v2`, `enmime/v2`                                                                       | A current source requires another protocol or provider      |
 
-ADRs record why each dependency was adopted: [Tantivy](adr/0007-tantivy-search-process.md), [SQLite driver](adr/0002-modernc-sqlite-driver.md), [mail libraries](adr/0003-mail-libraries.md), [interface fonts and icons](adr/0004-interface-fonts-and-icons.md), [password hashing](adr/0005-password-hashing.md), and [frontend and task tooling](adr/0006-frontend-and-task-tooling.md). Current pinned versions live in `go.mod`, `mailarkiv-search/Cargo.toml`, `frontend/package.json`, and `mise.lock`; `mise run audit` checks them for known vulnerabilities.
+The [architecture decision records](adr/) explain why each dependency was adopted. Current pinned versions live in `go.mod`, `mailarkiv-search/Cargo.toml`, `frontend/package.json`, and `mise.lock`; `mise run audit` checks them for known vulnerabilities.
 
 Keep module contracts clear. Generalized interfaces, options, and extension points must serve at least two current callers or variants. A possible future storage backend or provider is not a reason to add one now.
 
