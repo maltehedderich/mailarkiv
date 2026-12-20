@@ -4,7 +4,7 @@ A self-hosted email archive for Linux, designed to help you keep, find, and expo
 
 MailArkiv is for individuals, small businesses, and IT teams who want a searchable archive with little infrastructure to maintain.
 
-> **Status:** Slices 1 to 4 of 7 work: sign in, import one `.eml` file at a time or a whole tar or ZIP archive of them on the server, collect mail from IMAP mailboxes, list messages by sender, subject, and date, search them by words, sender, recipient, subject, attachment name, and date, read each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, save attachments, download the exact original, and export up to 10,000 selected messages as one ZIP file with their original bytes, a `SHA256SUMS` file, and a manifest of where each came from. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Releases are published as a [container image](docs/OPERATIONS.md#run-the-container-image), and you can also build from source. The features below describe the intended first release.
+> **Status:** MailArkiv signs in local administrators, imports `.eml` files in the browser or a tar, tar.gz, or ZIP archive of them on the server, collects mail from IMAP mailboxes, lists messages by sender, subject, and date, searches them by words, sender, recipient, subject, attachment name, and date, reads each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, saves attachments, downloads exact originals, exports up to 10,000 selected messages as one ZIP file with `SHA256SUMS` and a manifest, permanently deletes individual messages, and retries or deletes selected messages on Processing problems. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Releases ship as a [container image](docs/OPERATIONS.md#run-the-container-image), and you can also build from source.
 
 To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a source**.
 
@@ -21,24 +21,20 @@ To collect from IMAP, start the server with its [password key](docs/OPERATIONS.m
 Run `mise run dev:account admin@example.test` once to create a local account, then
 `mise run dev` and open `http://localhost:5173`.
 
-For a local IMAP source, follow the [Dovecot setup](specs/002-imap-incremental-archive/quickstart.md).
-When `.data/ca.pem` exists, `mise run dev` uses it to verify the mailbox server's
-certificate. An existing `SSL_CERT_FILE` setting takes precedence. Restart
-`mise run dev` after creating or replacing the CA file.
-
-With that Dovecot setup, add a source using server `localhost`, TLS on port `993`
-(or STARTTLS on port `143`), user `test@example.test`, and the generated password
-in `.data/dovecot-password`. The mail container must be running separately.
+For a local IMAP source with Dovecot 2.4.2, follow the
+[local development guide](docs/DEVELOPMENT.md#local-imap-source-dovecot). When
+`.data/ca.pem` exists, `mise run dev` uses it to verify the mailbox server's
+certificate unless `SSL_CERT_FILE` is already set. Restart `mise run dev` after
+creating or replacing `.data/ca.pem`.
 
 ## Planned features
 
-- Import `.eml` files one at a time or as a whole archive exported from another tool, collect email from IMAP mailboxes that allow password login, or receive archive copies from a mail server through SMTP journaling.
-- Show journal reports from Exchange and AWS WorkMail as the original message they carry, with their envelope recipients, Bcc included.
-- Search by message text, sender, recipient, date, subject, and attachment filename in a web interface.
-- Preserve original messages byte for byte, download individual emails, and export selected messages as a ZIP of `.eml` files.
-- Preview messages with remote content blocked by default, and limit access to local administrator accounts.
-- See collection failures and indexing delays, check stored messages for corruption, and back up and restore the archive.
-- Permanently delete any message from its own view, and retry processing or delete selected messages from Processing problems.
+These features remain for the first release:
+
+- Receive archive copies from a mail server through SMTP journaling.
+- Show journal reports from Exchange Server, Exchange Online, and AWS WorkMail as the original message they carry, with their envelope recipients, Bcc included.
+- Check stored messages across the archive for corruption.
+- Back up and restore the archive.
 
 ## Deployment
 

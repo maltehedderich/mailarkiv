@@ -161,17 +161,17 @@ Consolidates HTTP transport, confirmation dialogs, drawers, list pages, CSS util
 
 Removes unused assets, reconciles stale docs, and cleans up duplicated agent/tool files.
 
-- [ ] **Prune unused `docs/brand/` assets (~310 KB, 18+ files):**
-  - Delete `docs/brand/ios/`, `docs/brand/android/`, `docs/brand/logo/png/`, and `docs/brand/favicon/favicon-{16,32,48}.png`.
-  - Keep the 9 files checked by `frontend/src/lib/components/Logo.test.ts` and the 2 SVGs embedded in `docs/brand/README.md`, and update `docs/brand/README.md`.
-- [ ] **Update stale docs and trim cross-doc duplication:**
-  - `README.md` and `docs/OPERATIONS.md`: update "Slices 1 to 4" status text, move permanent deletion out of `README.md`'s "Planned features", and move the Dovecot dev setup out of `specs/002-imap-incremental-archive/quickstart.md` into `README.md` or `docs/DEVELOPMENT.md`.
-  - `docs/ARCHITECTURE.md`: remove hardcoded patch versions (`go-imap`, `x/net`, Go 1.27.3) that drift from `go.mod`, and tighten the Deletion section to architectural contracts rather than endpoint-level notes.
-  - `AGENTS.md`: trim prose that duplicates `.github/workflows/*.yml`, `prek.toml`, and `.github/dependabot.yml` down to the check table and short pointers.
-- [ ] **Prune `specs/001`–`006` and clean up untracked tool state:**
-  - Replace the 3 ADR links into `specs/` (`docs/adr/0003-mail-libraries.md`, `0006-frontend-and-task-tooling.md`, `0012-export-file-format.md`) so `docs/` doesn't depend on historical specs.
-  - Remove `specs/001`–`006`. [Issue #58](https://github.com/maltehedderich/mailarkiv/issues/58) links to all six HTTP contracts at `979b1ce` for the Valibot migration.
-  - Keep both `.agents/skills/` and `.claude/skills/`.
-  - Delete untracked local `.claude/.cc-writes/` directories scattered in source folders, and decide whether `.playwright-cli/` should be added to `.gitignore`.
-- [ ] **Verify:**
-  - `mise run frontend:test` (`Logo.test.ts`), `mise run lint`, and check all local markdown links in `README.md`, `AGENTS.md`, and `docs/`.
+- [x] **Prune unused `docs/brand/` assets (~310 KB, 18 files):**
+  - Deleted `docs/brand/ios/`, `docs/brand/android/`, `docs/brand/logo/png/`, and `docs/brand/favicon/favicon-{16,32,48}.png`.
+  - Kept the 9 files checked by `frontend/src/lib/components/Logo.test.ts`, the 2 SVGs embedded in `docs/brand/README.md`, and the master SVGs in `docs/brand/logo/`, and updated `docs/brand/README.md`.
+- [x] **Update stale docs and trim cross-doc duplication:**
+  - `README.md` and `docs/OPERATIONS.md`: replaced "Slices 1 to 4" / "Slice 6" status text with current capabilities, narrowed `README.md`'s "Planned features" to unbuilt v1 items (moving permanent deletion and other shipped features into the status summary), and moved the Dovecot dev setup from `specs/002-imap-incremental-archive/quickstart.md` into `docs/DEVELOPMENT.md`.
+  - `docs/ARCHITECTURE.md`: removed hardcoded patch versions (`Tantivy 0.27.0`, `go-imap`, `x/net`, Go 1.27.3) that drift from lockfiles/manifests, and tightened Reliability rule 9 (Deletion) to architectural contracts without endpoint-level notes.
+  - `AGENTS.md`: trimmed prose duplicating `.github/workflows/*.yml`, `prek.toml`, and `.github/dependabot.yml` down to the check table and short pointers.
+- [x] **Prune `specs/001`–`006` and clean up untracked tool state:**
+  - Replaced the 3 ADR links into `specs/` (`docs/adr/0003-mail-libraries.md`, `0006-frontend-and-task-tooling.md`, `0012-export-file-format.md`) and updated `frontend/DESIGN.md`'s `specs/` link so maintained docs don't break without `specs/`.
+  - Removed `specs/001`–`006`. [Issue #58](https://github.com/maltehedderich/mailarkiv/issues/58) links to all six HTTP contracts at `979b1ce` for the Valibot migration.
+  - Kept both `.agents/skills/` and `.claude/skills/`.
+  - Removed untracked `.claude/.cc-writes/`; left `.playwright-cli/` out of `.gitignore` as a personal local CLI tool directory (like `.impeccable/` and `.claude/.cc-writes/`, which belong in global gitignore).
+- [x] **Verify:**
+  - `mise run frontend:test` (38 files, 1,114 tests, including `Logo.test.ts`), `mise run lint`, and local markdown link + anchor verification across `README.md`, `AGENTS.md`, `frontend/DESIGN.md`, and `docs/` (132 links across 25 files, all valid).

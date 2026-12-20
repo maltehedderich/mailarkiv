@@ -23,7 +23,7 @@ The app uses copies of these: the 18 px horizontal lockup and the stacked lockup
 
 The small drawings are not reductions. They are redrawn so the grip is 3 px tall on whole pixels, where a plain reduction of the master would give 2.5 px at 16 px and blur.
 
-Plain files fill with `currentColor`, so they follow the theme when inlined. For an `<img>` or a document, use the `-on-light` or `-on-dark` version of the mark, wordmark, or either full-size lockup. `logo/png/` has large exports for tools that can't take SVG.
+Plain files fill with `currentColor`, so they follow the theme when inlined. For an `<img>` or a document, use the `-on-light` or `-on-dark` version of the mark, wordmark, or either full-size lockup.
 
 ## Space and size
 
@@ -35,13 +35,12 @@ Don't go below the sizes in the table. Under them, the word or the grip stops be
 
 The logo uses one colour at a time and no accent.
 
-| Name         | Hex       | Token             | Use                                 |
-| ------------ | --------- | ----------------- | ----------------------------------- |
-| Ink          | `#161a20` | `--text-1`, light | Logo on light grounds               |
-| Paper        | `#fefeff` | `--panel`, light  | Light ground, field of the app icon |
-| Dark ink     | `#f3f3f5` | `--text-1`, dark  | Logo on dark grounds                |
-| Dark ground  | `#0c0d0f` | `--canvas`, dark  | Dark ground                         |
-| Lifted field | `#2a2d33` | None              | Field of the dark iOS icon only     |
+| Name        | Hex       | Token             | Use                                 |
+| ----------- | --------- | ----------------- | ----------------------------------- |
+| Ink         | `#161a20` | `--text-1`, light | Logo on light grounds               |
+| Paper       | `#fefeff` | `--panel`, light  | Light ground, field of the app icon |
+| Dark ink    | `#f3f3f5` | `--text-1`, dark  | Logo on dark grounds                |
+| Dark ground | `#0c0d0f` | `--canvas`, dark  | Dark ground                         |
 
 Ink on Paper has a contrast of 17.32:1, and Dark ink on Dark ground 17.54:1. The grip is a real hole, so it shows whatever is behind the logo. Don't fill it with a second colour.
 
@@ -86,16 +85,12 @@ Archivo appears only in the logo, as outlines, so no font file ships. It is copy
 
 Icons that fill a square show the whole mark at 62% of the icon on a Paper field. A circle or rounded mask then leaves the drawer whole, and the icon stands apart from dark neighbours and dark wallpaper.
 
-| Platform      | Files                                                                                | Notes                                                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| Browser tab   | `favicon/favicon.svg`, `favicon.ico`, `favicon-16.png`, `-32`, `-48`                 | The SVG follows the theme. The ICO and PNGs don't: on a dark tab strip, their ink tile fades and only the grip shows. |
-| Apple touch   | `favicon/apple-touch-icon.png`                                                       | 180 px, opaque                                                                                                        |
-| PWA           | `pwa/icon-192.png`, `icon-512.png`                                                   | Rounded tile on transparency                                                                                          |
-| PWA, maskable | `pwa/icon-maskable-192.png`, `-512`                                                  | The tile's corners reach 39% of the icon's width from the centre. The safe radius is 40%.                             |
-| iOS           | `ios/icon-1024.png`, `-dark`, `-tinted`                                              | Square and opaque. iOS applies the mask.                                                                              |
-| Android       | `android/ic_launcher_foreground`, `_background`, `_monochrome`, as `.svg` and `.png` | 108 dp layers. A 46 dp tile reaches 29 dp from the centre, inside the 33 dp safe radius.                              |
-
-MailArkiv has no iOS or Android app today, so those two sets are for later.
+| Platform      | Files                               | Notes                                                                                                       |
+| ------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Browser tab   | `favicon/favicon.svg`, `favicon.ico` | The SVG follows the theme. The ICO doesn't: on a dark tab strip, its ink tile fades and only the grip shows. |
+| Apple touch   | `favicon/apple-touch-icon.png`      | 180 px, opaque                                                                                              |
+| PWA           | `pwa/icon-192.png`, `icon-512.png`  | Rounded tile on transparency                                                                                |
+| PWA, maskable | `pwa/icon-maskable-192.png`, `-512` | The tile's corners reach 39% of the icon's width from the centre. The safe radius is 40%.                   |
 
 For the web, copy the files to the site root and add:
 

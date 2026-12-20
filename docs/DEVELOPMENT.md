@@ -1,0 +1,162 @@
+# Local development
+
+## Prerequisites
+
+Install [mise](https://mise.jdx.dev). On Linux, also install `musl-tools`, `unzip`, `libarchive-tools`, and `strace`. Then install the project tools and dependencies:
+
+```sh
+mise trust
+mise install
+mise run setup
+mise run e2e:setup
+mise run hooks:setup
+```
+
+Run `mise run check` to execute every check CI gates on. [AGENTS.md](../AGENTS.md) lists all tasks.
+
+## Run locally
+
+Create a local administrator account once, then start the server and frontend dev server:
+
+```sh
+mise run dev:account admin@example.test
+mise run dev
+```
+
+Open `http://localhost:5173`. Local data lives in `.data/dev`, and `mise run dev` creates `.data/mailarkiv.key` on first run.
+
+## Local IMAP source (Dovecot)
+
+Use a local [Dovecot 2.4.2](https://github.com/dovecot/documentation/blob/2.4.2/docs/installation/docker.md) container to test IMAP collection against a real server with synthetic mail. This needs Docker and OpenSSL 3 or later, with loopback ports `143` and `993` free.
+
+Everything below writes under `.data/`, which Git ignores.
+
+### 1. Create a local CA and server certificate
+
+Both expire after 30 days. Keys are unencrypted and for local testing only.
+
+```sh
+mkdir -p .data/dovecot .data/fixtures
+chmod 700 .data
+
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+  -keyout .data/ca.key -out .data/ca.pem \
+  -subj '/CN=MailArkiv test CA' \
+  -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+  -addext 'keyUsage=critical,keyCertSign,cRLSign'
+
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+  -CA .data/ca.pem -CAkey .data/ca.key \
+  -keyout .data/localhost.key -out .data/localhost.pem \
+  -subj '/CN=localhost' \
+  -addext 'basicConstraints=critical,CA:FALSE' \
+  -addext 'extendedKeyUsage=serverAuth' \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1'
+
+openssl verify -CAfile .data/ca.pem -verify_hostname localhost .data/localhost.pem
+```
+
+### 2. Start Dovecot
+
+Create one mailbox user, `test@example.test`, with a generated password, and start the container on loopback ports `143` (STARTTLS) and `993` (TLS):
+
+```sh
+openssl rand -hex 16 > .data/dovecot-password
+printf 'test@example.test:{PLAIN}%s:1000:1000::/srv/vmail/test@example.test::\n' \
+  "$(cat .data/dovecot-password)" > .data/dovecot/users
+
+cat > .data/dovecot/local.conf <<'EOF'
+protocols = imap
+ssl = required
+ssl_server {
+  cert_file = /etc/dovecot/ssl/tls.crt
+  key_file = /etc/dovecot/ssl/tls.key
+}
+auth_mechanisms = plain login
+auth_verbose = yes
+auth_verbose_passwords = no
+passdb passwd-file {
+  passwd_file_path = /etc/dovecot/conf.d/users
+}
+userdb passwd-file {
+  passwd_file_path = /etc/dovecot/conf.d/users
+}
+namespace inbox {
+  inbox = yes
+  separator = /
+}
+EOF
+
+chmod 755 .data/dovecot
+chmod 644 .data/dovecot/local.conf .data/dovecot/users
+
+docker run -d --name mailarkiv-dovecot --user 0:0 \
+  -p 127.0.0.1:143:31143 -p 127.0.0.1:993:31993 \
+  --mount "type=bind,src=$PWD/.data/dovecot,dst=/etc/dovecot/conf.d,readonly" \
+  --mount "type=bind,src=$PWD/.data/localhost.pem,dst=/etc/dovecot/ssl/tls.crt,readonly" \
+  --mount "type=bind,src=$PWD/.data/localhost.key,dst=/etc/dovecot/ssl/tls.key,readonly" \
+  --mount type=volume,src=mailarkiv-dovecot-mail,dst=/srv/vmail \
+  dovecot/dovecot:2.4.2
+```
+
+Verify both TLS modes:
+
+```sh
+openssl s_client -connect 127.0.0.1:993 -servername localhost \
+  -CAfile .data/ca.pem -verify_hostname localhost -verify_return_error </dev/null
+openssl s_client -starttls imap -connect 127.0.0.1:143 -servername localhost \
+  -CAfile .data/ca.pem -verify_hostname localhost -verify_return_error </dev/null
+```
+
+Both commands should end with `Verify return code: 0 (ok)`.
+
+### 3. Seed synthetic mail
+
+Create `INBOX` and `Entwürfe`, then save synthetic messages into them:
+
+```sh
+docker exec mailarkiv-dovecot doveadm mailbox create \
+  -u test@example.test -s INBOX 'Entwürfe'
+
+folder=INBOX prefix=inbox count=50
+for i in $(seq 1 "$count"); do
+  printf '%s\r\n' \
+    'From: Sender <sender@example.test>' \
+    'To: Test User <test@example.test>' \
+    'Date: Fri, 13 Nov 2026 12:00:00 +0000' \
+    "Message-ID: <$prefix-$i@mailarkiv.example.test>" \
+    "Subject: Synthetic $prefix message $i" \
+    'MIME-Version: 1.0' \
+    'Content-Type: text/plain; charset=us-ascii' \
+    '' \
+    "Synthetic message $i for $prefix." \
+    | tee ".data/fixtures/$prefix.eml" \
+    | docker exec -i mailarkiv-dovecot doveadm save -u test@example.test -m "$folder"
+done
+```
+
+Run the loop again with `folder='Entwürfe' prefix=drafts count=10` to seed a second folder. Use a new `prefix` for each batch so messages don't deduplicate against earlier ones.
+
+### 4. Connect from MailArkiv
+
+When `.data/ca.pem` exists, `mise run dev` sets `SSL_CERT_FILE` to it so MailArkiv trusts the test CA. An existing `SSL_CERT_FILE` takes precedence. Restart `mise run dev` after creating or replacing `.data/ca.pem`.
+
+In **Sources → Add a source**, enter:
+
+| Field               | Value                                    |
+| ------------------- | ---------------------------------------- |
+| Server              | `localhost`                              |
+| Connection security | TLS on port `993` (or STARTTLS on `143`) |
+| User name           | `test@example.test`                      |
+| Password            | Output of `cat .data/dovecot-password`   |
+
+### Clean up
+
+Remove the Dovecot container, its mail volume, and the temporary files while keeping `.data/dev` and `.data/mailarkiv.key`:
+
+```sh
+docker rm -f mailarkiv-dovecot
+docker volume rm mailarkiv-dovecot-mail
+rm -rf .data/dovecot .data/dovecot-password .data/fixtures \
+  .data/ca.pem .data/ca.key .data/localhost.pem .data/localhost.key
+```

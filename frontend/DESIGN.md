@@ -10,7 +10,7 @@ It holds no values and no screen layouts. Each fact lives in one place:
 | Shared classes: buttons, fields, drawers, focus, icons          | [`src/lib/styles/global.css`](src/lib/styles/global.css)                                             |
 | Shared components                                               | [`src/lib/components/`](src/lib/components/)                                                         |
 | A screen's layout, measurements, and responsive steps           | The screen's route under [`src/routes/`](src/routes/), with a comment where the reason isn't obvious |
-| Feature behavior and exact wording                              | The feature's spec under [`specs/`](../specs/)                                                       |
+| Feature behavior and exact wording                              | [The operator guide](../docs/OPERATIONS.md) for shipped behavior, or the active spec under `specs/`  |
 
 Change this guide when a screen needs a role, pattern, or rule that other screens will share. If it conflicts with a spec or [the constitution](../.specify/memory/constitution.md), they win.
 
