@@ -1,4 +1,6 @@
-import { parseExport, type ExportRecord } from "#lib/api.js";
+import * as v from "valibot";
+
+import { ExportRecordSchema, type ExportRecord } from "#lib/api.js";
 
 import type { ExportNote } from "./words.js";
 
@@ -10,11 +12,15 @@ export interface Followed {
   note: ExportNote | null;
 }
 
-const NOTES: readonly (ExportNote | null)[] = [
+const NOTES = [
   "restarted",
   "unreachable",
-  null,
-];
+] as const satisfies readonly ExportNote[];
+
+// Each record is stored as MailArkiv's answer, so the API's schema checks it.
+const StoredSchema = v.array(
+  v.object({ record: ExportRecordSchema, note: v.nullable(v.picklist(NOTES)) }),
+);
 
 /**
  * The exports this tab started, in this tab's sessionStorage, so their
@@ -60,23 +66,13 @@ export class Exports {
     }
   }
 
-  // Stored as MailArkiv's answer, so the same parser checks it.
+  /** Every saved export, or none when one of them doesn't parse. */
   #read(): Followed[] {
     try {
       const text = this.#storage().getItem(EXPORTS_KEY);
       if (text === null) return [];
-      const stored: unknown = JSON.parse(text);
-      if (!Array.isArray(stored)) return [];
-      const all: Followed[] = [];
-      for (const item of stored) {
-        const record = parseExport({ export: item?.record });
-        const note: unknown = item?.note;
-        if (record === null || !NOTES.some((known) => known === note)) {
-          return [];
-        }
-        all.push({ record, note: note as ExportNote | null });
-      }
-      return all;
+      const stored = v.safeParse(StoredSchema, JSON.parse(text));
+      return stored.success ? stored.output : [];
     } catch {
       // Storage is blocked, or the text isn't JSON.
       return [];

@@ -8,7 +8,7 @@ An export is a ZIP file that leaves MailArkiv. Recipients open it with common to
 
 Three things shape it:
 
-- Each `.eml` holds the stored original's bytes, unchanged. Rule 11 in [ARCHITECTURE.md](../ARCHITECTURE.md) rules out mbox for that reason.
+- Each `.eml` holds the stored original's bytes, unchanged. The export rule in [ARCHITECTURE.md](../ARCHITECTURE.md) rules out mbox for that reason.
 - MailArkiv writes the file while the browser downloads it, and checks each original against its hash just before writing it. An original that fails is left out, so the file's length isn't known when its first byte goes out ([ADR 0011](0011-exports-use-the-browser-download.md)).
 - A file cut short must not pass for complete.
 

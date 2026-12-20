@@ -14,7 +14,7 @@ Constitution principle IV prefers the standard library. Go's `crypto/cipher` off
 | ---- | ------ |
 | Cipher | AES-256-GCM through `cipher.NewGCMWithRandomNonce` |
 | Additional data | `mailarkiv-imap-password-v1`, a zero byte, the lowercase host, a zero byte, and the lowercase user name |
-| Stored value | Nonce, ciphertext, and tag together in `imap_source.sealed_password` |
+| Stored value | Nonce, ciphertext, and tag together, in the IMAP source's catalog row |
 | Key file | One line: `mailarkiv-key-v1:`, the 32 key bytes in standard padded base64, and a newline. 62 bytes in all |
 
 **Binding to the source:** The additional data ties each ciphertext to its host and user name. A ciphertext copied into another source's row fails to open, so a password reaches only its own server as its own user. Host and user name can't change after a source is saved, so the binding never has to change either.

@@ -1,4 +1,6 @@
-import { field, isMarked, type Fetch } from "#lib/api.js";
+import * as v from "valibot";
+
+import { isMarked, type Fetch } from "#lib/api.js";
 
 // The page fetches a file itself, so it learns why a download failed and can
 // say so in a toast. A file is saved only after every byte has arrived.
@@ -25,6 +27,20 @@ export type Fetched =
   | { kind: "canceled" }
   | { kind: "failed"; reason: DownloadFailure };
 
+const ErrorSchema = v.object({
+  error: v.picklist([
+    "not_found",
+    "stored_original_missing",
+    "stored_original_damaged",
+  ]),
+});
+
+const ERROR_STATUS = {
+  not_found: 404,
+  stored_original_missing: 404,
+  stored_original_damaged: 500,
+};
+
 /** Reads an answer that isn't a marked 200, using its HTTP status and error code. */
 export function classifyRefusal(
   status: number,
@@ -33,18 +49,16 @@ export function classifyRefusal(
 ): Exclude<Fetched, { kind: "ok" }> {
   if (!marked) return { kind: "failed", reason: "unavailable" };
   if (status === 401) return { kind: "session_ended" };
-  const code = field(body, "error");
+  const parsed = v.safeParse(ErrorSchema, body);
+  if (!parsed.success || ERROR_STATUS[parsed.output.error] !== status) {
+    return { kind: "failed", reason: "unavailable" };
+  }
   // An unknown ID has no stored file either, as far as the reader can tell.
-  if (
-    status === 404 &&
-    (code === "not_found" || code === "stored_original_missing")
-  ) {
-    return { kind: "failed", reason: "stored_original_missing" };
-  }
-  if (status === 500 && code === "stored_original_damaged") {
-    return { kind: "failed", reason: "stored_original_damaged" };
-  }
-  return { kind: "failed", reason: "unavailable" };
+  const { error } = parsed.output;
+  return {
+    kind: "failed",
+    reason: error === "not_found" ? "stored_original_missing" : error,
+  };
 }
 
 /**

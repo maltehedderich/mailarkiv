@@ -22,7 +22,7 @@
 | `github-actions` | `/` | weekly | `actions`: every update |
 | `docker` | `/` | monthly | none |
 
-- **Groups:** each pull request starts CI's nine jobs (six `part`, two `image`, one `check`), so minor and patch updates share one pull request per ecosystem. Major updates come one per pull request, because they are the ones that break.
+- **Groups:** each pull request runs all of CI, including the image build on both architectures, so minor and patch updates share one pull request per ecosystem. Major updates come one per pull request, because they are the ones that break.
 - **Cooldown:** 7 days for every ecosystem, instead of Dependabot's default of 3. A hijacked release is usually caught and pulled within that time, before Dependabot proposes it. Security updates ignore the cooldown.
 - **Commit messages:** `build(deps): …`, `build(deps-dev): …` for the frontend's development dependencies, and `ci(deps): …` for actions, so they follow Conventional Commits with a scope.
 
@@ -32,7 +32,7 @@
 - **`@types/node`** gets no major updates, because `mise.toml` pins Node 26. The types move with Node, by hand.
 - **`ubuntu`** gets no major or minor updates, because `Dockerfile`'s build stage matches CI's `ubuntu-24.04` runners and the two move together, by hand. New digests of 24.04 still arrive, alongside digest updates for `gcr.io/distroless/static-debian13:nonroot`.
 - **Actions:** the workflow names them by major tag, such as `actions/checkout@v7`, so only major updates ever arrive. They share one pull request.
-- **Docker** runs monthly. Base image digests move often, and each pull request starts CI's nine jobs, including building and testing the release image on amd64 and arm64.
+- **Docker** runs monthly. Base image digests move often, and each pull request runs all of CI, including building and testing the release image on amd64 and arm64.
 
 **Not covered:** Dependabot can't read `mise.toml` or `mise.lock`. Its maintainers have put mise support on hold until a mise maintainer backs it ([dependabot-core#14500](https://github.com/dependabot/dependabot-core/pull/14500)). Go, Rust, Bun, Node, staticcheck, govulncheck, cargo-audit, and prek stay manual. So does the mise image in `Dockerfile`: Dependabot rewrites only `FROM` lines, and that image comes in through `COPY --from=`.
 

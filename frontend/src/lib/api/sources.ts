@@ -1,0 +1,537 @@
+// Mail sources: IMAP mailboxes MailArkiv collects from, their state, and the
+// calls that add, change, sync, and remove them.
+
+import * as v from "valibot";
+
+import {
+  getJSON,
+  sendJSON,
+  TIMEOUT_MS,
+  type ApiResult,
+  type Fetch,
+  type JSONReply,
+  type Method,
+} from "./http.js";
+import {
+  camel,
+  count,
+  parseValue,
+  readError,
+  refused,
+  time,
+  type Refused,
+} from "./schema.js";
+
+/** Source states use the server's names. */
+export const SOURCE_STATES = [
+  "waiting",
+  "syncing",
+  "retrying",
+  "needs_attention",
+  "paused",
+] as const;
+
+export type SourceState = (typeof SOURCE_STATES)[number];
+
+/** The categories a sync can fail with. */
+export const SYNC_CATEGORIES = [
+  "server_not_reachable",
+  "secure_connection_failed",
+  "sign_in_rejected",
+  "password_unreadable",
+  "timed_out",
+  "server_error",
+  "storage_full",
+  "storage_write_failed",
+  "catalog_write_failed",
+] as const;
+
+export type SyncCategory = (typeof SYNC_CATEGORIES)[number];
+
+/** The categories of one message that wasn't archived. */
+const MESSAGE_PROBLEM_CATEGORIES = [
+  "message_unavailable",
+  "message_too_large",
+  "message_removed",
+] as const;
+
+export type MessageProblemCategory =
+  (typeof MESSAGE_PROBLEM_CATEGORIES)[number];
+
+/** Every collection failure category, with the server's names. */
+export type CollectionCategory =
+  SyncCategory | "folder_unavailable" | MessageProblemCategory;
+
+/** What the status screen can list a source for. */
+export const SOURCE_PROBLEM_CATEGORIES = [
+  ...SYNC_CATEGORIES,
+  "folder_unavailable",
+  "message_unavailable",
+] as const;
+
+export type SourceProblemCategory = (typeof SOURCE_PROBLEM_CATEGORIES)[number];
+
+const SECURITY = ["tls", "starttls"] as const;
+
+export type Security = (typeof SECURITY)[number];
+
+/** The run of failed syncs a source is in, or its unreadable password. */
+const SyncFailureSchema = v.pipe(
+  v.object({
+    category: v.picklist(SYNC_CATEGORIES),
+    /** The run's first failure, or when the password was found unreadable. */
+    since: time,
+    /** Null for an unreadable password, which no sign-in tried. */
+    failed_attempts: v.nullable(count),
+    last_at: v.nullable(time),
+    /** The server's NO or BAD text, if it sent one. Untrusted. */
+    reply: v.nullable(v.string()),
+  }),
+  v.transform(camel),
+);
+
+export type SyncFailure = v.InferOutput<typeof SyncFailureSchema>;
+
+const ProblemCountsSchema = v.pipe(
+  v.object({
+    unavailable_folders: count,
+    waiting_for_retry: count,
+    not_archived: count,
+  }),
+  v.transform(camel),
+);
+
+export type ProblemCounts = v.InferOutput<typeof ProblemCountsSchema>;
+
+/**
+ * What the list entry and the page share: all but `folders`. A source's
+ * name, server, user name, and folders are untrusted. Times are RFC 3339 in
+ * UTC.
+ */
+const sourceEntries = {
+  id: count,
+  name: v.string(),
+  host: v.string(),
+  port: v.pipe(count, v.minValue(1), v.maxValue(65535)),
+  security: v.picklist(SECURITY),
+  user_name: v.string(),
+  state: v.picklist(SOURCE_STATES),
+  /** Set while syncing. `archived` counts only stored messages. */
+  progress: v.nullable(v.object({ archived: count, found: count })),
+  /** Null before the first successful sync. */
+  last_success: v.nullable(v.object({ at: time, archived: count })),
+  /** Distinct messages with an entry from this source. */
+  collected: count,
+  /** Null while paused, syncing, or in Needs attention. */
+  next_sync_at: v.nullable(time),
+  paused_at: v.nullable(time),
+  /** Set while retrying or in Needs attention. */
+  failure: v.nullable(SyncFailureSchema),
+  problems: ProblemCountsSchema,
+};
+
+/** A source as the list has it, with its folders as names in sync order. */
+const SourceSchema = v.pipe(
+  v.object({ ...sourceEntries, folders: v.array(v.string()) }),
+  v.transform(camel),
+);
+
+export type Source = v.InferOutput<typeof SourceSchema>;
+
+const SourceListSchema = v.object({
+  /** `no_key` when the server started without its key file. */
+  collection: v.picklist(["available", "no_key"]),
+  /** By name, then ID. */
+  sources: v.array(SourceSchema),
+});
+
+/** A message waiting for retry or not archived. It holds no mail content. */
+const ProblemMessageSchema = v.pipe(
+  v.object({
+    /** Untrusted. */
+    folder: v.string(),
+    /** Null when the server didn't report it. */
+    size: v.nullable(count),
+    /** The server's INTERNALDATE, or null when it reported none. */
+    received_at: v.nullable(time),
+    recorded_at: time,
+    category: v.picklist(MESSAGE_PROBLEM_CATEGORIES),
+  }),
+  v.transform(camel),
+);
+
+const ProblemListSchema = v.object({
+  /** Counts every message, though `items` holds at most the newest 100. */
+  total: count,
+  /** Newest first. */
+  items: v.array(ProblemMessageSchema),
+});
+
+export type ProblemList = v.InferOutput<typeof ProblemListSchema>;
+
+/** A source as its own page shows it. */
+const SourceDetailSchema = v.pipe(
+  v.object({
+    ...sourceEntries,
+    folders: v.array(
+      v.pipe(
+        v.object({
+          /** As mail clients show it. Untrusted. */
+          name: v.string(),
+          unavailable_since: v.nullable(time),
+          renumbered_at: v.nullable(time),
+        }),
+        v.transform(camel),
+      ),
+    ),
+    messages: v.pipe(
+      v.object({
+        waiting_for_retry: ProblemListSchema,
+        not_archived: ProblemListSchema,
+      }),
+      v.transform(camel),
+    ),
+  }),
+  v.transform(camel),
+);
+
+export type SourceDetail = v.InferOutput<typeof SourceDetailSchema>;
+
+/** The folders a sign-in check found, in the server's order. */
+const ServerFoldersSchema = v.pipe(
+  v.object({
+    folders: v.array(
+      v.object({
+        /** Untrusted. */
+        name: v.string(),
+        /** Null when the server didn't report a count. */
+        messages: v.nullable(count),
+      }),
+    ),
+  }),
+  v.transform(({ folders }) => folders),
+);
+
+export type ServerFolder = v.InferOutput<typeof ServerFoldersSchema>[number];
+
+/**
+ * A call that signs in to the mail server waits this long. The server has 120
+ * seconds and raises its write deadline to 130.
+ */
+export const SIGN_IN_TIMEOUT_MS = 150_000;
+
+/** The categories a sign-in check can fail with. */
+const CHECK_CATEGORIES = [
+  "server_not_reachable",
+  "secure_connection_failed",
+  "sign_in_rejected",
+  "timed_out",
+  "server_error",
+] as const;
+
+/** The fields a source's requests have, with the server's names. */
+const SOURCE_FIELDS = [
+  "name",
+  "host",
+  "port",
+  "security",
+  "user_name",
+  "password",
+  "folders",
+] as const;
+
+export type SourceField = (typeof SOURCE_FIELDS)[number];
+
+/** How to reach and sign in to a mailbox. */
+export interface Connection {
+  host: string;
+  /** Null when the field holds no number, which the server refuses. */
+  port: number | null;
+  security: Security;
+  userName: string;
+  password: string;
+}
+
+interface NewSource extends Connection {
+  name: string;
+  /** In sync order. */
+  folders: string[];
+}
+
+/** What a check while editing changes. Missing fields use the stored ones. */
+export interface ConnectionChange {
+  port?: number | null;
+  security?: Security;
+  password?: string;
+}
+
+/** The fields an edit sends. A missing password keeps the stored one. */
+export interface SourceChange extends ConnectionChange {
+  name?: string;
+  folders?: string[];
+}
+
+/** Why the server refused to change a source, as it answered. */
+const SourceErrorSchema = v.variant("error", [
+  v.object({
+    error: v.literal("check_failed"),
+    category: v.picklist(CHECK_CATEGORIES),
+    /** The mail server's text, when it sent one. Untrusted. */
+    reply: v.nullish(v.string(), null),
+  }),
+  v.object({ error: v.literal("source_exists"), source_id: count }),
+  v.object({ error: v.literal("no_key") }),
+  v.object({
+    error: v.literal("invalid_fields"),
+    fields: v.array(v.picklist(SOURCE_FIELDS)),
+  }),
+  v.object({ error: v.literal("already_syncing") }),
+  v.object({ error: v.literal("paused") }),
+]);
+
+const SOURCE_ERROR_STATUS = {
+  check_failed: 422,
+  source_exists: 409,
+  no_key: 409,
+  invalid_fields: 400,
+  already_syncing: 409,
+  paused: 409,
+};
+
+type Refusal = Refused<v.InferOutput<typeof SourceErrorSchema>>;
+
+type RefusalOf<K extends Refusal["kind"]> = Extract<Refusal, { kind: K }>;
+
+/** The client gave up on a call that signs in. */
+type TimedOut = { kind: "timed_out" };
+
+/** What a new source's check or save ends in. */
+export type NewSourceResult<T> =
+  | ApiResult<T>
+  | RefusalOf<"check_failed" | "source_exists" | "no_key" | "invalid_fields">
+  | TimedOut;
+
+/** What an edit, or a check while editing, ends in. */
+type ChangeResult<T> =
+  | ApiResult<T>
+  | RefusalOf<"check_failed" | "no_key" | "invalid_fields">
+  | TimedOut;
+
+type SyncResult =
+  ApiResult<Source> | RefusalOf<"already_syncing" | "paused" | "no_key">;
+
+/** Lists the mail sources, unpaged. */
+export async function listSources(
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<v.InferOutput<typeof SourceListSchema>>> {
+  return getJSON(fetch, "/api/sources", SourceListSchema);
+}
+
+/**
+ * Reads one source's page. `id` goes to the server as typed, so one that
+ * names no source comes back as unavailable.
+ */
+export async function readSource(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<SourceDetail>> {
+  return getJSON(fetch, sourcePath(id), SourceDetailSchema);
+}
+
+/** Signs in to the mailbox and lists its folders, saving nothing. */
+export async function checkNewSource(
+  connection: Connection,
+  fetch: Fetch = globalThis.fetch,
+): Promise<NewSourceResult<ServerFolder[]>> {
+  const reply = await send(fetch, "POST", "/api/sources/check", {
+    body: connectionJSON(connection),
+    signsIn: true,
+  });
+  return read(reply, 200, ServerFoldersSchema, [
+    "check_failed",
+    "source_exists",
+    "no_key",
+    "invalid_fields",
+  ]);
+}
+
+/** Saves a source, which signs in again first. Its first sync starts. */
+export async function addSource(
+  source: NewSource,
+  fetch: Fetch = globalThis.fetch,
+): Promise<NewSourceResult<Source>> {
+  const reply = await send(fetch, "POST", "/api/sources", {
+    body: {
+      ...connectionJSON(source),
+      name: source.name,
+      folders: source.folders,
+    },
+    signsIn: true,
+  });
+  return read(reply, 201, SourceSchema, [
+    "check_failed",
+    "source_exists",
+    "no_key",
+    "invalid_fields",
+  ]);
+}
+
+/**
+ * Changes a source. A new port, security, or password signs in first, so
+ * the call waits as long as a sign-in.
+ */
+export async function editSource(
+  id: string,
+  change: SourceChange,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ChangeResult<SourceDetail>> {
+  const reply = await send(fetch, "PATCH", sourcePath(id), {
+    body: changeJSON(change),
+    signsIn: true,
+  });
+  return read(reply, 200, SourceDetailSchema, [
+    "check_failed",
+    "no_key",
+    "invalid_fields",
+  ]);
+}
+
+/** Lists a saved source's folders, signing in with the changed details. */
+export async function checkSource(
+  id: string,
+  change: ConnectionChange,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ChangeResult<ServerFolder[]>> {
+  const reply = await send(fetch, "POST", `${sourcePath(id)}/check`, {
+    body: changeJSON(change),
+    signsIn: true,
+  });
+  return read(reply, 200, ServerFoldersSchema, [
+    "check_failed",
+    "no_key",
+    "invalid_fields",
+  ]);
+}
+
+/** Stops a running sync, and any sync until the source is resumed. */
+export async function pauseSource(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<Source>> {
+  const reply = await send(fetch, "POST", `${sourcePath(id)}/pause`);
+  return withoutTimedOut(read(reply, 200, SourceSchema, []));
+}
+
+/** Resuming a paused source starts a sync at once. */
+export async function resumeSource(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<Source>> {
+  const reply = await send(fetch, "POST", `${sourcePath(id)}/resume`);
+  return withoutTimedOut(read(reply, 200, SourceSchema, []));
+}
+
+export async function syncSource(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<SyncResult> {
+  const reply = await send(fetch, "POST", `${sourcePath(id)}/sync`);
+  return withoutTimedOut(
+    read(reply, 200, SourceSchema, ["already_syncing", "paused", "no_key"]),
+  );
+}
+
+/** Removes a source and its password. Its messages and history stay. */
+export async function removeSource(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<null>> {
+  const reply = await send(fetch, "DELETE", sourcePath(id));
+  if (reply.kind !== "answer") {
+    return reply.kind === "timed_out" ? { kind: "unavailable" } : reply;
+  }
+  return reply.status === 204
+    ? { kind: "ok", value: null }
+    : { kind: "unavailable" };
+}
+
+/**
+ * Sends a request. A timeout is told apart, because after a sign-in's 150
+ * seconds the screen says so. A 204's body is null.
+ */
+function send(
+  fetch: Fetch,
+  method: Method,
+  path: string,
+  { body, signsIn = false }: { body?: object; signsIn?: boolean } = {},
+): Promise<JSONReply> {
+  return sendJSON(fetch, method, path, {
+    body,
+    timeoutMs: signsIn ? SIGN_IN_TIMEOUT_MS : TIMEOUT_MS,
+  });
+}
+
+/**
+ * Reads a reply as the expected status with a value, or as one of the
+ * refusals the call can meet. Anything else is unavailable.
+ */
+function read<T, K extends Refusal["kind"]>(
+  reply: JSONReply,
+  status: number,
+  schema: v.GenericSchema<unknown, T>,
+  refusals: readonly K[],
+): ApiResult<T> | RefusalOf<K> | TimedOut {
+  if (reply.kind !== "answer") return reply;
+  if (reply.status === status) return parseValue(schema, reply.body);
+  const error = readError(
+    SourceErrorSchema,
+    SOURCE_ERROR_STATUS,
+    reply.status,
+    reply.body,
+  );
+  if (error === null) return { kind: "unavailable" };
+  const refusal = refused(error);
+  return isRefusalOf(refusal, refusals) ? refusal : { kind: "unavailable" };
+}
+
+function isRefusalOf<K extends Refusal["kind"]>(
+  refusal: Refusal,
+  kinds: readonly K[],
+): refusal is RefusalOf<K> {
+  return kinds.some((kind) => kind === refusal.kind);
+}
+
+/** Only a call that signs in waits long enough to say it timed out. */
+function withoutTimedOut<T extends { kind: string }>(
+  result: T | TimedOut,
+): T | { kind: "unavailable" } {
+  return isTimedOut(result) ? { kind: "unavailable" } : result;
+}
+
+function isTimedOut(result: { kind: string }): result is TimedOut {
+  return result.kind === "timed_out";
+}
+
+function sourcePath(id: string): string {
+  return `/api/sources/${encodeURIComponent(id)}`;
+}
+
+function connectionJSON(connection: Connection) {
+  return {
+    host: connection.host,
+    port: connection.port,
+    security: connection.security,
+    user_name: connection.userName,
+    password: connection.password,
+  };
+}
+
+/** Only the fields given, so the server keeps the rest. */
+function changeJSON(change: SourceChange) {
+  const { name, port, security, password, folders } = change;
+  return Object.fromEntries(
+    Object.entries({ name, port, security, password, folders }).filter(
+      ([, value]) => value !== undefined,
+    ),
+  );
+}

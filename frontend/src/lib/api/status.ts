@@ -1,0 +1,254 @@
+// The status screen's data: what the server knows since its latest start.
+
+import * as v from "valibot";
+
+import { getJSON, type ApiResult, type Fetch } from "./http.js";
+import { RunningRebuildSchema } from "./search.js";
+import { camel, contentHash, count, time } from "./schema.js";
+import { SOURCE_PROBLEM_CATEGORIES } from "./sources.js";
+
+/** Failure categories use the server's names. */
+const FAILURE_CATEGORIES = [
+  "storage_full",
+  "storage_write_failed",
+  "catalog_write_failed",
+  "stored_original_missing",
+  "stored_original_damaged",
+  "temp_file_not_removed",
+  "message_too_large",
+  "message_removed",
+  "search_process_stopped",
+  "search_process_did_not_start",
+  "search_process_did_not_answer",
+  "index_write_failed",
+  "index_maintenance_failed",
+  "index_needs_rebuild",
+  "low_disk_space",
+  "rebuild_failed",
+] as const;
+
+export type FailureCategory = (typeof FAILURE_CATEGORIES)[number];
+
+/** Events about one message, which always name its source. */
+const MESSAGE_CATEGORIES: ReadonlySet<FailureCategory> = new Set([
+  "message_too_large",
+  "message_removed",
+]);
+
+/** The closed reasons a search failure's detail can give. */
+const FAILURE_CAUSES = [
+  "missing",
+  "not_executable",
+  "bad_hello",
+  "no_space",
+  "permission_denied",
+  "other",
+  "search_process_stopped",
+  "index_maintenance_failed",
+  "index_damaged",
+] as const;
+
+export type FailureCause = (typeof FAILURE_CAUSES)[number];
+
+/** The calls to the search process, as a failure names them. */
+const SEARCH_OPERATIONS = [
+  "open",
+  "index",
+  "search",
+  "maintain",
+  "close",
+] as const;
+
+export type SearchOperation = (typeof SEARCH_OPERATIONS)[number];
+
+/**
+ * A search failure's IDs and closed words. Which keys are set depends on the
+ * category; the contract leaves out the others, which read as null. None
+ * carries mail or search text.
+ */
+const FailureDetailSchema = v.pipe(
+  // An object schema whose keys are all optional would accept an array.
+  v.custom<object>(
+    (value) =>
+      typeof value === "object" && value !== null && !Array.isArray(value),
+  ),
+  v.object({
+    exit_status: v.nullish(count, null),
+    signal: v.nullish(count, null),
+    cause: v.nullish(v.picklist(FAILURE_CAUSES), null),
+    operation: v.nullish(v.picklist(SEARCH_OPERATIONS), null),
+    generation_id: v.nullish(count, null),
+    rebuild_id: v.nullish(count, null),
+    first_message_id: v.nullish(count, null),
+    last_message_id: v.nullish(count, null),
+    free_bytes: v.nullish(count, null),
+  }),
+  v.transform(camel),
+);
+
+export type FailureDetail = v.InferOutput<typeof FailureDetailSchema>;
+
+/**
+ * One event since the server started. The contract leaves out
+ * `message_id`, `content_hash`, `source_id`, `source_name`, and `detail`
+ * where they don't apply. Times are RFC 3339 in UTC.
+ */
+const FailureEventSchema = v.pipe(
+  v.object({
+    at: time,
+    category: v.picklist(FAILURE_CATEGORIES),
+    message_id: v.nullish(count, null),
+    /** Set when the event names a stored original. */
+    content_hash: v.nullish(contentHash, null),
+    /** The source of a message event. A removed source keeps its name. */
+    source_id: v.nullish(count, null),
+    source_name: v.nullish(v.string(), null),
+    /** An import has already replaced the stored original. */
+    restored: v.boolean(),
+    /**
+     * How many failures the event stands for. The server merges a run of one
+     * search failure into one event.
+     */
+    repeats: v.pipe(count, v.minValue(1)),
+    /** The newest failure's time. Equals `at` for one. */
+    last_at: time,
+    /** Set on search failures only. */
+    detail: v.nullish(FailureDetailSchema, null),
+  }),
+  v.check(
+    ({ source_id, source_name }) =>
+      (source_id === null) === (source_name === null),
+  ),
+  v.check(
+    ({ category, source_id }) =>
+      source_id !== null || !MESSAGE_CATEGORIES.has(category),
+  ),
+  v.transform(({ source_id, source_name, ...event }) => ({
+    ...camel(event),
+    source:
+      source_id !== null && source_name !== null
+        ? { id: source_id, name: source_name }
+        : null,
+  })),
+);
+
+export type FailureEvent = v.InferOutput<typeof FailureEventSchema>;
+
+const SEARCH_STATES = ["available", "unavailable", "needs_rebuild"] as const;
+
+export type SearchState = (typeof SEARCH_STATES)[number];
+
+const INDEXING_STATES = [
+  "up_to_date",
+  "catching_up",
+  "building",
+  "rebuilding",
+  "paused",
+  "stopped",
+] as const;
+
+export type IndexingState = (typeof INDEXING_STATES)[number];
+
+/** What marked the index Needs rebuild. */
+const NEEDS_REBUILD_CAUSES = [
+  "search_process_stopped",
+  "index_maintenance_failed",
+  "index_damaged",
+] as const;
+
+export type NeedsRebuildCause = (typeof NEEDS_REBUILD_CAUSES)[number];
+
+/** A state word the interface doesn't know makes the whole status unreadable. */
+const SearchStatusSchema = v.pipe(
+  v.object({
+    state: v.picklist(SEARCH_STATES),
+    /** Set while Unavailable and waiting to start again. RFC 3339 in UTC. */
+    next_start_at: v.nullable(time),
+    needs_rebuild: v.nullable(
+      v.object({ cause: v.picklist(NEEDS_REBUILD_CAUSES), since: time }),
+    ),
+    /** Starts after the first since the server started. */
+    restarts: count,
+    indexing: v.pipe(
+      v.object({
+        state: v.picklist(INDEXING_STATES),
+        /** Processed messages the searched index hasn't saved. */
+        waiting: count,
+        /** Set while a first build or a rebuild runs, even when paused. */
+        done: v.nullable(count),
+        to_do: v.nullable(count),
+        /** The latest reading where the index lives, null before the first. */
+        free_bytes: v.nullable(count),
+        pause_below_bytes: count,
+        resume_at_bytes: count,
+      }),
+      v.transform(camel),
+    ),
+    rebuild: v.nullable(RunningRebuildSchema),
+  }),
+  v.transform(camel),
+);
+
+export type SearchStatus = v.InferOutput<typeof SearchStatusSchema>;
+
+const StatusSchema = v.pipe(
+  v.object({
+    /** RFC 3339 in UTC. */
+    started_at: time,
+    /** Messages by how processing went. The first two are left out at 0. */
+    processing: v.pipe(
+      v.object({
+        pending_deletions: v.optional(count),
+        cleanup_failures: v.optional(count),
+        not_processed: count,
+        processed_with_problems: count,
+        unreadable: count,
+      }),
+      v.transform(camel),
+    ),
+    search: SearchStatusSchema,
+    recovery: v.pipe(
+      v.object({
+        /** RFC 3339 in UTC. */
+        finished_at: time,
+        temp_files_removed: count,
+        temp_files_not_removed: count,
+        unreferenced_found: count,
+      }),
+      v.transform(camel),
+    ),
+    /** Stored originals with no catalog entry, in the order recovery found them. */
+    unreferenced: v.array(
+      v.pipe(
+        v.object({ content_hash: contentHash, size: count }),
+        v.transform(camel),
+      ),
+    ),
+    /** In the order they happened. */
+    failures: v.array(FailureEventSchema),
+    /** Mail sources with a problem, by name, then ID. Each appears once. */
+    sources: v.array(
+      v.pipe(
+        v.object({
+          id: count,
+          /** Untrusted. */
+          name: v.string(),
+          category: v.picklist(SOURCE_PROBLEM_CATEGORIES),
+          /** When the problem began, RFC 3339 in UTC. */
+          since: time,
+          /** Set for a sync failure only. */
+          failed_attempts: v.nullable(count),
+        }),
+        v.transform(camel),
+      ),
+    ),
+  }),
+  v.transform(camel),
+);
+
+/** Reads the status screen's data. */
+export async function getStatus(
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<v.InferOutput<typeof StatusSchema>>> {
+  return getJSON(fetch, "/api/status", StatusSchema);
+}

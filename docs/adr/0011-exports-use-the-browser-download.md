@@ -4,7 +4,7 @@
 
 ## Context
 
-Slice 1 downloads one original or one attachment by fetching it into the page and saving it as a `Blob`. The page holds the whole file until the last byte arrives, so it can say in a toast why a download failed instead of leaving a broken file in the download list. An original is at most 150,000,000 bytes (`archive.MaxSize`), so that buffer has a bound.
+Slice 1 downloads one original or one attachment by fetching it into the page and saving it as a `Blob`. The page holds the whole file until the last byte arrives, so it can say in a toast why a download failed instead of leaving a broken file in the download list. An original is at most 150,000,000 bytes, capture's size limit, so that buffer has a bound.
 
 Slice 4 exports up to 10,000 selected messages as one ZIP file, which can reach several gigabytes. The page can't hold that. Before anything downloads, the page must still name each message whose stored original is missing or damaged, and offer to export the others.
 
