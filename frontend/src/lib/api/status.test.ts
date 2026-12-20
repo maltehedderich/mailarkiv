@@ -1,0 +1,690 @@
+import { describe, expect, test } from "vitest";
+
+import { getStatus } from "./status";
+import { answer, HASH } from "./testing";
+
+// The contract's example problem sources.
+const PROBLEM_SOURCES = [
+  {
+    id: 3,
+    name: "Anna",
+    category: "timed_out",
+    since: "2026-11-08T09:15:00.000Z",
+    failed_attempts: 3,
+  },
+  {
+    id: 5,
+    name: "Office",
+    category: "folder_unavailable",
+    since: "2026-11-08T08:00:00.000Z",
+    failed_attempts: null,
+  },
+];
+
+// The contract's search object, during a rebuild.
+const SEARCH = {
+  state: "available",
+  next_start_at: null,
+  needs_rebuild: null,
+  restarts: 2,
+  indexing: {
+    state: "rebuilding",
+    waiting: 12,
+    done: 1200000,
+    to_do: 5000000,
+    free_bytes: 41234567890,
+    pause_below_bytes: 2147483648,
+    resume_at_bytes: 3221225472,
+  },
+  rebuild: {
+    id: 4,
+    started_at: "2026-11-15T08:00:00.000Z",
+    started_by: "admin@example.test",
+  },
+};
+
+const PARSED_SEARCH = {
+  state: "available",
+  nextStartAt: null,
+  needsRebuild: null,
+  restarts: 2,
+  indexing: {
+    state: "rebuilding",
+    waiting: 12,
+    done: 1200000,
+    toDo: 5000000,
+    freeBytes: 41234567890,
+    pauseBelowBytes: 2147483648,
+    resumeAtBytes: 3221225472,
+  },
+  rebuild: {
+    id: 4,
+    startedAt: "2026-11-15T08:00:00.000Z",
+    startedBy: "admin@example.test",
+  },
+};
+
+/** A detail with none of its keys set. */
+const NO_DETAIL = {
+  exitStatus: null,
+  signal: null,
+  cause: null,
+  operation: null,
+  generationId: null,
+  rebuildId: null,
+  firstMessageId: null,
+  lastMessageId: null,
+  freeBytes: null,
+};
+
+describe("getStatus", () => {
+  const STATUS = {
+    started_at: "2026-11-06T15:00:00.000Z",
+    processing: {
+      not_processed: 1204,
+      processed_with_problems: 3,
+      unreadable: 1,
+    },
+    search: SEARCH,
+    recovery: {
+      finished_at: "2026-11-06T15:00:00.410Z",
+      temp_files_removed: 1,
+      temp_files_not_removed: 0,
+      unreferenced_found: 1,
+    },
+    sources: [],
+    unreferenced: [{ content_hash: HASH, size: 2048 }],
+    failures: [
+      {
+        at: "2026-11-06T15:20:00.000Z",
+        category: "stored_original_damaged",
+        message_id: 17,
+        content_hash: HASH,
+        restored: false,
+        repeats: 1,
+        last_at: "2026-11-06T15:20:00.000Z",
+      },
+      {
+        at: "2026-11-06T15:21:00.000Z",
+        category: "temp_file_not_removed",
+        restored: false,
+        repeats: 1,
+        last_at: "2026-11-06T15:21:00.000Z",
+      },
+    ],
+  };
+
+  test("reads the contract's status, keeping its order", async () => {
+    const { fetch, calls } = answer(200, STATUS);
+    expect(await getStatus(fetch)).toEqual({
+      kind: "ok",
+      value: {
+        startedAt: "2026-11-06T15:00:00.000Z",
+        processing: {
+          notProcessed: 1204,
+          processedWithProblems: 3,
+          unreadable: 1,
+        },
+        search: PARSED_SEARCH,
+        recovery: {
+          finishedAt: "2026-11-06T15:00:00.410Z",
+          tempFilesRemoved: 1,
+          tempFilesNotRemoved: 0,
+          unreferencedFound: 1,
+        },
+        sources: [],
+        unreferenced: [{ contentHash: HASH, size: 2048 }],
+        failures: [
+          {
+            at: "2026-11-06T15:20:00.000Z",
+            category: "stored_original_damaged",
+            messageId: 17,
+            contentHash: HASH,
+            restored: false,
+            source: null,
+            repeats: 1,
+            lastAt: "2026-11-06T15:20:00.000Z",
+            detail: null,
+          },
+          {
+            at: "2026-11-06T15:21:00.000Z",
+            category: "temp_file_not_removed",
+            messageId: null,
+            contentHash: null,
+            restored: false,
+            source: null,
+            repeats: 1,
+            lastAt: "2026-11-06T15:21:00.000Z",
+            detail: null,
+          },
+        ],
+      },
+    });
+    expect(calls[0].url).toBe("/api/status");
+    expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test("reads a search that is starting again", async () => {
+    const { fetch } = answer(200, {
+      ...STATUS,
+      search: {
+        ...SEARCH,
+        state: "unavailable",
+        next_start_at: "2026-11-15T09:00:04.000Z",
+        indexing: {
+          ...SEARCH.indexing,
+          state: "stopped",
+          done: null,
+          to_do: null,
+          free_bytes: null,
+        },
+        rebuild: null,
+      },
+    });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.search).toEqual({
+      ...PARSED_SEARCH,
+      state: "unavailable",
+      nextStartAt: "2026-11-15T09:00:04.000Z",
+      indexing: {
+        ...PARSED_SEARCH.indexing,
+        state: "stopped",
+        done: null,
+        toDo: null,
+        freeBytes: null,
+      },
+      rebuild: null,
+    });
+  });
+
+  test.each([
+    "search_process_stopped",
+    "index_maintenance_failed",
+    "index_damaged",
+  ])("reads a search that needs a rebuild after %s", async (cause) => {
+    const { fetch } = answer(200, {
+      ...STATUS,
+      search: {
+        ...SEARCH,
+        state: "needs_rebuild",
+        needs_rebuild: { cause, since: "2026-11-15T09:00:01.000Z" },
+        indexing: { ...SEARCH.indexing, state: "stopped" },
+        rebuild: null,
+      },
+    });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.search.state).toBe("needs_rebuild");
+    expect(status.value.search.needsRebuild).toEqual({
+      cause,
+      since: "2026-11-15T09:00:01.000Z",
+    });
+  });
+
+  test.each([
+    "up_to_date",
+    "catching_up",
+    "building",
+    "rebuilding",
+    "paused",
+    "stopped",
+  ])("reads the indexing state %s", async (state) => {
+    const { fetch } = answer(200, {
+      ...STATUS,
+      search: { ...SEARCH, indexing: { ...SEARCH.indexing, state } },
+    });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.search.indexing.state).toBe(state);
+  });
+
+  test("reads search failures with their repeats and detail", async () => {
+    const { fetch } = answer(200, {
+      ...STATUS,
+      failures: [
+        {
+          at: "2026-11-15T09:00:01.000Z",
+          category: "search_process_stopped",
+          restored: false,
+          repeats: 3,
+          last_at: "2026-11-15T09:00:09.000Z",
+          detail: { signal: 9 },
+        },
+        {
+          at: "2026-11-15T09:01:00.000Z",
+          category: "index_write_failed",
+          restored: false,
+          repeats: 1,
+          last_at: "2026-11-15T09:01:00.000Z",
+          detail: {
+            generation_id: 3,
+            first_message_id: 17,
+            last_message_id: 40,
+            cause: "no_space",
+          },
+        },
+        {
+          at: "2026-11-15T09:02:00.000Z",
+          category: "search_process_did_not_answer",
+          restored: false,
+          repeats: 1,
+          last_at: "2026-11-15T09:02:00.000Z",
+          detail: { operation: "search" },
+        },
+        {
+          at: "2026-11-15T09:03:00.000Z",
+          category: "low_disk_space",
+          restored: false,
+          repeats: 1,
+          last_at: "2026-11-15T09:03:00.000Z",
+          detail: { free_bytes: 1610612736 },
+        },
+        {
+          at: "2026-11-15T09:04:00.000Z",
+          category: "rebuild_failed",
+          restored: false,
+          repeats: 1,
+          last_at: "2026-11-15T09:04:00.000Z",
+          detail: { rebuild_id: 4, generation_id: 5 },
+        },
+        {
+          at: "2026-11-15T09:05:00.000Z",
+          category: "search_process_stopped",
+          restored: false,
+          repeats: 1,
+          last_at: "2026-11-15T09:05:00.000Z",
+          detail: { exit_status: 0 },
+        },
+      ],
+    });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    const common = {
+      messageId: null,
+      contentHash: null,
+      source: null,
+      restored: false,
+    };
+    expect(status.value.failures).toEqual([
+      {
+        ...common,
+        at: "2026-11-15T09:00:01.000Z",
+        category: "search_process_stopped",
+        repeats: 3,
+        lastAt: "2026-11-15T09:00:09.000Z",
+        detail: { ...NO_DETAIL, signal: 9 },
+      },
+      {
+        ...common,
+        at: "2026-11-15T09:01:00.000Z",
+        category: "index_write_failed",
+        repeats: 1,
+        lastAt: "2026-11-15T09:01:00.000Z",
+        detail: {
+          ...NO_DETAIL,
+          generationId: 3,
+          firstMessageId: 17,
+          lastMessageId: 40,
+          cause: "no_space",
+        },
+      },
+      {
+        ...common,
+        at: "2026-11-15T09:02:00.000Z",
+        category: "search_process_did_not_answer",
+        repeats: 1,
+        lastAt: "2026-11-15T09:02:00.000Z",
+        detail: { ...NO_DETAIL, operation: "search" },
+      },
+      {
+        ...common,
+        at: "2026-11-15T09:03:00.000Z",
+        category: "low_disk_space",
+        repeats: 1,
+        lastAt: "2026-11-15T09:03:00.000Z",
+        detail: { ...NO_DETAIL, freeBytes: 1610612736 },
+      },
+      {
+        ...common,
+        at: "2026-11-15T09:04:00.000Z",
+        category: "rebuild_failed",
+        repeats: 1,
+        lastAt: "2026-11-15T09:04:00.000Z",
+        detail: { ...NO_DETAIL, rebuildId: 4, generationId: 5 },
+      },
+      {
+        ...common,
+        at: "2026-11-15T09:05:00.000Z",
+        category: "search_process_stopped",
+        repeats: 1,
+        lastAt: "2026-11-15T09:05:00.000Z",
+        detail: { ...NO_DETAIL, exitStatus: 0 },
+      },
+    ]);
+  });
+
+  test("reads every failure category", async () => {
+    const categories = [
+      "storage_full",
+      "storage_write_failed",
+      "catalog_write_failed",
+      "stored_original_missing",
+      "stored_original_damaged",
+      "temp_file_not_removed",
+      "message_too_large",
+      "message_removed",
+      "search_process_stopped",
+      "search_process_did_not_start",
+      "search_process_did_not_answer",
+      "index_write_failed",
+      "index_maintenance_failed",
+      "index_needs_rebuild",
+      "low_disk_space",
+      "rebuild_failed",
+    ];
+    const failures = categories.map((category) => ({
+      at: "2026-11-06T15:20:00.000Z",
+      category,
+      ...(category.startsWith("message_")
+        ? { source_id: 3, source_name: "Anna" }
+        : {}),
+      restored: false,
+      repeats: 1,
+      last_at: "2026-11-06T15:20:00.000Z",
+    }));
+    const { fetch } = answer(200, { ...STATUS, failures });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.failures.map((failure) => failure.category)).toEqual(
+      categories,
+    );
+  });
+
+  test("reads message events with the source they name", async () => {
+    const { fetch } = answer(200, {
+      ...STATUS,
+      failures: [
+        {
+          at: "2026-11-08T09:00:01.000Z",
+          category: "message_too_large",
+          source_id: 3,
+          source_name: "Anna",
+          restored: false,
+          repeats: 1,
+          last_at: "2026-11-08T09:00:01.000Z",
+        },
+        {
+          at: "2026-11-08T09:05:00.000Z",
+          category: "message_removed",
+          source_id: 5,
+          source_name: "<b>Büro</b>",
+          restored: false,
+          repeats: 1,
+          last_at: "2026-11-08T09:05:00.000Z",
+        },
+      ],
+    });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.failures).toEqual([
+      {
+        at: "2026-11-08T09:00:01.000Z",
+        category: "message_too_large",
+        messageId: null,
+        contentHash: null,
+        source: { id: 3, name: "Anna" },
+        restored: false,
+        repeats: 1,
+        lastAt: "2026-11-08T09:00:01.000Z",
+        detail: null,
+      },
+      {
+        at: "2026-11-08T09:05:00.000Z",
+        category: "message_removed",
+        messageId: null,
+        contentHash: null,
+        source: { id: 5, name: "<b>Büro</b>" },
+        restored: false,
+        repeats: 1,
+        lastAt: "2026-11-08T09:05:00.000Z",
+        detail: null,
+      },
+    ]);
+  });
+
+  test("reads problem sources in the server's order", async () => {
+    const { fetch } = answer(200, { ...STATUS, sources: PROBLEM_SOURCES });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.sources).toEqual([
+      {
+        id: 3,
+        name: "Anna",
+        category: "timed_out",
+        since: "2026-11-08T09:15:00.000Z",
+        failedAttempts: 3,
+      },
+      {
+        id: 5,
+        name: "Office",
+        category: "folder_unavailable",
+        since: "2026-11-08T08:00:00.000Z",
+        failedAttempts: null,
+      },
+    ]);
+  });
+
+  test("reads a marked 401 as session_ended", async () => {
+    const { fetch } = answer(401, { error: "no_session" });
+    expect(await getStatus(fetch)).toEqual({ kind: "session_ended" });
+  });
+
+  const PROBLEM_SOURCE = PROBLEM_SOURCES[0];
+  const FAILURE = STATUS.failures[0];
+  const MESSAGE_EVENT = {
+    at: "2026-11-08T09:00:01.000Z",
+    category: "message_removed",
+    source_id: 3,
+    source_name: "Anna",
+    restored: false,
+    repeats: 1,
+    last_at: "2026-11-08T09:00:01.000Z",
+  };
+  const SEARCH_EVENT = {
+    at: "2026-11-15T09:00:01.000Z",
+    category: "search_process_did_not_start",
+    restored: false,
+    repeats: 2,
+    last_at: "2026-11-15T09:00:02.000Z",
+    detail: { cause: "missing" },
+  };
+  const withIndexing = (change: object) => ({
+    ...STATUS,
+    search: { ...SEARCH, indexing: { ...SEARCH.indexing, ...change } },
+  });
+  test.each([
+    ["a server error", 500, { error: "internal_error" }],
+    ["a body that isn't JSON", 200, "<!doctype html>"],
+    ["no recovery result", 200, { ...STATUS, recovery: null }],
+    ["no failures field", 200, { ...STATUS, failures: undefined }],
+    ["a start time that can't be read", 200, { ...STATUS, started_at: "soon" }],
+    [
+      "an unreferenced original with a short hash",
+      200,
+      { ...STATUS, unreferenced: [{ content_hash: "ea94", size: 1 }] },
+    ],
+    [
+      "a category the interface doesn't know",
+      200,
+      { ...STATUS, failures: [{ ...FAILURE, category: "disk_on_fire" }] },
+    ],
+    [
+      "a failure with no restored flag",
+      200,
+      { ...STATUS, failures: [{ ...FAILURE, restored: undefined }] },
+    ],
+    [
+      "a failure with a negative message ID",
+      200,
+      { ...STATUS, failures: [{ ...FAILURE, message_id: -1 }] },
+    ],
+    [
+      "a message event with no source",
+      200,
+      {
+        ...STATUS,
+        failures: [
+          { ...MESSAGE_EVENT, source_id: undefined, source_name: undefined },
+        ],
+      },
+    ],
+    [
+      "a message event whose source has no name",
+      200,
+      { ...STATUS, failures: [{ ...MESSAGE_EVENT, source_name: null }] },
+    ],
+    [
+      "a message event with a negative source ID",
+      200,
+      { ...STATUS, failures: [{ ...MESSAGE_EVENT, source_id: -3 }] },
+    ],
+    ["no sources field", 200, { ...STATUS, sources: undefined }],
+    [
+      "a problem source with a category the interface doesn't know",
+      200,
+      { ...STATUS, sources: [{ ...PROBLEM_SOURCE, category: "disk_on_fire" }] },
+    ],
+    [
+      "a problem source with an import category",
+      200,
+      {
+        ...STATUS,
+        sources: [{ ...PROBLEM_SOURCE, category: "stored_original_missing" }],
+      },
+    ],
+    [
+      "a problem source with no start time",
+      200,
+      { ...STATUS, sources: [{ ...PROBLEM_SOURCE, since: null }] },
+    ],
+    [
+      "a problem source with negative failed attempts",
+      200,
+      { ...STATUS, sources: [{ ...PROBLEM_SOURCE, failed_attempts: -1 }] },
+    ],
+    ["no processing counts", 200, { ...STATUS, processing: undefined }],
+    [
+      "a negative processing count",
+      200,
+      { ...STATUS, processing: { ...STATUS.processing, unreadable: -1 } },
+    ],
+    ["no search object", 200, { ...STATUS, search: undefined }],
+    [
+      "a search state the interface doesn't know",
+      200,
+      { ...STATUS, search: { ...SEARCH, state: "degraded" } },
+    ],
+    [
+      "an indexing state the interface doesn't know",
+      200,
+      withIndexing({ state: "compacting" }),
+    ],
+    [
+      "a Needs rebuild cause the interface doesn't know",
+      200,
+      {
+        ...STATUS,
+        search: {
+          ...SEARCH,
+          state: "needs_rebuild",
+          needs_rebuild: { cause: "cosmic_ray", since: "2026-11-15T09:00:01Z" },
+        },
+      },
+    ],
+    [
+      "a next start that can't be read",
+      200,
+      { ...STATUS, search: { ...SEARCH, next_start_at: "soon" } },
+    ],
+    [
+      "negative restarts",
+      200,
+      { ...STATUS, search: { ...SEARCH, restarts: -1 } },
+    ],
+    ["no waiting count", 200, withIndexing({ waiting: undefined })],
+    ["no free space threshold", 200, withIndexing({ pause_below_bytes: null })],
+    [
+      "a free space that isn't a number",
+      200,
+      withIndexing({ free_bytes: "1" }),
+    ],
+    [
+      "a rebuild with no account",
+      200,
+      {
+        ...STATUS,
+        search: { ...SEARCH, rebuild: { ...SEARCH.rebuild, started_by: null } },
+      },
+    ],
+    [
+      "a failure with no repeats",
+      200,
+      { ...STATUS, failures: [{ ...FAILURE, repeats: undefined }] },
+    ],
+    [
+      "a failure that repeated 0 times",
+      200,
+      { ...STATUS, failures: [{ ...FAILURE, repeats: 0 }] },
+    ],
+    [
+      "a last time that can't be read",
+      200,
+      { ...STATUS, failures: [{ ...FAILURE, last_at: "later" }] },
+    ],
+    [
+      "a detail cause the interface doesn't know",
+      200,
+      {
+        ...STATUS,
+        failures: [{ ...SEARCH_EVENT, detail: { cause: "gremlins" } }],
+      },
+    ],
+    [
+      "a detail operation the interface doesn't know",
+      200,
+      {
+        ...STATUS,
+        failures: [{ ...SEARCH_EVENT, detail: { operation: "reticulate" } }],
+      },
+    ],
+    [
+      "a detail ID that isn't a count",
+      200,
+      {
+        ...STATUS,
+        failures: [{ ...SEARCH_EVENT, detail: { generation_id: -3 } }],
+      },
+    ],
+    [
+      "a detail that isn't an object",
+      200,
+      { ...STATUS, failures: [{ ...SEARCH_EVENT, detail: "signal 9" }] },
+    ],
+    [
+      "a detail that is a list",
+      200,
+      { ...STATUS, failures: [{ ...SEARCH_EVENT, detail: [] }] },
+    ],
+  ])("reads %s as unavailable", async (_name, status, body) => {
+    const { fetch } = answer(status, body);
+    expect(await getStatus(fetch)).toEqual({ kind: "unavailable" });
+  });
+});

@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { describe, expect, test, vi } from "vitest";
 
 import {
@@ -204,12 +205,11 @@ describe("requestStatus", () => {
 });
 
 describe("getJSON", () => {
-  const parse = (body: unknown) =>
-    typeof body === "object" && body !== null && "ok" in body ? body : null;
+  const schema = v.object({ ok: v.number() });
 
   test("returns the parsed value for a marked 200 JSON body", async () => {
     const { fetch } = answer(200, { ok: 1 });
-    expect(await getJSON(fetch, "/api/example", parse)).toEqual({
+    expect(await getJSON(fetch, "/api/example", schema)).toEqual({
       kind: "ok",
       value: { ok: 1 },
     });
@@ -217,7 +217,7 @@ describe("getJSON", () => {
 
   test("disposes the body and returns unavailable for non-200 marked answers", async () => {
     const { fetch, responses } = answer(500, { error: "internal" });
-    expect(await getJSON(fetch, "/api/example", parse)).toEqual({
+    expect(await getJSON(fetch, "/api/example", schema)).toEqual({
       kind: "unavailable",
     });
     expect(responses[0].bodyUsed).toBe(true);
@@ -225,7 +225,7 @@ describe("getJSON", () => {
 
   test("returns session_ended for a marked 401", async () => {
     const { fetch } = answer(401, { error: "no_session" });
-    expect(await getJSON(fetch, "/api/example", parse)).toEqual({
+    expect(await getJSON(fetch, "/api/example", schema)).toEqual({
       kind: "session_ended",
     });
   });
@@ -234,11 +234,11 @@ describe("getJSON", () => {
     ["unmarked 200", answer(200, { ok: 1 }, { marked: false }).fetch],
     ["unmarked 401", answer(401, { error: "no" }, { marked: false }).fetch],
     ["invalid JSON", answer(200, "{").fetch],
-    ["rejected by parser", answer(200, { wrong: true }).fetch],
+    ["rejected by the schema", answer(200, { wrong: true }).fetch],
     ["network error", failing(networkError)],
     ["timeout", failing(timeout)],
   ])("maps %s to unavailable", async (_label, fetch) => {
-    expect(await getJSON(fetch, "/api/example", parse)).toEqual({
+    expect(await getJSON(fetch, "/api/example", schema)).toEqual({
       kind: "unavailable",
     });
   });

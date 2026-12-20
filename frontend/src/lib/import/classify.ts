@@ -1,13 +1,22 @@
-import { field, parseMessage, type Message } from "#lib/api.js";
+import * as v from "valibot";
+
+import { MessageSchema } from "#lib/api.js";
 
 // Unrecognized responses are Unconfirmed: the file may already be stored, and
 // importing it again is safe.
 
-export type RefusedReason = "empty" | "no_mail_header" | "too_large";
+const REFUSED_REASONS = ["empty", "no_mail_header", "too_large"] as const;
+
+export type RefusedReason = (typeof REFUSED_REASONS)[number];
 
 /** Capture failures use the server's names. */
-export type CaptureFailure =
-  "storage_full" | "storage_write_failed" | "catalog_write_failed";
+const CAPTURE_FAILURES = [
+  "storage_full",
+  "storage_write_failed",
+  "catalog_write_failed",
+] as const;
+
+type CaptureFailure = (typeof CAPTURE_FAILURES)[number];
 
 /**
  * Why the file isn't archived: a capture failure MailArkiv reported, a marked
@@ -15,12 +24,25 @@ export type CaptureFailure =
  */
 export type FailedReason = CaptureFailure | "refused_by_server" | "proxy_limit";
 
+/** The body MailArkiv sends with an import's outcome. */
+const OutcomeSchema = v.variant("outcome", [
+  v.object({
+    outcome: v.picklist(["archived", "already_archived", "restored"]),
+    message: MessageSchema,
+  }),
+  v.object({
+    outcome: v.literal("refused"),
+    reason: v.picklist(REFUSED_REASONS),
+  }),
+  v.object({
+    outcome: v.literal("failed"),
+    reason: v.picklist(CAPTURE_FAILURES),
+  }),
+]);
+
 export type ImportResult =
-  | { outcome: "archived"; message: Message }
-  | { outcome: "already_archived"; message: Message }
-  | { outcome: "restored"; message: Message }
-  | { outcome: "refused"; reason: RefusedReason }
-  | { outcome: "failed"; reason: FailedReason }
+  | v.InferOutput<typeof OutcomeSchema>
+  | { outcome: "failed"; reason: "refused_by_server" | "proxy_limit" }
   | { outcome: "unconfirmed" };
 
 /**
@@ -75,39 +97,14 @@ export function classify(response: ImportResponse): Classified {
   } catch {
     return UNCONFIRMED;
   }
-  const outcome = field(body, "outcome");
-  const reason = field(body, "reason");
-  const { status } = response;
-
-  if (
-    outcome === "archived" ||
-    outcome === "already_archived" ||
-    outcome === "restored"
-  ) {
-    const message = parseMessage(field(body, "message"));
-    if (message === null || STORED[outcome] !== status) return UNCONFIRMED;
-    return { outcome, message };
-  }
-  if (
-    outcome === "refused" &&
-    isKey(REFUSED, reason) &&
-    REFUSED[reason] === status
-  ) {
-    return { outcome, reason };
-  }
-  if (
-    outcome === "failed" &&
-    isKey(FAILED, reason) &&
-    FAILED[reason] === status
-  ) {
-    return { outcome, reason };
-  }
-  return UNCONFIRMED;
-}
-
-function isKey<K extends string>(
-  table: Record<K, number>,
-  value: unknown,
-): value is K {
-  return typeof value === "string" && Object.hasOwn(table, value);
+  const parsed = v.safeParse(OutcomeSchema, body);
+  if (!parsed.success) return UNCONFIRMED;
+  const result = parsed.output;
+  const status =
+    result.outcome === "refused"
+      ? REFUSED[result.reason]
+      : result.outcome === "failed"
+        ? FAILED[result.reason]
+        : STORED[result.outcome];
+  return status === response.status ? result : UNCONFIRMED;
 }

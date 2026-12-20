@@ -2,6 +2,8 @@
 // markers, unused body disposal, authenticated 401 normalization, and network
 // errors in one place.
 
+import * as v from "valibot";
+
 /** Default timeout for API calls other than uploads, views, and mail sign-ins. */
 export const TIMEOUT_MS = 30_000;
 
@@ -20,19 +22,18 @@ export type ApiResult<T> =
   | { kind: "session_ended" }
   | { kind: "unavailable" };
 
-export type TransportFailure =
+type TransportFailure =
   { kind: "session_ended" } | { kind: "unavailable" } | { kind: "timed_out" };
 
-export type RawReply =
-  { kind: "response"; response: Response } | TransportFailure;
+type RawReply = { kind: "response"; response: Response } | TransportFailure;
 
-export type StatusReply = { kind: "status"; status: number } | TransportFailure;
+type StatusReply = { kind: "status"; status: number } | TransportFailure;
 
 /** A marked answer with its JSON body, or why there was none to read. */
 export type JSONReply =
   { kind: "answer"; status: number; body: unknown } | TransportFailure;
 
-export interface RequestOptions {
+interface RequestOptions {
   body?: object;
   timeoutMs?: number;
   /**
@@ -59,7 +60,7 @@ export async function discard(response: Response): Promise<void> {
   }
 }
 
-export function isTimeout(error: unknown): boolean {
+function isTimeout(error: unknown): boolean {
   return error instanceof DOMException && error.name === "TimeoutError";
 }
 
@@ -141,11 +142,11 @@ export async function sendJSON(
   }
 }
 
-/** Sends a GET expecting a marked 200 JSON response parsed by `parse`. */
+/** Sends a GET expecting a marked 200 JSON response that `schema` accepts. */
 export async function getJSON<T>(
   fetch: Fetch,
   path: string,
-  parse: (body: unknown) => T | null,
+  schema: v.GenericSchema<unknown, T>,
 ): Promise<ApiResult<T>> {
   const reply = await request(fetch, "GET", path);
   if (reply.kind !== "response") {
@@ -157,8 +158,10 @@ export async function getJSON<T>(
     return { kind: "unavailable" };
   }
   try {
-    const value = parse(await response.json());
-    return value === null ? { kind: "unavailable" } : { kind: "ok", value };
+    const result = v.safeParse(schema, await response.json());
+    return result.success
+      ? { kind: "ok", value: result.output }
+      : { kind: "unavailable" };
   } catch {
     return { kind: "unavailable" };
   }
