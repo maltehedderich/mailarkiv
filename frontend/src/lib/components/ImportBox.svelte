@@ -3,10 +3,13 @@
   import FileUpIcon from "~icons/lucide/file-up";
 
   import FileName from "#lib/components/FileName.svelte";
-  import { displayName } from "#lib/format/file-name.js";
   import { formatBytes } from "#lib/format/size.js";
-  import type { BrowserRefusal } from "#lib/import/choose.js";
-  import { isBusy, type ImportStep } from "#lib/import/step.js";
+  import { displayName } from "#lib/format/untrusted.js";
+  import {
+    isBusy,
+    type BrowserRefusal,
+    type ImportStep,
+  } from "#lib/import/choose.js";
 
   let {
     step,

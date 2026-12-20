@@ -5,6 +5,7 @@ import type {
   StopReason,
   UnavailableReason,
 } from "#lib/api.js";
+import { formatCount } from "#lib/format/count.js";
 import { CATEGORIES } from "#lib/status/categories.js";
 import type { Tone } from "#lib/toasts/words.js";
 
@@ -31,10 +32,8 @@ export interface ExportWords {
   next?: string;
 }
 
-const numbers = new Intl.NumberFormat("en-US");
-
 function messages(count: number): string {
-  return `${numbers.format(count)} ${count === 1 ? "message" : "messages"}`;
+  return `${formatCount(count)} ${count === 1 ? "message" : "messages"}`;
 }
 
 const TRY_AGAIN = "Try again. If this repeats, check the server log.";
@@ -93,7 +92,7 @@ function stateWords(record: ExportRecord): ExportWords {
       return {
         tone: "neutral",
         word: "Sending",
-        what: `${numbers.format(record.done)} of ${messages(record.selected)} sent.`,
+        what: `${formatCount(record.done)} of ${messages(record.selected)} sent.`,
       };
     case "sent":
       return {
@@ -174,7 +173,7 @@ export function missingWords(missing: number, others: number): ExportWords {
   return {
     tone: "bad",
     word: "Not started",
-    what: `Nothing was exported. ${one ? "1 selected message is" : `${numbers.format(missing)} selected messages are`} no longer in the archive, so ${one ? "it was" : "they were"} removed from the selection.`,
+    what: `Nothing was exported. ${one ? "1 selected message is" : `${formatCount(missing)} selected messages are`} no longer in the archive, so ${one ? "it was" : "they were"} removed from the selection.`,
     next:
       others === 0
         ? "Select the messages again and export."
@@ -201,7 +200,7 @@ export function unavailableWords(
   return {
     tone: "bad",
     word: "Not started",
-    what: `Nothing was exported. ${numbers.format(failed.length)} selected ${one ? "message's stored original is" : "messages' stored originals are"} missing or damaged:`,
+    what: `Nothing was exported. ${formatCount(failed.length)} selected ${one ? "message's stored original is" : "messages' stored originals are"} missing or damaged:`,
     reasons: failed.map(({ reason }) => CATEGORIES[reason].name),
     // Both categories share this step.
     next: CATEGORIES.stored_original_missing.nextStep,

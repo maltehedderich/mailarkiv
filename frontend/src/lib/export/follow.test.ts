@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { MARKER, type Fetch } from "#lib/api.js";
 
-import { startExport } from "./start";
+import { startExport } from "./follow";
 
 // Starting an export answers what MailArkiv said. Only a started export has
 // the browser fetch its file, through one hidden download link that leaves

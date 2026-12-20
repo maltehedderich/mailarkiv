@@ -1,4 +1,5 @@
 import type { Message } from "#lib/api.js";
+import { formatCount } from "#lib/format/count.js";
 
 // Where the message sheet's Previous and Next go. The sheet steps through the
 // list's rows as they show, and past either end of a page it turns the page.
@@ -112,8 +113,6 @@ export function stopsShort(rows: RowsPage, id: string): number | null {
   return placeOf(rows, id) === reach && rows.total > reach ? reach : null;
 }
 
-const numbers = new Intl.NumberFormat("en-US");
-
 /**
  * The sheet's position in two parts, such as "12" and "of 1,284", so a
  * narrow toolbar can show the number alone.
@@ -122,7 +121,7 @@ export function positionParts(
   number: number,
   total: number,
 ): { number: string; of: string } {
-  return { number: numbers.format(number), of: `of ${numbers.format(total)}` };
+  return { number: formatCount(number), of: `of ${formatCount(total)}` };
 }
 
 /** The sheet's position, such as "12 of 1,284". */

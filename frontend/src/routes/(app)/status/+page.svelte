@@ -7,6 +7,7 @@
   import RebuildConfirm from "#lib/components/RebuildConfirm.svelte";
   import SearchStatus from "#lib/components/SearchStatus.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
+  import { formatCount } from "#lib/format/count.js";
   import { formatBytes } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
   import { historyHref } from "#lib/history.js";
@@ -20,6 +21,7 @@
   } from "#lib/status/categories.js";
   import { detailFacts } from "#lib/status/detail.js";
   import { groupFailures } from "#lib/status/groups.js";
+  import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
 
@@ -29,9 +31,6 @@
   // changes only the search index, never the archive. It never sums the
   // facts up as healthy.
 
-  // Separators, as the Status item's count shows them.
-  const numbers = new Intl.NumberFormat("en-US");
-
   const loaded = $derived(
     data.session.kind === "ok" && data.status.kind === "ok",
   );
@@ -39,13 +38,10 @@
   // Try again went away with the failed-load block, so focus moves on purpose
   // instead of falling to the page.
   let heading: HTMLHeadingElement;
-  let wasLoaded: boolean | null = null;
-  $effect(() => {
-    if (wasLoaded === false && loaded) {
-      if (document.activeElement === document.body) heading.focus();
-    }
-    wasLoaded = loaded;
-  });
+  focusHeadingOnRecovery(
+    () => loaded,
+    () => heading,
+  );
 
   let confirm = $state<RebuildConfirm>();
   let searchHeading = $state<HTMLHeadingElement>();
@@ -63,11 +59,11 @@
 </svelte:head>
 
 <main>
-  <header>
+  <header class="view-header">
     <h1 bind:this={heading} tabindex="-1">Status</h1>
   </header>
 
-  <div class="body">
+  <div class="view-body">
     {#if data.session.kind === "ok" && data.status.kind === "ok"}
       {@const {
         startedAt,
@@ -113,7 +109,7 @@
                     </span>
                     {#if source.failedAttempts !== null}
                       <span>
-                        {numbers.format(source.failedAttempts)}
+                        {formatCount(source.failedAttempts)}
                         {source.failedAttempts === 1
                           ? "failed attempt"
                           : "failed attempts"}
@@ -132,7 +128,7 @@
                     </span>
                     {#if group.count > 1}
                       <span class="count">
-                        {numbers.format(group.count)} times
+                        {formatCount(group.count)} times
                       </span>
                     {/if}
                   </h3>
@@ -156,7 +152,7 @@
                             <!-- The server keeps a run of one failure as one
                                  event, from its first time to its last. -->
                             <span>
-                              {numbers.format(event.repeats)} times, last
+                              {formatCount(event.repeats)} times, last
                               <time datetime={event.lastAt}>
                                 {formatTime(event.lastAt)}
                               </time>
@@ -208,7 +204,7 @@
                     </span>
                     {#if unreferenced.length > 1}
                       <span class="count">
-                        {numbers.format(unreferenced.length)}
+                        {formatCount(unreferenced.length)}
                       </span>
                     {/if}
                   </h3>
@@ -244,23 +240,23 @@
           <dl class="facts">
             <div>
               <dt>Not processed yet</dt>
-              <dd>{numbers.format(processing.notProcessed)}</dd>
+              <dd>{formatCount(processing.notProcessed)}</dd>
             </div>
             <div>
               <dt>Processed with problems</dt>
-              <dd>{numbers.format(processing.processedWithProblems)}</dd>
+              <dd>{formatCount(processing.processedWithProblems)}</dd>
             </div>
             <div>
               <dt>Couldn't be read</dt>
-              <dd>{numbers.format(processing.unreadable)}</dd>
+              <dd>{formatCount(processing.unreadable)}</dd>
             </div>
           </dl>
           {#if processing.pendingDeletions}<p role="status">
-              {numbers.format(processing.pendingDeletions)} pending deletion{processing.pendingDeletions ===
+              {formatCount(processing.pendingDeletions)} pending deletion{processing.pendingDeletions ===
               1
                 ? ""
                 : "s"}.
-              {#if processing.cleanupFailures}MailArkiv couldn't remove {numbers.format(
+              {#if processing.cleanupFailures}MailArkiv couldn't remove {formatCount(
                   processing.cleanupFailures,
                 )} stored original{processing.cleanupFailures === 1 ? "" : "s"}.
                 Check storage permissions. Cleanup retries automatically.{:else}Check
@@ -283,15 +279,15 @@
             <dl class="facts">
               <div>
                 <dt>Temporary files removed</dt>
-                <dd>{numbers.format(recovery.tempFilesRemoved)}</dd>
+                <dd>{formatCount(recovery.tempFilesRemoved)}</dd>
               </div>
               <div>
                 <dt>Temporary files not removed</dt>
-                <dd>{numbers.format(recovery.tempFilesNotRemoved)}</dd>
+                <dd>{formatCount(recovery.tempFilesNotRemoved)}</dd>
               </div>
               <div>
                 <dt>Unreferenced originals found</dt>
-                <dd>{numbers.format(recovery.unreferencedFound)}</dd>
+                <dd>{formatCount(recovery.unreferencedFound)}</dd>
               </div>
             </dl>
           {/if}
@@ -324,26 +320,6 @@
 </main>
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    height: var(--header-height);
-    padding: 0 var(--header-inset);
-    border-bottom: 1px solid var(--line);
-  }
-
-  h1 {
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
-  }
-
-  .body {
-    max-width: var(--content-width);
-    margin: 0 auto;
-    padding: var(--space-24);
-  }
-
   /* One label column for the whole screen, with a line between sections.
      Section headings and fact labels share it, so every state word, value,
      and line of text starts on one edge, and every state dot hangs in the
@@ -554,14 +530,6 @@
 
   /* 16 px gutters, and each label moves above its content. */
   @media (max-width: 720px) {
-    header {
-      padding: 0 var(--space-16);
-    }
-
-    .body {
-      padding: var(--space-16);
-    }
-
     section {
       grid-template-columns: minmax(0, 1fr);
     }

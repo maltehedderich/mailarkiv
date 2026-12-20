@@ -1,6 +1,7 @@
 <script lang="ts">
   import { deletionText } from "#lib/deletion/words.js";
-  import { entryName } from "#lib/format/entry.js";
+  import { formatCount } from "#lib/format/count.js";
+  import { entryName } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
   import type { Identity } from "#lib/message/load.js";
@@ -11,6 +12,7 @@
     startDeletion,
   } from "#lib/problems.svelte.js";
 
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Facts from "./Facts.svelte";
   import FileName from "./FileName.svelte";
   import FullAddress from "./FullAddress.svelte";
@@ -33,9 +35,7 @@
 
   const dom = $props.id();
   const [deletes, remains] = deletionText(1, "download");
-  let dialog: HTMLDialogElement;
-  let cancelButton: HTMLButtonElement;
-  let opener: HTMLElement | null = null;
+  let dialog: ConfirmDialog;
   let target = $state.raw<{ id: number; identity: Identity } | null>(null);
   let busy = $state(false);
   let refusal = $state("");
@@ -52,31 +52,16 @@
   const waiting = $derived(occupied && refusal === "");
 
   export function open(id: number, identity: Identity) {
-    opener =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
     target = { id, identity };
     busy = false;
     refusal = "";
     gone = false;
-    dialog.showModal();
-    cancelButton.focus();
+    dialog.open();
   }
 
   /** The message it names is no longer the one shown. Nothing is sent. */
   export function dismiss() {
-    if (dialog.open) dialog.close();
-  }
-
-  function closed() {
-    if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
-    opener = null;
-  }
-
-  // Escape would leave a deletion running with nothing on screen to show it.
-  function cancelled(event: Event) {
-    if (busy) event.preventDefault();
+    dialog.close();
   }
 
   /** What the deletion's notification names the message by. */
@@ -119,14 +104,17 @@
 
 <!-- The description names the message, so a screen reader hears which one
      before the consequences. -->
-<dialog
+<ConfirmDialog
   bind:this={dialog}
-  aria-labelledby="{dom}-title"
-  aria-describedby="{dom}-facts {dom}-text {dom}-problem"
-  onclose={closed}
-  oncancel={cancelled}
+  {busy}
+  top
+  cancelLabel={gone ? "Close" : "Cancel"}
+  describedBy="{dom}-facts {dom}-text {dom}-problem"
+  problem={waiting ? DELETION_WAITING : refusal}
+  problemWaiting={waiting}
+  problemId="{dom}-problem"
 >
-  <h2 id="{dom}-title">Permanently delete this message?</h2>
+  {#snippet title()}Permanently delete this message?{/snippet}
   {#if shown !== null}
     <div id="{dom}-facts">
       <Facts fit>
@@ -176,7 +164,7 @@
                     name={sender.name}
                     address={sender.address}
                   />{#if sender.more > 0}<span class="more">
-                      and {sender.more.toLocaleString("en")} more
+                      and {formatCount(sender.more)} more
                     </span>{/if}
                 </span>{/if}
             </dd>
@@ -205,19 +193,9 @@
     <p>{deletes}</p>
     <p>{remains}</p>
   </div>
-  <div class="buttons">
-    <!-- Once the message is gone, closing is the only step left. -->
+  {#snippet action()}
     <button
-      bind:this={cancelButton}
-      class="button large"
-      type="button"
-      aria-disabled={busy ? "true" : undefined}
-      onclick={() => busy || dialog.close()}
-    >
-      {gone ? "Close" : "Cancel"}
-    </button>
-    <button
-      class="button large primary delete"
+      class="button large primary swap"
       type="button"
       aria-disabled={off ? "true" : undefined}
       onclick={confirm}
@@ -225,61 +203,10 @@
       <span class:unused={busy}>Permanently delete</span>
       <span class:unused={!busy} aria-hidden={!busy}>Deleting…</span>
     </button>
-  </div>
-  <p id="{dom}-problem" class="problem" class:waiting role="status">
-    {waiting ? DELETION_WAITING : refusal}
-  </p>
-</dialog>
+  {/snippet}
+</ConfirmDialog>
 
 <style>
-  /* A transparent edge, so forced colours still draw the box. Centred
-     across and set a fifth of the way down, as RebuildConfirm is, so a
-     refusal below the buttons never moves them. */
-  dialog {
-    width: min(var(--dialog-width), calc(100% - 2 * var(--space-16)));
-    max-width: none;
-    --top: max(var(--space-32), 20vh);
-    max-height: calc(100dvh - var(--top) - var(--space-16));
-    margin-block: var(--top) auto;
-    padding: var(--space-20);
-    overflow-y: auto;
-    border: 1px solid transparent;
-    border-radius: var(--radius-large);
-    background: var(--raised);
-    box-shadow: var(--shadow-pop);
-    color: var(--text-1);
-  }
-
-  @supports (width: round(1.5px, 1px)) {
-    dialog {
-      --top: max(var(--space-32), round(20vh, 1px));
-    }
-  }
-
-  /* The message's facts make this dialog taller than other confirmations.
-     On a short screen a fifth of the way down left a long subject's Cancel,
-     which has focus, below the fold at 360 by 640. */
-  @media (max-height: 720px) {
-    dialog {
-      --top: var(--space-32);
-    }
-  }
-
-  dialog[open] {
-    display: grid;
-    gap: var(--space-12);
-  }
-
-  dialog::backdrop {
-    background: var(--scrim);
-  }
-
-  h2 {
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
-  }
-
   /* As the sheet's facts: values at body size beside labels at label size,
      each label on its value's first line. */
   div:has(> dt) {
@@ -326,45 +253,7 @@
     gap: var(--space-12);
   }
 
-  p {
-    color: var(--text-2);
+  .text p {
     text-wrap: pretty;
-  }
-
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--space-8);
-    margin-top: var(--space-4);
-  }
-
-  /* Both labels share one cell, so the button keeps the longer label's
-     width and Cancel doesn't move while the deletion waits. */
-  .delete {
-    display: inline-grid;
-    place-items: center;
-  }
-
-  .delete > span {
-    grid-area: 1 / 1;
-  }
-
-  .delete > .unused {
-    visibility: hidden;
-  }
-
-  .problem {
-    color: var(--state-bad-text);
-  }
-
-  .problem.waiting {
-    color: var(--text-2);
-  }
-
-  /* The status stays in the page so a refusal is announced. Empty, it still
-     takes a gap, which the padding gives back so the dialog's edges are even. */
-  dialog:has(.problem:empty) {
-    padding-bottom: calc(var(--space-20) - var(--space-12));
   }
 </style>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { SearchStatus } from "#lib/api.js";
+  import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { NEEDS_REBUILD_WORDS } from "#lib/status/detail.js";
   import {
@@ -15,8 +16,6 @@
 
   let { search, onrebuild }: { search: SearchStatus; onrebuild: () => void } =
     $props();
-
-  const numbers = new Intl.NumberFormat("en-US");
 
   const searchWords = $derived(SEARCH_WORDS[search.state]);
   const indexingWords = $derived(INDEXING_WORDS[search.indexing.state]);
@@ -84,11 +83,11 @@
   </div>
   <div class="count">
     <dt>Waiting to be indexed</dt>
-    <dd>{numbers.format(search.indexing.waiting)}</dd>
+    <dd>{formatCount(search.indexing.waiting)}</dd>
   </div>
   <div class="count">
     <dt>Search process restarts</dt>
-    <dd>{numbers.format(search.restarts)}</dd>
+    <dd>{formatCount(search.restarts)}</dd>
   </div>
 </dl>
 

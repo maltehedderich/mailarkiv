@@ -3,9 +3,15 @@ import { join } from "node:path";
 
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+import {
+  EMAIL,
+  openImport,
+  openMessages,
+  PASSWORD,
+  signIn,
+} from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import { openHistory } from "./support/view";
-import { openImport, openMessages } from "./support/views";
 
 // Every import ends in exactly one of six outcomes. Unit tests cover how each
 // answer maps to an outcome and how each outcome is worded. Stubbed answers
@@ -13,7 +19,6 @@ import { openImport, openMessages } from "./support/views";
 // request that got none. The real server then shows that Archived means
 // listed and Failed means not listed.
 
-const PASSWORD = "correct horse battery";
 const FILE = {
   name: "synthetic.eml",
   mimeType: "message/rfc822",
@@ -60,20 +65,12 @@ let server: TestServer;
 
 test.beforeEach(async () => {
   server = await startServer();
-  await server.createAccount("admin@example.test", PASSWORD);
+  await server.createAccount(EMAIL, PASSWORD);
 });
 
 test.afterEach(async () => {
   await server.stop();
 });
-
-async function signIn(page: Page) {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill("admin@example.test");
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
 
 async function importFile(page: Page, file = FILE) {
   await openImport(page);
@@ -159,7 +156,7 @@ const STUBS: Stub[] = [
 
 for (const { name, answer, word, lines } of STUBS) {
   test(`${name} shows ${word}`, async ({ page }) => {
-    await signIn(page);
+    await signIn(page, server);
     await page.route("**/api/imports", answer);
 
     await importFile(page);
@@ -178,7 +175,7 @@ for (const { name, answer, word, lines } of STUBS) {
 test("on the real server, Archived is listed and Failed isn't", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   const list = page.getByRole("list", { name: "Messages" });
 
   await importFile(page, { ...FILE, name: "archived.eml" });
@@ -220,7 +217,7 @@ test("on the real server, Archived is listed and Failed isn't", async ({
 test("a server that stops during an import leaves Unconfirmed on screen", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   await openImport(page);
 
   await page.getByLabel("Choose a file").setInputFiles(FILE);

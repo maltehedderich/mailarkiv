@@ -6,6 +6,7 @@
   import FullAddress from "#lib/components/FullAddress.svelte";
   import FullHash from "#lib/components/FullHash.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
+  import { formatCount } from "#lib/format/count.js";
   import { formatBytes } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
   import { foldAddresses } from "#lib/message/view.js";
@@ -105,9 +106,7 @@
               aria-expanded={open}
               onclick={() => (expanded[label] = !open)}
             >
-              {open
-                ? "Show fewer"
-                : `Show ${fold.more.toLocaleString("en")} more`}
+              {open ? "Show fewer" : `Show ${formatCount(fold.more)} more`}
             </button>
           {/if}
         </dd>

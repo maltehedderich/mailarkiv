@@ -2,7 +2,7 @@
   import { onDestroy, tick } from "svelte";
 
   import { refreshAll } from "$app/navigation";
-  import { formatTime } from "#lib/format/time.js";
+  import { RetryState } from "#lib/ui/retry.svelte.js";
 
   // Data that didn't arrive leaves this block in place of the content, never
   // an empty list.
@@ -23,46 +23,23 @@
     next?: string;
   } = $props();
 
-  /**
-   * A try shows on the button once it has lasted this long, so a quick one
-   * doesn't flash. The import box waits as long before it announces a step.
-   */
-  const SETTLE_MS = 400;
-
-  function now(): string {
-    return formatTime(new Date().toISOString());
-  }
-
-  // When the data last failed to arrive, to find in the server log, as on the
-  // error page. A failed Try again updates it, so the try is seen and heard.
-  let triedAt = $state(now());
-  /** Failed tries since the block appeared. Each one shows the time afresh. */
-  let tries = $state(0);
-  let busy = false;
-  let slow = $state(false);
+  const retryState = new RetryState();
 
   let gone = false;
   onDestroy(() => {
     gone = true;
   });
 
-  async function tryAgain() {
+  function tryAgain() {
     // Not disabled while busy, so the focused button keeps focus.
-    if (busy || retry === null) return;
-    busy = true;
-    const timer = setTimeout(() => (slow = true), SETTLE_MS);
-    try {
-      await retry();
-      await tick();
-    } finally {
-      clearTimeout(timer);
-      busy = false;
-      slow = false;
-    }
-    // The data arrived and took this block with it.
-    if (gone) return;
-    triedAt = now();
-    tries += 1;
+    if (retry === null) return;
+    void retryState.attempt(
+      async () => {
+        await retry();
+        await tick();
+      },
+      () => !gone,
+    );
   }
 </script>
 
@@ -75,18 +52,18 @@
     <button
       class="button"
       type="button"
-      aria-disabled={slow ? "true" : undefined}
+      aria-disabled={retryState.slow ? "true" : undefined}
       onclick={tryAgain}
     >
-      {slow ? "Trying again…" : "Try again"}
+      {retryState.slow ? "Trying again…" : "Try again"}
     </button>
   {/if}
   <!-- Its own status, so a failed try is announced by its new time. A new
        span for each try, so the same second is heard again too. -->
   <p class="tried" role="status" aria-atomic="true">
     Last tried
-    {#key tries}
-      <span class:fresh={tries > 0}>{triedAt}</span>
+    {#key retryState.tries}
+      <span class:fresh={retryState.tries > 0}>{retryState.triedAt}</span>
     {/key}
   </p>
 </div>

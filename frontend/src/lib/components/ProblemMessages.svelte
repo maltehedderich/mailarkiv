@@ -3,6 +3,7 @@
   import CategoryFacts from "#lib/components/CategoryFacts.svelte";
   import Facts from "#lib/components/Facts.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
+  import { formatCount } from "#lib/format/count.js";
   import { formatBytes } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
   import { CATEGORY_WORDS } from "#lib/sources/words.js";
@@ -21,8 +22,6 @@
     list: ProblemList;
   } = $props();
 
-  const numbers = new Intl.NumberFormat("en-US");
-
   // Each reason in the list, once, in the order it first appears.
   const categories = $derived([
     ...new Set<MessageProblemCategory>(
@@ -35,7 +34,7 @@
   <h2 {id}>
     {title}
     {#if list.total > 0}
-      <span class="count">{numbers.format(list.total)}</span>
+      <span class="count">{formatCount(list.total)}</span>
     {/if}
   </h2>
   <div class="content">
@@ -78,8 +77,8 @@
       </ol>
       {#if list.total > list.items.length}
         <p class="more">
-          Showing the newest {numbers.format(list.items.length)} of
-          {numbers.format(list.total)}.
+          Showing the newest {formatCount(list.items.length)} of
+          {formatCount(list.total)}.
         </p>
       {/if}
       {#each categories as category (category)}

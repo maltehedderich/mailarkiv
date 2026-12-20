@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { MARKER } from "#lib/api.js";
 
-import { classifyRefusal, fetchOriginal } from "./original";
+import { classifyRefusal, fetchFile } from "./save";
 
 const MARKED = { [MARKER]: "1" };
 
@@ -42,15 +42,17 @@ describe("classifyRefusal", () => {
   });
 });
 
-describe("fetchOriginal", () => {
+describe("fetchFile", () => {
+  const ORIGINAL = "/api/messages/7/original";
+
   it("returns the exact bytes and reports progress", async () => {
     const bytes = new TextEncoder().encode("Subject: hello\r\n\r\nBody.\r\n");
     const seen: number[] = [];
-    const result = await fetchOriginal(
-      7,
+    const result = await fetchFile(
+      ORIGINAL,
       (fraction) => seen.push(fraction),
       async (input) => {
-        expect(input).toBe("/api/messages/7/original");
+        expect(input).toBe(ORIGINAL);
         return answer(200, new TextDecoder().decode(bytes), {
           ...MARKED,
           "Content-Length": String(bytes.byteLength),
@@ -65,8 +67,8 @@ describe("fetchOriginal", () => {
   });
 
   it("reads a failure from its JSON body", async () => {
-    const result = await fetchOriginal(
-      7,
+    const result = await fetchFile(
+      ORIGINAL,
       () => {},
       async () => answer(500, '{"error":"stored_original_damaged"}'),
     );
@@ -78,8 +80,8 @@ describe("fetchOriginal", () => {
 
   // A proxy's error page has no marker and no JSON, so it names no reason.
   it("reads a proxy's 502 as unavailable", async () => {
-    const result = await fetchOriginal(
-      7,
+    const result = await fetchFile(
+      ORIGINAL,
       () => {},
       async () => answer(502, "Bad Gateway", {}),
     );
@@ -87,8 +89,8 @@ describe("fetchOriginal", () => {
   });
 
   it("reads a network error as unavailable", async () => {
-    const result = await fetchOriginal(
-      7,
+    const result = await fetchFile(
+      ORIGINAL,
       () => {},
       async () => {
         throw new TypeError("Failed to fetch");
@@ -104,8 +106,8 @@ describe("fetchOriginal", () => {
         controller.error(new TypeError("network error"));
       },
     });
-    const result = await fetchOriginal(
-      7,
+    const result = await fetchFile(
+      ORIGINAL,
       () => {},
       async () =>
         new Response(body, {
@@ -117,8 +119,8 @@ describe("fetchOriginal", () => {
   });
 
   it("saves nothing when fewer bytes arrive than were promised", async () => {
-    const result = await fetchOriginal(
-      7,
+    const result = await fetchFile(
+      ORIGINAL,
       () => {},
       async () =>
         answer(200, "Subject: short", { ...MARKED, "Content-Length": "40" }),
@@ -128,6 +130,8 @@ describe("fetchOriginal", () => {
 });
 
 describe("buffered transfer limits", () => {
+  const ORIGINAL = "/api/messages/7/original";
+
   it("cancels a pending read and releases the stream without returning a file", async () => {
     const canceled = vi.fn();
     const body = new ReadableStream<Uint8Array>({
@@ -141,8 +145,8 @@ describe("buffered transfer limits", () => {
     const progress = new Promise<void>((resolve) => {
       received = resolve;
     });
-    const result = fetchOriginal(
-      7,
+    const result = fetchFile(
+      ORIGINAL,
       received,
       async () =>
         new Response(body, {
@@ -171,8 +175,8 @@ describe("buffered transfer limits", () => {
         remaining -= length;
       },
     });
-    const result = await fetchOriginal(
-      7,
+    const result = await fetchFile(
+      ORIGINAL,
       () => {},
       async () =>
         new Response(body, {

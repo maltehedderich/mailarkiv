@@ -6,8 +6,7 @@
 
   import { getSession } from "#lib/api.js";
   import ImportBox from "#lib/components/ImportBox.svelte";
-  import { choose } from "#lib/import/choose.js";
-  import { isBusy, type ImportStep } from "#lib/import/step.js";
+  import { choose, isBusy, type ImportStep } from "#lib/import/choose.js";
   import { upload } from "#lib/import/upload.js";
   import { signInPath } from "#lib/session.js";
   import {
@@ -99,11 +98,11 @@
 <svelte:window onbeforeunload={warnBeforeUnload} />
 
 <main>
-  <header>
+  <header class="view-header">
     <h1>Import</h1>
   </header>
 
-  <div class="body">
+  <div class="view-body body">
     <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
     <p class="note">
       An import adds one message. To archive a mailbox as new mail arrives,
@@ -113,41 +112,14 @@
 </main>
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    height: var(--header-height);
-    padding: 0 var(--header-inset);
-    border-bottom: 1px solid var(--line);
-  }
-
-  h1 {
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
-  }
-
   .body {
     display: grid;
     gap: var(--space-12);
-    max-width: var(--content-width);
-    margin: 0 auto;
-    padding: var(--space-24);
   }
 
   .note {
     color: var(--text-3);
     font-size: var(--size-label);
     line-height: var(--leading-label);
-  }
-
-  @media (max-width: 720px) {
-    header {
-      padding: 0 var(--space-16);
-    }
-
-    .body {
-      padding: var(--space-16);
-    }
   }
 </style>

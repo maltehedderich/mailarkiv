@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type Download, type Page } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { importRead, readMail, type MailFile } from "./support/archive";
 import { startServer, type TestServer } from "./support/server";
-import { EMAIL, PASSWORD, signIn } from "./support/sources";
 
 // Attachments are listed with their names as plain text, and saved with their
 // decoded bytes under the cleaned name. Their addresses download, so an HTML

@@ -10,15 +10,22 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { formatSize } from "../../src/lib/format/size";
 import {
+  EMAIL,
+  expectNoSidewaysScroll,
+  importMany,
+  openMessages,
+  PASSWORD,
+  signIn,
+  tabTo,
+} from "./support/app";
+import {
   collectMalformedSet,
   SOURCE,
   startMalformedSet,
   type MalformedSet,
 } from "./support/malformed";
 import { startServer, type TestServer } from "./support/server";
-import { EMAIL, expectNoSidewaysScroll, PASSWORD } from "./support/sources";
 import { openMessage, viewedId } from "./support/view";
-import { openMessages } from "./support/views";
 
 const run = promisify(execFile);
 
@@ -60,19 +67,6 @@ function markedRows(list: Locator): Promise<string[]> {
 /** The selection bar's count line. */
 function selectedStatus(page: Page) {
   return page.getByRole("status").filter({ hasText: /selected$|selected\s/ });
-}
-
-/** Presses Tab until target holds focus, as a keyboard user would. */
-async function tabTo(page: Page, target: Locator) {
-  for (let presses = 0; presses < 40; presses++) {
-    if (
-      await target.evaluate((element) => element === document.activeElement)
-    ) {
-      return;
-    }
-    await page.keyboard.press("Tab");
-  }
-  throw new Error(`Tab never reached ${target}`);
 }
 
 test.describe("with the malformed set", () => {
@@ -502,30 +496,20 @@ test.describe("with several pages of problems", () => {
   test("Select all takes every problem across unopened pages and exports them, and hides past 10,000", async ({
     page,
   }) => {
-    await page.goto(server.origin);
-    await page.getByLabel("Email address").fill(EMAIL);
-    await page.getByLabel("Password").fill(PASSWORD);
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+    await signIn(page, server);
 
     const problems = 55;
-    for (let index = 1; index <= problems; index++) {
-      const answer = await page.request.post(`${server.origin}/api/imports`, {
-        headers: { "MailArkiv-File-Name": `problem-${index}.eml` },
-        data: problemMail(index),
-      });
-      expect(answer.status()).toBe(201);
-    }
+    await importMany(page, server, problems, (index) => ({
+      name: `problem-${index}.eml`,
+      content: problemMail(index),
+    }));
     // Clean messages must not join Processing problems' Select all.
-    for (let index = 1; index <= 3; index++) {
-      const answer = await page.request.post(`${server.origin}/api/imports`, {
-        headers: { "MailArkiv-File-Name": `clean-${index}.eml` },
-        data: Buffer.from(
-          `From: sender@example.test\r\nSubject: Clean ${index}\r\n\r\nClean ${index}.\r\n`,
-        ),
-      });
-      expect(answer.status()).toBe(201);
-    }
+    await importMany(page, server, 3, (index) => ({
+      name: `clean-${index}.eml`,
+      content: Buffer.from(
+        `From: sender@example.test\r\nSubject: Clean ${index}\r\n\r\nClean ${index}.\r\n`,
+      ),
+    }));
 
     await expect
       .poll(

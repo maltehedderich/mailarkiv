@@ -4,6 +4,13 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import {
+  EMAIL,
+  openImport,
+  openMessages,
+  PASSWORD,
+  signIn as signInPage,
+} from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import {
   historyButton,
@@ -12,13 +19,11 @@ import {
   openMessage,
   viewedId,
 } from "./support/view";
-import { openImport, openMessages } from "./support/views";
 
 // A message's history opens from its sheet, and over the list from its
 // address, which toasts and Status link to. The keyboard path is in
 // screens.spec.ts, and Back and Forward are in sheet.spec.ts.
 
-const PASSWORD = "correct horse battery";
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",
 );
@@ -35,17 +40,9 @@ test.afterEach(async () => {
   await server.stop();
 });
 
-async function submitSignIn(page: Page, email: string, password: string) {
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-
-async function signIn(page: Page, createdAs = "admin@example.test") {
+async function signIn(page: Page, createdAs = EMAIL) {
   await server.createAccount(createdAs, PASSWORD);
-  await page.goto(server.origin);
-  await submitSignIn(page, createdAs, PASSWORD);
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await signInPage(page, server, { email: createdAs });
 }
 
 /** Imports one file on the Import view and waits for the import to end. */

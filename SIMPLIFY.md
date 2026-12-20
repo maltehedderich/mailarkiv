@@ -128,32 +128,32 @@ Removes cross-package test duplication, consolidates `cmd/mailarkiv/` test spraw
 
 ## Phase 5: Frontend (`frontend/`)
 
-Breaks up the 6,600-line `api.ts`/`api.test.ts` pair, consolidates duplicated confirmation dialogs, drawers, list pages, CSS utilities, and Playwright E2E helpers.
+Consolidates HTTP transport, confirmation dialogs, drawers, list pages, CSS utilities, and Playwright E2E helpers.
 
-- [ ] **Refactor and split `src/lib/api.ts` (2,709L) and `src/lib/api.test.ts` (3,903L):**
-  - Collapse the 5 fetch wrappers (`getJSON`, `send`, `getView`, `signIn`, `signOut`) onto one transport helper handling `AbortSignal.timeout`, `isMarked`, `discard`, and `401`/`session_ended` normalization.
-  - Split by domain under `src/lib/api/` (`http.ts`, `session.ts`, `messages.ts`, `search.ts`, `exports.ts`, `sources.ts`, `status.ts`, `problems.ts`).
-  - Unexport the ~55 internal constants/types that have no external callers.
-  - Test the shared transport error matrix once in `http.test.ts` instead of repeating it across 30 `describe` blocks.
-- [ ] **Consolidate the 5 confirmation dialogs:**
+- [x] **Consolidate API transport**
+  - Extract shared HTTP handling from `getJSON`, `send`, `getView`, `signIn`, and `signOut` into `src/lib/api/http.ts`. Share timeout setup, response marker checks, disposal of unused bodies, and network error handling.
+  - Preserve each call's timeout and status handling. A marked 401 means `invalid` on sign-in and `session_ended` on authenticated calls. An unmarked 401 means `unavailable`.
+  - Test common transport failures once in `src/lib/api/http.test.ts`. Keep endpoint-specific assertions in `src/lib/api.test.ts`.
+  - Keep `#lib/api.js` as the public entry point and leave response parsers and types in place. [Issue #58](https://github.com/maltehedderich/mailarkiv/issues/58) will split the API and its tests by domain, infer types from Valibot schemas, and remove unused exports in one PR.
+- [x] **Consolidate the 5 confirmation dialogs:**
   - Extract shared `dialog.confirm` styles in `src/lib/styles/global.css` and/or a `ConfirmDialog.svelte` shell (handling `opener` focus restoration, Escape-while-busy prevention, `aria-disabled`, and `.problem` slot).
   - Migrate `DiscardSource.svelte`, `RemoveSource.svelte`, `RebuildConfirm.svelte`, `DeleteMessage.svelte`, and the inline bulk-delete dialog in `src/routes/(app)/problems/+page.svelte` (fixing its missing focus restoration and `disabled` vs `aria-disabled` drift).
-- [ ] **Extract shared CSS patterns and formatters:**
+- [x] **Extract shared CSS patterns and formatters:**
   - Move repeated CSS into `src/lib/styles/global.css`: `.button.swap` (6 components), `.view-header` / `.view-body` (7 files), and `.notice` (4 files).
   - Export one shared `formatCount` (`Intl.NumberFormat("en-US")`) from `src/lib/format/` and replace the 20 per-file/per-instance allocations.
-- [ ] **Deduplicate list pages and modal drawers:**
+- [x] **Deduplicate list pages and modal drawers:**
   - Extract shared list-page settlement, pager derivation, and `focusRow`/`closeSheet`/`closeHistory` logic from `src/routes/(app)/+page.svelte` and `src/routes/(app)/problems/+page.svelte` (plus shared load helper for their `+page.ts` files).
   - Extract shared modal-drawer lifecycle (`showModal`, `inert`, `aria-hidden`, `setModalOpen`, scrim click guard) from `AddSource.svelte`, `HistoryDrawer.svelte`, and `MessageSheet.svelte`.
   - Reuse `FailedLoad`'s retry/settle pattern in `routes/+error.svelte` and share the "focus `<h1>` after recovery" helper across list/sources/status pages.
-- [ ] **Consolidate Playwright E2E helpers (`frontend/tests/e2e/support/`):**
+- [x] **Consolidate Playwright E2E helpers (`frontend/tests/e2e/support/`):**
   - Create `support/app.ts` exporting shared credentials, `signIn`, `importFile`/`importMany`, `tabTo`, `expectNoSidewaysScroll`, `hold`, `blobPath`, and the 2 nav helpers from `support/views.ts`.
   - Delete `support/views.ts`, narrow `support/sources.ts` to IMAP/source helpers, and replace the duplicated local helpers across ~20 `.spec.ts` files.
-- [ ] **Minor frontend cleanups:**
+- [x] **Minor frontend cleanups:**
   - Remove unused `retry` prop from `src/lib/components/HistoryDrawer.svelte`.
   - Remove broken `"#lib": "./src/lib/index.js"` export from `frontend/package.json`.
   - Inline tiny single-use wrappers: `PlainText.svelte`, `Standalone.svelte` (remove unused `title` branch), `ResultsHeader.svelte` (if thin), `download/original.ts`, `export/start.ts`, `import/step.ts`, and `format/entry.ts` + `format/file-name.ts` (drop redundant `NamePart` alias).
-- [ ] **Verify:**
-  - `mise run lint`, `mise run typecheck`, `mise run frontend:test`, `mise run test:e2e`
+- [x] **Verify:**
+  - `mise run lint`, `mise run typecheck`, `mise run frontend:test` (38 files, 1,114 tests), and Playwright E2E suite (`144 passed, 1 skipped` on macOS — Linux-only `/proc` E2E test still needs CI on Linux).
 
 ---
 
@@ -170,7 +170,7 @@ Removes unused assets, reconciles stale docs, and cleans up duplicated agent/too
   - `AGENTS.md`: trim prose that duplicates `.github/workflows/*.yml`, `prek.toml`, and `.github/dependabot.yml` down to the check table and short pointers.
 - [ ] **Prune `specs/001`–`006` and clean up untracked tool state:**
   - Replace the 3 ADR links into `specs/` (`docs/adr/0003-mail-libraries.md`, `0006-frontend-and-task-tooling.md`, `0012-export-file-format.md`) so `docs/` doesn't depend on historical specs.
-  - Remove `specs/001`–`006` (git history preserves them).
+  - Remove `specs/001`–`006`. [Issue #58](https://github.com/maltehedderich/mailarkiv/issues/58) links to all six HTTP contracts at `979b1ce` for the Valibot migration.
   - Keep both `.agents/skills/` and `.claude/skills/`.
   - Delete untracked local `.claude/.cc-writes/` directories scattered in source folders, and decide whether `.playwright-cli/` should be added to `.gitignore`.
 - [ ] **Verify:**

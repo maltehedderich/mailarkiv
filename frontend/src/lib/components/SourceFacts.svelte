@@ -2,6 +2,7 @@
   import type { Source } from "#lib/api.js";
   import Facts from "#lib/components/Facts.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
+  import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { problemSummary, SECURITY_WORDS } from "#lib/sources/describe.js";
 
@@ -25,8 +26,6 @@
     /** Formats each time. The list drops today's date. */
     format?: (rfc3339: string) => string;
   } = $props();
-
-  const numbers = new Intl.NumberFormat("en-US");
 
   const summary = $derived(problems ? problemSummary(source.problems) : null);
 </script>
@@ -65,7 +64,7 @@
       {:else}
         <time datetime={source.lastSuccess.at}>
           {format(source.lastSuccess.at)}
-        </time>, {numbers.format(source.lastSuccess.archived)} new
+        </time>, {formatCount(source.lastSuccess.archived)} new
       {/if}
     </dd>
   </div>
@@ -74,7 +73,7 @@
          one act has one word. -->
     <dt>Archived</dt>
     <dd>
-      {numbers.format(source.collected)}
+      {formatCount(source.collected)}
       {source.collected === 1 ? "message" : "messages"}
     </dd>
   </div>

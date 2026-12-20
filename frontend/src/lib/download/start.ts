@@ -8,7 +8,7 @@ import {
   showToast,
 } from "#lib/toasts/store.svelte.js";
 
-import { fetchOriginal, saveFile } from "./original";
+import { fetchFile, saveFile } from "./save";
 
 /** A download that ends sooner than this shows no progress, so it can't flash. */
 const QUIET_MS = 400;
@@ -80,8 +80,8 @@ export async function startDownload({
   }, QUIET_MS);
 
   try {
-    const result = await fetchOriginal(
-      id,
+    const result = await fetchFile(
+      `/api/messages/${id}/original`,
       (fraction) => {
         const next = Math.floor(fraction * 100);
         if (next === percent) return;

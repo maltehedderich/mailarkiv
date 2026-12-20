@@ -1,15 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
-import {
-  addSource,
-  EMAIL,
-  expectState,
-  MAILBOX,
-  PASSWORD,
-  signIn,
-} from "./support/sources";
+import { addSource, expectState, MAILBOX } from "./support/sources";
 
 // The states a first sync doesn't reach: no key, more than one source, a
 // source that fails, a reload that fails, and a source's problem lists.

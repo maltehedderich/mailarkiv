@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import {
   encodeSelection,
@@ -10,9 +10,20 @@ import {
   LIST_SCOPE,
   SELECTION_KEY,
 } from "../../src/lib/selection/rules";
+import {
+  blobPath,
+  EMAIL,
+  expectNoSidewaysScroll,
+  importFile as importViaApi,
+  importMany,
+  openImport,
+  openMessages,
+  PASSWORD,
+  signIn,
+  tabTo,
+} from "./support/app";
 import { packTarGz } from "./support/archivefile";
 import { runImport, startServer, type TestServer } from "./support/server";
-import { expectNoSidewaysScroll } from "./support/sources";
 import {
   historyButton,
   messageSheet,
@@ -20,15 +31,12 @@ import {
   openMessage,
   viewedId,
 } from "./support/view";
-import { openImport, openMessages } from "./support/views";
 import { expectAccessible } from "./support/wcag";
 
 // Every screen works by keyboard, at 360 px with no sideways scroll, and
 // meets WCAG 2.2 AA in both themes. Data that didn't arrive says so and
 // offers Try again, and never looks empty.
 
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",
 );
@@ -98,14 +106,6 @@ test.afterEach(async () => {
   await server.stop();
 });
 
-async function signIn(page: Page) {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
-
 /** Imports a file on the Import view, then returns to the list. */
 async function importFile(page: Page, name: string, buffer = CONTENT) {
   await openImport(page);
@@ -141,11 +141,7 @@ function words(page: Page) {
 
 /** Imports through the API, which the page's session allows. */
 async function importQuietly(page: Page, name: string, buffer: Buffer) {
-  const response = await page.request.post(`${server.origin}/api/imports`, {
-    headers: { "MailArkiv-File-Name": name },
-    data: buffer,
-  });
-  expect(response.status()).toBe(201);
+  await importViaApi(page, server, name, buffer);
 }
 
 /**
@@ -187,22 +183,6 @@ async function waitUntilSearchable(page: Page, word: string) {
 
 function drawer(page: Page) {
   return page.getByRole("dialog", { name: "History" });
-}
-
-/**
- * Presses Tab, or Shift+Tab to go back, until the target has focus, as a
- * keyboard user would.
- */
-async function tabTo(page: Page, target: Locator, key = "Tab") {
-  for (let presses = 0; presses < 40; presses++) {
-    if (
-      await target.evaluate((element) => element === document.activeElement)
-    ) {
-      return;
-    }
-    await page.keyboard.press(key);
-  }
-  throw new Error(`${key} never reached ${target}`);
 }
 
 function navLink(page: Page, name: string) {
@@ -294,7 +274,7 @@ test("the whole flow works by keyboard", async ({ page }) => {
 // Search, a result, a saved attachment, and back to the same results, by
 // keyboard alone.
 test("search to a saved attachment works by keyboard", async ({ page }) => {
-  await signIn(page);
+  await signIn(page, server);
   await importQuietly(page, "report.eml", REPORT);
   await waitUntilSearchable(page, REPORT_WORD);
   await page.reload();
@@ -344,17 +324,6 @@ async function expectFocusShown(page: Page, control: string) {
   expect(shown, `${control} shows focus`).toBe(true);
 }
 
-/** Imports count small messages through the API, newest last. */
-async function importMany(page: Page, count: number) {
-  for (let index = 1; index <= count; index++) {
-    await importQuietly(
-      page,
-      `message-${index}.eml`,
-      Buffer.from(`Subject: Message ${index}\r\n\r\nBody ${index}.\r\n`),
-    );
-  }
-}
-
 /** The selection bar's line, which screen readers hear as it changes. */
 function selectionCount(page: Page) {
   return page.getByRole("status").filter({ hasText: /selected/ });
@@ -369,8 +338,8 @@ function exportToast(page: Page) {
 // Rows on two pages, Export, and the outcome's Dismiss, by keyboard alone.
 // Each control comes after the last one in Tab order and shows its focus.
 test("selection and export work by keyboard", async ({ page }) => {
-  await signIn(page);
-  await importMany(page, 51);
+  await signIn(page, server);
+  await importMany(page, server, 51);
   await page.reload();
   const boxes = page
     .getByRole("list", { name: "Messages" })
@@ -441,14 +410,7 @@ async function visitEveryScreen(
 ) {
   // What a crash leaves, so status has an unreferenced original to list.
   const other = Buffer.from("Subject: Left over\r\n\r\nNo catalog entry.\r\n");
-  const otherHash = createHash("sha256").update(other).digest("hex");
-  const blob = join(
-    server.dataDir,
-    "blobs",
-    otherHash.slice(0, 2),
-    otherHash.slice(2, 4),
-    otherHash,
-  );
+  const blob = blobPath(server, other);
   await mkdir(dirname(blob), { recursive: true });
   await writeFile(blob, other);
   await server.restart();
@@ -574,10 +536,7 @@ async function visitEveryScreen(
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 
   // Damage the short file's stored copy, then download it.
-  await writeFile(
-    join(server.dataDir, "blobs", HASH.slice(0, 2), HASH.slice(2, 4), HASH),
-    "Subject: damaged\r\n\r\n",
-  );
+  await writeFile(blobPath(server, HASH), "Subject: damaged\r\n\r\n");
   // The row names the file until processing reads it, then the subject.
   await page
     .getByRole("list", { name: "Messages" })
@@ -674,7 +633,7 @@ async function visitExportScreens(
   check: (screen: string) => Promise<void>,
 ) {
   await page.clock.install();
-  await signIn(page);
+  await signIn(page, server);
   await importQuietly(page, "report.eml", REPORT);
   await importQuietly(
     page,
@@ -863,9 +822,7 @@ async function visitExportScreens(
 
   // short.eml's stored original goes missing, so the check before the
   // download names it and offers the other message.
-  await rm(
-    join(server.dataDir, "blobs", HASH.slice(0, 2), HASH.slice(2, 4), HASH),
-  );
+  await rm(blobPath(server, HASH));
   await exportButton.click();
   await expect(live).toContainText("Stored original missing");
   await expect(
@@ -886,7 +843,7 @@ for (const width of [1280, 360]) {
 }
 
 test("the Messages list lays out its rows at each width", async ({ page }) => {
-  await signIn(page);
+  await signIn(page, server);
   await importFile(page, "statement-29.eml");
   const row = page
     .getByRole("list", { name: "Messages" })
@@ -1002,7 +959,7 @@ test("Try again sends one request, then says when it tried", async ({
   page,
 }) => {
   await page.clock.install();
-  await signIn(page);
+  await signIn(page, server);
   await page.route("**/api/messages*", (route) => route.abort());
   await page.reload();
   const tried = page.getByRole("status").filter({ hasText: "Last tried" });
@@ -1053,7 +1010,7 @@ test.describe("after a server error", () => {
   test("the list shows the failed-load state and loads again", async ({
     page,
   }) => {
-    await signIn(page);
+    await signIn(page, server);
     await fail(page, "**/api/messages*");
 
     await page.reload();
@@ -1070,7 +1027,7 @@ test.describe("after a server error", () => {
   test("the message sheet shows the failed-load state and loads again", async ({
     page,
   }) => {
-    await signIn(page);
+    await signIn(page, server);
     await importFile(page, "synthetic.eml");
     await openMessage(page, rowLink(page));
     const content = `**/api/messages/${viewedId(page)}/content`;
@@ -1120,7 +1077,7 @@ test.describe("after a network error", () => {
   test("status shows the failed-load state and loads again", async ({
     page,
   }) => {
-    await signIn(page);
+    await signIn(page, server);
     await fail(page, "**/api/status");
 
     await page.goto(`${server.origin}/status`);
@@ -1140,7 +1097,7 @@ test.describe("after a network error", () => {
   test("the history shows the failed-load state and loads again", async ({
     page,
   }) => {
-    await signIn(page);
+    await signIn(page, server);
     await importFile(page, "synthetic.eml");
     await openHistory(page, rowLink(page));
     const id = viewedId(page);
@@ -1163,7 +1120,7 @@ test.describe("after a network error", () => {
   test("sign-out says it didn't finish, and stays signed in", async ({
     page,
   }) => {
-    await signIn(page);
+    await signIn(page, server);
     await page.route("**/api/session", (route) =>
       route.request().method() === "DELETE" ? route.abort() : route.fallback(),
     );

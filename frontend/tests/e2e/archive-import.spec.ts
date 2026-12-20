@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn as signInPage } from "./support/app";
 import { packTarGz, type ArchiveFile } from "./support/archivefile";
 import { runImport, startServer, type TestServer } from "./support/server";
 import { messageSheet, openHistory, openMessage } from "./support/view";
@@ -13,7 +14,6 @@ import { messageSheet, openHistory, openMessage } from "./support/view";
 // archive file, and the entry's path, with codes in place of characters that
 // could reorder or hide the text around them.
 
-const PASSWORD = "correct horse battery";
 const LABEL = "MailArchiva";
 const ARCHIVE_NAME = "export.tar.gz";
 /** Only the first message holds it. */
@@ -56,12 +56,8 @@ test.afterEach(async () => {
 });
 
 async function signIn(page: Page) {
-  await server.createAccount("admin@example.test", PASSWORD);
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill("admin@example.test");
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await server.createAccount(EMAIL, PASSWORD);
+  await signInPage(page, server);
 }
 
 function rowLink(list: Locator, subject: string) {

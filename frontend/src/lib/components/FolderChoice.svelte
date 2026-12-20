@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatCount } from "#lib/format/count.js";
   import { displayText } from "#lib/format/untrusted.js";
   import type { FolderOption } from "#lib/sources/form.js";
 
@@ -17,7 +18,6 @@
   } = $props();
 
   const id = $props.id();
-  const numbers = new Intl.NumberFormat("en-US");
 </script>
 
 <fieldset aria-describedby={problem === null ? undefined : `${id}-problem`}>
@@ -38,7 +38,7 @@
         </label>
         {#if option.messages !== null}
           <span id="{id}-count-{index}" class="count">
-            {numbers.format(option.messages)}
+            {formatCount(option.messages)}
             {option.messages === 1 ? "message" : "messages"}
           </span>
         {/if}

@@ -16,7 +16,7 @@
   import Toasts from "#lib/components/Toasts.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { startDownload } from "#lib/download/start.js";
-  import { entryName } from "#lib/format/entry.js";
+  import { entryName } from "#lib/format/row.js";
   import { positionParts, positionWords } from "#lib/list/steps.js";
   import {
     downloadOriginal,
@@ -27,7 +27,7 @@
   } from "#lib/message/load.js";
   import { problems } from "#lib/problems.svelte.js";
   import { signInPath } from "#lib/session.js";
-  import { setModalOpen } from "#lib/toasts/store.svelte.js";
+  import { ModalDrawer } from "#lib/ui/modal-drawer.svelte.js";
 
   // A message over the list it was opened from, in a modal sheet on the right
   // edge. Previous and Next, or K and J, step through the list. The list's
@@ -97,21 +97,35 @@
   $effect(() => {
     // A confirmation names the message it opened for, so any change of
     // message ends it, and it closes before the sheet under it does.
+    void id;
     confirmation?.dismiss();
-    if (id !== null && !dialog.open) {
+    if (id !== null) last = id;
+  });
+
+  const modal = new ModalDrawer({
+    dialog: () => dialog,
+    place: "sheet",
+    open: () => id !== null,
+    onOpen: () => {
       shown = null;
       announcement = "";
       stepped = false;
-      dialog.inert = false;
-      dialog.removeAttribute("aria-hidden");
-      dialog.showModal();
-      setModalOpen("sheet", true);
+    },
+    afterOpen: () => {
       // The subject takes focus once it has arrived.
       closeButton.focus();
       untouched = true;
-    }
-    if (id === null && dialog.open) dialog.close();
-    if (id !== null) last = id;
+    },
+    onClose: () => {
+      const removed = deleted;
+      deleted = false;
+      onclose(last, removed);
+    },
+    onDestroy: () => {
+      gone = true;
+      clearTimeout(abandon);
+      reading?.stop.abort();
+    },
   });
 
   /**
@@ -137,15 +151,8 @@
 
   $effect(() => follow());
 
-  // Leaving the page with the sheet open fires no close event. It stops the
-  // read too, and nothing is read after it.
+  /** Set on unmount by ModalDrawer's cleanup so late reads stop. */
   let gone = false;
-  $effect(() => () => {
-    gone = true;
-    clearTimeout(abandon);
-    reading?.stop.abort();
-    setModalOpen("sheet", false);
-  });
 
   /** Brings the body in line with the open message. */
   function follow(): void {
@@ -406,33 +413,6 @@
       });
     }
   }
-
-  // Escape, Close, Back, and a click on the scrim all end here. The sheet is
-  // still on screen as it slides out, so it leaves screen readers and the
-  // pointer now. The close event comes as its own task, so Forward may have
-  // opened the sheet again first.
-  function closed() {
-    if (dialog.open) return;
-    dialog.inert = true;
-    dialog.setAttribute("aria-hidden", "true");
-    setModalOpen("sheet", false);
-    const removed = deleted;
-    deleted = false;
-    onclose(last, removed);
-  }
-
-  // As on the drawers: the press must start on the scrim too, so selecting
-  // text and letting go outside the sheet keeps it open.
-  let pressedOnScrim = false;
-
-  function pressed(event: PointerEvent) {
-    pressedOnScrim = event.target === dialog;
-  }
-
-  function clicked(event: MouseEvent) {
-    if (pressedOnScrim && event.target === dialog) dialog.close();
-    pressedOnScrim = false;
-  }
 </script>
 
 <dialog
@@ -440,10 +420,10 @@
   class="sheet"
   aria-labelledby={named ? SUBJECT_ID : undefined}
   aria-label={named ? undefined : "Message"}
-  onclose={closed}
+  onclose={modal.onclose}
   onclosecapture={overClosed}
-  onpointerdown={pressed}
-  onclick={clicked}
+  onpointerdown={modal.onpointerdown}
+  onclick={modal.onclick}
   onkeydown={keyed}
   onfocusin={(event) => {
     if (event.target !== closeButton) untouched = false;

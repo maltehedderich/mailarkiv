@@ -1,5 +1,6 @@
 import type { Sender } from "#lib/api.js";
 
+import { formatCount } from "./count.js";
 import { displayParts, type DisplayText } from "./untrusted.js";
 
 export type SenderDisplay =
@@ -31,8 +32,7 @@ export function senderDisplay(sender: Sender | null): SenderDisplay {
     kind: "sender",
     name: name === null || sameAsAddress ? null : displayParts(name),
     address: address === null ? null : splitAddress(address),
-    more:
-      sender.more > 0 ? `and ${sender.more.toLocaleString("en")} more` : null,
+    more: sender.more > 0 ? `and ${formatCount(sender.more)} more` : null,
   };
 }
 

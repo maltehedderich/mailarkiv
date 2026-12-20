@@ -10,7 +10,7 @@ import {
   type Sender,
 } from "#lib/api.js";
 import { startDownload } from "#lib/download/start.js";
-import { entryName } from "#lib/format/entry.js";
+import { entryName } from "#lib/format/row.js";
 
 // What the message sheet shows for one message, read in one go.
 

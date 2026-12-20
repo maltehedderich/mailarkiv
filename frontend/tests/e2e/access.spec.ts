@@ -3,17 +3,15 @@ import type { AddressInfo } from "node:net";
 
 import { expect, test, type Page, type Response } from "@playwright/test";
 
+import { EMAIL, openImport, openMessages, PASSWORD } from "./support/app";
 import { importRead } from "./support/archive";
 import { startExportGate } from "./support/exportgate";
 import { startServer, type TestServer } from "./support/server";
-import { openImport, openMessages } from "./support/views";
 
 // Direct requests without a session are tested in Go using the route table.
 // These tests cover browser session behavior and requests another site makes
 // from a signed-in administrator's browser.
 
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 const NEW_PASSWORD = "a different horse battery";
 const ENDED = "Your session ended. Sign in again to continue.";
 const CONTENT = Buffer.from(

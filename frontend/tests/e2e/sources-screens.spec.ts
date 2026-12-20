@@ -1,16 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
 import {
   connect,
-  EMAIL,
   expectState,
   folderChoice,
   MAILBOX,
-  PASSWORD,
   REMOVAL_WARNING,
-  signIn,
 } from "./support/sources";
 import { expectAccessible } from "./support/wcag";
 

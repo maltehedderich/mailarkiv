@@ -6,9 +6,9 @@ import {
   type Request,
 } from "@playwright/test";
 
+import { EMAIL, hold, PASSWORD, signIn } from "./support/app";
 import { importRead, type MailFile } from "./support/archive";
 import { startServer, type TestServer } from "./support/server";
-import { EMAIL, PASSWORD, signIn } from "./support/sources";
 import { historyButton, messageSheet, settledSheet } from "./support/view";
 
 // A message opens in a sheet over the list it came from. The list's address
@@ -122,28 +122,6 @@ function listRequests(page: Page): Request[] {
   return sent;
 }
 
-/**
- * Holds the next request that matches until `release`, so whatever waits on
- * it stays under way.
- */
-async function hold(
-  page: Page,
-  url: string | RegExp,
-): Promise<{ release: () => void }> {
-  let release = () => {};
-  const released = new Promise<void>((resolve) => (release = resolve));
-  await page.route(
-    url,
-    async (route) => {
-      await released;
-      // The page may have stopped waiting for it.
-      await route.continue().catch(() => {});
-    },
-    { times: 1 },
-  );
-  return { release };
-}
-
 /** Counts the sheet's closings from here on, in window.__sheetCloses. */
 async function countCloses(sheet: Locator) {
   await sheet.evaluate((dialog) => {
@@ -189,6 +167,7 @@ test.describe("over the message list", () => {
       const content = await hold(
         page,
         `**/api/messages/${ids.get("Message 23")}/content`,
+        { times: 1 },
       );
 
       await row.click();
@@ -598,7 +577,7 @@ test.describe("over the message list", () => {
     await expect(sheet).toHaveAccessibleName("Message 3");
     // Each navigation reads the session again, so the step's address waits
     // on it.
-    const session = await hold(page, "**/api/session");
+    const session = await hold(page, "**/api/session", { times: 1 });
     await page.keyboard.press("j");
     await expect(position(sheet)).toHaveText("Message 2 of 3");
     expect(page.url()).toBe(`${server.origin}/?open=${ids.get("Message 3")}`);
@@ -720,7 +699,9 @@ test.describe("over the message list", () => {
 
     await rowLink(messages(page), "Message 3").click();
     await expect(position(sheet)).toHaveText("Message 50 of 52");
-    const nextPage = await hold(page, /\/api\/messages\?page=2$/);
+    const nextPage = await hold(page, /\/api\/messages\?page=2$/, {
+      times: 1,
+    });
     await page.keyboard.press("j");
     await expect(page).toHaveURL(`${server.origin}/?page=2`);
 

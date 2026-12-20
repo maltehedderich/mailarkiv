@@ -22,16 +22,16 @@
   import SourceFacts from "#lib/components/SourceFacts.svelte";
   import SourceState from "#lib/components/SourceState.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
+  import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { signInPath } from "#lib/session.js";
   import { REFRESH_MS, SOURCES_DATA } from "#lib/sources/describe.js";
   import { CATEGORY_WORDS, STATE_WORDS } from "#lib/sources/words.js";
+  import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
 
   let { data }: PageProps = $props();
-
-  const numbers = new Intl.NumberFormat("en-US");
 
   const loaded = $derived(
     data.session.kind === "ok" && data.source.kind === "ok",
@@ -133,13 +133,10 @@
   // Try again went away with the failed-load block, so focus moves on purpose
   // instead of falling to the page.
   let heading: HTMLHeadingElement;
-  let wasLoaded: boolean | null = null;
-  $effect(() => {
-    if (wasLoaded === false && loaded) {
-      if (document.activeElement === document.body) heading.focus();
-    }
-    wasLoaded = loaded;
-  });
+  focusHeadingOnRecovery(
+    () => loaded,
+    () => heading,
+  );
 </script>
 
 <svelte:head>
@@ -147,7 +144,7 @@
 </svelte:head>
 
 <main>
-  <header>
+  <header class="view-header">
     <div class="trail">
       <a class="up" href="/sources">
         <ChevronLeftIcon class="icon back" /><span class="up-label">
@@ -184,7 +181,7 @@
     {/if}
   </header>
 
-  <div class="body">
+  <div class="view-body body">
     {#if data.session.kind === "ok" && data.source.kind === "ok"}
       {@const source = data.source.value}
       {@const unavailable = source.folders.some(
@@ -217,7 +214,7 @@
                   {#if failure.failedAttempts !== null}
                     <div>
                       <dt>Failed attempts</dt>
-                      <dd>{numbers.format(failure.failedAttempts)}</dd>
+                      <dd>{formatCount(failure.failedAttempts)}</dd>
                     </div>
                   {/if}
                   {#if failure.lastAt !== null}
@@ -338,16 +335,6 @@
 </main>
 
 <style>
-  header {
-    display: flex;
-    gap: var(--space-12);
-    align-items: center;
-    justify-content: space-between;
-    height: var(--header-height);
-    padding: 0 var(--header-inset);
-    border-bottom: 1px solid var(--line);
-  }
-
   .trail {
     display: flex;
     gap: var(--space-4);
@@ -385,15 +372,6 @@
   h1 {
     display: inline-flex;
     min-width: 0;
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
-  }
-
-  .body {
-    max-width: var(--content-width);
-    margin: 0 auto;
-    padding: var(--space-24);
   }
 
   /* A 136 px label column, then the content, with a line between sections,
@@ -519,10 +497,6 @@
 
   /* 16 px gutters, and each label moves above its content. */
   @media (max-width: 720px) {
-    header {
-      padding: 0 var(--space-16);
-    }
-
     /* The Sources tab already says where this page is, so the trail becomes
        a back arrow and leaves the width to the name and the buttons. The
        icon sits on the gutter's edge inside a touch-sized target. */
@@ -561,10 +535,6 @@
 
     header :global(.separator) {
       display: none;
-    }
-
-    .body {
-      padding: var(--space-16);
     }
 
     .body > :global(section) {

@@ -4,6 +4,8 @@
 
   import { page as current } from "$app/state";
 
+  import { formatCount } from "#lib/format/count.js";
+
   let {
     page,
     pageSize,
@@ -27,11 +29,9 @@
     onturn?: (page: number) => void;
   } = $props();
 
-  const numbers = new Intl.NumberFormat("en-US");
-
-  const first = $derived(numbers.format((page - 1) * pageSize + 1));
-  const last = $derived(numbers.format(Math.min(page * pageSize, total)));
-  const all = $derived(numbers.format(total));
+  const first = $derived(formatCount((page - 1) * pageSize + 1));
+  const last = $derived(formatCount(Math.min(page * pageSize, total)));
+  const all = $derived(formatCount(total));
   const lastPage = $derived(
     Math.min(Math.max(1, Math.ceil(total / pageSize)), maxPage),
   );
