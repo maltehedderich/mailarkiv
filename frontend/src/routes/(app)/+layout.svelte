@@ -18,6 +18,7 @@
     restoreExports,
     stopFollowing,
   } from "#lib/export/follow.js";
+  import { formatCount } from "#lib/format/count.js";
   import { followOperation, forgetOperation } from "#lib/problems.svelte.js";
   import { selection } from "#lib/selection/selection.svelte.js";
   import { clearSignedIn, signInPath, watchSession } from "#lib/session.js";
@@ -63,9 +64,6 @@
       stop();
     };
   });
-
-  // Separators, as the pager shows totals.
-  const numbers = new Intl.NumberFormat("en-US");
 
   let signingOut = false;
   let signOutFailed = $state(false);
@@ -150,7 +148,7 @@
         Status
         {#if problemCount > 0}
           <span class="count">
-            {numbers.format(problemCount)}<span class="visually-hidden">
+            {formatCount(problemCount)}<span class="visually-hidden">
               {problemCount === 1 ? " problem" : " problems"}
             </span>
           </span>

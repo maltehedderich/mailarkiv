@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 
 import {
   expect,
@@ -10,6 +9,7 @@ import {
   type Route,
 } from "@playwright/test";
 
+import { blobPath, EMAIL, PASSWORD, signIn } from "./support/app";
 import { importRead, type MailFile } from "./support/archive";
 import { startServer, type TestServer } from "./support/server";
 import { messageSheet, openHistory, openMessage } from "./support/view";
@@ -18,8 +18,6 @@ import { messageSheet, openHistory, openMessage } from "./support/view";
 // is never saved as the message, and the page says why in a toast.
 // journey.spec.ts covers the download that works.
 
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",
 );
@@ -52,11 +50,7 @@ test.afterEach(async () => {
  */
 async function archive(page: Page, files: MailFile[] = [SYNTHETIC]) {
   await server.createAccount(EMAIL, PASSWORD);
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await signIn(page, server);
   await importRead(page, server, files);
   await page.reload();
   await expect(rowLink(page)).toHaveCount(files.length);
@@ -78,20 +72,10 @@ function downloadButton(page: Page) {
     .getByRole("button", { name: /download/i });
 }
 
-function blobPath(): string {
-  return join(
-    server.dataDir,
-    "blobs",
-    HASH.slice(0, 2),
-    HASH.slice(2, 4),
-    HASH,
-  );
-}
-
 async function damage() {
   const damaged = Buffer.from(CONTENT);
   damaged[damaged.length - 1] ^= 0xff;
-  await writeFile(blobPath(), damaged);
+  await writeFile(blobPath(server, HASH), damaged);
 }
 
 /**
@@ -122,7 +106,7 @@ async function expectRefused(page: Page, status: number, reason: string) {
 
 test("a deleted file shows a toast and saves nothing", async ({ page }) => {
   await archive(page);
-  await rm(blobPath());
+  await rm(blobPath(server, HASH));
 
   await expectRefused(
     page,

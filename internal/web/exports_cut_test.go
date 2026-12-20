@@ -11,6 +11,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // A client that leaves partway through gets a file every ZIP tool refuses,
@@ -19,7 +20,7 @@ import (
 // central directory, so a streaming reader could trust it.
 func TestCutFileHasNoManifest(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
+	h := newHarnessWith(t, routes(), harnessOptions{smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	// Enough messages that the manifest and the central directory each hold
@@ -111,7 +112,7 @@ func seedStored(t *testing.T, h *harness, count int) []int64 {
 		defer entry.Close()
 		for i := range ids {
 			body := mail(fmt.Sprintf("cut %d", i))
-			hash := hashOf(body)
+			hash := testutil.SHA256Hex(body)
 			h.writeBlob(t, hash, body)
 			ids[i] = int64(i + 1)
 			if _, err := message.Exec(ids[i], hash, len(body), at, at); err != nil {

@@ -6,12 +6,14 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // The search process gets no arguments, no environment, and the data
 // directory. Linux shows these in /proc, and only Linux has Pdeathsig.
 func TestProcessStartsWithNothingButTheDataDirectory(t *testing.T) {
-	program := searchProgram(t)
+	program := testutil.SearchBinary(t)
 	f := newFixture(t, program)
 	f.runSearch()
 	f.waitFor("the search process", func() bool { return f.module.pid() != 0 })

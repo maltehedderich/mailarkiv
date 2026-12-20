@@ -126,8 +126,7 @@ func mailboxAt(t *testing.T, addr string, security Security) mailbox {
 
 func assertCategory(t *testing.T, err error, want Category) {
 	t.Helper()
-	var failed *failure
-	if !errors.As(err, &failed) || failed.category != want {
+	if failed, ok := errors.AsType[*failure](err); !ok || failed.category != want {
 		t.Fatalf("error = %v, want a failure with %v", err, want)
 	}
 }

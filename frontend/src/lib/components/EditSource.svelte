@@ -13,6 +13,7 @@
     type SourceDetail,
     type SourceField,
   } from "#lib/api.js";
+  import { formatCount } from "#lib/format/count.js";
   import { signInPath } from "#lib/session.js";
   import {
     chosenNames,
@@ -88,8 +89,6 @@
   let saveOutcome: Outcome | null = $state(null);
   let refused: SourceField[] = $state([]);
 
-  const numbers = new Intl.NumberFormat("en-US");
-
   let form: HTMLFormElement;
   let heading: HTMLHeadingElement;
 
@@ -131,7 +130,7 @@
   function listedWords(added: number): string {
     return added === 1
       ? "1 more folder listed, unchecked."
-      : `${numbers.format(added)} more folders listed, unchecked.`;
+      : `${formatCount(added)} more folders listed, unchecked.`;
   }
 
   function reset() {

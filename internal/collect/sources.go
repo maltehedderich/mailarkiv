@@ -78,8 +78,7 @@ func (e *CheckFailedError) Error() string { return "the sign-in failed: " + e.Ca
 
 // checkFailed turns a failed sign-in or listing into a *CheckFailedError.
 func checkFailed(err error) error {
-	var failed *failure
-	if errors.As(err, &failed) {
+	if failed, ok := errors.AsType[*failure](err); ok {
 		return &CheckFailedError{Category: failed.category, Reply: failed.reply}
 	}
 	return err
@@ -205,8 +204,7 @@ func (c *Collector) save(ctx context.Context, source newSource) (int64, error) {
 		}
 		return nil
 	})
-	var exists *SourceExistsError
-	if errors.As(err, &exists) {
+	if _, ok := errors.AsType[*SourceExistsError](err); ok {
 		return 0, err
 	}
 	if err != nil {

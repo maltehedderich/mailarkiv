@@ -17,29 +17,21 @@ prek = "0.6"
 # The search program is a static musl binary on Linux. On macOS, where
 # MailArkiv is only developed, it builds for the Mac.
 search_target = "{% if arch() == 'arm64' %}aarch64{% else %}x86_64{% endif %}-{% if os() == 'linux' %}unknown-linux-musl{% else %}apple-darwin{% endif %}"
-# The Linux container for macOS. The checkout is mounted at /work. Builds,
-# dependencies, and tools live in volumes, so no Linux file reaches the Mac's
-# checkout. --init reaps the processes that tests orphan.
-linux_run = """docker run --rm --init \
-  --mount type=bind,src="$PWD",dst=/work \
-  --mount type=volume,src=mailarkiv-linux-home,dst=/home/ubuntu \
-  --mount type=volume,src=mailarkiv-linux-bin,dst=/work/bin \
-  --mount type=volume,src=mailarkiv-linux-node-modules,dst=/work/frontend/node_modules \
-  --mount type=volume,src=mailarkiv-linux-target,dst=/work/mailarkiv-search/target"""
 
 [tasks.setup]
 description = "Install project dependencies from the lockfiles"
 run = [
-  # mimalloc's C code in the static search program builds with musl-gcc.
-  "{% if os() == 'linux' %}command -v musl-gcc >/dev/null || { echo 'Install musl-gcc: sudo apt-get install musl-tools' >&2; exit 1; }{% endif %}",
-  # Tests extract every export file with both tools. macOS has both.
-  "{% if os() == 'linux' %}command -v unzip >/dev/null && command -v bsdtar >/dev/null || { echo 'Install unzip and bsdtar: sudo apt-get install unzip libarchive-tools' >&2; exit 1; }{% endif %}",
-  "cd frontend && bun install --frozen-lockfile && bunx playwright install chromium",
+  "cd frontend && bun install --frozen-lockfile",
   "go mod download",
   "cd mailarkiv-search && cargo fetch --locked",
 ]
 
-# Separate from setup, which CI and the Linux container also run. The hooks
+[tasks."e2e:setup"]
+description = "Install Chromium for the browser tests"
+dir = "frontend"
+run = "bunx playwright install chromium"
+
+# Separate from setup, which CI also runs. The hooks
 # start prek through mise, so they find the project's tools even when a Git
 # client runs outside a mise-activated shell.
 [tasks."hooks:setup"]
@@ -68,6 +60,8 @@ run = 'go build -ldflags "-X github.com/maltehedderich/mailarkiv/internal/buildi
 description = "Build the search program, as a static binary on Linux"
 dir = "mailarkiv-search"
 run = [
+  # mimalloc's C code in the static search program builds with musl-gcc.
+  "{% if os() == 'linux' %}command -v musl-gcc >/dev/null || { echo 'Install musl-gcc: sudo apt-get install musl-tools' >&2; exit 1; }{% endif %}",
   "cargo build --release --locked --target {{vars.search_target}}",
   "mkdir -p ../bin && cp target/{{vars.search_target}}/release/mailarkiv-search ../bin/mailarkiv-search.new && mv -f ../bin/mailarkiv-search.new ../bin/mailarkiv-search",
 ]
@@ -76,6 +70,7 @@ run = [
 description = "Build the search program with fault points for the process tests"
 dir = "mailarkiv-search"
 run = [
+  "{% if os() == 'linux' %}command -v musl-gcc >/dev/null || { echo 'Install musl-gcc: sudo apt-get install musl-tools' >&2; exit 1; }{% endif %}",
   "cargo build --locked --features faults --target {{vars.search_target}}",
   "mkdir -p ../bin/faults && cp target/{{vars.search_target}}/debug/mailarkiv-search ../bin/faults/mailarkiv-search.new && mv -f ../bin/faults/mailarkiv-search.new ../bin/faults/mailarkiv-search",
 ]
@@ -143,7 +138,8 @@ run = [
 
 [tasks.typecheck]
 description = "Type-check the frontend"
-depends = ["frontend:build"]
+# Wait when a sibling task runs frontend:build so `svelte-kit sync` doesn't race `vite build` on .svelte-kit/.
+wait_for = ["frontend:build"]
 dir = "frontend"
 run = ["bunx svelte-kit sync", "bunx svelte-check --fail-on-warnings"]
 
@@ -163,6 +159,8 @@ run = [
 description = "Run the Go tests with the race detector, then fuzz the boundary scanner for 10 seconds"
 depends = ["frontend:build", "search:build", "search:build:faults"]
 run = [
+  # Export tests extract every export file with both tools. macOS has both.
+  "{% if os() == 'linux' %}command -v unzip >/dev/null && command -v bsdtar >/dev/null || { echo 'Install unzip and bsdtar: sudo apt-get install unzip libarchive-tools' >&2; exit 1; }{% endif %}",
   "go test -race ./...",
   "go test -run '^$' -fuzz FuzzBoundaryScanner -fuzztime 10s ./internal/mailparse",
 ]
@@ -170,11 +168,15 @@ run = [
 [tasks."search:test"]
 description = "Run the search program's tests, with and without fault points"
 dir = "mailarkiv-search"
-run = ["cargo test --locked", "cargo test --locked --features faults"]
+run = [
+  "cargo test --locked",
+  "cargo test --locked --features faults --test faults --test output",
+]
 
 [tasks."frontend:test"]
 description = "Run the frontend unit tests"
-depends = ["frontend:build"]
+# Wait when sibling tasks sync .svelte-kit/ so Vite doesn't race them on generated types.
+wait_for = ["frontend:build", "typecheck"]
 dir = "frontend"
 env = { TZ = "Europe/Berlin" }
 run = "bunx vitest run"
@@ -183,6 +185,8 @@ run = "bunx vitest run"
 description = "Run the browser tests against the built binary, the test IMAP server, and the test image host"
 depends = ["build", "search:build:faults"]
 run = [
+  "{% if os() == 'linux' %}command -v unzip >/dev/null || { echo 'Install unzip: sudo apt-get install unzip' >&2; exit 1; }{% endif %}",
+  "CGO_ENABLED=0 go build -tags faults -o bin/faults/mailarkiv ./cmd/mailarkiv",
   "go build -o bin/imaptestserver ./internal/testkit/imaptest/cmd/imaptestserver",
   "go build -o bin/imagehost ./internal/testkit/imagehost",
   "cd frontend && bunx playwright test",
@@ -198,24 +202,6 @@ depends = ["search:test", "server:test", "frontend:test", "test:e2e"]
 description = "Run everything CI gates on"
 depends = ["lint", "typecheck", "test", "audit"]
 
-[tasks."linux:build"]
-description = "Build the image that linux:check and linux:shell run in"
-hide = true
-run = "docker build --tag mailarkiv-linux --file dev/linux/Dockerfile ."
-
-# One task at a time: run together on one machine, the suites slow each other
-# down until timing-bound tests fail. CI gives each part its own runner.
-[tasks."linux:check"]
-description = "Run the checks on Linux in a container, from macOS"
-depends = ["linux:build"]
-run = "{{vars.linux_run}} mailarkiv-linux bash -c 'mise install && mise run setup && mise run --jobs 1 check'"
-
-[tasks."linux:shell"]
-description = "Open a shell on Linux in a container, from macOS"
-depends = ["linux:build"]
-interactive = true
-run = "{{vars.linux_run}} --interactive --tty mailarkiv-linux bash"
-
 # Outside check, because Linux development needs no Docker. CI builds and
 # tests the image in its own job, and the release workflow publishes it.
 [tasks."image:build"]
@@ -226,7 +212,7 @@ run = 'docker build --tag mailarkiv:dev --build-arg VERSION="${MAILARKIV_VERSION
 [tasks."image:test"]
 description = "Run the container image the way the operator guide does, and check that it starts, serves, and stops"
 usage = 'arg "[image]" default="mailarkiv:dev" help="Image to test"'
-run = 'dev/image/smoke-test.sh "$usage_image" "${MAILARKIV_VERSION:-(devel)}"'
+run = 'scripts/smoke-test-image.sh "$usage_image" "${MAILARKIV_VERSION:-(devel)}"'
 
 # Outside check: it takes most of a day and about 80 GB of disk. A built
 # binary, because measure starts itself as its parse workers and records the

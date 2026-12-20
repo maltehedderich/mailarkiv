@@ -16,9 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -31,60 +29,24 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/processing"
 	"github.com/maltehedderich/mailarkiv/internal/search"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
-
-// lockedBuffer holds log output. The handler writes on the server's goroutine,
-// and the test reads on its own.
-type lockedBuffer struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.String()
-}
 
 // testNow is where the fake clock starts. Sessions last 12 hours, so none
 // expires unless a test moves the clock.
 var testNow = time.Date(2026, 11, 6, 15, 50, 52, 123_000_000, time.UTC)
 
-// fakeClock stands in for time, the one nondeterministic collaborator here.
-type fakeClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
 // harness is the handler over a real listener, with real modules, SQLite, and
 // files behind it.
 type harness struct {
 	server    *httptest.Server
-	log       *lockedBuffer
+	log       *testutil.LockedBuffer
 	dataDir   string
 	db        *sqlitedb.DB
 	identity  *identity.Identity
 	archive   *archive.Archive
 	status    *opstatus.Status
-	clock     *fakeClock
+	clock     *testutil.FakeClock
 	collector *collect.Collector
 	search    *search.Module
 	exports   *export.Module
@@ -134,20 +96,19 @@ type harnessOptions struct {
 	smallBuffers bool
 }
 
-func newHarness(t *testing.T, routes []Route) *harness {
+func newHarness(t *testing.T, table []route) *harness {
 	t.Helper()
-	return newHarnessWith(t, routes, harnessOptions{})
+	return newHarnessWith(t, table, harnessOptions{})
 }
 
-func newHarnessWith(t *testing.T, routes []Route, options harnessOptions) *harness {
+func newHarnessWith(t *testing.T, table []route, options harnessOptions) *harness {
 	t.Helper()
-	h := &harness{log: &lockedBuffer{}}
-	deps := h.deps(t)
-	deps.Collect = h.openCollector(t, options)
+	h := &harness{log: &testutil.LockedBuffer{}}
+	deps := h.deps(t, options)
 	deps.Search = h.openSearch(t, options)
 	deps.Processing = h.openViewer(t, options)
 	deps.selectLimit = options.selectLimit
-	handler := newHandler(deps, routes)
+	handler := newHandler(deps, table)
 	if options.checkLimit > 0 {
 		handler = withDeadline(handler, options.checkLimit)
 	}
@@ -181,16 +142,9 @@ func (l smallBufferListener) Accept() (net.Conn, error) {
 // smallBufferClient is a client whose connections get an 8 KiB receive
 // buffer before they connect, so the window offered stays small too.
 func smallBufferClient() *http.Client {
-	dialer := &net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
-		var setErr error
-		err := raw.Control(func(fd uintptr) {
-			setErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, smallBuffer)
-		})
-		return errors.Join(err, setErr)
-	}}
 	return &http.Client{
 		Timeout:   2 * time.Minute,
-		Transport: &http.Transport{DialContext: dialer.DialContext, DisableKeepAlives: true},
+		Transport: &http.Transport{DialContext: testutil.SmallBufferDialer(smallBuffer).DialContext, DisableKeepAlives: true},
 	}
 }
 
@@ -249,7 +203,7 @@ func (h *harness) openSearch(t *testing.T, options harnessOptions) *search.Modul
 		Status: h.status, Logger: logger, Now: h.clock.Now, FreeSpace: options.freeSpace,
 	}
 	if program != "" {
-		pool, err := processing.NewPool(processing.BackgroundWorkers, processing.MessageLimit, testWorkerCommand, logger)
+		pool, err := processing.NewPool(processing.BackgroundWorkers, processing.MessageLimit, testutil.ParseWorkerCommand, logger)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -287,10 +241,10 @@ func (h *harness) openViewer(t *testing.T, options harnessOptions) *processing.V
 }
 
 // deps opens a catalog in a new data directory and builds the modules on it.
-func (h *harness) deps(t *testing.T) Deps {
+func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 	t.Helper()
 	logger := slog.New(slog.NewJSONHandler(h.log, nil))
-	h.clock = &fakeClock{now: testNow}
+	h.clock = testutil.NewFakeClock(testNow)
 	now := h.clock.Now
 
 	h.dataDir = filepath.Join(t.TempDir(), "data")
@@ -316,9 +270,9 @@ func (h *harness) deps(t *testing.T) Deps {
 	}
 	h.archive = files
 	h.status = status
-	labels := collect.NewLabeler(db)
+	collector := h.openCollector(t, options)
 	h.exports = export.New(export.Config{
-		Archive: files, Labels: labels, Identity: h.identity, Logger: logger, Now: now,
+		Archive: files, Collect: collector, Identity: h.identity, Logger: logger, Now: now,
 	})
 	return Deps{
 		Files:    staticFiles(),
@@ -326,7 +280,7 @@ func (h *harness) deps(t *testing.T) Deps {
 		Identity: h.identity,
 		Archive:  files,
 		Status:   status,
-		Labels:   labels,
+		Collect:  collector,
 		Export:   h.exports,
 	}
 }
@@ -383,9 +337,9 @@ func recordRun(ran *atomic.Bool) func(*server, http.ResponseWriter, *http.Reques
 func TestRouteWithNoDeclaredRuleAnswers403(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
-	h := newHarness(t, []Route{
-		{Method: http.MethodGet, Path: "/api/undeclared", Handler: recordRun(&ran)},
-		{Method: http.MethodPost, Path: "/api/undeclared", Access: Undeclared, Handler: recordRun(&ran)},
+	h := newHarness(t, []route{
+		{method: http.MethodGet, path: "/api/undeclared", handler: recordRun(&ran)},
+		{method: http.MethodPost, path: "/api/undeclared", access: undeclared, handler: recordRun(&ran)},
 	})
 
 	tests := []struct {
@@ -415,8 +369,8 @@ func TestRouteWithNoDeclaredRuleAnswers403(t *testing.T) {
 func TestSignedInRouteWithoutSessionAnswers401(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
-	h := newHarness(t, []Route{
-		{Method: http.MethodGet, Path: "/api/private", Access: SignedIn, Handler: recordRun(&ran)},
+	h := newHarness(t, []route{
+		{method: http.MethodGet, path: "/api/private", access: signedIn, handler: recordRun(&ran)},
 	})
 
 	for _, tt := range []struct {
@@ -448,8 +402,8 @@ func TestSignedInRouteWithoutSessionAnswers401(t *testing.T) {
 func TestUnknownAPIPathAnswers401WithoutSession(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
-	h := newHarness(t, []Route{
-		{Method: http.MethodGet, Path: "/api/known", Access: Public, Handler: recordRun(&ran)},
+	h := newHarness(t, []route{
+		{method: http.MethodGet, path: "/api/known", access: public, handler: recordRun(&ran)},
 	})
 
 	tests := []struct {
@@ -483,8 +437,8 @@ func TestUnknownAPIPathAnswers401WithoutSession(t *testing.T) {
 func TestPublicRouteRunsWithoutSession(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
-	h := newHarness(t, []Route{
-		{Method: http.MethodPost, Path: "/api/open", Access: Public, Handler: recordRun(&ran)},
+	h := newHarness(t, []route{
+		{method: http.MethodPost, path: "/api/open", access: public, handler: recordRun(&ran)},
 	})
 
 	response, _ := h.do(t, http.MethodPost, "/api/open", nil)
@@ -502,13 +456,13 @@ const anyRedirect = -1
 
 func TestEveryResponseCarriesTheHeaders(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, append(Routes(),
-		Route{Method: http.MethodGet, Path: "/api/undeclared"},
-		Route{Method: http.MethodGet, Path: "/api/private", Access: SignedIn},
-		Route{Method: http.MethodGet, Path: "/api/broken", Access: Public, Handler: func(s *server, w http.ResponseWriter, r *http.Request) {
+	h := newHarness(t, append(routes(),
+		route{method: http.MethodGet, path: "/api/undeclared"},
+		route{method: http.MethodGet, path: "/api/private", access: signedIn},
+		route{method: http.MethodGet, path: "/api/broken", access: public, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
 			s.writeInternalError(w, r, errors.New("broken"))
 		}},
-		Route{Method: http.MethodGet, Path: "/api/open", Access: Public, Handler: func(_ *server, w http.ResponseWriter, _ *http.Request) {
+		route{method: http.MethodGet, path: "/api/open", access: public, handler: func(_ *server, w http.ResponseWriter, _ *http.Request) {
 			writeError(w, http.StatusBadRequest, "bad_page")
 		}},
 	))
@@ -567,8 +521,8 @@ func TestInternalError(t *testing.T) {
 	t.Parallel()
 	const pattern = "GET /api/broken/{id}"
 	const failure = "the disk stopped answering"
-	h := newHarness(t, []Route{
-		{Method: http.MethodGet, Path: "/api/broken/{id}", Access: Public, Handler: func(s *server, w http.ResponseWriter, r *http.Request) {
+	h := newHarness(t, []route{
+		{method: http.MethodGet, path: "/api/broken/{id}", access: public, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
 			s.writeInternalError(w, r, errors.New(failure))
 		}},
 	})
@@ -612,8 +566,8 @@ func TestInternalError(t *testing.T) {
 // /api/ route that opens without a session.
 func TestNewServesTheRouteTable(t *testing.T) {
 	t.Parallel()
-	h := &harness{log: &lockedBuffer{}}
-	h.server = httptest.NewServer(New(h.deps(t)))
+	h := &harness{log: &testutil.LockedBuffer{}}
+	h.server = httptest.NewServer(New(h.deps(t, harnessOptions{})))
 	t.Cleanup(h.server.Close)
 
 	response, body := h.do(t, http.MethodGet, "/api/messages", nil)
@@ -681,12 +635,12 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 		{"Origin https://evil.example", withHeader("Origin", "https://evil.example")},
 	}
 	var checked int
-	for _, route := range Routes() {
-		if route.Method == http.MethodGet {
+	for _, r := range routes() {
+		if r.method == http.MethodGet {
 			continue
 		}
 		// GET routes are skipped, so no path needs an export's ID.
-		method, path := route.Method, routePath(route, id, sourceID, "")
+		method, path := r.method, routePath(r, id, sourceID, "")
 		if method == "" {
 			// The static files' route takes every method, and only GET and HEAD
 			// are served.
@@ -702,7 +656,7 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 					change = both(session, forgery.change)
 				}
 				t.Run(name, func(t *testing.T) {
-					forged := requestBody(t, route, id, double.Addr())
+					forged := requestBody(t, r, id, double.Addr())
 					if path == "/api/session" && method == http.MethodPost {
 						forged = strings.NewReader(`{"email":"admin@example.test","password":"correct horse battery"}`)
 					}
@@ -741,8 +695,8 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 func TestSameOriginRequestsReachTheRoute(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
-	h := newHarness(t, append(Routes(),
-		Route{Method: http.MethodPost, Path: "/api/open", Access: Public, Handler: recordRun(&ran)},
+	h := newHarness(t, append(routes(),
+		route{method: http.MethodPost, path: "/api/open", access: public, handler: recordRun(&ran)},
 	))
 
 	for _, tt := range []struct {

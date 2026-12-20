@@ -6,6 +6,7 @@
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { cleanFileName, fetchAttachment } from "#lib/download/attachment.js";
   import { saveFile } from "#lib/download/save.js";
+  import { formatCount } from "#lib/format/count.js";
   import { formatSize } from "#lib/format/size.js";
   import { KIND_NOTES } from "#lib/message/words.js";
   import { signInPath } from "#lib/session.js";
@@ -71,7 +72,7 @@
 <section class="attachments" aria-labelledby="{id}-heading">
   <h3 id="{id}-heading">
     {title}
-    <span class="count">{attachments.length.toLocaleString("en")}</span>
+    <span class="count">{formatCount(attachments.length)}</span>
   </h3>
   <ul>
     {#each attachments as attachment (attachment.position)}
@@ -102,7 +103,7 @@
         </span>
         <span class="size">{formatSize(attachment.size)}</span>
         <button
-          class="button save"
+          class="button swap save"
           type="button"
           aria-label="{busy ? 'Saving' : 'Save'} {name}"
           aria-disabled={busy ? "true" : undefined}
@@ -212,21 +213,6 @@
     font-variant-numeric: tabular-nums;
     text-align: right;
     white-space: nowrap;
-  }
-
-  /* Both labels share one cell and the unused one is hidden, so the button
-     is always as wide as "Saving…" and the row doesn't move during a save. */
-  .save {
-    display: inline-grid;
-    place-items: center;
-  }
-
-  .save > span {
-    grid-area: 1 / 1;
-  }
-
-  .save > .unused {
-    visibility: hidden;
   }
 
   .notes,

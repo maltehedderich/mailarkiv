@@ -49,12 +49,11 @@ func TestSourceTrimsPastedEdgesBeforeCheckAndSave(t *testing.T) {
 	}
 	input.Host, input.UserName = host, user
 	_, err = collector.Add(ctx, input)
-	var exists *SourceExistsError
-	if !errors.As(err, &exists) || exists.ID != source.ID {
+	if exists, ok := errors.AsType[*SourceExistsError](err); !ok || exists.ID != source.ID {
 		t.Fatalf("Add without padding = %v, want duplicate", err)
 	}
 	_, err = collector.Check(ctx, check)
-	if !errors.As(err, &exists) || exists.ID != source.ID {
+	if exists, ok := errors.AsType[*SourceExistsError](err); !ok || exists.ID != source.ID {
 		t.Fatalf("Check with padding = %v, want duplicate", err)
 	}
 }

@@ -5,7 +5,7 @@
   import CatalogDrawer from "#lib/components/CatalogDrawer.svelte";
   import Logo from "#lib/components/Logo.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
-  import { formatTime } from "#lib/format/time.js";
+  import { RetryState } from "#lib/ui/retry.svelte.js";
 
   // SvelteKit shows this page for an address no route matches (404), and for
   // a navigation that failed, such as a page's code not arriving because the
@@ -17,15 +17,7 @@
     notFound ? "Page not found" : "This page couldn't be loaded",
   );
 
-  // When the page last failed to load, to find in the server log. A failed
-  // Try again updates it, which is also how a person sees the try happened.
-  let triedAt = $state("");
-  /** Failed tries at this address. Each one shows the time afresh. */
-  let tries = $state(0);
-
-  function now(): string {
-    return formatTime(new Date().toISOString());
-  }
+  const retryState = new RetryState();
 
   // SvelteKit can keep this page when a 404 in the tab is followed by a
   // failed navigation, so the time is set when a failure shows, at each
@@ -33,42 +25,24 @@
   $effect.pre(() => {
     if (notFound) return;
     void page.url.href;
-    triedAt = now();
-    tries = 0;
+    retryState.reset();
   });
 
-  /**
-   * A try shows on the button once it has lasted this long, so a quick one
-   * doesn't flash, as in the failed-load block.
-   */
-  const SETTLE_MS = 400;
-
   let drawer: CatalogDrawer | undefined = $state();
-  let busy = false;
-  let slow = $state(false);
 
   async function retry() {
     // Not disabled while busy, so the focused button keeps focus.
-    if (busy) return;
-    busy = true;
-    void drawer?.tug();
-    const timer = setTimeout(() => (slow = true), SETTLE_MS);
-    try {
-      await refreshAll();
-    } finally {
-      clearTimeout(timer);
-      busy = false;
-      slow = false;
-    }
-    if (page.error !== null) {
-      triedAt = now();
-      tries += 1;
-      return;
-    }
+    const outcome = await retryState.attempt(
+      async () => {
+        void drawer?.tug();
+        await refreshAll();
+      },
+      () => page.error !== null,
+    );
     // The page arrived and took the focused button with it. refreshAll isn't
     // a navigation, so nothing is announced: focus moves to the new page's
     // heading on purpose, as after Try again in a failed-load block.
-    if (document.activeElement === document.body) {
+    if (outcome === "recovered" && document.activeElement === document.body) {
       document.querySelector<HTMLElement>("main h1[tabindex='-1']")?.focus();
     }
   }
@@ -108,17 +82,17 @@
       <button
         class="button large primary"
         type="button"
-        aria-disabled={slow ? "true" : undefined}
+        aria-disabled={retryState.slow ? "true" : undefined}
         onclick={retry}
       >
-        {slow ? "Trying again…" : "Try again"}
+        {retryState.slow ? "Trying again…" : "Try again"}
       </button>
       <!-- A status, so a failed Try again is announced by its new time. A new
            span for each try, so the same second is heard again too. -->
       <p class="tried" role="status" aria-atomic="true">
         Last tried
-        {#key tries}
-          <span class:fresh={tries > 0}>{triedAt}</span>
+        {#key retryState.tries}
+          <span class:fresh={retryState.tries > 0}>{retryState.triedAt}</span>
         {/key}
       </p>
     {/if}

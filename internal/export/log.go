@@ -21,10 +21,7 @@ func (m *Module) logStarted(ctx context.Context, e *Export) {
 
 // logEnded writes the end line from the record as it ended.
 func (m *Module) logEnded(e *Export, view View) {
-	reason := ""
-	if view.Reason != nil {
-		reason = view.Reason.String()
-	}
+	reason := view.Reason.String()
 	ids := make([]int64, len(view.LeftOut))
 	for i, message := range view.LeftOut {
 		ids[i] = message.MessageID

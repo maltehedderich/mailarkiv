@@ -18,6 +18,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // drawerEntry is a history entry as GET /api/messages/{id} writes it.
@@ -168,7 +169,7 @@ func TestManifestHistory(t *testing.T) {
 			t.Fatal("the double's CA isn't PEM")
 		}
 	}
-	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: roots, start: true})
+	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: roots, start: true})
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "second@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -239,7 +240,7 @@ func TestManifestHistory(t *testing.T) {
 		archive.ArchiveImportMeta{SourceLabel: "MailArchiva", ArchiveName: "export.tar.gz", EntryPath: "ef/01/5678.eml"})
 
 	byHash := h.messageIDs(t, admin)
-	spreadID, undatedID := byHash[hashOf(spread)], byHash[hashOf(undated)]
+	spreadID, undatedID := byHash[testutil.SHA256Hex(spread)], byHash[testutil.SHA256Hex(undated)]
 	ids := []int64{repeatedID, namelessID, importedOnlyID, spreadID, undatedID, archivedOnlyID}
 	file := h.fetchExport(t, admin, h.startExport(t, admin, ids...))
 	result := exporttest.Check(t, file)
@@ -319,7 +320,7 @@ func TestManifestSnapshot(t *testing.T) {
 	body := sourceBody(t, double)
 	body["folders"] = []string{"INBOX"}
 	sourceID := h.addOverHTTP(t, admin, body)
-	id := h.messageIDs(t, admin)[hashOf(content)]
+	id := h.messageIDs(t, admin)[testutil.SHA256Hex(content)]
 
 	export := h.startExport(t, admin, id)
 	// Less than the window for the file request.
@@ -363,7 +364,7 @@ func TestManifestExactValues(t *testing.T) {
 	archiveName := "export " + hostile + ".tar.gz"
 	entryPath := "ab/" + hostile + ".eml"
 
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	content := mail("hostile names")

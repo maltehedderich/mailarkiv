@@ -8,6 +8,7 @@ import {
   type Request,
 } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { importRead, readMail, type MailFile } from "./support/archive";
 import {
   IMAGE_HOST_LAUNCH,
@@ -15,7 +16,6 @@ import {
   type ImageHost,
 } from "./support/imagehost";
 import { startServer, type TestServer } from "./support/server";
-import { EMAIL, PASSWORD, signIn } from "./support/sources";
 
 // Each hostile message shows in the preview, in the message sheet's frame and
 // opened as a page of its own. No script runs, no dialog or window opens, and

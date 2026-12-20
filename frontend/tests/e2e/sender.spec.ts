@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { blobPath, EMAIL, importFile, PASSWORD, signIn } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import { messageSheet } from "./support/view";
 import { expectAccessible } from "./support/wcag";
@@ -14,9 +13,6 @@ import { expectAccessible } from "./support/wcag";
 // other. Hovering a sender shows its full name and address and clicking still
 // opens the message. Cut addresses leave no gap between "…" and "@", and cut
 // names drop any trailing space before "…".
-
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 
 const SENDERS = {
   hideMyEmail: {
@@ -66,22 +62,10 @@ test.afterEach(async () => {
   await server.stop();
 });
 
-async function signIn(page: Page) {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
-
 /** Imports every sender's message and waits until processing has read them. */
 async function importSenders(page: Page) {
   for (const [name, { from, subject }] of Object.entries(SENDERS)) {
-    const response = await page.request.post(`${server.origin}/api/imports`, {
-      headers: { "MailArkiv-File-Name": `${name}.eml` },
-      data: rawMessage(from, subject),
-    });
-    expect(response.status()).toBe(201);
+    await importFile(page, server, `${name}.eml`, rawMessage(from, subject));
   }
   // A row names its message by the subject once processing has read it.
   await expect(async () => {
@@ -170,7 +154,7 @@ function measureSender(container: Locator) {
 test("senders split into From and Address above 1040 px, share one line below, and cut cleanly", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   await importSenders(page);
 
   await test.step("wide layout aligns From, Address, Subject, and skeleton columns", async () => {
@@ -384,12 +368,7 @@ test("senders split into From and Address above 1040 px, share one line below, a
   await test.step("export toast failed messages share one line evenly too", async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     for (const sender of [SENDERS.hideMyEmail, SENDERS.bothLong]) {
-      const hash = createHash("sha256")
-        .update(rawMessage(sender.from, sender.subject))
-        .digest("hex");
-      await rm(
-        join(server.dataDir, "blobs", hash.slice(0, 2), hash.slice(2, 4), hash),
-      );
+      await rm(blobPath(server, rawMessage(sender.from, sender.subject)));
     }
     await page.getByRole("checkbox", { name: "Select this page" }).check();
     await page.getByRole("button", { name: "Export", exact: true }).click();

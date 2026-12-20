@@ -16,6 +16,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 type processingFixture struct {
@@ -26,17 +27,17 @@ type processingFixture struct {
 	status    *opstatus.Status
 	pool      *Pool
 	processor *Processor
-	log       *lockedBuffer
+	log       *testutil.LockedBuffer
 }
 
 func newProcessingFixture(t *testing.T) *processingFixture {
 	t.Helper()
-	return newProcessingFixtureWith(t, 2, testLimit, testWorkerCommand)
+	return newProcessingFixtureWith(t, 2, testLimit, testutil.ParseWorkerCommand)
 }
 
 func newProcessingFixtureWith(t *testing.T, workers int, limit time.Duration, command func() *exec.Cmd) *processingFixture {
 	t.Helper()
-	logger, log := newLogger()
+	logger, log := testutil.NewLogger()
 	pool, err := NewPool(workers, limit, command, logger)
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
@@ -47,7 +48,7 @@ func newProcessingFixtureWith(t *testing.T, workers int, limit time.Duration, co
 
 // newProcessingFixtureOn opens a new data directory whose processing reads
 // through pool.
-func newProcessingFixtureOn(t *testing.T, pool *Pool, logger *slog.Logger, log *lockedBuffer) *processingFixture {
+func newProcessingFixtureOn(t *testing.T, pool *Pool, logger *slog.Logger, log *testutil.LockedBuffer) *processingFixture {
 	t.Helper()
 	dataDir := filepath.Join(t.TempDir(), "data")
 	if err := os.Mkdir(dataDir, 0o700); err != nil {
@@ -233,7 +234,7 @@ func TestProcessingFindsAnotherProcessCapture(t *testing.T) {
 	// goroutine waiting on a worker would stop the fake clock for good.
 	pool := newTestPool(t, 1, slogDiscard())
 	synctest.Test(t, func(t *testing.T) {
-		logger, log := newLogger()
+		logger, log := testutil.NewLogger()
 		f := newProcessingFixtureOn(t, pool, logger, log)
 		f.run()
 		synctest.Wait() // Processing found nothing and is idle.
@@ -282,7 +283,7 @@ func TestProcessingSkipsMissingOriginal(t *testing.T) {
 		t.Errorf("%d stored_original_missing events, want 1 across two runs", events)
 	}
 	var skipped int
-	for _, entry := range f.log.entries(t) {
+	for _, entry := range f.log.Entries(t) {
 		if entry["msg"] == "processing skipped" {
 			skipped++
 			if entry["message_id"] != float64(id) || entry["category"] != "stored_original_missing" || entry["level"] != "WARN" {
@@ -529,7 +530,7 @@ func TestDeletionDuringProcessing(t *testing.T) {
 	if failures := f.status.Snapshot().Failures; len(failures) != 0 {
 		t.Errorf("failure events %+v, want none", failures)
 	}
-	for _, entry := range f.log.entries(t) {
+	for _, entry := range f.log.Entries(t) {
 		if entry["level"] == "ERROR" || entry["level"] == "WARN" {
 			t.Errorf("the log holds %v, want no error or warning", entry)
 		}

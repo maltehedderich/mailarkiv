@@ -1,4 +1,5 @@
 import type { IndexingState, SearchState, SearchStatus } from "#lib/api.js";
+import { formatCount } from "#lib/format/count.js";
 import { formatBinarySize } from "#lib/format/size.js";
 
 /** The dot's colour: fine, work in progress, a warning, or a problem. */
@@ -41,13 +42,11 @@ export function canRebuild(search: SearchStatus): boolean {
   }
 }
 
-const numbers = new Intl.NumberFormat("en-US");
-
 /** How far a first build or a rebuild is, or null while none runs. */
 export function progressNote(search: SearchStatus): string | null {
   const { done, toDo } = search.indexing;
   if (done === null || toDo === null) return null;
-  return `${numbers.format(done)} of ${numbers.format(toDo)} ${toDo === 1 ? "message" : "messages"}`;
+  return `${formatCount(done)} of ${formatCount(toDo)} ${toDo === 1 ? "message" : "messages"}`;
 }
 
 /** Why indexing paused, and when it goes on. */

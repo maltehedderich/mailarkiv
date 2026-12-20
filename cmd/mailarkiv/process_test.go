@@ -4,27 +4,37 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // processTimeout bounds every wait on the real binary, so a hung server fails
 // its test instead of holding the whole run.
 const processTimeout = 30 * time.Second
+
+// shutdownLimit is the 5 second grace period plus room for a busy machine.
+const shutdownLimit = 8 * time.Second
+
+const (
+	adminAddress    = "admin@example.test"
+	accountPassword = "correct horse battery"
+)
 
 // serverBinary is the real binary, built once by TestMain. faultsBinary is the
 // same program built with -tags faults, which obeys MAILARKIV_FAULTS. Each
@@ -46,6 +56,11 @@ func buildAndRun(m *testing.M) int {
 	// Isolate process tests from a key file set in the caller's environment.
 	_ = os.Unsetenv(keyFileEnv)
 
+	root, err := testutil.FindRepoRoot()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "find the repository root: %v\n", err)
+		return 1
+	}
 	dir, err := os.MkdirTemp("", "mailarkiv-binary-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create the binary directory: %v\n", err)
@@ -61,8 +76,8 @@ func buildAndRun(m *testing.M) int {
 		tags   []string
 		search string
 	}{
-		{serverBinary, nil, filepath.Join("..", "..", "bin", "mailarkiv-search")},
-		{faultsBinary, []string{"-tags", "faults"}, filepath.Join("..", "..", "bin", "faults", "mailarkiv-search")},
+		{serverBinary, nil, filepath.Join(root, "bin", "mailarkiv-search")},
+		{faultsBinary, []string{"-tags", "faults"}, filepath.Join(root, "bin", "faults", "mailarkiv-search")},
 	}
 	failures := make([]error, len(builds))
 	var built sync.WaitGroup
@@ -108,6 +123,27 @@ func placeBinary(from, to string) error {
 	return os.WriteFile(to, content, 0o755)
 }
 
+// serverOpts configures how startServerWith launches the server binary.
+type serverOpts struct {
+	dataDir string
+	// binary overrides the binary path. Empty selects faultsBinary when
+	// faults or searchFaults is set, and serverBinary otherwise.
+	binary string
+	// withoutSearch copies binary into an isolated directory with no
+	// mailarkiv-search beside it.
+	withoutSearch bool
+	// keyFile passes --key-file when non-empty.
+	keyFile string
+	// caFile sets SSL_CERT_FILE when non-empty.
+	caFile       string
+	faults       string
+	searchFaults string
+	// args are extra flags appended after --data-dir and --listen.
+	args []string
+	// env are extra KEY=VALUE entries added to the environment.
+	env []string
+}
+
 // serverProcess is a running binary and the stderr it has written so far.
 type serverProcess struct {
 	t       *testing.T
@@ -124,12 +160,54 @@ type serverProcess struct {
 	group bool
 }
 
-// startServer runs the binary on a free port and returns once it listens.
-// Port 0 lets the kernel choose, so no other process can take the port between
-// finding it and using it. The server logs the address it got.
+// startServer runs the default binary on a free port and returns once it
+// listens. Port 0 lets the kernel choose, so no other process can take the
+// port between finding it and using it. The server logs the address it got.
 func startServer(t *testing.T, dataDir string) *serverProcess {
 	t.Helper()
-	return startProcess(t, exec.Command(serverBinary, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0"))
+	return startServerWith(t, serverOpts{dataDir: dataDir})
+}
+
+// startServerWith starts a server configured by opts and returns once it
+// listens.
+func startServerWith(t *testing.T, opts serverOpts) *serverProcess {
+	t.Helper()
+	binary := opts.binary
+	if binary == "" {
+		if opts.faults != "" || opts.searchFaults != "" {
+			binary = faultsBinary
+		} else {
+			binary = serverBinary
+		}
+	}
+	if opts.withoutSearch {
+		alone := filepath.Join(t.TempDir(), "mailarkiv")
+		if err := placeBinary(binary, alone); err != nil {
+			t.Fatal(err)
+		}
+		binary = alone
+	}
+	args := []string{"serve", "--data-dir", opts.dataDir, "--listen", "127.0.0.1:0"}
+	if opts.keyFile != "" {
+		args = append(args, "--key-file", opts.keyFile)
+	}
+	args = append(args, opts.args...)
+
+	cmd := exec.Command(binary, args...)
+	env := append([]string{}, opts.env...)
+	if opts.caFile != "" {
+		env = append(env, "SSL_CERT_FILE="+opts.caFile)
+	}
+	if opts.faults != "" {
+		env = append(env, "MAILARKIV_FAULTS="+opts.faults)
+	}
+	if opts.searchFaults != "" {
+		env = append(env, "MAILARKIV_SEARCH_FAULTS="+opts.searchFaults)
+	}
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	return startProcess(t, cmd)
 }
 
 // startProcess starts cmd, which runs the server, and returns once it listens.
@@ -231,6 +309,13 @@ func (p *serverProcess) signal(signal syscall.Signal) error {
 	return p.cmd.Process.Signal(signal)
 }
 
+func stopServer(t *testing.T, server *serverProcess) {
+	t.Helper()
+	if code := server.stop(syscall.SIGTERM); code != 0 {
+		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
+	}
+}
+
 // get answers with the response and its body. The client has a timeout, like
 // every network call in this project.
 func (p *serverProcess) get(path string) (*http.Response, string) {
@@ -273,26 +358,65 @@ func (p *serverProcess) request(method, path, body, token string) (*http.Respons
 	return response, string(read)
 }
 
-// runToExit runs the binary with args until it exits by itself, for the cases
-// where it must refuse to start.
-func runToExit(t *testing.T, args ...string) (exitCode int, stderr string) {
+// cliOpts configures a short-lived invocation of the mailarkiv binary.
+type cliOpts struct {
+	// binary overrides the binary path. Empty selects faultsBinary when
+	// faults is set, and serverBinary otherwise.
+	binary string
+	args   []string
+	stdin  string
+	env    []string
+	faults string
+}
+
+// cliResult holds the outcome of one runCLI call.
+type cliResult struct {
+	code   int
+	stdout string
+	stderr string
+	state  *os.ProcessState
+}
+
+// runCLI runs the mailarkiv binary until it exits by itself and returns its
+// exit code, outputs, and process state.
+func runCLI(t *testing.T, opts cliOpts) cliResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, serverBinary, args...)
-	var output bytes.Buffer
-	cmd.Stderr = &output
+	binary := opts.binary
+	if binary == "" {
+		if opts.faults != "" {
+			binary = faultsBinary
+		} else {
+			binary = serverBinary
+		}
+	}
+	cmd := exec.CommandContext(ctx, binary, opts.args...)
+	cmd.Stdin = strings.NewReader(opts.stdin)
+	env := append([]string{}, opts.env...)
+	if opts.faults != "" {
+		env = append(env, "MAILARKIV_FAULTS="+opts.faults)
+	}
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		t.Fatalf("mailarkiv %v didn't exit within %s:\n%s", args, processTimeout, output.String())
+		t.Fatalf("mailarkiv %v didn't exit within %s:\n%s", opts.args, processTimeout, stderr.String())
 	}
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		t.Fatalf("mailarkiv %v: %v", args, err)
+	if _, ok := errors.AsType[*exec.ExitError](err); err != nil && !ok {
+		t.Fatalf("mailarkiv %v: %v", opts.args, err)
 	}
-	return cmd.ProcessState.ExitCode(), output.String()
+	return cliResult{
+		code:   cmd.ProcessState.ExitCode(),
+		stdout: stdout.String(),
+		stderr: stderr.String(),
+		state:  cmd.ProcessState,
+	}
 }
 
 // logEntries parses stderr as JSON lines, and any other line fails the test.
@@ -309,18 +433,49 @@ func logEntries(t *testing.T, stderr string) []map[string]any {
 	return entries
 }
 
-// faultsCommand runs the faults binary on a free port with the given
-// MAILARKIV_FAULTS setting.
-func faultsCommand(dataDir, faults string) *exec.Cmd {
-	cmd := exec.Command(faultsBinary, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
-	cmd.Env = append(os.Environ(), "MAILARKIV_FAULTS="+faults)
-	return cmd
+// logLines returns the log lines with msg, parsed.
+func (p *serverProcess) logLines(msg string) []map[string]any {
+	var found []map[string]any
+	for line := range strings.Lines(p.stderr()) {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["msg"] == msg {
+			found = append(found, entry)
+		}
+	}
+	return found
 }
 
-// startFaultServer runs the faults binary and returns once it listens.
-func startFaultServer(t *testing.T, dataDir, faults string) *serverProcess {
-	t.Helper()
-	return startProcess(t, faultsCommand(dataDir, faults))
+// waitForLogLine waits until a log line has msg and returns it.
+func (p *serverProcess) waitForLogLine(msg string) map[string]any {
+	p.t.Helper()
+	deadline := time.Now().Add(2 * processTimeout)
+	for {
+		if lines := p.logLines(msg); len(lines) > 0 {
+			return lines[0]
+		}
+		if time.Now().After(deadline) {
+			p.t.Fatalf("no %q line within %s:\n%s", msg, 2*processTimeout, p.stderr())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitForState waits until the latest search state line has these states.
+func (p *serverProcess) waitForState(search, indexing string) {
+	p.t.Helper()
+	deadline := time.Now().Add(2 * processTimeout)
+	for {
+		if lines := p.logLines("search state"); len(lines) > 0 {
+			last := lines[len(lines)-1]
+			if last["state"] == search && last["indexing"] == indexing {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			p.t.Fatalf("search and indexing weren't %s and %s within %s:\n%s", search, indexing, 2*processTimeout, p.stderr())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // waitForKill waits for a fault to stop the process and fails the test unless
@@ -340,23 +495,11 @@ func (p *serverProcess) waitForKill() {
 // server listens, and returns once SIGKILL has ended it.
 func runFaultsUntilKilled(t *testing.T, dataDir, faults string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, faultsBinary, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
-	cmd.Env = append(os.Environ(), "MAILARKIV_FAULTS="+faults)
-	var output bytes.Buffer
-	cmd.Stderr = &output
-
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		t.Fatalf("the server didn't die within %s:\n%s", processTimeout, output.String())
-	}
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("run the faults binary: %v\n%s", err, output.String())
-	}
-	assertKilled(t, cmd.ProcessState, output.String())
+	res := runCLI(t, cliOpts{
+		faults: faults,
+		args:   []string{"serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0"},
+	})
+	assertKilled(t, res.state, res.stderr)
 }
 
 func assertKilled(t *testing.T, state *os.ProcessState, stderr string) {
@@ -367,20 +510,31 @@ func assertKilled(t *testing.T, state *os.ProcessState, stderr string) {
 	}
 }
 
-const adminAddress = "admin@example.test"
-
 // createAdmin creates the account these tests sign in with, through the CLI.
 func createAdmin(t *testing.T, dataDir string) {
 	t.Helper()
-	if code, _, stderr := runAccount(t, accountPassword+"\n", "account", "create", "--data-dir", dataDir, adminAddress); code != 0 {
-		t.Fatalf("account create = %d: %s", code, stderr)
+	res := runCLI(t, cliOpts{
+		stdin: accountPassword + "\n",
+		args:  []string{"account", "create", "--data-dir", dataDir, adminAddress},
+	})
+	if res.code != 0 {
+		t.Fatalf("account create = %d: %s", res.code, res.stderr)
 	}
 }
 
-// contentHash is the hash the contract names a message by: lowercase hex SHA-256.
-func contentHash(content []byte) string {
-	sum := sha256.Sum256(content)
-	return hex.EncodeToString(sum[:])
+// faultMail is a small synthetic message.
+func faultMail(subject string) []byte {
+	return []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: " + subject + "\r\n\r\nBody.\r\n")
+}
+
+// plainFixture reads one of the synthetic messages processing is tested with.
+func plainFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join("..", "..", "internal", "mailparse", "testdata", "plain", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
 }
 
 // blobPath locates an original using only its content hash.
@@ -392,7 +546,7 @@ func blobPath(dataDir, hash string) string {
 // after the rename, and returns its hash.
 func seedBlob(t *testing.T, dataDir string, content []byte) string {
 	t.Helper()
-	hash := contentHash(content)
+	hash := testutil.SHA256Hex(content)
 	path := blobPath(dataDir, hash)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -480,7 +634,7 @@ func assertOneBlob(t *testing.T, dataDir string, content []byte) {
 	if blobs := blobFiles(t, dataDir); len(blobs) != 1 {
 		t.Errorf("blobs/ holds %v, want one file", blobs)
 	}
-	stored, err := os.ReadFile(blobPath(dataDir, contentHash(content)))
+	stored, err := os.ReadFile(blobPath(dataDir, testutil.SHA256Hex(content)))
 	if err != nil {
 		t.Fatalf("the stored original: %v", err)
 	}
@@ -497,19 +651,41 @@ type importAttempt struct {
 	err    error
 }
 
-// tryImport imports content and returns whatever happens, for the cases where
-// the server is expected to die before it answers.
-func tryImport(baseURL, token string, content []byte) importAttempt {
-	return sendImport(baseURL, token, bytes.NewReader(content))
+// tryImport imports content, optionally with a MailArkiv-File-Name header, and
+// returns whatever happens, for cases where the server may die or refuse it.
+func (p *serverProcess) tryImport(token string, content []byte, fileName ...string) importAttempt {
+	name := ""
+	if len(fileName) > 0 {
+		name = fileName[0]
+	}
+	return sendImport(p.baseURL, token, bytes.NewReader(content), name)
 }
 
-func sendImport(baseURL, token string, body io.Reader) importAttempt {
+// importMail imports content, fails unless the server answers 201 Created, and
+// returns the new message's ID.
+func (p *serverProcess) importMail(token string, content []byte, fileName ...string) int64 {
+	p.t.Helper()
+	attempt := p.tryImport(token, content, fileName...)
+	if attempt.err != nil || attempt.status != http.StatusCreated {
+		p.t.Fatalf("import = %d %s, %v; want 201", attempt.status, attempt.body, attempt.err)
+	}
+	answer := parseImportAnswer(p.t, attempt.body)
+	if answer.Message == nil {
+		p.t.Fatalf("the import answer holds no message: %s", attempt.body)
+	}
+	return answer.Message.ID
+}
+
+func sendImport(baseURL, token string, body io.Reader, fileName string) importAttempt {
 	request, err := http.NewRequest(http.MethodPost, baseURL+"/api/imports", body)
 	if err != nil {
 		return importAttempt{err: err}
 	}
 	// Sent by hand: net/http/cookiejar withholds Secure cookies over plain HTTP.
 	request.Header.Set("Cookie", "__Host-mailarkiv_session="+token)
+	if fileName != "" {
+		request.Header.Set("MailArkiv-File-Name", url.PathEscape(fileName))
+	}
 	response, err := processClient.Do(request)
 	if err != nil {
 		return importAttempt{err: err}
@@ -534,7 +710,7 @@ func startStalledUpload(t *testing.T, baseURL, token string, first []byte) *stal
 	reader, writer := io.Pipe()
 	upload := &stalledUpload{t: t, writer: writer, result: make(chan importAttempt, 1)}
 	t.Cleanup(func() { writer.CloseWithError(errors.New("the test ended")) })
-	go func() { upload.result <- sendImport(baseURL, token, reader) }()
+	go func() { upload.result <- sendImport(baseURL, token, reader, "") }()
 	upload.send(first)
 	return upload
 }
@@ -632,10 +808,29 @@ func (p *serverProcess) assertListedOnce(token string, content []byte, importCou
 		p.t.Fatalf("the list holds %+v with total %d, want one message", items, total)
 	}
 	message := items[0]
-	if message.ContentHash != contentHash(content) || message.Size != int64(len(content)) || message.ObservationCount != importCount {
-		p.t.Errorf("listed %+v, want hash %s, size %d, and %d imports", message, contentHash(content), len(content), importCount)
+	if message.ContentHash != testutil.SHA256Hex(content) || message.Size != int64(len(content)) || message.ObservationCount != importCount {
+		p.t.Errorf("listed %+v, want hash %s, size %d, and %d imports", message, testutil.SHA256Hex(content), len(content), importCount)
 	}
 	return message
+}
+
+// listedHashes returns the listed messages' hashes, sorted, and fails the
+// test unless each has one entry.
+func (p *serverProcess) listedHashes(token string) []string {
+	p.t.Helper()
+	items, total := p.messages(token)
+	if total != len(items) {
+		p.t.Fatalf("the list holds %d messages on its first page of %d", len(items), total)
+	}
+	var hashes []string
+	for _, item := range items {
+		if item.ObservationCount != 1 {
+			p.t.Errorf("message %d has %d entries, want 1", item.ID, item.ObservationCount)
+		}
+		hashes = append(hashes, item.ContentHash)
+	}
+	slices.Sort(hashes)
+	return hashes
 }
 
 // unreferencedEntry and the types below are GET /api/status in the API contract.
@@ -756,9 +951,7 @@ func (p *serverProcess) assertProblemCount(token string, status statusAnswer) {
 // read, and checks that a log line has this category and the time.
 func (p *serverProcess) assertLogged(category string) {
 	p.t.Helper()
-	if code := p.stop(syscall.SIGTERM); code != 0 {
-		p.t.Fatalf("exit = %d, want 0:\n%s", code, p.stderr())
-	}
+	stopServer(p.t, p)
 	for _, entry := range logEntries(p.t, p.stderr()) {
 		if entry["category"] == category && entry["time"] != nil {
 			return
@@ -790,23 +983,15 @@ func signInOverHTTP(t *testing.T, baseURL, address string) string {
 	return ""
 }
 
-func postImport(t *testing.T, baseURL, token string, content []byte) (*http.Response, string) {
-	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, baseURL+"/api/imports", bytes.NewReader(content))
-	if err != nil {
-		t.Fatal(err)
+// attemptSignIn returns the answer's status and, on success, the token.
+func attemptSignIn(server *serverProcess, address, password string) (status int, token string) {
+	server.t.Helper()
+	body := fmt.Sprintf(`{"email":%q,"password":%q}`, address, password)
+	response, _ := server.request(http.MethodPost, "/api/session", body, "")
+	for _, cookie := range response.Cookies() {
+		if cookie.Name == "__Host-mailarkiv_session" {
+			token = cookie.Value
+		}
 	}
-	// Sent by hand: net/http/cookiejar withholds Secure cookies over plain HTTP.
-	request.Header.Set("Cookie", "__Host-mailarkiv_session="+token)
-	request.Header.Set("MailArkiv-File-Name", "traced.eml")
-	response, err := processClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	read, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response, string(read)
+	return response.StatusCode, token
 }

@@ -2,9 +2,10 @@ import { fileURLToPath } from "node:url";
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn } from "./app";
 import { startImap, type ImapServer } from "./imap";
 import { startServer, type TestServer } from "./server";
-import { addSource, EMAIL, MAILBOX, PASSWORD, signIn } from "./sources";
+import { addSource, MAILBOX } from "./sources";
 
 // The malformed messages, collected from a test mailbox, so the one an import
 // refuses for not starting with a header arrives as mail from a server would.

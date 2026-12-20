@@ -53,7 +53,7 @@ func (f *processingFixture) expectOnlyProblem(id int64, kind string) {
 func (f *processingFixture) workerStops(id int64) []string {
 	f.t.Helper()
 	var exits []string
-	for _, entry := range f.log.entries(f.t) {
+	for _, entry := range f.log.Entries(f.t) {
 		if entry["msg"] != "processing_worker_stopped" {
 			continue
 		}

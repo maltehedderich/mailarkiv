@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { Message } from "#lib/api.js";
-import type { DownloadFailure } from "#lib/download/original.js";
+import type { DownloadFailure } from "#lib/download/save.js";
 import type { FailedReason, RefusedReason } from "#lib/import/classify.js";
 
 import { toastWords } from "./words";

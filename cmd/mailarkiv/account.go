@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -79,8 +78,7 @@ func account(args []string) int {
 }
 
 func runAccountCommand(args []string, command accountCommand) int {
-	flags := flag.NewFlagSet("account", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+	flags := newFlagSet("account")
 	dataDir := flags.String("data-dir", "", "")
 	if err := flags.Parse(args); err != nil {
 		return badArgs()

@@ -3,11 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { ImapServer } from "./imap";
 import type { TestServer } from "./server";
 
-// What the sources specs share: the administrator, the mailbox the test IMAP
-// server holds, and the steps that aren't what a spec is about.
-
-export const EMAIL = "admin@example.test";
-export const PASSWORD = "correct horse battery";
+// What the sources specs share: the test IMAP mailbox and source UI helpers.
 
 /** The mailbox on the test IMAP server. Synthetic, under example.test. */
 export const MAILBOX = {
@@ -18,38 +14,6 @@ export const MAILBOX = {
 /** The removal warning, shown before Save and on adding a folder. */
 export const REMOVAL_WARNING =
   "Messages stay in the archive after you remove a folder or the source.";
-
-export async function signIn(page: Page, server: TestServer): Promise<void> {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
-
-/** Presses Tab until the target has focus, as a keyboard user would. */
-export async function tabTo(page: Page, target: Locator): Promise<void> {
-  for (let presses = 0; presses < 60; presses++) {
-    if (
-      await target.evaluate((element) => element === document.activeElement)
-    ) {
-      return;
-    }
-    await page.keyboard.press("Tab");
-  }
-  throw new Error(`Tab never reached ${target}`);
-}
-
-export async function expectNoSidewaysScroll(
-  page: Page,
-  screen: string,
-): Promise<void> {
-  const widths = await page.evaluate(() => ({
-    scroll: document.documentElement.scrollWidth,
-    viewport: window.innerWidth,
-  }));
-  expect(widths.scroll, screen).toBeLessThanOrEqual(widths.viewport);
-}
 
 export interface Connection {
   name: string;

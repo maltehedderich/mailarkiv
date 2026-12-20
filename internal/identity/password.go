@@ -89,6 +89,17 @@ func (p *passwords) hash(ctx context.Context, password string) (string, error) {
 		base64.RawStdEncoding.EncodeToString(key)), nil
 }
 
+// lowCostHash hashes password with minimal Argon2id cost for SeedTestAccount.
+// A stored hash names its own cost, so SignIn checks it in well under a
+// millisecond.
+func lowCostHash(password string) string {
+	salt := []byte("0123456789abcdef")
+	key := argon2.IDKey([]byte(password), salt, 1, 8, 1, keyLength)
+	return fmt.Sprintf("$argon2id$v=%d$m=8,t=1,p=1$%s$%s", argon2.Version,
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(key))
+}
+
 // verify reports whether password matches the stored hash, comparing in
 // constant time. The caller holds a slot.
 func (p *passwords) verify(stored, password string) (bool, error) {

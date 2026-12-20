@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,14 +13,14 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // restarted is what a new start of the server has: a new status and log on the
 // same data directory and catalog.
 func (f *fixture) restarted(t *testing.T) *fixture {
 	t.Helper()
-	log := &lockedBuffer{}
-	logger := slog.New(slog.NewJSONHandler(log, nil))
+	logger, log := testutil.NewLogger()
 	clock := func() time.Time { return testNow }
 	status := opstatus.New(logger, clock)
 	archive, err := Open(f.dataDir, f.db, status, logger, clock)
@@ -169,7 +168,7 @@ func TestRecovery(t *testing.T) {
 	t.Run("an unreferenced blob is listed with its hash and size, and kept", func(t *testing.T) {
 		f := newFixture(t)
 		body := []byte("Subject: unreferenced\n\nBody.\n")
-		hash := hashOf(body)
+		hash := testutil.SHA256Hex(body)
 		path := f.seed(t, blobPath(hash), body)
 
 		recovered := f.recovered(t)
@@ -187,8 +186,8 @@ func TestRecovery(t *testing.T) {
 		f := newFixture(t)
 		var want []opstatus.UnreferencedOriginal
 		for _, body := range [][]byte{[]byte("Subject: one\n"), []byte("Subject: two, longer\n"), []byte("Subject: three, longer still\n")} {
-			f.seed(t, blobPath(hashOf(body)), body)
-			want = append(want, opstatus.UnreferencedOriginal{ContentHash: hashOf(body), Size: int64(len(body))})
+			f.seed(t, blobPath(testutil.SHA256Hex(body)), body)
+			want = append(want, opstatus.UnreferencedOriginal{ContentHash: testutil.SHA256Hex(body), Size: int64(len(body))})
 		}
 
 		recovered := f.recovered(t)
@@ -206,7 +205,7 @@ func TestRecovery(t *testing.T) {
 
 		recovered.assertUnreferenced(t)
 		recovered.assertRecovery(t, 0, 0, 0)
-		recovered.assertBytes(t, filepath.Join(f.dataDir, blobPath(hashOf(body))), body)
+		recovered.assertBytes(t, filepath.Join(f.dataDir, blobPath(testutil.SHA256Hex(body))), body)
 	})
 
 	// Blobs are never hashed here, so bytes that don't match change nothing: an
@@ -217,7 +216,7 @@ func TestRecovery(t *testing.T) {
 		body := []byte("Subject: damaged later\n")
 		f.importBytes(t, body, name("kept.eml"))
 		damaged := []byte("Subject: damaged later\nextra\n")
-		path := f.seed(t, blobPath(hashOf(body)), damaged)
+		path := f.seed(t, blobPath(testutil.SHA256Hex(body)), damaged)
 
 		recovered := f.recovered(t)
 
@@ -229,7 +228,7 @@ func TestRecovery(t *testing.T) {
 
 	t.Run("a damaged unreferenced blob is listed by its name and its size on disk", func(t *testing.T) {
 		f := newFixture(t)
-		hash := hashOf([]byte("Subject: what the name promises\n"))
+		hash := testutil.SHA256Hex([]byte("Subject: what the name promises\n"))
 		onDisk := []byte("other bytes")
 		path := f.seed(t, blobPath(hash), onDisk)
 
@@ -241,10 +240,10 @@ func TestRecovery(t *testing.T) {
 	})
 
 	const marker = "MARKERINVALIDNAME"
-	hash := hashOf([]byte("Subject: misplaced\n"))
+	hash := testutil.SHA256Hex([]byte("Subject: misplaced\n"))
 	upper := strings.ToUpper(hash)
 	// Distinct hashes keep these fixtures separate on case-insensitive disks.
-	upperDirectories := strings.ToUpper(hashOf([]byte("Subject: uppercase directories\n")))
+	upperDirectories := strings.ToUpper(testutil.SHA256Hex([]byte("Subject: uppercase directories\n")))
 	invalid := []struct {
 		name string
 		path string
@@ -311,13 +310,13 @@ func TestRecovery(t *testing.T) {
 			f.seed(t, tt.path, []byte("Subject: stray\n"))
 		}
 		body := []byte("Subject: valid and unreferenced\n")
-		f.seed(t, blobPath(hashOf(body)), body)
+		f.seed(t, blobPath(testutil.SHA256Hex(body)), body)
 		before := files(t, filepath.Join(f.dataDir, "blobs"))
 
 		recovered := f.recovered(t)
 
 		recovered.assertInvalidNamesLogged(t, len(invalid))
-		recovered.assertUnreferenced(t, opstatus.UnreferencedOriginal{ContentHash: hashOf(body), Size: int64(len(body))})
+		recovered.assertUnreferenced(t, opstatus.UnreferencedOriginal{ContentHash: testutil.SHA256Hex(body), Size: int64(len(body))})
 		recovered.assertRecovery(t, 0, 0, 1)
 		if after := files(t, filepath.Join(f.dataDir, "blobs")); !slices.Equal(before, after) {
 			t.Errorf("blobs/ went from %v to %v", before, after)
@@ -331,12 +330,12 @@ func TestRecovery(t *testing.T) {
 		f := newFixture(t)
 		f.importBytes(t, []byte("Subject: referenced\n"), name("kept.eml"))
 		body := []byte("Subject: unreferenced\n")
-		f.seed(t, blobPath(hashOf(body)), body)
+		f.seed(t, blobPath(testutil.SHA256Hex(body)), body)
 		f.seed(t, "blobs/"+marker, []byte("stray"))
 		f.seed(t, "tmp/up-111", []byte("Subject: partial"))
 		blobs := filepath.Join(f.dataDir, "blobs")
 		before := files(t, blobs)
-		want := opstatus.UnreferencedOriginal{ContentHash: hashOf(body), Size: int64(len(body))}
+		want := opstatus.UnreferencedOriginal{ContentHash: testutil.SHA256Hex(body), Size: int64(len(body))}
 
 		first := f.recovered(t)
 
@@ -364,7 +363,7 @@ func TestRecovery(t *testing.T) {
 		f := newFixture(t)
 		f.seed(t, "tmp/up-111", nil)
 		body := []byte("Subject: unreferenced\n")
-		f.seed(t, blobPath(hashOf(body)), body)
+		f.seed(t, blobPath(testutil.SHA256Hex(body)), body)
 
 		recovered := f.recovered(t)
 
@@ -383,7 +382,7 @@ func TestRecovery(t *testing.T) {
 	t.Run("a catalog that can't be read stops recovery and deletes nothing", func(t *testing.T) {
 		f := newFixture(t)
 		body := []byte("Subject: unreferenced\n")
-		path := f.seed(t, blobPath(hashOf(body)), body)
+		path := f.seed(t, blobPath(testutil.SHA256Hex(body)), body)
 		next := f.restarted(t)
 		if err := f.db.Close(); err != nil {
 			t.Fatal(err)

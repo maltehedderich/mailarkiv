@@ -10,12 +10,19 @@ import {
 
 import { formatSize } from "../../src/lib/format/size";
 import {
+  EMAIL,
+  importFile,
+  openImport,
+  openMessages,
+  PASSWORD,
+  signIn as signInPage,
+} from "./support/app";
+import {
   startServer,
   type ServerOptions,
   type TestServer,
 } from "./support/server";
 import { messageSheet, openHistory, openMessage } from "./support/view";
-import { openImport, openMessages } from "./support/views";
 
 // Search words and filters name people and topics, so they never reach an
 // address the browser, a proxy, or the server's log records. They travel
@@ -25,7 +32,6 @@ import { openImport, openMessages } from "./support/views";
 // on 2026-03-29 and back on 2026-10-25.
 test.use({ timezoneId: "Europe/Berlin" });
 
-const PASSWORD = "correct horse battery";
 // Its body says "Der <b>Quartals</b>bericht", so the word is split by markup.
 const FIXTURE = new URL(
   "../../../internal/mailparse/testdata/plain/html-only.eml",
@@ -52,25 +58,8 @@ test.afterEach(async () => {
 });
 
 async function signIn(page: Page, running: TestServer) {
-  await running.createAccount("admin@example.test", PASSWORD);
-  await page.goto(running.origin);
-  await page.getByLabel("Email address").fill("admin@example.test");
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
-
-async function importFile(
-  page: Page,
-  running: TestServer,
-  name: string,
-  data: Buffer,
-) {
-  const response = await page.request.post(`${running.origin}/api/imports`, {
-    headers: { "MailArkiv-File-Name": name },
-    data,
-  });
-  expect(response.status()).toBe(201);
+  await running.createAccount(EMAIL, PASSWORD);
+  await signInPage(page, running);
 }
 
 // The imports below go past the page, so each reloads it to list them.

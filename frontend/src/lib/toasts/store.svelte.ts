@@ -1,5 +1,5 @@
 import type { ExportRecord, FailedOriginal } from "#lib/api.js";
-import type { DownloadFailure } from "#lib/download/original.js";
+import type { DownloadFailure } from "#lib/download/save.js";
 import type { ExportNote, NotStarted } from "#lib/export/words.js";
 import type { ImportResult } from "#lib/import/classify.js";
 

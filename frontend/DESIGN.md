@@ -10,7 +10,7 @@ It holds no values and no screen layouts. Each fact lives in one place:
 | Shared classes: buttons, fields, drawers, focus, icons          | [`src/lib/styles/global.css`](src/lib/styles/global.css)                                             |
 | Shared components                                               | [`src/lib/components/`](src/lib/components/)                                                         |
 | A screen's layout, measurements, and responsive steps           | The screen's route under [`src/routes/`](src/routes/), with a comment where the reason isn't obvious |
-| Feature behavior and exact wording                              | The feature's spec under [`specs/`](../specs/)                                                       |
+| Feature behavior and exact wording                              | [The operator guide](../docs/OPERATIONS.md) for shipped behavior, or the active spec under `specs/`  |
 
 Change this guide when a screen needs a role, pattern, or rule that other screens will share. If it conflicts with a spec or [the constitution](../.specify/memory/constitution.md), they win.
 
@@ -303,7 +303,7 @@ Render every name or string that came from mail, an upload, or a mail server thr
 - Screen readers hear a cut value from one visually hidden run of its whole text, with its codes in place, and the cut boxes are `aria-hidden`. Read from the boxes, an address cut before its @ sounded like two words. A sender reads as "From name, address".
 - A mail server's reply keeps `--font-mono`, so its words don't read as MailArkiv's.
 - A mail's HTML body shows only in [`PreviewFrame.svelte`](src/lib/components/PreviewFrame.svelte): an `<iframe sandbox referrerpolicy="no-referrer">` with no `allow-` token, on `--mail-surface` with `color-scheme: light` and a `--line-strong` edge. The server's rewrite evaluates `prefers-color-scheme` queries as light and rewrites `color-scheme` declarations to `light`, so mail with dark-mode styles keeps its light-theme colours on the white surface in both themes. While the frame holds focus it takes the focus ring. Chromium matches neither `:focus` nor `:focus-visible` on a frame whose document holds focus, so the page checks which element has focus when the window loses it.
-- Its plain-text body shows through [`PlainText.svelte`](src/lib/components/PlainText.svelte), which keeps its line breaks and makes no links. It sits in a box like the frame's, with a `--line-strong` edge, in `--font-mono` at reading width.
+- Its plain-text body renders in [`MessageView.svelte`](src/lib/components/MessageView.svelte) as escaped text with `dir="auto"`, keeping line breaks and making no links. It sits in a box like the frame's, with a `--line-strong` edge, in `--font-mono` at reading width.
 - In the message sheet, attachment names and types show whole and wrap, because there is room to. When the cleaned name an attachment saves under differs from the name shown, its notes say `Saves as` and the cleaned name in `--font-mono`.
 
 ## Do's and Don'ts

@@ -13,6 +13,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // batchLog records each batch the indexer sent, with the cursor stored when
@@ -65,7 +66,7 @@ func TestBatchesCommitWhenTheQueueIsEmpty(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture(t, searchProgram(t))
+			f := newFixture(t, testutil.SearchBinary(t))
 			if tt.messages > 0 {
 				f.module.batchMessages = tt.messages
 			}
@@ -109,7 +110,7 @@ func TestBatchesCommitWhenTheQueueIsEmpty(t *testing.T) {
 }
 
 func TestUnreadableMessageGetsNoDocument(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	unreadable := f.collectBytes(unreadableMessage())
 	plan := f.importFixture("plain-text.eml")
 	f.runProcessing()
@@ -131,7 +132,7 @@ func TestUnreadableMessageGetsNoDocument(t *testing.T) {
 }
 
 func TestMessageCapturedAfterTheBuildIsFound(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	f.importFixture("plain-text.eml")
 	f.runProcessing()
 	f.runSearch()
@@ -143,7 +144,7 @@ func TestMessageCapturedAfterTheBuildIsFound(t *testing.T) {
 }
 
 func TestMissingOriginalIsIndexedFromItsSummary(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	contract := f.importFixture("attachment.eml")
 	f.runProcessing()
 	f.waitForProcessed(1)
@@ -169,7 +170,7 @@ func TestMissingOriginalIsIndexedFromItsSummary(t *testing.T) {
 }
 
 func TestFailedBatchWaitsAndIsSentAgain(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	f.importFixture("plain-text.eml")
 	f.runProcessing()
 	// Otherwise the build may finish empty, and the first message joins the
@@ -243,7 +244,7 @@ func TestFailedBatchWaitsAndIsSentAgain(t *testing.T) {
 }
 
 func TestSearchCountsWhatIsNotIncluded(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	plan := f.importFixture("plain-text.eml")
 	ctx, stopProcessing := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -289,7 +290,6 @@ func TestCallLimitValues(t *testing.T) {
 		{opstatus.OperationSearch, 12 * time.Second},
 		{opstatus.OperationMaintain, 30 * time.Minute},
 		{opstatus.OperationClose, 60 * time.Second},
-		{opstatus.OperationSize, 10 * time.Second},
 	}
 	for _, tt := range tests {
 		if got := callLimit(tt.operation); got != tt.want {
@@ -330,7 +330,7 @@ func (f *fixture) checkSenderFilters(want int) {
 }
 
 func TestMIMEIndexUpdate(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	id := f.importFixture("plain-text.eml")
 	f.seedFallbackSender()
 	if _, err := f.db.Writer.Exec("UPDATE message_summary SET has_attachments=1 WHERE message_id=?", id); err != nil {
@@ -369,7 +369,7 @@ func TestMIMEIndexUpdate(t *testing.T) {
 }
 
 func TestMIMEUpdateDuringRebuild(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	account := f.account()
 	id := f.importFixture("plain-text.eml")
 	f.seedFallbackSender()
@@ -405,7 +405,7 @@ func TestMIMEUpdateDuringRebuild(t *testing.T) {
 }
 
 func TestDeleteDuringRebuild(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	ctx := t.Context()
 	account := f.account()
 	broken, err := os.ReadFile("../mailparse/testdata/malformed/broken-base64.eml")
@@ -452,7 +452,7 @@ func TestDeleteDuringRebuild(t *testing.T) {
 }
 
 func TestRetryRemovesUnreadableDocumentAheadOfCursor(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	ctx := t.Context()
 	account := f.account()
 	broken, err := os.ReadFile("../mailparse/testdata/malformed/broken-base64.eml")
@@ -522,7 +522,7 @@ func (f *fixture) holdCleanup() (release func()) {
 // original's cleanup waits, and that cleanup changes nothing they see.
 // Deleting the newest message doesn't let the index skip a later capture.
 func TestDeletionWaitsForTheIndex(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	ctx := t.Context()
 	account := f.account()
 	older := f.importNote(1)

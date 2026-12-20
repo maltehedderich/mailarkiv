@@ -38,7 +38,7 @@
   </button>
 {/snippet}
 
-<div class="notice">
+<div class="band">
   <!-- Both states share one cell, so the band keeps its height when the
        images load. The one not in use is hidden and inert. -->
   <div class="states">
@@ -64,7 +64,7 @@
 <style>
   /* The button at the end sits as far from the band's top, right, and
      bottom edges. */
-  .notice {
+  .band {
     --band-top: var(--space-8);
     --band-end: var(--space-8);
     padding: var(--band-top) var(--band-end) var(--space-8) var(--space-12);
@@ -158,7 +158,7 @@
      bottom padding, so its text sits as far from the band's bottom edge as
      the fact sits from the top. */
   @media (max-width: 720px) {
-    .notice {
+    .band {
       --band-top: var(--space-12);
       --band-end: var(--space-12);
     }

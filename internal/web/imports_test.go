@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // maxImport is the upload limit: 150,000,000 bytes is accepted, one more byte
@@ -44,7 +45,7 @@ func messageID(t *testing.T, body string) int64 {
 // Rows from the POST /api/imports contract, in one archive, so each step also
 // shows what the earlier ones left behind.
 func TestImportOutcomes(t *testing.T) {
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	importFile := func(t *testing.T, body io.Reader, change func(*http.Request)) (*http.Response, string) {
@@ -189,8 +190,8 @@ func TestImportOutcomes(t *testing.T) {
 		{
 			name: "no row, matching blob, on the unreferenced list",
 			seed: func(t *testing.T, content []byte) int64 {
-				h.writeBlob(t, hashOf(content), content)
-				h.status.AddUnreferenced(opstatus.UnreferencedOriginal{ContentHash: hashOf(content), Size: int64(len(content))})
+				h.writeBlob(t, testutil.SHA256Hex(content), content)
+				h.status.AddUnreferenced(opstatus.UnreferencedOriginal{ContentHash: testutil.SHA256Hex(content), Size: int64(len(content))})
 				return 0
 			},
 			status:      http.StatusCreated,
@@ -201,7 +202,7 @@ func TestImportOutcomes(t *testing.T) {
 		{
 			name: "no row, damaged blob",
 			seed: func(t *testing.T, content []byte) int64 {
-				h.writeBlob(t, hashOf(content), []byte("other bytes"))
+				h.writeBlob(t, testutil.SHA256Hex(content), []byte("other bytes"))
 				return 0
 			},
 			status:      http.StatusCreated,
@@ -212,7 +213,7 @@ func TestImportOutcomes(t *testing.T) {
 		{
 			name: "no row, unreadable blob",
 			seed: func(t *testing.T, content []byte) int64 {
-				h.makeBlobUnreadable(t, hashOf(content))
+				h.makeBlobUnreadable(t, testutil.SHA256Hex(content))
 				return 0
 			},
 			status:      http.StatusCreated,
@@ -232,7 +233,7 @@ func TestImportOutcomes(t *testing.T) {
 			name: "row, missing blob",
 			seed: func(t *testing.T, content []byte) int64 {
 				id := seedRow(t, content)
-				if err := os.Remove(h.blobFile(hashOf(content))); err != nil {
+				if err := os.Remove(h.blobFile(testutil.SHA256Hex(content))); err != nil {
 					t.Fatal(err)
 				}
 				return id
@@ -246,7 +247,7 @@ func TestImportOutcomes(t *testing.T) {
 			name: "row, blob with extra bytes",
 			seed: func(t *testing.T, content []byte) int64 {
 				id := seedRow(t, content)
-				h.writeBlob(t, hashOf(content), append(bytes.Clone(content), 'x'))
+				h.writeBlob(t, testutil.SHA256Hex(content), append(bytes.Clone(content), 'x'))
 				return id
 			},
 			status:      http.StatusOK,
@@ -261,7 +262,7 @@ func TestImportOutcomes(t *testing.T) {
 				id := seedRow(t, content)
 				damaged := bytes.Clone(content)
 				damaged[len(damaged)-1] ^= 0xff
-				h.writeBlob(t, hashOf(content), damaged)
+				h.writeBlob(t, testutil.SHA256Hex(content), damaged)
 				return id
 			},
 			status:      http.StatusOK,
@@ -273,7 +274,7 @@ func TestImportOutcomes(t *testing.T) {
 			name: "row, unreadable blob",
 			seed: func(t *testing.T, content []byte) int64 {
 				id := seedRow(t, content)
-				h.makeBlobUnreadable(t, hashOf(content))
+				h.makeBlobUnreadable(t, testutil.SHA256Hex(content))
 				return id
 			},
 			status:      http.StatusOK,
@@ -285,7 +286,7 @@ func TestImportOutcomes(t *testing.T) {
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			content := mail("outcome row: " + row.name)
-			hash := hashOf(content)
+			hash := testutil.SHA256Hex(content)
 			atStart := h.counts(t)
 			id := row.seed(t, content)
 			before := h.counts(t)
@@ -374,7 +375,7 @@ func TestImportOutcomes(t *testing.T) {
 // failure event counts as a problem.
 func TestImportStorageWriteFailure(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	tmp := filepath.Join(h.dataDir, "tmp")
@@ -413,7 +414,7 @@ func TestImportContentLengthBoundaries(t *testing.T) {
 	for _, size := range []int{32, 4095, 4096, 8192} {
 		for _, truncated := range []bool{false, true} {
 			t.Run(fmt.Sprintf("bytes=%d/truncated=%t", size, truncated), func(t *testing.T) {
-				h := newHarness(t, Routes())
+				h := newHarness(t, routes())
 				const account = "admin@example.test"
 				h.createAccount(t, account)
 				token := h.signInToken(t, account)
@@ -470,7 +471,7 @@ func TestImportContentLengthBoundaries(t *testing.T) {
 					if got, want := h.counts(t), (archiveCounts{messages: 1, observations: 1, blobs: 1}); got != want {
 						t.Errorf("the archive holds %+v, want %+v", got, want)
 					}
-					stored, err := os.ReadFile(h.blobFile(hashOf(content)))
+					stored, err := os.ReadFile(h.blobFile(testutil.SHA256Hex(content)))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -492,7 +493,7 @@ func TestImportContentLengthBoundaries(t *testing.T) {
 // answer comes.
 func TestDroppedUpload(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	token := h.signInToken(t, "admin@example.test")
 	address := strings.TrimPrefix(h.server.URL, "http://")

@@ -8,6 +8,7 @@ import {
   type Page,
 } from "@playwright/test";
 
+import { EMAIL, hold, PASSWORD, signIn } from "./support/app";
 import { importRead, readMail, type MailFile } from "./support/archive";
 import {
   IMAGE_HOST_LAUNCH,
@@ -15,7 +16,6 @@ import {
   type ImageHost,
 } from "./support/imagehost";
 import { startServer, type TestServer } from "./support/server";
-import { EMAIL, PASSWORD, signIn } from "./support/sources";
 import { messageSheet, settledSheet } from "./support/view";
 import { expectAccessible } from "./support/wcag";
 
@@ -387,6 +387,7 @@ test("images from the internet load only when asked, for that view", async ({
     const arrival = await hold(
       page,
       `**/api/messages/${ids.get(other.name)}/content`,
+      { times: 1 },
     );
 
     await away.click();
@@ -583,25 +584,6 @@ for (const { width, how } of [
     await expect(answer).toBeHidden();
     expect(await previewTop()).toBe(closed);
   });
-}
-
-/**
- * Holds the next request that matches until `release`, so whatever waits on
- * it stays under way.
- */
-async function hold(page: Page, url: string): Promise<{ release: () => void }> {
-  let release = () => {};
-  const released = new Promise<void>((resolve) => (release = resolve));
-  await page.route(
-    url,
-    async (route) => {
-      await released;
-      // The page may have stopped waiting for it.
-      await route.continue().catch(() => {});
-    },
-    { times: 1 },
-  );
-  return { release };
 }
 
 async function expectRemoteImages(page: Page, id: number, loaded: boolean) {

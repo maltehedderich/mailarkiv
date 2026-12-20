@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
@@ -37,9 +38,9 @@ type session struct {
 	// another generation. So no search reaches an index after the request
 	// that closes it.
 	searching sync.RWMutex
+	searchID  atomic.Int64
 
-	mu       sync.Mutex
-	searchID int64
+	mu sync.Mutex
 	// maintaining holds a channel for each generation with a maintenance
 	// run, closed when the run ends.
 	maintaining map[int64]chan struct{}
@@ -55,16 +56,12 @@ func newSession(c *client) *session {
 func (s *session) setSearch(id int64) {
 	s.searching.Lock()
 	defer s.searching.Unlock()
-	s.mu.Lock()
-	s.searchID = id
-	s.mu.Unlock()
+	s.searchID.Store(id)
 	s.openedOnce.Do(func() { close(s.opened) })
 }
 
 func (s *session) search() int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.searchID
+	return s.searchID.Load()
 }
 
 // startMaintenance registers a run for generation id, unless one runs. done
@@ -330,9 +327,9 @@ func (m *Module) nextFeed(feeds []*feed, highest int64, turn *int) *feed {
 }
 
 // openGenerations opens every generation in the search process and returns
-// their feeds. A generation whose directory is gone starts a new build. An
-// active index the search process can't read marks Needs rebuild, and a
-// rebuild whose index can't be created fails.
+// their feeds. A generation whose directory is gone or whose schema doesn't
+// match starts a new build. An active index the search process can't read
+// marks Needs rebuild, and a rebuild whose index can't be created fails.
 func (m *Module) openGenerations(ctx context.Context, s *session) ([]*feed, error) {
 	generations, err := m.loadGenerations(ctx)
 	if err != nil {
@@ -345,10 +342,14 @@ func (m *Module) openGenerations(ctx context.Context, s *session) ([]*feed, erro
 		switch {
 		case err == nil:
 			feeds = append(feeds, m.newFeed(g))
-		case isAnswer(err, "index_missing"):
+		case isAnswer(err, "index_missing"), isAnswer(err, "schema_mismatch"):
+			old := generations
 			created, err := m.replaceGenerations(ctx)
 			if err != nil {
 				return nil, err
+			}
+			for _, o := range old {
+				m.closeGeneration(ctx, s, o.id)
 			}
 			generations = []generation{created}
 			i = -1
@@ -383,22 +384,6 @@ func (m *Module) open(ctx context.Context, s *session, g *generation) error {
 	return s.client.call(ctx, opstatus.OperationOpen, func(id int64) any {
 		return openRequest{ID: id, Op: "open", Generation: g.id, Create: g.role == roleBuilding && g.cursor == 0}
 	}, nil)
-}
-
-type openRequest struct {
-	ID         int64  `json:"id"`
-	Op         string `json:"op"`
-	Generation int64  `json:"generation"`
-	Create     bool   `json:"create"`
-}
-
-type indexRequest struct {
-	ID         int64             `json:"id"`
-	Op         string            `json:"op"`
-	Generation int64             `json:"generation"`
-	Documents  []json.RawMessage `json:"documents"`
-	Remove     []int64           `json:"remove,omitempty"`
-	Commit     bool              `json:"commit"`
 }
 
 // batch is the messages after one cursor that one index request carries.
@@ -522,25 +507,6 @@ func writeCause(cause string) opstatus.Cause {
 		return opstatus.CausePermissionDenied
 	}
 	return opstatus.CauseOther
-}
-
-// document is one message's index document. Empty lists are left out: the
-// search process reads a missing list as empty and refuses null.
-type document struct {
-	ID              int64     `json:"id"`
-	ListDate        int64     `json:"list_date"`
-	FirstArchivedAt int64     `json:"first_archived_at"`
-	HasAttachments  bool      `json:"has_attachments"`
-	Subject         *string   `json:"subject,omitempty"`
-	From            []address `json:"from,omitempty"`
-	To              []address `json:"to,omitempty"`
-	AttachmentNames []string  `json:"attachment_names,omitempty"`
-	Text            []string  `json:"text,omitempty"`
-}
-
-type address struct {
-	Name    string `json:"name,omitempty"`
-	Address string `json:"address"`
 }
 
 // document reads message's original in a worker. When the original is

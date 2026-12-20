@@ -7,16 +7,19 @@ import {
   LIST_SCOPE,
   SELECTION_KEY,
 } from "../../src/lib/selection/rules";
+import {
+  EMAIL,
+  importMany as importMessages,
+  openMessages,
+  PASSWORD,
+  signIn,
+} from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import { openMessage } from "./support/view";
-import { openMessages } from "./support/views";
 
 // The selection lasts across pages, a message, other screens, and reloads,
 // and empties when the search changes, on Clear, and on sign-out. Export
 // leaves it as it was.
-
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 
 /** Every message has this many bytes, so a selection's size is known. */
 const SIZE = mail(1).length;
@@ -42,23 +45,12 @@ function mail(index: number): Buffer {
   );
 }
 
-async function signIn(page: Page) {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
-
 /** Imports `count` messages through the API, with the page's cookie. */
 async function importMany(page: Page, count: number) {
-  for (let index = 1; index <= count; index++) {
-    const answer = await page.request.post(`${server.origin}/api/imports`, {
-      headers: { "MailArkiv-File-Name": `message-${index}.eml` },
-      data: mail(index),
-    });
-    expect(answer.status()).toBe(201);
-  }
+  await importMessages(page, server, count, (index) => ({
+    name: `message-${index}.eml`,
+    content: mail(index),
+  }));
 }
 
 function rows(page: Page, name = "Messages") {
@@ -117,7 +109,7 @@ async function searchUntil(page: Page, words: string, total: string) {
 test("a selection lasts across pages, a message, other screens, a reload, and an export", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   await importMany(page, 60);
   await page.reload();
   await expect(pages(page)).toContainText("1–50 of 60");
@@ -271,7 +263,7 @@ test("a selection lasts across pages, a message, other screens, a reload, and an
 test("a new search, a changed filter, Clear, and sign-out each empty the selection", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   await importMany(page, 5);
   await page.reload();
   await expect(rows(page)).toHaveCount(5);
@@ -335,7 +327,7 @@ function order(index: number): Buffer {
 test("Select all takes every result of a search, on pages not opened", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   for (let index = 1; index <= 62; index++) {
     const answer = await page.request.post(`${server.origin}/api/imports`, {
       headers: { "MailArkiv-File-Name": `order-${index}.eml` },

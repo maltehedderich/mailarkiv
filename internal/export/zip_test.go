@@ -2,9 +2,7 @@ package export
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
@@ -12,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // The start time the contract's examples use.
@@ -129,11 +129,6 @@ func extraFields(t *testing.T, extra []byte) map[uint16][]byte {
 	return fields
 }
 
-func hexHash(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
 // The writer alone, with originals made here: every property in the export
 // file contract's ZIP table.
 func TestZipProperties(t *testing.T) {
@@ -147,7 +142,7 @@ func TestZipProperties(t *testing.T) {
 	var file bytes.Buffer
 	z := newZipWriter(&file, startedAt.In(time.FixedZone("CET", 3600)))
 	for _, original := range originals {
-		err := z.addOriginal(hexHash(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original), nil)
+		err := z.addOriginal(testutil.SHA256Hex(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -158,15 +153,15 @@ func TestZipProperties(t *testing.T) {
 
 	var sums strings.Builder
 	for _, original := range originals {
-		fmt.Fprintf(&sums, "%s  messages/%s.eml\n", hexHash(original), hexHash(original))
+		fmt.Fprintf(&sums, "%s  messages/%s.eml\n", testutil.SHA256Hex(original), testutil.SHA256Hex(original))
 	}
 	want := []struct {
 		name string
 		data []byte
 	}{
-		{"messages/" + hexHash(originals[0]) + ".eml", originals[0]},
-		{"messages/" + hexHash(originals[1]) + ".eml", originals[1]},
-		{"messages/" + hexHash(originals[2]) + ".eml", originals[2]},
+		{"messages/" + testutil.SHA256Hex(originals[0]) + ".eml", originals[0]},
+		{"messages/" + testutil.SHA256Hex(originals[1]) + ".eml", originals[1]},
+		{"messages/" + testutil.SHA256Hex(originals[2]) + ".eml", originals[2]},
 		{"SHA256SUMS", []byte(sums.String())},
 		{"manifest.json", manifest},
 	}
@@ -240,7 +235,7 @@ func TestZipChecksumLines(t *testing.T) {
 	var file bytes.Buffer
 	z := newZipWriter(&file, startedAt)
 	original := []byte("Subject: only\r\n\r\nBody\r\n")
-	if err := z.addOriginal(hexHash(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original), nil); err != nil {
+	if err := z.addOriginal(testutil.SHA256Hex(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := finishZip(z, []byte("{}\n")); err != nil {
@@ -249,7 +244,7 @@ func TestZipChecksumLines(t *testing.T) {
 
 	entries := readRaw(t, file.Bytes())
 	sums := entries[len(entries)-2]
-	want := hexHash(original) + "  messages/" + hexHash(original) + ".eml\n"
+	want := testutil.SHA256Hex(original) + "  messages/" + testutil.SHA256Hex(original) + ".eml\n"
 	if sums.name != "SHA256SUMS" || string(sums.data) != want {
 		t.Fatalf("%s holds %q, want SHA256SUMS holding %q", sums.name, sums.data, want)
 	}

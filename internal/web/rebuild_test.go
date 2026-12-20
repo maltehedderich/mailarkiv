@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/search"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 const gib = int64(1) << 30
@@ -44,7 +45,7 @@ func (d *fakeDisk) set(first, free int64) {
 func TestRebuildRoute(t *testing.T) {
 	t.Parallel()
 	t.Run("without a search process", func(t *testing.T) {
-		h := newHarness(t, Routes())
+		h := newHarness(t, routes())
 		h.createAccount(t, "admin@example.test")
 		session := h.signIn(t, "admin@example.test")
 		response, body := h.send(t, http.MethodPost, "/api/search/rebuild", nil, session)
@@ -52,7 +53,7 @@ func TestRebuildRoute(t *testing.T) {
 	})
 
 	disk := &fakeDisk{free: 1 * gib}
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read, holdSearch: true})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t), freeSpace: disk.read, holdSearch: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	rebuild := func() (*http.Response, string) {

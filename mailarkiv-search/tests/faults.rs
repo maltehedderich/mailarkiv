@@ -106,7 +106,7 @@ fn after_commit_fail_answers_write_failed() {
     assert_eq!(answer["cause"], "other", "answer {answer}");
     // Without a commit, the point isn't reached.
     let answer = search.index(1, vec![document(2, "Birne")], false);
-    assert_eq!(answer["ok"], json!({"committed": false}), "answer {answer}");
+    assert_eq!(answer["ok"], json!({}), "answer {answer}");
     search.stop();
 }
 
@@ -124,7 +124,7 @@ fn replay_removal_after_lost_commit_answer() {
     search.stop();
     let mut search = Search::start(&dir);
     search.open(1, false);
-    assert_eq!(search.call(request)["ok"]["committed"], true);
+    assert_eq!(search.call(request)["ok"], json!({}));
     assert_eq!(search.ids(1, "apfel"), vec![2]);
     search.stop();
 }

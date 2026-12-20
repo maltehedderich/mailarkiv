@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 
+import { expectNoSidewaysScroll } from "./support/app";
 import {
   collectMalformedSet,
   rowOf,
@@ -7,7 +8,6 @@ import {
   startMalformedSet,
   type MalformedSet,
 } from "./support/malformed";
-import { expectNoSidewaysScroll } from "./support/sources";
 
 // Rows show what processing read, as untrusted text that can't pass for
 // something else, and each processing state shows its mark.

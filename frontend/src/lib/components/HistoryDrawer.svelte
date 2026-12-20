@@ -11,27 +11,20 @@
   import Toasts from "#lib/components/Toasts.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { startDownload } from "#lib/download/start.js";
-  import { entryName } from "#lib/format/entry.js";
+  import { formatCount } from "#lib/format/count.js";
+  import { entryName } from "#lib/format/row.js";
   import { formatBytes, formatSize } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
-  import { setModalOpen } from "#lib/toasts/store.svelte.js";
+  import { ModalDrawer } from "#lib/ui/modal-drawer.svelte.js";
 
   let {
     history,
     onclose,
-    retry,
   }: {
     /** Null keeps the drawer closed. */
     history: ApiResult<MessageHistory> | null;
     onclose: () => void;
-    /**
-     * Fetches the history again, for a page whose load doesn't. By default
-     * Try again reruns the page's load.
-     */
-    retry?: () => Promise<unknown>;
   } = $props();
-
-  const numbers = new Intl.NumberFormat("en-US");
 
   let dialog: HTMLDialogElement;
   let closeButton: HTMLButtonElement;
@@ -47,51 +40,27 @@
   /** Counts openings, so each one starts the body afresh. */
   let opened = $state(0);
 
-  // The address decides whether the drawer is open, so Back and a direct address
-  // work. showModal() moves focus in, and close() gives it back. Try again goes
-  // away when the data arrives, so focus moves on purpose to stay in the drawer.
-  $effect(() => {
-    if (history !== null && !dialog.open) {
-      dialog.inert = false;
-      dialog.removeAttribute("aria-hidden");
-      dialog.showModal();
-      setModalOpen("drawer", true);
+  // The address decides whether the drawer is open, so Back and a direct
+  // address work.
+  const modal = new ModalDrawer({
+    dialog: () => dialog,
+    place: "drawer",
+    open: () => history !== null,
+    afterOpen: () => {
       // Untracked, or the effect would run again for its own write.
       untrack(() => (opened += 1));
-    }
-    if (history === null && dialog.open) dialog.close();
+    },
+    onClose: () => onclose(),
+  });
+
+  // Try again goes away when the data arrives, so focus moves on purpose to
+  // stay in the drawer.
+  $effect(() => {
+    void history;
     if (dialog.open && document.activeElement === document.body) {
       closeButton.focus();
     }
   });
-
-  // Leaving the page with the drawer open fires no close event.
-  $effect(() => () => setModalOpen("drawer", false));
-
-  // Escape, Close, Back, and a click on the scrim all end here. The drawer is
-  // still on screen as it slides out, so it leaves screen readers and the
-  // pointer now. inert does both in browsers, and aria-hidden says so to tools
-  // that only read ARIA. Its empty notifications region was read as a second one.
-  function closed() {
-    dialog.inert = true;
-    dialog.setAttribute("aria-hidden", "true");
-    setModalOpen("drawer", false);
-    onclose();
-  }
-
-  // A click on the scrim closes the drawer, as on most drawers. The press must
-  // start there too, so selecting the hash and letting go outside the drawer
-  // keeps it open. Escape is the keyboard's way out.
-  let pressedOnScrim = false;
-
-  function pressed(event: PointerEvent) {
-    pressedOnScrim = event.target === dialog;
-  }
-
-  function clicked(event: MouseEvent) {
-    if (pressedOnScrim && event.target === dialog) dialog.close();
-    pressedOnScrim = false;
-  }
 
   /**
    * The download's file name, cut in the middle as Finder and the browser's
@@ -106,9 +75,9 @@
   bind:this={dialog}
   class="drawer"
   aria-labelledby="history-title"
-  onclose={closed}
-  onpointerdown={pressed}
-  onclick={clicked}
+  onclose={modal.onclose}
+  onpointerdown={modal.onpointerdown}
+  onclick={modal.onclick}
 >
   <header>
     <!-- The newest entry's name, as its row shows it, so the drawer says
@@ -166,7 +135,7 @@
           <section class="entries" aria-labelledby="entries-title">
             <h3 id="entries-title">
               Entries <span class="count">
-                {numbers.format(observations.length)}
+                {formatCount(observations.length)}
               </span>
             </h3>
             <ol>
@@ -238,7 +207,7 @@
       {/key}
     {:else if shown !== null}
       <div class="body">
-        <FailedLoad {retry} />
+        <FailedLoad />
       </div>
     {/if}
     <!-- The page's toasts are inert behind this modal, so the drawer has its

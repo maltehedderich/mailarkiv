@@ -2,15 +2,24 @@ package web
 
 import (
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"net/http"
 	"regexp"
-	"strconv"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/export"
 )
+
+type operationJSON struct {
+	ID        string  `json:"id"`
+	Action    string  `json:"action"`
+	Total     int     `json:"total"`
+	Done      int     `json:"done"`
+	Remaining int     `json:"remaining"`
+	Original  int     `json:"original"`
+	Worker    int     `json:"worker"`
+	Removed   []int64 `json:"removed_ids"`
+}
 
 var requestKey = regexp.MustCompile("^[a-zA-Z0-9_-]{20,64}$")
 
@@ -43,16 +52,10 @@ func startOperation(action archive.Action) func(*server, http.ResponseWriter, *h
 		} else {
 			err = start()
 		}
-		if stale, ok := errors.AsType[*archive.UnknownMessagesError](err); ok {
-			writeStale(w, stale.IDs)
-			return
-		}
-		if errors.Is(err, archive.ErrBusy) {
-			writeError(w, http.StatusConflict, "selection_busy")
-			return
-		}
 		if err != nil {
-			s.writeInternalError(w, r, err)
+			if !writeOperationConflict(w, err) {
+				s.writeInternalError(w, r, err)
+			}
 			return
 		}
 		s.writeOperation(w, r, req.ID, http.StatusAccepted)
@@ -70,10 +73,8 @@ func deleteMessage(s *server, w http.ResponseWriter, r *http.Request) {
 		writeInvalidFields(w, []string{})
 		return
 	}
-	raw := r.PathValue("id")
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || !messageIDPattern.MatchString(raw) {
-		writeError(w, http.StatusNotFound, "not_found")
+	id, ok := parseID(w, r)
+	if !ok {
 		return
 	}
 	req, ok := decodeBody[struct {
@@ -86,29 +87,36 @@ func deleteMessage(s *server, w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request_id")
 		return
 	}
-	err = s.exports.WithoutExport([]int64{id}, func() error {
+	err := s.exports.WithoutExport([]int64{id}, func() error {
 		return s.archive.DeleteMessage(r.Context(), req.ID, signedInSession(r).Account.ID, id)
 	})
-	if stale, ok := errors.AsType[*archive.UnknownMessagesError](err); ok {
-		writeStale(w, stale.IDs)
-		return
-	}
-	if errors.Is(err, archive.ErrBusy) {
-		writeError(w, http.StatusConflict, "selection_busy")
-		return
-	}
-	// Only a proven rollback is a refusal. Anything else may have committed,
-	// so the browser follows the key.
-	if errors.Is(err, archive.ErrRolledBack) {
-		s.logFailure(r, err)
-		writeError(w, http.StatusInternalServerError, "catalog_write_failed")
-		return
-	}
 	if err != nil {
+		if writeOperationConflict(w, err) {
+			return
+		}
+		// Only a proven rollback is a refusal. Anything else may have committed,
+		// so the browser follows the key.
+		if errors.Is(err, archive.ErrRolledBack) {
+			s.logFailure(r, err)
+			writeError(w, http.StatusInternalServerError, "catalog_write_failed")
+			return
+		}
 		s.writeInternalError(w, r, err)
 		return
 	}
 	s.writeOperation(w, r, req.ID, http.StatusAccepted)
+}
+
+func writeOperationConflict(w http.ResponseWriter, err error) bool {
+	if stale, ok := errors.AsType[*archive.UnknownMessagesError](err); ok {
+		writeStale(w, stale.IDs)
+		return true
+	}
+	if errors.Is(err, archive.ErrBusy) {
+		writeError(w, http.StatusConflict, "selection_busy")
+		return true
+	}
+	return false
 }
 
 func writeStale(w http.ResponseWriter, ids []int64) {
@@ -124,7 +132,7 @@ func readOperation(s *server, w http.ResponseWriter, r *http.Request) {
 
 func (s *server) writeOperation(w http.ResponseWriter, r *http.Request, id string, status int) {
 	op, err := s.archive.Operation(r.Context(), id, signedInSession(r).Account.ID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, archive.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "unknown_operation")
 		return
 	}
@@ -132,5 +140,14 @@ func (s *server) writeOperation(w http.ResponseWriter, r *http.Request, id strin
 		s.writeInternalError(w, r, err)
 		return
 	}
-	writeJSON(w, status, op)
+	writeJSON(w, status, operationJSON{
+		ID:        op.ID,
+		Action:    string(op.Action),
+		Total:     op.Total,
+		Done:      op.Done,
+		Remaining: op.Remaining,
+		Original:  op.Original,
+		Worker:    op.Worker,
+		Removed:   op.Removed,
+	})
 }

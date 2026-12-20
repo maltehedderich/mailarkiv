@@ -1,18 +1,20 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { startImap, type ImapServer } from "./support/imap";
-import { startServer, type TestServer } from "./support/server";
 import {
   EMAIL,
   expectNoSidewaysScroll,
+  PASSWORD,
+  signIn,
+  tabTo,
+} from "./support/app";
+import { startImap, type ImapServer } from "./support/imap";
+import { startServer, type TestServer } from "./support/server";
+import {
   expectState,
   folderChoice,
   MAILBOX,
-  PASSWORD,
   REMOVAL_WARNING,
-  signIn,
   stateSection,
-  tabTo,
 } from "./support/sources";
 import { historyButton } from "./support/view";
 

@@ -1,12 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { EMAIL, importMany, openImport, PASSWORD, signIn } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
-import { openImport } from "./support/views";
 
 // Paging: every message can be reached a page at a time.
-
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 
 let server: TestServer;
 
@@ -18,26 +15,6 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await server.stop();
 });
-
-async function signIn(page: Page) {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
-
-/** Imports `count` distinct messages through the API, with the page's cookie. */
-async function importMany(page: Page, count: number) {
-  for (let index = 1; index <= count; index++) {
-    const name = `message-${String(index).padStart(2, "0")}.eml`;
-    const response = await page.request.post(`${server.origin}/api/imports`, {
-      headers: { "MailArkiv-File-Name": name },
-      data: Buffer.from(`Subject: Message ${index}\r\n\r\nBody ${index}.\r\n`),
-    });
-    expect(response.status()).toBe(201);
-  }
-}
 
 function pages(page: Page) {
   return page.getByRole("navigation", { name: "Pages" });
@@ -57,8 +34,8 @@ function rows(page: Page) {
 }
 
 test("51 messages take two pages, newest first", async ({ page }) => {
-  await signIn(page);
-  await importMany(page, 51);
+  await signIn(page, server);
+  await importMany(page, server, 51);
   await page.reload();
 
   await expect(pages(page)).toContainText("1–50 of 51");
@@ -97,8 +74,8 @@ test("51 messages take two pages, newest first", async ({ page }) => {
 // The pager sits in the sticky header. A turn goes to the top of
 // the page, where the next one is.
 test("the pager stays in view, scrolled and after a turn", async ({ page }) => {
-  await signIn(page);
-  await importMany(page, 51);
+  await signIn(page, server);
+  await importMany(page, server, 51);
 
   for (const width of [1280, 360]) {
     await test.step(`at ${width} px`, async () => {
@@ -123,8 +100,8 @@ test("the pager stays in view, scrolled and after a turn", async ({ page }) => {
 // WCAG 2.4.11: focus moving up the list scrolls each control clear of the
 // sticky header.
 test("focus moving up the list stays clear of the header", async ({ page }) => {
-  await signIn(page);
-  await importMany(page, 51);
+  await signIn(page, server);
+  await importMany(page, server, 51);
   await page.reload();
   await expect(rows(page)).toHaveCount(50);
 
@@ -147,8 +124,8 @@ test("focus moving up the list stays clear of the header", async ({ page }) => {
 // The pager shows the page being loaded at once, so a turn shows where it
 // went, and the arrows stay for the next one while the rows load.
 test("a turn shows its range before the rows arrive", async ({ page }) => {
-  await signIn(page);
-  await importMany(page, 51);
+  await signIn(page, server);
+  await importMany(page, server, 51);
   await page.reload();
   await expect(rows(page)).toHaveCount(50);
 
@@ -177,8 +154,8 @@ test("a turn shows its range before the rows arrive", async ({ page }) => {
 // The list is ordered by list date, so an imported message can land on any
 // page. The toast on the Import view opens it on the list.
 test("an import's toast opens the message on the list", async ({ page }) => {
-  await signIn(page);
-  await importMany(page, 51);
+  await signIn(page, server);
+  await importMany(page, server, 51);
   await openImport(page);
 
   await page.getByLabel("Choose a file").setInputFiles({

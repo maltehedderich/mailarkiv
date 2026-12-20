@@ -6,7 +6,6 @@
     "dev": "vite dev"
   },
   "imports": {
-    "#lib": "./src/lib/index.js",
     "#lib/*": "./src/lib/*"
   },
   "devDependencies": {

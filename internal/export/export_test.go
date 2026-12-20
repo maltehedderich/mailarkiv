@@ -3,13 +3,9 @@ package export
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,50 +16,20 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/crypto/argon2"
-
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 const password = "correct horse battery"
 
-// lowCostHash is password's Argon2id hash at the lowest cost. A stored hash
-// names its own cost, so sign-in checks this one in well under a millisecond.
-// A hash at the cost accounts get takes half a second under the race detector
-// on arm64.
-var lowCostHash = func() string {
-	salt := []byte("0123456789abcdef")
-	key := argon2.IDKey([]byte(password), salt, 1, 8, 1, 32)
-	return fmt.Sprintf("$argon2id$v=%d$m=8,t=1,p=1$%s$%s", argon2.Version,
-		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
-}()
-
 // clockStart is off the millisecond and outside UTC, so StartedAt shows both
 // the cut and the conversion.
 var clockStart = time.Date(2026, 12, 6, 15, 3, 22, 418_765_432, time.FixedZone("CET", 3600))
-
-// clock is the injected clock. Tests move it by hand.
-type clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *clock) Set(now time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = now
-}
 
 type fixture struct {
 	module   *Module
@@ -73,15 +39,15 @@ type fixture struct {
 	db       *sqlitedb.DB
 	// clock is nil when the fixture runs on time.Now, as in a synctest
 	// bubble.
-	clock   *clock
+	clock   *testutil.FakeClock
 	dataDir string
-	log     *lockedBuffer
+	log     *testutil.LockedBuffer
 }
 
 // newFixture runs on a clock the test moves by hand.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	c := &clock{now: clockStart}
+	c := testutil.NewFakeClock(clockStart)
 	f := newFixtureAt(t, c.Now)
 	f.clock = c
 	return f
@@ -101,50 +67,25 @@ func newFixtureAt(t *testing.T, now func() time.Time) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 
-	log := &lockedBuffer{}
-	logger := slog.New(slog.NewJSONHandler(log, nil))
+	logger, log := testutil.NewLogger()
 	status := opstatus.New(logger, now)
 	a, err := archive.Open(dataDir, db, status, logger, now)
 	if err != nil {
 		t.Fatal(err)
 	}
+	collector, err := collect.Open(context.Background(), collect.Deps{
+		DB: db, Archive: a, Status: status, Logger: logger, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(collector.Stop)
 	id := identity.New(db, now)
-	module := New(Config{Archive: a, Labels: collect.NewLabeler(db), Identity: id, Logger: logger, Now: now})
+	module := New(Config{Archive: a, Collect: collector, Identity: id, Logger: logger, Now: now})
 	return &fixture{module: module, archive: a, identity: id, status: status, db: db, dataDir: dataDir, log: log}
 }
 
-// lockedBuffer collects the log, which several goroutines write.
-type lockedBuffer struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.Write(p)
-}
-
-// lines returns the log lines with this message, decoded.
-func (b *lockedBuffer) lines(t *testing.T, msg string) []map[string]any {
-	t.Helper()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var found []map[string]any
-	for line := range strings.Lines(b.buffer.String()) {
-		var entry map[string]any
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			t.Fatalf("log line isn't JSON: %q: %v", line, err)
-		}
-		if entry["msg"] == msg {
-			found = append(found, entry)
-		}
-	}
-	return found
-}
-
-// session stores the account with lowCostHash if needed and signs in once
-// more.
+// session stores the account if needed and signs in once more.
 func (f *fixture) session(t *testing.T, address string) identity.Session {
 	t.Helper()
 	session, _ := f.signIn(t, address)
@@ -155,14 +96,7 @@ func (f *fixture) session(t *testing.T, address string) identity.Session {
 func (f *fixture) signIn(t *testing.T, address string) (identity.Session, string) {
 	t.Helper()
 	ctx := context.Background()
-	email, err := identity.ParseAddress(address)
-	if err != nil {
-		t.Fatalf("create %s: %v", address, err)
-	}
-	if _, err := f.db.Writer.ExecContext(ctx,
-		`INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)
-		 ON CONFLICT (email) DO NOTHING`,
-		email, lowCostHash, clockStart.UnixMilli()); err != nil {
+	if err := f.identity.SeedTestAccount(ctx, address, password); err != nil && !errors.Is(err, identity.ErrAccountExists) {
 		t.Fatalf("create %s: %v", address, err)
 	}
 	token, err := f.identity.SignIn(ctx, address, password)
@@ -225,11 +159,6 @@ func (f *fixture) start(t *testing.T, session identity.Session, ids []int64) *Ex
 
 func mail(subject string) []byte {
 	return fmt.Appendf(nil, "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: %s\r\n\r\nBody of %s.\r\n", subject, subject)
-}
-
-func hashOf(body []byte) string {
-	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:])
 }
 
 // recordingConn stands in for the network. It keeps every byte, and notes
@@ -314,7 +243,7 @@ func TestStart(t *testing.T) {
 		t.Errorf("FileName = %q, want %q", view.FileName, want)
 	}
 	if view.State != Waiting || view.Selected != 2 || view.Done != 0 || view.Exported != 0 ||
-		len(view.LeftOut) != 0 || view.BytesSent != 0 || view.Reason != nil {
+		len(view.LeftOut) != 0 || view.BytesSent != 0 || view.Reason != (Reason{}) {
 		t.Errorf("view = %+v, want waiting with 2 selected and nothing else", view)
 	}
 	if e.AccountID != session.Account.ID || e.AccountEmail != "admin@example.test" || e.SessionKey != session.Key {
@@ -543,8 +472,8 @@ func TestSend(t *testing.T) {
 	}
 	for i, k := range order {
 		message := m.Messages[i]
-		path := "messages/" + hashOf(bodies[k]) + ".eml"
-		if message.MessageID != ids[k] || message.SHA256 != hashOf(bodies[k]) || message.Size != int64(len(bodies[k])) ||
+		path := "messages/" + testutil.SHA256Hex(bodies[k]) + ".eml"
+		if message.MessageID != ids[k] || message.SHA256 != testutil.SHA256Hex(bodies[k]) || message.Size != int64(len(bodies[k])) ||
 			message.Path == nil || *message.Path != path || message.Status != "exported" ||
 			!message.FirstArchivedAt.Equal(firstArchived) {
 			t.Errorf("manifest message %d = %+v, want message %d at %s, exported, first archived at %v", i, message, ids[k], path, firstArchived)
@@ -569,7 +498,7 @@ func TestSend(t *testing.T) {
 	}
 	view := e.View()
 	if view.State != Sent || view.Selected != 4 || view.Done != 4 || view.Exported != 4 ||
-		len(view.LeftOut) != 0 || view.BytesSent != int64(len(file)) || view.Reason != nil {
+		len(view.LeftOut) != 0 || view.BytesSent != int64(len(file)) || view.Reason != (Reason{}) {
 		t.Errorf("view = %+v, want sent with 4 of 4 and %d bytes", view, len(file))
 	}
 }
@@ -631,7 +560,7 @@ func TestDeletionBeforeSnapshot(t *testing.T) {
 	if e != nil || !ok || !slices.Equal(unknown.IDs, []int64{9_223_372_036_854_775_807, deleted}) {
 		t.Errorf("Start = %v, %v; want unknown messages 2^63-1 and %d", e, err, deleted)
 	}
-	if lines := f.log.lines(t, "export started"); len(lines) != 0 {
+	if lines := f.log.Lines(t, "export started"); len(lines) != 0 {
 		t.Errorf("%d exports started, want none", len(lines))
 	}
 }

@@ -140,7 +140,22 @@ func (id *Identity) CreateAccount(ctx context.Context, address, password string)
 	if err != nil {
 		return err
 	}
+	return id.insertAccount(ctx, email, hash)
+}
 
+// SeedTestAccount adds an administrator with a minimal-cost Argon2id hash so
+// tests outside identity can sign in without waiting on full hashing or
+// writing to the account table directly. archtest forbids calling it from
+// production code.
+func (id *Identity) SeedTestAccount(ctx context.Context, address, password string) error {
+	email, err := ParseAddress(address)
+	if err != nil {
+		return err
+	}
+	return id.insertAccount(ctx, email, lowCostHash(password))
+}
+
+func (id *Identity) insertAccount(ctx context.Context, email, hash string) error {
 	result, err := id.db.Writer.ExecContext(ctx,
 		`INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)
 		 ON CONFLICT (email) DO NOTHING`,

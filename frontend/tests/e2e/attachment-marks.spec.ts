@@ -1,12 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 
 // A row's attachment mark ends on its subject cell's edge, so the marks down
 // the list form one column. After the subject, they were ragged.
 
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 const SUBJECTS = ["Vertrag", "Protokoll der Gesellschafterversammlung"];
 
 let server: TestServer;
@@ -19,14 +18,6 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await server.stop();
 });
-
-async function signIn(page: Page) {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
 
 function rowOf(page: Page, subject: string): Locator {
   return page
@@ -80,7 +71,7 @@ async function importMessages(page: Page) {
 }
 
 test("attachment marks line up", async ({ page }) => {
-  await signIn(page);
+  await signIn(page, server);
   await importMessages(page);
 
   for (const width of [1440, 900]) {

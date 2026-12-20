@@ -171,14 +171,13 @@ func TestCheckRefusals(t *testing.T) {
 	_, err = collector.Check(ctx, CheckInput{
 		Host: "IMAP.example.test", Port: closed, Security: "tls", UserName: "ANNA@example.test", Password: testPassword,
 	})
-	var exists *SourceExistsError
-	if !errors.As(err, &exists) || exists.ID != existing {
+	if exists, ok := errors.AsType[*SourceExistsError](err); !ok || exists.ID != existing {
 		t.Errorf("Check of a duplicate = %v, want source_exists with ID %d", err, existing)
 	}
 
 	_, err = collector.Check(ctx, CheckInput{})
-	var invalid *InvalidFieldsError
-	if want := []string{"host", "port", "security", "user_name", "password"}; !errors.As(err, &invalid) || !slices.Equal(invalid.Fields, want) {
+	want := []string{"host", "port", "security", "user_name", "password"}
+	if invalid, ok := errors.AsType[*InvalidFieldsError](err); !ok || !slices.Equal(invalid.Fields, want) {
 		t.Errorf("Check of nothing = %v, want invalid %v", err, want)
 	}
 
@@ -239,8 +238,7 @@ func TestCheckSource(t *testing.T) {
 	}
 
 	_, err = collector.CheckSource(ctx, id, MailboxChange{Port: new(int64(0))})
-	var invalid *InvalidFieldsError
-	if !errors.As(err, &invalid) || !slices.Equal(invalid.Fields, []string{"port"}) {
+	if invalid, ok := errors.AsType[*InvalidFieldsError](err); !ok || !slices.Equal(invalid.Fields, []string{"port"}) {
 		t.Errorf("CheckSource with port 0 = %v, want invalid port", err)
 	}
 
@@ -265,8 +263,7 @@ func TestCheckSourceWithUnreadablePassword(t *testing.T) {
 	collector := f.start(t)
 
 	_, err := collector.CheckSource(ctx, id, MailboxChange{})
-	var invalid *InvalidFieldsError
-	if !errors.As(err, &invalid) || !slices.Equal(invalid.Fields, []string{"password"}) {
+	if invalid, ok := errors.AsType[*InvalidFieldsError](err); !ok || !slices.Equal(invalid.Fields, []string{"password"}) {
 		t.Errorf("CheckSource = %v, want invalid password", err)
 	}
 	if _, err := collector.CheckSource(ctx, id, MailboxChange{Password: new(testPassword)}); err != nil {

@@ -2,7 +2,7 @@
 
 This guide is for the person who runs MailArkiv on a server. It covers running the container image or building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
-MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are done. MailArkiv imports `.eml` files one at a time in the browser or a whole tar or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Backup comes in a later slice. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. SMTP journaling, journal reports, archive-wide integrity verification, and built-in backup are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
@@ -10,7 +10,6 @@ MailArkiv is built in seven slices toward its first release. Slices 1 to 4 are d
 - Docker with Compose, to run the [container image](#run-the-container-image). To [build from source](#build-from-source) instead:
   - `git` and [mise](https://mise.jdx.dev). mise installs Go, Rust, bun, and Node for the build.
   - `musl-gcc`, which builds the search program. On Debian or Ubuntu, run `sudo apt-get install musl-tools`.
-  - `unzip` and `bsdtar`, which the tests run on export files. On Debian or Ubuntu, run `sudo apt-get install unzip libarchive-tools`.
 - A local filesystem for the archive that honors flush requests. See [Storage](#storage).
 - HTTPS through a reverse proxy, unless people only use MailArkiv on the server itself. See [HTTPS and the reverse proxy](#https-and-the-reverse-proxy).
 - For up to 5,000,000 messages, 4 cores and 8 GiB of memory. See [Supported size](#supported-size).
@@ -97,7 +96,7 @@ mise run setup
 mise run build
 ```
 
-`mise run setup` stops with an install hint when `musl-gcc`, `unzip`, or `bsdtar` is missing, and also downloads Chromium for the browser tests. The build writes two static binaries:
+`mise run build` stops with an install hint when `musl-gcc` is missing. It writes two static binaries:
 
 - `bin/mailarkiv`, the server, with the web interface inside it.
 - `bin/mailarkiv-search`, the search program, which the server starts and supervises.
@@ -907,7 +906,7 @@ Only the owning user can read the directory and its files.
 
 Keep the whole data directory on one local filesystem that honors flush requests. A network filesystem, a disk cache that drops flushes, or a mount option that skips them can lose a confirmed import in a power loss. Don't mount `tmp/` or `blobs/` separately: a finished import moves its file from `tmp/` into `blobs/`, and that move only works within one filesystem.
 
-MailArkiv has no backup until Slice 6. If you copy the data directory yourself, stop the server first and copy the whole directory, so the catalog and the originals match. You can leave out `index/`: the server builds a new one at start.
+MailArkiv has no built-in backup yet. If you copy the data directory yourself, stop the server first and copy the whole directory, so the catalog and the originals match. You can leave out `index/`: the server builds a new one at start.
 
 ## Recovery
 
@@ -1028,7 +1027,7 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 
 - **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught when someone downloads it, not prevented.
 - **No encryption of archived mail by MailArkiv.** Originals are plain files and the catalog is a plain SQLite database. Only saved IMAP passwords are encrypted with the separate key. Use disk encryption if you need it.
-- **No backup** until Slice 6.
+- **No built-in backup yet.**
 - **No trash, undo, or retention rules.** [Deletion](#deleting-messages) is permanent and only on request: one message from its own view, or a selection on Processing problems. It doesn't erase backups, earlier downloads and exports, source mailboxes, or disk blocks.
 - **No splitting of mbox files.** An mbox file is stored as one message.
 - **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.

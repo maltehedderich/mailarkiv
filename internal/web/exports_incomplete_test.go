@@ -16,6 +16,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // exportRecord is the whole export record the API answers with.
@@ -134,7 +135,7 @@ func describeFailures(failures []failure) string {
 }
 
 func failureOf(category string, id int64, content []byte) failure {
-	return failure{Category: category, MessageID: &id, ContentHash: hashOf(content), Repeats: 1}
+	return failure{Category: category, MessageID: &id, ContentHash: testutil.SHA256Hex(content), Repeats: 1}
 }
 
 // importGenerated imports a generated message of size bytes straight into
@@ -225,7 +226,7 @@ func (h *harness) accountID(t *testing.T, token string) int64 {
 // export.
 func TestCheckBeforeDownload(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	token := h.signInToken(t, "admin@example.test")
 	admin := withSession(token)
@@ -233,10 +234,10 @@ func TestCheckBeforeDownload(t *testing.T) {
 	keptID := h.importMail(t, admin, kept, "kept.eml")
 	removedID := h.importMail(t, admin, removed, "removed.eml")
 	grownID := h.importMail(t, admin, grown, "grown.eml")
-	if err := os.Remove(h.blobFile(hashOf(removed))); err != nil {
+	if err := os.Remove(h.blobFile(testutil.SHA256Hex(removed))); err != nil {
 		t.Fatal(err)
 	}
-	h.writeBlob(t, hashOf(grown), append(slices.Clone(grown), '\n'))
+	h.writeBlob(t, testutil.SHA256Hex(grown), append(slices.Clone(grown), '\n'))
 
 	response, body := h.send(t, http.MethodPost, "/api/exports", strings.NewReader(exportBody(removedID, keptID, grownID)), admin)
 
@@ -274,7 +275,7 @@ func TestCheckBeforeDownload(t *testing.T) {
 // failure event is recorded.
 func TestLeftOutDuringExport(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	kept, damaged, removed := mail("kept"), mail("damaged"), mail("removed")
@@ -283,8 +284,8 @@ func TestLeftOutDuringExport(t *testing.T) {
 	removedID := h.importMail(t, admin, removed, "removed.eml")
 	started := h.startExport(t, admin, keptID, damagedID, removedID)
 	// The same size with other bytes, so only the check of the hash finds it.
-	h.writeBlob(t, hashOf(damaged), bytes.ToUpper(damaged))
-	if err := os.Remove(h.blobFile(hashOf(removed))); err != nil {
+	h.writeBlob(t, testutil.SHA256Hex(damaged), bytes.ToUpper(damaged))
+	if err := os.Remove(h.blobFile(testutil.SHA256Hex(removed))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -295,7 +296,7 @@ func TestLeftOutDuringExport(t *testing.T) {
 	if manifest.Result != "incomplete" || manifest.Counts != (exporttest.Counts{Selected: 3, Exported: 1, LeftOut: 2}) {
 		t.Errorf("manifest says %s with %+v, want incomplete with 3 selected, 1 exported, 2 left out", manifest.Result, manifest.Counts)
 	}
-	keptPath := "messages/" + hashOf(kept) + ".eml"
+	keptPath := "messages/" + testutil.SHA256Hex(kept) + ".eml"
 	type entry struct {
 		id     int64
 		path   string
@@ -320,7 +321,7 @@ func TestLeftOutDuringExport(t *testing.T) {
 	if len(result.Messages) != 1 || !bytes.Equal(result.Messages[0], kept) {
 		t.Errorf("the file holds %d originals, want only the kept one", len(result.Messages))
 	}
-	if sums := string(zipEntry(t, file, "SHA256SUMS")); sums != hashOf(kept)+"  "+keptPath+"\n" {
+	if sums := string(zipEntry(t, file, "SHA256SUMS")); sums != testutil.SHA256Hex(kept)+"  "+keptPath+"\n" {
 		t.Errorf("SHA256SUMS = %q, want only the kept message's line", sums)
 	}
 	record := h.waitForEnd(t, admin, started.ID)
@@ -347,7 +348,7 @@ func TestExportFailureEvents(t *testing.T) {
 	// reader that stops holds the export inside the first.
 	setup := func(t *testing.T) (*harness, func(*http.Request), []int64) {
 		t.Helper()
-		h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
+		h := newHarnessWith(t, routes(), harnessOptions{smallBuffers: true})
 		h.createAccount(t, "admin@example.test")
 		admin := h.signIn(t, "admin@example.test")
 		ids := make([]int64, 3)
@@ -396,7 +397,7 @@ func TestExportFailureEvents(t *testing.T) {
 // export is held mid-file while the others send.
 func TestTwoExportsAtOnce(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
+	h := newHarnessWith(t, routes(), harnessOptions{smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "second@example.test")
 	sessions := []func(*http.Request){
@@ -497,7 +498,7 @@ func assertExportLine(t *testing.T, line map[string]any, want exportLine) {
 // fake clock in TestNotStartedAfter60s.
 func TestExportLogLines(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
+	h := newHarnessWith(t, routes(), harnessOptions{smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	token := h.signInToken(t, "admin@example.test")
 	admin := withSession(token)
@@ -527,7 +528,7 @@ func TestExportLogLines(t *testing.T) {
 	sentFile := h.fetchExport(t, admin, sent)
 
 	incomplete := h.startExport(t, admin, markedID, lostID)
-	if err := os.Remove(h.blobFile(hashOf(lost))); err != nil {
+	if err := os.Remove(h.blobFile(testutil.SHA256Hex(lost))); err != nil {
 		t.Fatal(err)
 	}
 	incompleteFile := h.fetchExport(t, admin, incomplete)
@@ -538,7 +539,7 @@ func TestExportLogLines(t *testing.T) {
 	response.Body.Close()
 	stoppedRecord := h.waitForEnd(t, admin, stopped.ID)
 
-	if err := os.Remove(h.blobFile(hashOf(unavailable))); err != nil {
+	if err := os.Remove(h.blobFile(testutil.SHA256Hex(unavailable))); err != nil {
 		t.Fatal(err)
 	}
 	if response, body := h.send(t, http.MethodPost, "/api/exports", strings.NewReader(exportBody(markedID, unavailableID)), admin); response.StatusCode != http.StatusConflict {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { displayName } from "#lib/format/file-name.js";
+  import { displayName } from "#lib/format/untrusted.js";
 
   import UntrustedText from "./UntrustedText.svelte";
 

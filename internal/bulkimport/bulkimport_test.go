@@ -25,12 +25,13 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // The format comes from the content alone, so a misleading extension
 // changes nothing.
 func TestOpenDetectsTheFormatByContent(t *testing.T) {
-	plain := newTar(t).dir("a/").file("a/one.eml", message(1)).file("a/two.eml", message(2)).bytes()
+	plain := testutil.NewTar(t).Dir("a/").File("a/one.eml", message(1)).File("a/two.eml", message(2)).Bytes()
 	zipOf := func(method uint16) []byte {
 		return zipBytes(t, zipped("a/one.eml", method, message(1)), zipped("a/two.eml", method, message(2)))
 	}
@@ -41,9 +42,9 @@ func TestOpenDetectsTheFormatByContent(t *testing.T) {
 	}{
 		{"tar", "mail.tar", plain},
 		{"tar named as nothing", "mail", plain},
-		{"tar.gz", "mail.tar.gz", gzipped(t, plain)},
-		{"tgz", "mail.tgz", gzipped(t, plain)},
-		{"tar.gz named as a ZIP", "mail.zip", gzipped(t, plain)},
+		{"tar.gz", "mail.tar.gz", testutil.Gzip(t, plain)},
+		{"tgz", "mail.tgz", testutil.Gzip(t, plain)},
+		{"tar.gz named as a ZIP", "mail.zip", testutil.Gzip(t, plain)},
 		{"deflated ZIP", "mail.zip", zipOf(zip.Deflate)},
 		{"stored ZIP", "mail.zip", zipOf(zip.Store)},
 		{"ZIP named as a tar.gz", "mail.tar.gz", zipOf(zip.Deflate)},
@@ -80,10 +81,10 @@ func TestOpenDetectsTheFormatByContent(t *testing.T) {
 			return entry
 		}
 		first, second := message(1), message(2)
-		sums := fmt.Sprintf("%s  messages/%s.eml\n%s  messages/%s.eml\n", hashOf(first), hashOf(first), hashOf(second), hashOf(second))
+		sums := fmt.Sprintf("%s  messages/%s.eml\n%s  messages/%s.eml\n", testutil.SHA256Hex(first), testutil.SHA256Hex(first), testutil.SHA256Hex(second), testutil.SHA256Hex(second))
 		content := zipBytes(t,
-			exported("messages/"+hashOf(first)+".eml", first),
-			exported("messages/"+hashOf(second)+".eml", second),
+			exported("messages/"+testutil.SHA256Hex(first)+".eml", first),
+			exported("messages/"+testutil.SHA256Hex(second)+".eml", second),
 			exported("SHA256SUMS", []byte(sums)),
 			exported("manifest.json", []byte(`{"format_version":1,"messages":[]}`)),
 		)
@@ -93,8 +94,8 @@ func TestOpenDetectsTheFormatByContent(t *testing.T) {
 		assertNoStop(t, report)
 		assertCounts(t, report, Counts{Imported: 2, Ignored: 2})
 		messages := f.messages(t)
-		f.assertImportedOnce(t, messages, first, "mailarkiv-export.zip", "messages/"+hashOf(first)+".eml")
-		f.assertImportedOnce(t, messages, second, "mailarkiv-export.zip", "messages/"+hashOf(second)+".eml")
+		f.assertImportedOnce(t, messages, first, "mailarkiv-export.zip", "messages/"+testutil.SHA256Hex(first)+".eml")
+		f.assertImportedOnce(t, messages, second, "mailarkiv-export.zip", "messages/"+testutil.SHA256Hex(second)+".eml")
 	})
 }
 
@@ -112,7 +113,7 @@ func TestOpenRefusesWhatItCantImport(t *testing.T) {
 		content []byte
 		want    error
 	}{
-		{"gzip of one message", gzipped(t, message(1)), ErrNotArchive},
+		{"gzip of one message", testutil.Gzip(t, message(1)), ErrNotArchive},
 		{"gzip header and then garbage", append([]byte{0x1f, 0x8b}, random...), ErrNotArchive},
 		{"random bytes", random, ErrNotArchive},
 		{"empty file", nil, ErrNotArchive},
@@ -153,7 +154,7 @@ func TestOpenRefusesWhatItCantImport(t *testing.T) {
 
 // hashPath is the xx/yy/<hash>.eml layout of a MailArchiva export.
 func hashPath(content []byte) string {
-	hash := hashOf(content)
+	hash := testutil.SHA256Hex(content)
 	return hash[0:2] + "/" + hash[2:4] + "/" + hash + ".eml"
 }
 
@@ -163,14 +164,14 @@ func hashPath(content []byte) string {
 func TestRoundTrip(t *testing.T) {
 	const count = 20
 	f := newFixture(t)
-	builder := newTar(t)
+	builder := testutil.NewTar(t)
 	for i := range count {
-		hash := hashOf(message(i))
-		builder.dir(hash[0:2]+"/").dir(hash[0:2]+"/"+hash[2:4]+"/").file(hashPath(message(i)), message(i))
+		hash := testutil.SHA256Hex(message(i))
+		builder.Dir(hash[0:2]+"/").Dir(hash[0:2]+"/"+hash[2:4]+"/").File(hashPath(message(i)), message(i))
 	}
-	builder.file("copies/"+hashOf(message(0))+".eml", message(0))
-	builder.file("upper/MESSAGE.EML", message(count))
-	content := gzipped(t, builder.bytes())
+	builder.File("copies/"+testutil.SHA256Hex(message(0))+".eml", message(0))
+	builder.File("upper/MESSAGE.EML", message(count))
+	content := testutil.Gzip(t, builder.Bytes())
 
 	const imported = 5
 	result, err := f.archive.Import(context.Background(), bytes.NewReader(message(imported)), archive.ImportMeta{AccountEmail: "admin@example.test"})
@@ -193,7 +194,7 @@ func TestRoundTrip(t *testing.T) {
 		f.assertImportedOnce(t, messages, message(i), "export.tar.gz", hashPath(message(i)))
 	}
 	f.assertImportedOnce(t, messages, message(count), "export.tar.gz", "upper/MESSAGE.EML")
-	if got := messages[hashOf(message(imported))].ObservationCount; got != 2 {
+	if got := messages[testutil.SHA256Hex(message(imported))].ObservationCount; got != 2 {
 		t.Errorf("the message imported before has %d history entries, want the import and the archive import", got)
 	}
 	if n := f.blobCount(t); n != count+1 {
@@ -209,7 +210,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Errorf("a rerun changed the catalog from %d messages to %d", len(messages), len(after))
 	}
 	for i := range count + 1 {
-		if got := len(f.archiveImports(t, messages[hashOf(message(i))].ID)); got != 1 {
+		if got := len(f.archiveImports(t, messages[testutil.SHA256Hex(message(i))].ID)); got != 1 {
 			t.Errorf("after a rerun message %d has %d archive import entries, want 1", i, got)
 		}
 	}
@@ -217,22 +218,22 @@ func TestRoundTrip(t *testing.T) {
 
 func TestEntriesThatArentRegularFilesAreIgnored(t *testing.T) {
 	t.Run("tar", func(t *testing.T) {
-		builder := newTar(t).
-			file("real.eml", message(1)).
-			add(&tar.Header{Name: "link.eml", Typeflag: tar.TypeSymlink, Linkname: "real.eml"}, nil).
-			add(&tar.Header{Name: "hard.eml", Typeflag: tar.TypeLink, Linkname: "real.eml"}, nil).
-			add(&tar.Header{Name: "char.eml", Typeflag: tar.TypeChar, Devmajor: 1, Devminor: 3}, nil).
-			add(&tar.Header{Name: "block.eml", Typeflag: tar.TypeBlock, Devmajor: 8}, nil).
-			add(&tar.Header{Name: "fifo.eml", Typeflag: tar.TypeFifo}, nil).
-			add(&tar.Header{Name: "global.eml", Typeflag: tar.TypeXGlobalHeader, PAXRecords: map[string]string{"comment": "x"}}, nil).
-			file("notes.txt", message(2)).
-			file("message.eml.txt", message(3)).
-			file("eml", message(4)).
-			dir("folder.eml/").
-			file("legacy.eml", message(5))
-		content := builder.bytes()
+		builder := testutil.NewTar(t).
+			File("real.eml", message(1)).
+			Add(&tar.Header{Name: "link.eml", Typeflag: tar.TypeSymlink, Linkname: "real.eml"}, nil).
+			Add(&tar.Header{Name: "hard.eml", Typeflag: tar.TypeLink, Linkname: "real.eml"}, nil).
+			Add(&tar.Header{Name: "char.eml", Typeflag: tar.TypeChar, Devmajor: 1, Devminor: 3}, nil).
+			Add(&tar.Header{Name: "block.eml", Typeflag: tar.TypeBlock, Devmajor: 8}, nil).
+			Add(&tar.Header{Name: "fifo.eml", Typeflag: tar.TypeFifo}, nil).
+			Add(&tar.Header{Name: "global.eml", Typeflag: tar.TypeXGlobalHeader, PAXRecords: map[string]string{"comment": "x"}}, nil).
+			File("notes.txt", message(2)).
+			File("message.eml.txt", message(3)).
+			File("eml", message(4)).
+			Dir("folder.eml/").
+			File("legacy.eml", message(5))
+		content := builder.Bytes()
 		// The last entry gets the pre-POSIX regular type, a NUL byte.
-		legacyType(t, content[builder.offsets[len(builder.offsets)-1]:])
+		legacyType(t, content[builder.Offsets()[len(builder.Offsets())-1]:])
 
 		f := newFixture(t)
 		report := f.importFile(t, writeArchive(t, "links.tar", content))
@@ -296,10 +297,10 @@ func TestSparseFilesAreIgnored(t *testing.T) {
 		"PAX":     paxSparse("a.eml", huge),
 		"old GNU": oldGNUSparse("a.eml", huge),
 	} {
-		plain := newTar(t).raw(sparse).file("b.eml", message(1)).bytes()
+		plain := testutil.NewTar(t).Raw(sparse).File("b.eml", message(1)).Bytes()
 		for fileName, content := range map[string][]byte{
 			"mail.tar":    plain,
-			"mail.tar.gz": gzipped(t, plain),
+			"mail.tar.gz": testutil.Gzip(t, plain),
 		} {
 			t.Run(name+" "+fileName, func(t *testing.T) {
 				file, err := Open(writeArchive(t, fileName, content))
@@ -410,11 +411,11 @@ func TestEntryNamesAreOnlyRecorded(t *testing.T) {
 	}
 	builders := map[string]func(t *testing.T) []byte{
 		"hostile.tar.gz": func(t *testing.T) []byte {
-			builder := newTar(t)
+			builder := testutil.NewTar(t)
 			for i, tt := range names {
-				builder.file(tt.name, message(i))
+				builder.File(tt.name, message(i))
 			}
-			return gzipped(t, builder.bytes())
+			return testutil.Gzip(t, builder.Bytes())
 		},
 		"hostile.zip": func(t *testing.T) []byte {
 			var entries []zipEntry
@@ -451,7 +452,7 @@ func TestEntryNamesAreOnlyRecorded(t *testing.T) {
 		}
 		fileName := "export\x1b\xff.tar"
 		f := newFixture(t)
-		report := f.importFile(t, writeArchive(t, fileName, newTar(t).file("a.eml", message(1)).bytes()))
+		report := f.importFile(t, writeArchive(t, fileName, testutil.NewTar(t).File("a.eml", message(1)).Bytes()))
 		assertNoStop(t, report)
 		f.assertImportedOnce(t, f.messages(t), message(1), "export\x1b\xef\xbf\xbd.tar", "a.eml")
 	})
@@ -495,14 +496,14 @@ func TestRejectedEntriesDontStopTheImport(t *testing.T) {
 	noHeader := append([]byte("This line is no header.\r\n"), bytes.Repeat([]byte("x"), 10_000)...)
 
 	t.Run("tar.gz", func(t *testing.T) {
-		content := newTar(t).
-			file("a/empty.eml", nil).
-			file("a/noheader.eml", noHeader).
-			file("a/one.eml", message(1)).
-			file("a/two.eml", message(2)).
-			bytes()
+		content := testutil.NewTar(t).
+			File("a/empty.eml", nil).
+			File("a/noheader.eml", noHeader).
+			File("a/one.eml", message(1)).
+			File("a/two.eml", message(2)).
+			Bytes()
 		f := newFixture(t)
-		report := f.importFile(t, writeArchive(t, "mail.tar.gz", gzipped(t, content)))
+		report := f.importFile(t, writeArchive(t, "mail.tar.gz", testutil.Gzip(t, content)))
 
 		assertNoStop(t, report)
 		assertCounts(t, report, Counts{Imported: 2, Rejected: 2})
@@ -578,18 +579,18 @@ func TestRejectedEntriesDontStopTheImport(t *testing.T) {
 func TestRejectionsKeptAreBounded(t *testing.T) {
 	for _, total := range []int{maxRejectionsKept, maxRejectionsKept + 1} {
 		t.Run(strconv.Itoa(total), func(t *testing.T) {
-			builder := newTar(t)
+			builder := testutil.NewTar(t)
 			var want []Rejection
 			for i := range total {
 				name := fmt.Sprintf("e/%d.eml", i)
-				builder.file(name, nil)
+				builder.File(name, nil)
 				if i < maxRejectionsKept {
 					want = append(want, Rejection{name, Empty})
 				}
 			}
-			builder.file("one.eml", message(1))
+			builder.File("one.eml", message(1))
 			f := newFixture(t)
-			report := f.importFile(t, writeArchive(t, "mail.tar", builder.bytes()))
+			report := f.importFile(t, writeArchive(t, "mail.tar", builder.Bytes()))
 
 			assertNoStop(t, report)
 			assertCounts(t, report, Counts{Imported: 1, Rejected: total})
@@ -614,29 +615,29 @@ func longMessage(n, size int) []byte {
 // must find, and the tar inside it.
 func damagedTarGz(t *testing.T) (bodies [][]byte, plain []byte, offsets []int, damaged map[string][]byte) {
 	bodies = [][]byte{message(1), message(2), longMessage(3, 2000), message(4)}
-	builder := newTar(t)
+	builder := testutil.NewTar(t)
 	for i, body := range bodies {
-		builder.file(fmt.Sprintf("m/%d.eml", i+1), body)
+		builder.File(fmt.Sprintf("m/%d.eml", i+1), body)
 	}
-	plain = builder.bytes()
-	offsets = builder.offsets
-	whole := gzipped(t, plain)
+	plain = builder.Bytes()
+	offsets = builder.Offsets()
+	whole := testutil.Gzip(t, plain)
 	wrongChecksum := slices.Clone(whole)
 	// The gzip trailer is the CRC-32 and then the length, 4 bytes each.
 	wrongChecksum[len(wrongChecksum)-8] ^= 0xff
 	wrongLength := slices.Clone(whole)
 	wrongLength[len(wrongLength)-4] ^= 0xff
 	return bodies, plain, offsets, map[string][]byte{
-		"cut inside a header":       gzipCut(t, plain, offsets[2]+100),
-		"cut inside an entry":       gzipCut(t, plain, offsets[2]+512+100),
-		"tar cut inside an entry":   gzipped(t, plain[:offsets[2]+512+100]),
-		"tar cut inside padding":    gzipped(t, plain[:offsets[2]-10]),
+		"cut inside a header":       testutil.GzipCut(t, plain, offsets[2]+100),
+		"cut inside an entry":       testutil.GzipCut(t, plain, offsets[2]+512+100),
+		"tar cut inside an entry":   testutil.Gzip(t, plain[:offsets[2]+512+100]),
+		"tar cut inside padding":    testutil.Gzip(t, plain[:offsets[2]-10]),
 		"cut before the trailer":    whole[:len(whole)-8],
 		"cut inside the trailer":    whole[:len(whole)-3],
 		"wrong checksum":            wrongChecksum,
 		"wrong length":              wrongLength,
 		"garbage after its end":     append(slices.Clone(whole), "garbage"...),
-		"second member cut":         append(slices.Clone(whole), gzipCut(t, plain, 600)...),
+		"second member cut":         append(slices.Clone(whole), testutil.GzipCut(t, plain, 600)...),
 		"deflate data damaged late": flipLate(whole),
 	}
 }
@@ -680,7 +681,7 @@ func TestCheckRefusesDamagedTarGz(t *testing.T) {
 	})
 	t.Run("tar and ZIP", func(t *testing.T) {
 		for name, content := range map[string][]byte{
-			"mail.tar": newTar(t).file("a.eml", message(1)).bytes(),
+			"mail.tar": testutil.NewTar(t).File("a.eml", message(1)).Bytes(),
 			"mail.zip": zipBytes(t, zipped("a.eml", zip.Deflate, message(1))),
 		} {
 			file, err := Open(writeArchive(t, name, content))
@@ -697,7 +698,7 @@ func TestCheckRefusesDamagedTarGz(t *testing.T) {
 
 func TestRunNeedsACheckedTarGz(t *testing.T) {
 	f := newFixture(t)
-	file, err := Open(writeArchive(t, "mail.tar.gz", gzipped(t, newTar(t).file("a.eml", message(1)).bytes())))
+	file, err := Open(writeArchive(t, "mail.tar.gz", testutil.Gzip(t, testutil.NewTar(t).File("a.eml", message(1)).Bytes())))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -757,7 +758,7 @@ func TestTarWithoutEndBlocksFinishes(t *testing.T) {
 	bodies, plain, offsets, _ := damagedTarGz(t)
 	for name, content := range map[string][]byte{
 		"mail.tar":    plain[:offsets[2]],
-		"mail.tar.gz": gzipped(t, plain[:offsets[2]]),
+		"mail.tar.gz": testutil.Gzip(t, plain[:offsets[2]]),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -791,12 +792,12 @@ func noisyMessage(n, size int) []byte {
 func TestTarGzChangedAfterCheck(t *testing.T) {
 	// Larger than what Check's rewind reads ahead, so the change is seen.
 	bodies := [][]byte{noisyMessage(1, 150_000), noisyMessage(2, 150_000), message(3)}
-	builder := newTar(t)
+	builder := testutil.NewTar(t)
 	for i, body := range bodies {
-		builder.file(fmt.Sprintf("m/%d.eml", i+1), body)
+		builder.File(fmt.Sprintf("m/%d.eml", i+1), body)
 	}
-	plain := builder.bytes()
-	whole, cut := gzipFlushedAt(t, plain, builder.offsets[1]+512+50_000)
+	plain := builder.Bytes()
+	whole, cut := testutil.GzipFlushedAt(t, plain, builder.Offsets()[1]+512+50_000)
 
 	tests := []struct {
 		name     string
@@ -870,11 +871,11 @@ func (nopCloser) Close() error { return nil }
 // bytes happens while capture reads that entry, after its temp file exists.
 func threeEntries(t *testing.T) (content []byte, bodies [][]byte) {
 	bodies = [][]byte{message(1), longMessage(2, 1_000_000), message(3)}
-	builder := newTar(t)
+	builder := testutil.NewTar(t)
 	for i, body := range bodies {
-		builder.file(fmt.Sprintf("m/%d.eml", i+1), body)
+		builder.File(fmt.Sprintf("m/%d.eml", i+1), body)
 	}
-	return builder.bytes(), bodies
+	return builder.Bytes(), bodies
 }
 
 const insideSecondEntry = 600_000
@@ -964,12 +965,12 @@ func TestInterrupted(t *testing.T) {
 }
 
 func TestProgress(t *testing.T) {
-	content := newTar(t).
-		file("1.eml", message(1)).
-		file("2.eml", message(2)).
-		file("notes.txt", message(3)).
-		file("3.eml", message(4)).
-		bytes()
+	content := testutil.NewTar(t).
+		File("1.eml", message(1)).
+		File("2.eml", message(2)).
+		File("notes.txt", message(3)).
+		File("3.eml", message(4)).
+		Bytes()
 	tests := []struct {
 		name string
 		step time.Duration

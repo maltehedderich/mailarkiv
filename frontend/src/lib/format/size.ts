@@ -1,3 +1,5 @@
+import { formatCount } from "./count.js";
+
 const UNITS = ["B", "KB", "MB", "GB"];
 
 /**
@@ -18,11 +20,9 @@ function round(value: number): number {
   return value < 10 ? Math.round(value * 10) / 10 : Math.round(value);
 }
 
-const exact = new Intl.NumberFormat("en-US");
-
 /** Formats an exact size, as in "150,000,000 bytes". */
 export function formatBytes(bytes: number): string {
-  return `${exact.format(bytes)} ${bytes === 1 ? "byte" : "bytes"}`;
+  return `${formatCount(bytes)} ${bytes === 1 ? "byte" : "bytes"}`;
 }
 
 const BINARY_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];

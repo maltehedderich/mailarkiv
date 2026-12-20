@@ -101,7 +101,7 @@ func (m *Module) Send(ctx context.Context, e *Export, conn Conn) error {
 		outcome = Incomplete
 	}
 	e.mu.Unlock()
-	if !m.finish(e, Sending, outcome, nil) {
+	if !m.finish(e, Sending, outcome, Reason{}) {
 		return fmt.Errorf("export %s ended before its last byte", e.ID)
 	}
 	return nil

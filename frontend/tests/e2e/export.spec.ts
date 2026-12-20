@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { expect, test, type Download, type Page } from "@playwright/test";
 
 import { formatSize } from "../../src/lib/format/size";
+import { blobPath, EMAIL, PASSWORD, signIn } from "./support/app";
 import { importRead } from "./support/archive";
 import {
   startExportGate,
@@ -24,9 +25,6 @@ import { startServer, type TestServer } from "./support/server";
 // marks as failed, and a toast that says Stopped.
 
 const run = promisify(execFile);
-
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 
 const UNUSABLE = "The file is incomplete and can't be used.";
 
@@ -103,11 +101,6 @@ async function fillSignIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 }
 
-async function signIn(page: Page, origin = server.origin) {
-  await page.goto(origin);
-  await fillSignIn(page);
-}
-
 function toast(page: Page) {
   return page
     .getByRole("region", { name: "Notifications" })
@@ -117,7 +110,7 @@ function toast(page: Page) {
 test("exports three selected rows as a ZIP file the browser saves", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   await importRead(page, server, SAMPLES);
   await page.reload();
   const rows = page.getByRole("list", { name: "Messages" });
@@ -170,28 +163,17 @@ test("exports three selected rows as a ZIP file the browser saves", async ({
   await expect(toast(page)).toContainText("The file holds 3 messages.");
 });
 
-/** Where the server keeps the original with this hash. */
-function blobPath(hash: string) {
-  return join(
-    server.dataDir,
-    "blobs",
-    hash.slice(0, 2),
-    hash.slice(2, 4),
-    hash,
-  );
-}
-
 test("a missing original stops the export before the download, and the offer exports the others", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   await importRead(page, server, SAMPLES);
   await page.reload();
   const rows = page.getByRole("list", { name: "Messages" });
   await expect(rows.getByRole("listitem")).toHaveCount(SAMPLES.length);
   await page.getByRole("checkbox", { name: "Select this page" }).check();
   const [missing] = SAMPLES;
-  await rm(blobPath(sha256(missing.content)));
+  await rm(blobPath(server, sha256(missing.content)));
 
   let downloads = 0;
   page.on("download", () => (downloads += 1));
@@ -238,11 +220,11 @@ test("a selection made stale elsewhere downloads nothing until Export is pressed
   browser,
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
   const ids = await importRead(page, server, SAMPLES);
   const other = await browser.newContext();
   const otherPage = await other.newPage();
-  await signIn(otherPage);
+  await signIn(otherPage, server);
   async function deleteElsewhere(name: string) {
     const answer = await otherPage.request.post(
       `${server.origin}/api/messages/${ids.get(name)}/delete`,

@@ -1,12 +1,12 @@
 import type { Message } from "#lib/api.js";
-import type { DownloadFailure } from "#lib/download/original.js";
+import type { DownloadFailure } from "#lib/download/save.js";
 import {
   exportWords,
   missingWords,
   notStartedWords,
   unavailableWords,
 } from "#lib/export/words.js";
-import { entryName } from "#lib/format/entry.js";
+import { entryName } from "#lib/format/row.js";
 import type {
   FailedReason,
   ImportResult,

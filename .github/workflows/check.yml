@@ -25,7 +25,7 @@ jobs:
         # Together the amd64 parts are the tasks of `mise run check`. unit and
         # server also run on arm64, because the SQLite driver and the search
         # program compile to different code there. Ubuntu 24.04 is also what
-        # dev/linux/Dockerfile uses.
+        # Dockerfile uses.
         include:
           - part: static
             arch: amd64
@@ -43,24 +43,28 @@ jobs:
             arch: amd64
             runner: ubuntu-24.04
             tasks: server:test
+            apt: "strace musl-tools unzip libarchive-tools"
           - part: server
             arch: arm64
             runner: ubuntu-24.04-arm
             tasks: server:test
+            apt: "strace musl-tools unzip libarchive-tools"
           - part: e2e
             arch: amd64
             runner: ubuntu-24.04
             tasks: test:e2e
+            apt: "musl-tools unzip"
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: jdx/mise-action@v5
-      # musl-tools gives musl-gcc, which builds the search program's C code.
-      # The tests extract export files with unzip and with bsdtar, from
-      # libarchive-tools. Every part runs `mise run setup`, which checks for both.
-      - name: Install strace, musl-tools, unzip, and bsdtar
-        run: sudo apt-get update && sudo apt-get install --yes strace musl-tools unzip libarchive-tools
+      # musl-tools gives musl-gcc for the static search program. Server tests
+      # also trace syscalls with strace and check export files with unzip and
+      # bsdtar (from libarchive-tools). E2E tests check exports with unzip.
+      - name: Install system packages
+        if: matrix.apt != ''
+        run: sudo apt-get update && sudo apt-get install --yes ${{ matrix.apt }}
       - name: Cache Go builds and modules
         uses: actions/cache@v6
         with:
@@ -85,6 +89,9 @@ jobs:
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ matrix.part }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-
       - run: mise run setup
+      - name: Install Chromium
+        if: matrix.part == 'e2e'
+        run: mise run e2e:setup
       - name: Install the browser's system libraries
         if: matrix.part == 'e2e'
         working-directory: frontend

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"testing"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // Download integrity: the server hashes the stored file before it sends any
@@ -71,7 +73,7 @@ func TestDownloadVerifies(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t, Routes())
+			h := newHarness(t, routes())
 			h.createAccount(t, "admin@example.test")
 			session := h.signIn(t, "admin@example.test")
 			content := mail(tt.name)
@@ -80,7 +82,7 @@ func TestDownloadVerifies(t *testing.T) {
 				t.Fatalf("import = %d %s, want 201", response.StatusCode, body)
 			}
 			id := messageID(t, body)
-			hash := hashOf(content)
+			hash := testutil.SHA256Hex(content)
 			tt.change(t, h, hash)
 
 			response, body = h.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d/original", id), session)
@@ -111,7 +113,7 @@ func TestDownloadVerifies(t *testing.T) {
 // nothing went wrong in the archive.
 func TestDownloadUnknownMessage(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -132,13 +134,13 @@ func TestDownloadUnknownMessage(t *testing.T) {
 // opens the route to everyone to reach the handler.
 func TestDownloadWhenTheCatalogCantBeRead(t *testing.T) {
 	t.Parallel()
-	routes := Routes()
-	for i := range routes {
-		if routes[i].Path == "/api/messages/{id}/original" {
-			routes[i].Access = Public
+	table := routes()
+	for i := range table {
+		if table[i].path == "/api/messages/{id}/original" {
+			table[i].access = public
 		}
 	}
-	h := newHarness(t, routes)
+	h := newHarness(t, table)
 	if err := h.db.Close(); err != nil {
 		t.Fatal(err)
 	}

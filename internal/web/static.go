@@ -13,12 +13,13 @@ const (
 	buildPrefix  = "/_app/"
 )
 
-// Static serves the built interface from files, which holds app.html at its root.
+// staticHandler serves the built interface from files, which holds app.html at
+// its root.
 //
 // A missing file under /_app/ is a real 404, because a client asking for one
 // expects a script or a stylesheet. Any other unknown path gets app.html, which
 // then routes in the browser.
-func Static(files fs.FS) http.Handler {
+func staticHandler(files fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")

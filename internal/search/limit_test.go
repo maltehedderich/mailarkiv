@@ -13,7 +13,7 @@ func TestSearchCallLimit(t *testing.T) {
 	t.Run("a search that hangs passes the call limit", func(t *testing.T) {
 		// TestCallLimitValues holds the 12 s a search call gets.
 		const limit = 200 * time.Millisecond
-		f := searchingWithFault(t, "during-search=hang", limit)
+		f := searchingWithFake(t, "search_hang", limit)
 		started := time.Now()
 		_, err := f.module.Search(context.Background(), Query{Words: "wochenplan", Page: 1})
 		took := time.Since(started)
@@ -30,7 +30,7 @@ func TestSearchCallLimit(t *testing.T) {
 	})
 
 	t.Run("a search stopped at its deadline took too long", func(t *testing.T) {
-		f := searchingWithFault(t, "during-search=fail", 0)
+		f := searchingWithFake(t, "search_timeout", 0)
 		_, err := f.module.Search(context.Background(), Query{Words: "wochenplan", Page: 1})
 		if !errors.Is(err, ErrTookTooLong) {
 			t.Fatalf("search gave %v, want ErrTookTooLong", err)
@@ -41,13 +41,13 @@ func TestSearchCallLimit(t *testing.T) {
 	})
 }
 
-// searchingWithFault runs the search program's fault build with faults, and
-// one message indexed. A searchLimit above zero replaces the time a search
-// call waits for its answer.
-func searchingWithFault(t *testing.T, faults string, searchLimit time.Duration) *fixture {
+// searchingWithFake runs the fake search program in mode with one message
+// indexed. A searchLimit above zero replaces the time a search call waits for
+// its answer.
+func searchingWithFake(t *testing.T, mode string, searchLimit time.Duration) *fixture {
 	t.Helper()
-	t.Setenv(faultsVariable, faults)
-	f := newFixture(t, faultsSearchProgram(t))
+	f := newFixture(t, "")
+	f.module.command = fakeSearchCommand(mode)
 	if searchLimit > 0 {
 		f.module.callLimit = func(op opstatus.Operation) time.Duration {
 			if op == opstatus.OperationSearch {

@@ -26,7 +26,7 @@
 <!-- Sticky, with the pager, so the next page is in view wherever the list
      is scrolled. A turn goes to the top of the page. Below the list, the
      next Next was then 2,100 px down at 1280 px wide, and 4,000 at 360. -->
-<header class="list-header">
+<header class="view-header list-header">
   <h1 bind:this={heading} tabindex="-1">{title}</h1>
   {@render actions?.()}
   {#if pager !== null}
@@ -42,12 +42,8 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    display: flex;
-    align-items: center;
+    justify-content: flex-start;
     gap: var(--space-16);
-    height: var(--header-height);
-    padding: 0 var(--header-inset);
-    border-bottom: 1px solid var(--line);
     border-radius: var(--radius-large) var(--radius-large) 0 0;
     background: var(--panel);
   }
@@ -60,9 +56,6 @@
   /* Pushes what follows to the end, the pager last. */
   h1 {
     margin-inline-end: auto;
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
   }
 
   h1:focus {
@@ -71,7 +64,6 @@
 
   @media (max-width: 720px) {
     header {
-      padding: 0 var(--space-16);
       border-radius: 0;
     }
   }

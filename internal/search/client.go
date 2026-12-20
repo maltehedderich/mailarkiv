@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"regexp"
 	"sync"
 	"time"
 
@@ -29,8 +28,6 @@ func callLimit(op opstatus.Operation) time.Duration {
 		return 12 * time.Second
 	case opstatus.OperationMaintain:
 		return 30 * time.Minute
-	case opstatus.OperationSize:
-		return 10 * time.Second
 	}
 	panic("search: no time limit for the operation " + op.String())
 }
@@ -57,29 +54,29 @@ func isAnswer(err error, code string) bool {
 	return ok && answer.code == code
 }
 
-// incoming is any frame from the search process: an answer, or a log record.
-type incoming struct {
-	Type   string          `json:"type"`
-	ID     int64           `json:"id"`
-	OK     json.RawMessage `json:"ok"`
-	Error  string          `json:"error"`
-	Cause  string          `json:"cause"`
-	Level  string          `json:"level"`
-	Target string          `json:"target"`
-}
-
-// logLevel and logTarget are the words a log frame may hold: a level, and
-// a Rust module path. Anything else could be text, so it's logged as unknown.
-var (
-	logLevel  = regexp.MustCompile(`^(warn|error)$`)
-	logTarget = regexp.MustCompile(`^[A-Za-z0-9_:]{1,128}$`)
-)
-
-func logWord(word string, allowed *regexp.Regexp) string {
-	if allowed.MatchString(word) {
-		return word
+// logLevelWord and logTargetWord check the words a log frame may hold: a
+// level, and a Rust module path. Anything else could be text, so it's logged
+// as unknown.
+func logLevelWord(level string) string {
+	if level == "warn" || level == "error" {
+		return level
 	}
 	return "unknown"
+}
+
+func logTargetWord(target string) string {
+	if len(target) == 0 || len(target) > 128 {
+		return "unknown"
+	}
+	for i := range len(target) {
+		b := target[i]
+		isAlpha := (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+		isDigit := b >= '0' && b <= '9'
+		if !isAlpha && !isDigit && b != '_' && b != ':' {
+			return "unknown"
+		}
+	}
+	return target
 }
 
 // client sends numbered requests and matches answers to them, which may
@@ -101,7 +98,7 @@ type client struct {
 	stopped bool
 }
 
-func newClient(stdin io.WriteCloser, stdout *bufio.Reader, status *opstatus.Status, logger *slog.Logger, limit func(opstatus.Operation) time.Duration) *client {
+func newClient(stdin io.WriteCloser, stdout io.ReadCloser, status *opstatus.Status, logger *slog.Logger, limit func(opstatus.Operation) time.Duration) *client {
 	c := &client{
 		status:  status,
 		logger:  logger,
@@ -114,15 +111,17 @@ func newClient(stdin io.WriteCloser, stdout *bufio.Reader, status *opstatus.Stat
 	return c
 }
 
-func (c *client) read(stdout *bufio.Reader) {
+func (c *client) read(stdout io.ReadCloser) {
 	defer close(c.done)
+	defer stdout.Close()
+	r := bufio.NewReader(stdout)
 	for {
 		var frame incoming
-		if err := processing.ReadFrame(stdout, &frame); err != nil {
+		if err := processing.ReadFrame(r, &frame); err != nil {
 			break
 		}
 		if frame.Type == "log" {
-			c.logger.Warn("search process log", "log_level", logWord(frame.Level, logLevel), "target", logWord(frame.Target, logTarget))
+			c.logger.Warn("search process log", "log_level", logLevelWord(frame.Level), "target", logTargetWord(frame.Target))
 			continue
 		}
 		c.mu.Lock()

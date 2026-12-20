@@ -14,6 +14,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/search"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // RFC 3339 timestamps, reasoned from testNow: 15:50:52.123 UTC.
@@ -40,11 +41,11 @@ func TestStatus(t *testing.T) {
 	const account = "admin@example.test"
 
 	t.Run("every field in the contract's form", func(t *testing.T) {
-		h := newHarness(t, Routes())
+		h := newHarness(t, routes())
 		h.createAccount(t, account)
 		session := h.signIn(t, account)
 
-		hashOne, hashTwo := hashOf([]byte("unreferenced one")), hashOf([]byte("unreferenced two"))
+		hashOne, hashTwo := testutil.SHA256Hex([]byte("unreferenced one")), testutil.SHA256Hex([]byte("unreferenced two"))
 		h.status.RecordRecovery(opstatus.RecoveryResult{
 			FinishedAt:          testNow.Add(410 * time.Millisecond),
 			TempFilesRemoved:    1,
@@ -57,7 +58,7 @@ func TestStatus(t *testing.T) {
 
 		h.clock.Advance(20 * time.Minute)
 		damaged, missing := int64(17), int64(18)
-		hashDamaged, hashMissing, hashCatalog := hashOf([]byte("damaged")), hashOf([]byte("missing")), hashOf([]byte("catalog"))
+		hashDamaged, hashMissing, hashCatalog := testutil.SHA256Hex([]byte("damaged")), testutil.SHA256Hex([]byte("missing")), testutil.SHA256Hex([]byte("catalog"))
 		h.status.RecordFailure(opstatus.FailureEvent{Category: opstatus.StoredOriginalDamaged, MessageID: &damaged, ContentHash: &hashDamaged})
 		h.status.RecordFailure(opstatus.FailureEvent{Category: opstatus.StoredOriginalMissing, MessageID: &missing, ContentHash: &hashMissing, Restored: true})
 		h.status.RecordFailure(opstatus.FailureEvent{Category: opstatus.CatalogWriteFailed, ContentHash: &hashCatalog})
@@ -95,7 +96,7 @@ func TestStatus(t *testing.T) {
 
 	// A message event names its source, removed or not, and never the folder.
 	t.Run("message events name their source", func(t *testing.T) {
-		h := newHarness(t, Routes())
+		h := newHarness(t, routes())
 		h.createAccount(t, account)
 		session := h.signIn(t, account)
 		for _, statement := range []string{
@@ -136,7 +137,7 @@ func TestStatus(t *testing.T) {
 	// when the problem began, and its failed attempts for a sync failure. No
 	// entry names a user, a folder, or the server's reply.
 	t.Run("problem sources", func(t *testing.T) {
-		h := newHarness(t, Routes())
+		h := newHarness(t, routes())
 		h.createAccount(t, account)
 		session := h.signIn(t, account)
 		const (
@@ -183,7 +184,7 @@ func TestStatus(t *testing.T) {
 	})
 
 	t.Run("empty lists are empty arrays", func(t *testing.T) {
-		h := newHarness(t, Routes())
+		h := newHarness(t, routes())
 		h.createAccount(t, account)
 		session := h.signIn(t, account)
 		h.status.RecordRecovery(opstatus.RecoveryResult{FinishedAt: testNow})
@@ -204,12 +205,12 @@ func TestStatus(t *testing.T) {
 	// Contract: recovery holds what startup found, and unreferenced is the
 	// current list, which shrinks as files are imported again.
 	t.Run("what recovery found stays, and the current list shrinks", func(t *testing.T) {
-		h := newHarness(t, Routes())
+		h := newHarness(t, routes())
 		h.createAccount(t, account)
 		session := h.signIn(t, account)
 
 		content := mail("unreferenced")
-		hash := hashOf(content)
+		hash := testutil.SHA256Hex(content)
 		h.writeBlob(t, hash, content)
 		if err := os.WriteFile(filepath.Join(h.dataDir, "tmp", "up-left-behind"), []byte("Subject: partial"), 0o600); err != nil {
 			t.Fatal(err)
@@ -254,14 +255,14 @@ func TestStatus(t *testing.T) {
 
 	// No endpoint here changes the archive.
 	t.Run("reading the status changes nothing", func(t *testing.T) {
-		h := newHarness(t, Routes())
+		h := newHarness(t, routes())
 		h.createAccount(t, account)
 		session := h.signIn(t, account)
 		response, body := h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(mail("kept")), session)
 		if response.StatusCode != http.StatusCreated {
 			t.Fatalf("import = %d %s, want 201", response.StatusCode, body)
 		}
-		h.status.AddUnreferenced(opstatus.UnreferencedOriginal{ContentHash: hashOf([]byte("kept off the list")), Size: 1})
+		h.status.AddUnreferenced(opstatus.UnreferencedOriginal{ContentHash: testutil.SHA256Hex([]byte("kept off the list")), Size: 1})
 		h.status.RecordFailure(opstatus.FailureEvent{Category: opstatus.StorageFull})
 		before := h.counts(t)
 
@@ -283,7 +284,7 @@ func TestStatus(t *testing.T) {
 // search, which never starts in this harness.
 func TestProblemCountAddsFailuresAndUnreferenced(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -299,8 +300,8 @@ func TestProblemCountAddsFailuresAndUnreferenced(t *testing.T) {
 	h.status.RecordFailure(opstatus.FailureEvent{Category: opstatus.TempFileNotRemoved})
 	assertCount(t, `{"problem_count":3,"expires_in":43200}`)
 
-	first := hashOf([]byte("first"))
-	for _, hash := range []string{first, hashOf([]byte("second")), hashOf([]byte("third"))} {
+	first := testutil.SHA256Hex([]byte("first"))
+	for _, hash := range []string{first, testutil.SHA256Hex([]byte("second")), testutil.SHA256Hex([]byte("third"))} {
 		h.status.AddUnreferenced(opstatus.UnreferencedOriginal{ContentHash: hash, Size: 1})
 	}
 	assertCount(t, `{"problem_count":6,"expires_in":43200}`)
@@ -314,7 +315,7 @@ func TestProblemCountAddsFailuresAndUnreferenced(t *testing.T) {
 // in this harness, adds one more.
 func TestProblemCountAddsProblemSources(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	h.status.RecordFailure(opstatus.FailureEvent{Category: opstatus.StorageFull})
@@ -347,7 +348,7 @@ func TestProblemCountAddsProblemSources(t *testing.T) {
 // category repeats it, and each repeat counts as a problem.
 func TestStatusSearchFailures(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	signal, exitStatus := 9, 0
@@ -401,7 +402,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 	t.Parallel()
 	const roomy = int64(41_234_567_890)
 	disk := &fakeDisk{free: roomy}
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read, holdSearch: true})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t), freeSpace: disk.read, holdSearch: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	assertCount := func(t *testing.T, want int) {
@@ -501,7 +502,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 func TestStatusNeedsRebuild(t *testing.T) {
 	t.Parallel()
 	disk := &fakeDisk{free: 1 * gib}
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read, holdSearch: true})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t), freeSpace: disk.read, holdSearch: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	h.importMail(t, session, plainFixture(t, "plain-text.eml"), "plan.eml")
@@ -548,7 +549,7 @@ func TestStatusNeedsRebuild(t *testing.T) {
 // each failed start counts.
 func TestStatusNextStart(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: filepath.Join(t.TempDir(), "mailarkiv-search")})
+	h := newHarnessWith(t, routes(), harnessOptions{search: filepath.Join(t.TempDir(), "mailarkiv-search")})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	waitFor(t, "a next start", func() bool {
@@ -601,7 +602,7 @@ func TestStatusNextStart(t *testing.T) {
 // cleanup fails and waits, and not once it finishes.
 func TestDeletionDisclosesNothing(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	const (
@@ -619,7 +620,7 @@ func TestDeletionDisclosesNothing(t *testing.T) {
 		response, body := h.send(t, http.MethodPost, "/api/search", strings.NewReader(searchBody(word, 1)), session)
 		return response.StatusCode == http.StatusOK && strings.Contains(body, `"total":1,"not_included":0`)
 	})
-	hash := hashOf(content)
+	hash := testutil.SHA256Hex(content)
 	original := h.blobFile(hash)
 	private := []string{subject, word, address, fileName, key, rolledBack, hash, hash[:12], original, filepath.Dir(original), h.dataDir}
 	logBefore := len(h.log.String())

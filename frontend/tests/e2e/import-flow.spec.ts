@@ -10,17 +10,21 @@ import {
   type Request,
 } from "@playwright/test";
 
+import {
+  EMAIL,
+  openImport,
+  openMessages,
+  PASSWORD,
+  signIn as signInPage,
+} from "./support/app";
 import { startImportGate, type ImportGate } from "./support/proxy";
 import { startServer, type TestServer } from "./support/server";
-import { openImport, openMessages } from "./support/views";
 
 // Import takes two steps, shows progress and then a separate storing state,
 // allows one submission, keeps its result until the next import, and warns
 // before the page is left. The browser refuses an empty file and several
 // dropped files without uploading, and its file dialog takes one file.
 
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",
 );
@@ -78,11 +82,7 @@ test.afterEach(async () => {
 
 /** Signs in, then opens the Import view. */
 async function signIn(page: Page) {
-  await page.goto(gate.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await signInPage(page, gate.origin);
   await openImport(page);
 }
 

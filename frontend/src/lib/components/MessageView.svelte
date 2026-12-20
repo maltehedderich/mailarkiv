@@ -14,7 +14,6 @@
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import ImageNotice from "#lib/components/ImageNotice.svelte";
   import MessageHeader from "#lib/components/MessageHeader.svelte";
-  import PlainText from "#lib/components/PlainText.svelte";
   import PreviewFrame from "#lib/components/PreviewFrame.svelte";
   import { downloadOriginal, type LoadedMessage } from "#lib/message/load.js";
   import {
@@ -235,7 +234,8 @@
             <p class="quiet" role="status">Loading the text…</p>
           {:then result}
             {#if result.kind === "ok"}
-              <PlainText text={result.value} />
+              <!-- Rendered as text: Svelte escapes it and never turns addresses into links. -->
+              <div class="plain" dir="auto">{result.value}</div>
             {:else if result.kind !== "session_ended"}
               {@const words =
                 result.kind === "failed"
@@ -338,27 +338,26 @@
     color: var(--text-3);
   }
 
-  /* What happened, the next step, then the action. */
+  /* Compact inside the message sheet's own padding. */
   .notice {
-    display: grid;
-    justify-items: start;
-    gap: var(--space-4);
     padding: var(--space-12);
-    border: 1px solid transparent;
+  }
+
+  /* In a box like the HTML frame's, in the monospace font, so the mail's
+     words never read as MailArkiv's own and fixed-width tables keep their
+     columns. At most 72 characters fit a line inside the box. */
+  .plain {
+    max-width: calc(72ch + 2 * var(--space-16) + 2px);
+    padding: var(--space-16);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-medium);
-    background: var(--fill-1);
-  }
-
-  .notice .what {
-    color: var(--text-2);
-  }
-
-  .notice .next {
-    color: var(--text-3);
-  }
-
-  .notice .button {
-    margin-top: var(--space-8);
+    color: var(--text-1);
+    font-family: var(--font-mono);
+    font-size: var(--size-body);
+    line-height: var(--leading-body);
+    font-variant-ligatures: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .quiet {

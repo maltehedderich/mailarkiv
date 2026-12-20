@@ -26,7 +26,7 @@
     type FolderOption,
     type FormOutcome as Outcome,
   } from "#lib/sources/form.js";
-  import { setModalOpen } from "#lib/toasts/store.svelte.js";
+  import { ModalDrawer } from "#lib/ui/modal-drawer.svelte.js";
 
   import DiscardSource from "./DiscardSource.svelte";
   import FolderChoice from "./FolderChoice.svelte";
@@ -111,14 +111,13 @@
 
   // The address decides whether the drawer is open, so Back and a direct
   // address work.
-  $effect(() => {
-    if (open && !dialog.open) {
+  const modal = new ModalDrawer({
+    dialog: () => dialog,
+    place: "drawer",
+    open: () => open,
+    onOpen: reset,
+    afterOpen: () => {
       const asked = ++opening;
-      reset();
-      dialog.inert = false;
-      dialog.removeAttribute("aria-hidden");
-      dialog.showModal();
-      setModalOpen("drawer", true);
       // showModal() would focus Close, the first control. The form starts at
       // its first field.
       void tick().then(() => {
@@ -126,14 +125,15 @@
           dialog.querySelector<HTMLInputElement>("form input")?.focus();
         }
       });
-    }
-    if (!open && dialog.open) dialog.close();
-  });
-
-  // Leaving the page with the drawer open fires no close event.
-  $effect(() => () => {
-    opening += 1;
-    setModalOpen("drawer", false);
+    },
+    onClose: () => {
+      opening += 1;
+      onclose();
+    },
+    onScrimClose: close,
+    onDestroy: () => {
+      opening += 1;
+    },
   });
 
   beforeNavigate((navigation) => {
@@ -160,19 +160,6 @@
     });
   });
 
-  // The drawer is still on screen as it slides out, so it leaves screen
-  // readers and the pointer now. The close event arrives as a separate task,
-  // so Forward can reopen the drawer first; then the event is stale and
-  // must not hide the new drawer or move focus to Add a source.
-  function closed() {
-    if (dialog.open) return;
-    opening += 1;
-    dialog.inert = true;
-    dialog.setAttribute("aria-hidden", "true");
-    setModalOpen("drawer", false);
-    onclose();
-  }
-
   // A save that ends unseen could add a source nobody knows about, so the
   // drawer stays until it's answered. A check saves nothing and may be left.
   function cancelled(event: Event) {
@@ -186,25 +173,6 @@
     if (busy === "save") return;
     if (dirty) discardDialog.open(() => dialog.close());
     else dialog.close();
-  }
-
-  let pressedOnScrim = false;
-  function onScrim(event: MouseEvent): boolean {
-    const bounds = dialog.getBoundingClientRect();
-    return (
-      event.target === dialog &&
-      (event.clientX < bounds.left ||
-        event.clientX > bounds.right ||
-        event.clientY < bounds.top ||
-        event.clientY > bounds.bottom)
-    );
-  }
-  function pressed(event: PointerEvent) {
-    pressedOnScrim = onScrim(event);
-  }
-  function clicked(event: MouseEvent) {
-    if (pressedOnScrim && onScrim(event)) close();
-    pressedOnScrim = false;
   }
 
   function problem(field: SourceField): string | null {
@@ -347,10 +315,10 @@
   bind:this={dialog}
   class="drawer"
   aria-labelledby="{id}-kind {id}-title"
-  onclose={closed}
+  onclose={modal.onclose}
   oncancel={cancelled}
-  onpointerdown={pressed}
-  onclick={clicked}
+  onpointerdown={modal.onpointerdown}
+  onclick={modal.onclick}
 >
   <header>
     <div class="titles">

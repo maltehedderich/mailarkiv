@@ -150,7 +150,7 @@
     </p>
     <!-- Off, not disabled, while busy, so a focused button keeps its focus. -->
     <button
-      class="button large submit"
+      class="button large swap submit"
       type="submit"
       aria-disabled={searching ? "true" : undefined}
     >
@@ -280,22 +280,6 @@
     font-size: var(--size-label);
     line-height: var(--leading-label);
     text-wrap: pretty;
-  }
-
-  /* Both labels share one cell and the unused one is hidden, so the button
-     is always as wide as "Searching…" and Clear, which stops a search,
-     doesn't move while one runs. */
-  .submit {
-    display: inline-grid;
-    place-items: center;
-  }
-
-  .submit > span {
-    grid-area: 1 / 1;
-  }
-
-  .submit > .unused {
-    visibility: hidden;
   }
 
   /* The icon sits inside the input's start, over padding kept for it. */

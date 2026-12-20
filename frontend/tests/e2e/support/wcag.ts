@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
-import { expectNoSidewaysScroll } from "./sources";
+import { expectNoSidewaysScroll } from "./app";
 
 const WCAG_22_AA = [
   "wcag2a",

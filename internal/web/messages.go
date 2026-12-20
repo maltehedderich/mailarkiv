@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
@@ -118,7 +117,7 @@ func (s *server) encodeEntries(ctx context.Context, entries []archive.Entry) ([]
 	labels := map[int64]collect.Label{}
 	if len(folderIDs) > 0 {
 		var err error
-		if labels, err = s.labels.Labels(ctx, folderIDs); err != nil {
+		if labels, err = s.collect.Labels(ctx, folderIDs); err != nil {
 			return nil, err
 		}
 	}
@@ -138,11 +137,6 @@ func (s *server) encodeEntries(ctx context.Context, entries []archive.Entry) ([]
 			if !ok {
 				return nil, fmt.Errorf("folder %d has no label", entry.FolderID)
 			}
-			var receivedAt *string
-			if entry.ReceivedAt != nil {
-				formatted := formatTime(*entry.ReceivedAt)
-				receivedAt = &formatted
-			}
 			encoded[i] = collectionEntryJSON{
 				SourceType: "imap_collection",
 				ObservedAt: formatTime(entry.ObservedAt),
@@ -154,7 +148,7 @@ func (s *server) encodeEntries(ctx context.Context, entries []archive.Entry) ([]
 					Removed:  label.Source.Removed,
 				},
 				Folder:     label.Folder,
-				ReceivedAt: receivedAt,
+				ReceivedAt: optionalTime(entry.ReceivedAt),
 			}
 		case archive.ArchiveImportEntry:
 			encoded[i] = archiveImportEntryJSON{
@@ -170,10 +164,6 @@ func (s *server) encodeEntries(ctx context.Context, entries []archive.Entry) ([]
 	}
 	return encoded, nil
 }
-
-// pageNumber is a page as the contract allows it: a whole number from 1, with
-// no sign and no leading zero.
-var pageNumber = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 // listMessages answers GET /api/messages?page=N. A page past the end has no
 // items and the real total, so the client can move to the last page.
@@ -192,7 +182,7 @@ func listProcessingProblems(s *server, w http.ResponseWriter, r *http.Request) {
 func writePage(s *server, w http.ResponseWriter, r *http.Request, list func(context.Context, int) (archive.Page, error)) {
 	page := 1
 	if values, given := r.URL.Query()["page"]; given {
-		if len(values) != 1 || !pageNumber.MatchString(values[0]) {
+		if len(values) != 1 || !positiveInt.MatchString(values[0]) {
 			writeError(w, http.StatusBadRequest, "bad_page")
 			return
 		}
@@ -223,19 +213,11 @@ func writePage(s *server, w http.ResponseWriter, r *http.Request, list func(cont
 	}{items, page, archive.PageSize, listed.Total})
 }
 
-// parseMessageID reads the path's {id}. Anything that isn't a number can't name
-// a message, so the caller treats it as an unknown ID.
-func parseMessageID(r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	return id, err == nil
-}
-
 // readHistory answers GET /api/messages/{id} with the full content hash and
 // every entry, newest first.
 func readHistory(s *server, w http.ResponseWriter, r *http.Request) {
-	id, ok := parseMessageID(r)
+	id, ok := parseID(w, r)
 	if !ok {
-		writeError(w, http.StatusNotFound, "not_found")
 		return
 	}
 	history, err := s.archive.History(r.Context(), id)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // version1Entry is one entry in a catalog at user_version 1, which records
@@ -52,10 +53,10 @@ func buildVersion1Catalog(t *testing.T, dataDir string, bodies map[int64][]byte,
 		latest[entry.messageID] = max(latest[entry.messageID], entry.id)
 	}
 	for id, body := range bodies {
-		if _, err := raw.Exec("INSERT INTO message (id, content_hash, size) VALUES (?, ?, ?)", id, hashOf(body), len(body)); err != nil {
+		if _, err := raw.Exec("INSERT INTO message (id, content_hash, size) VALUES (?, ?, ?)", id, testutil.SHA256Hex(body), len(body)); err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(dataDir, filepath.FromSlash(blobPath(hashOf(body))))
+		path := filepath.Join(dataDir, filepath.FromSlash(blobPath(testutil.SHA256Hex(body))))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -118,11 +119,11 @@ func TestMigrateVersion1Catalog(t *testing.T) {
 		// Newest list date first. Until processing reads a message, its list
 		// date is its first entry's time: message 3 (3,000), 2 (2,000), 1 (1,000).
 		want := []Message{
-			{ID: 3, ContentHash: hashOf(bodies[3]), Size: int64(len(bodies[3])), ObservationCount: 2,
+			{ID: 3, ContentHash: testutil.SHA256Hex(bodies[3]), Size: int64(len(bodies[3])), ObservationCount: 2,
 				Latest: ImportEntry{ObservedAt: time.UnixMilli(5_000).UTC(), AccountEmail: "admin@example.test", FileName: name("report.eml")}},
-			{ID: 2, ContentHash: hashOf(bodies[2]), Size: int64(len(bodies[2])), ObservationCount: 1,
+			{ID: 2, ContentHash: testutil.SHA256Hex(bodies[2]), Size: int64(len(bodies[2])), ObservationCount: 1,
 				Latest: ImportEntry{ObservedAt: time.UnixMilli(2_000).UTC(), AccountEmail: "admin@example.test", FileName: nil}},
-			{ID: 1, ContentHash: hashOf(bodies[1]), Size: int64(len(bodies[1])), ObservationCount: 2,
+			{ID: 1, ContentHash: testutil.SHA256Hex(bodies[1]), Size: int64(len(bodies[1])), ObservationCount: 2,
 				Latest: ImportEntry{ObservedAt: time.UnixMilli(4_000).UTC(), AccountEmail: "other@example.test", FileName: name("invoice-again.eml")}},
 		}
 		if page.Total != 3 || len(page.Items) != len(want) {
@@ -280,8 +281,8 @@ func buildVersion2Catalog(t *testing.T, dataDir string, bodies map[int64][]byte,
 		}
 	}
 	for id, body := range bodies {
-		exec("INSERT INTO message (id, content_hash, size) VALUES (?, ?, ?)", id, hashOf(body), len(body))
-		path := filepath.Join(dataDir, filepath.FromSlash(blobPath(hashOf(body))))
+		exec("INSERT INTO message (id, content_hash, size) VALUES (?, ?, ?)", id, testutil.SHA256Hex(body), len(body))
+		path := filepath.Join(dataDir, filepath.FromSlash(blobPath(testutil.SHA256Hex(body))))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -370,9 +371,9 @@ func TestMigrateVersion2Catalog(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []Message{
-			{ID: 2, ContentHash: hashOf(bodies[2]), Size: int64(len(bodies[2])), ObservationCount: 1, Latest: entries[3].want()},
-			{ID: 3, ContentHash: hashOf(bodies[3]), Size: int64(len(bodies[3])), ObservationCount: 1, Latest: entries[1].want()},
-			{ID: 1, ContentHash: hashOf(bodies[1]), Size: int64(len(bodies[1])), ObservationCount: 3, Latest: entries[4].want()},
+			{ID: 2, ContentHash: testutil.SHA256Hex(bodies[2]), Size: int64(len(bodies[2])), ObservationCount: 1, Latest: entries[3].want()},
+			{ID: 3, ContentHash: testutil.SHA256Hex(bodies[3]), Size: int64(len(bodies[3])), ObservationCount: 1, Latest: entries[1].want()},
+			{ID: 1, ContentHash: testutil.SHA256Hex(bodies[1]), Size: int64(len(bodies[1])), ObservationCount: 3, Latest: entries[4].want()},
 		}
 		if page.Total != 3 || len(page.Items) != len(want) {
 			t.Fatalf("page = %+v, want 3 items and a total of 3", page)
@@ -551,7 +552,7 @@ func buildVersion3Catalog(t *testing.T, dataDir string, messages map[int64]versi
 
 	for id, m := range messages {
 		exec(`INSERT INTO message (id, content_hash, size, first_archived_at, list_date, processing_state, processed_seq)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, id, hashOf(m.body), len(m.body), m.firstArchived, m.listDate, m.state, m.processedSeq)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, id, testutil.SHA256Hex(m.body), len(m.body), m.firstArchived, m.listDate, m.state, m.processedSeq)
 		if m.state != "not_processed" {
 			exec(`INSERT INTO message_summary (message_id, sender_address, more_senders, subject, has_attachments)
 				VALUES (?, 'sender@example.test', 0, ?, 0)`, id, m.subject)
@@ -559,7 +560,7 @@ func buildVersion3Catalog(t *testing.T, dataDir string, messages map[int64]versi
 		if m.state == "processed_with_problems" {
 			exec(`INSERT INTO message_problem (message_id, position, kind) VALUES (?, '', 'malformed_header')`, id)
 		}
-		path := filepath.Join(dataDir, filepath.FromSlash(blobPath(hashOf(m.body))))
+		path := filepath.Join(dataDir, filepath.FromSlash(blobPath(testutil.SHA256Hex(m.body))))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -712,11 +713,11 @@ func TestMigrateVersion3Catalog(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []Message{
-			{ID: 1, ContentHash: hashOf(messages[1].body), Size: int64(len(messages[1].body)), ObservationCount: 4,
+			{ID: 1, ContentHash: testutil.SHA256Hex(messages[1].body), Size: int64(len(messages[1].body)), ObservationCount: 4,
 				Latest: entries[5].want(), Processing: Processed},
-			{ID: 2, ContentHash: hashOf(messages[2].body), Size: int64(len(messages[2].body)), ObservationCount: 1,
+			{ID: 2, ContentHash: testutil.SHA256Hex(messages[2].body), Size: int64(len(messages[2].body)), ObservationCount: 1,
 				Latest: entries[3].want(), Processing: ProcessedWithProblems},
-			{ID: 3, ContentHash: hashOf(messages[3].body), Size: int64(len(messages[3].body)), ObservationCount: 1,
+			{ID: 3, ContentHash: testutil.SHA256Hex(messages[3].body), Size: int64(len(messages[3].body)), ObservationCount: 1,
 				Latest: entries[1].want(), Processing: NotProcessed},
 		}
 		if page.Total != 3 || len(page.Items) != len(want) {

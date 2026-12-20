@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // longName is a 600-character attachment name.
@@ -119,7 +120,7 @@ func TestContent(t *testing.T) {
 		return fmt.Sprintf(`{"id":%d,"content_hash":%q,"size":%d,"processing":%q,"problems":%s,`+
 			`"list_date":%q,"date_reason":null,"date_header":null,"subject":null,"from":null,"to":null,`+
 			`"cc":null,"bcc":null,"encrypted":null,"html":null,"text":null,"attachments":[]}`,
-			id, hashOf(content), len(content), state, problems, importedAt)
+			id, testutil.SHA256Hex(content), len(content), state, problems, importedAt)
 	}
 	tests := []struct {
 		name string
@@ -140,7 +141,7 @@ func TestContent(t *testing.T) {
 			`{"position":"1.2","name":null,"declared_type":"image/png","size":22,"damaged":false,"kind":"embedded_image"},`+
 			`{"position":"2","name":%q,"declared_type":"application/pdf","size":46,"damaged":false,"kind":"file"},`+
 			`{"position":"3","name":null,"declared_type":"message/rfc822","size":50,"damaged":false,"kind":"message"}]}`,
-			richID, hashOf(rich), len(rich), longName)},
+			richID, testutil.SHA256Hex(rich), len(rich), longName)},
 		{"processed with problems", brokenID, fmt.Sprintf(`{"id":%d,"content_hash":%q,"size":%d,`+
 			`"processing":"processed_with_problems","problems":[`+
 			`{"position":"1","declared_type":"text/plain","kind":"unknown_charset"},`+
@@ -148,7 +149,7 @@ func TestContent(t *testing.T) {
 			`"list_date":%q,"date_reason":"unreadable","date_header":"sometime","subject":"Kaputt",`+
 			`"from":[{"name":"this is not an address","address":null}],"to":[],"cc":[],"bcc":[],"encrypted":false,`+
 			`"html":null,"text":{"truncated":false},"attachments":[]}`,
-			brokenID, hashOf(broken), len(broken), importedAt)},
+			brokenID, testutil.SHA256Hex(broken), len(broken), importedAt)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -193,7 +194,7 @@ func TestContentWithoutTheOriginal(t *testing.T) {
 			content := mail("Original " + tt.name)
 			id := h.importMail(t, session, content, "original.eml")
 			h.recordProcessed(t, id, processedResult(archive.Processed, testNow, &archive.Summary{Subject: text("Original")}))
-			tt.change(t, h, hashOf(content))
+			tt.change(t, h, testutil.SHA256Hex(content))
 
 			response, body := h.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d/content", id), session)
 			assertJSONResponse(t, response, body, tt.status, `{"error":"`+tt.category+`"}`)

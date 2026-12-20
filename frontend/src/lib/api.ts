@@ -2,16 +2,21 @@
 // parsed here, once, into a closed union, so a screen can't mistake a failure
 // for an empty list.
 
-/** Other API calls than an upload give up after 30 seconds. */
-const TIMEOUT_MS = 30_000;
+import {
+  getJSON,
+  isMarked,
+  MARKER,
+  request,
+  requestStatus,
+  sendJSON,
+  TIMEOUT_MS,
+  type ApiResult,
+  type Fetch,
+  type JSONReply,
+  type Method,
+} from "./api/http.js";
 
-/** The server sets this on every answer, so a proxy's answer is told apart. */
-export const MARKER = "MailArkiv-Response";
-
-export type Fetch = (
-  input: RequestInfo | URL,
-  init?: RequestInit,
-) => Promise<Response>;
+export { isMarked, MARKER, type ApiResult, type Fetch };
 
 /** How far processing has read a message, in the server's words. */
 export const PROCESSING_STATES = [
@@ -385,7 +390,6 @@ export const SEARCH_OPERATIONS = [
   "search",
   "maintain",
   "close",
-  "size",
 ] as const;
 
 export type SearchOperation = (typeof SEARCH_OPERATIONS)[number];
@@ -711,11 +715,6 @@ export interface SourceChange extends ConnectionChange {
   folders?: string[];
 }
 
-export type ApiResult<T> =
-  | { kind: "ok"; value: T }
-  | { kind: "session_ended" }
-  | { kind: "unavailable" };
-
 /** Why the server refused to change a source, as it answered. */
 export type Refusal =
   | { kind: "check_failed"; category: CheckCategory; reply: string | null }
@@ -858,25 +857,21 @@ async function getView<T>(
   path: string,
   read: (response: Response) => Promise<T | null>,
 ): Promise<ContentResult<T>> {
+  const reply = await request(fetch, "GET", path, {
+    timeoutMs: VIEW_TIMEOUT_MS,
+  });
+  if (reply.kind !== "response") {
+    return reply.kind === "session_ended" ? reply : { kind: "unavailable" };
+  }
+  const { response } = reply;
   try {
-    const response = await fetch(path, {
-      signal: AbortSignal.timeout(VIEW_TIMEOUT_MS),
-    });
-    if (!isMarked(response)) {
-      await discard(response);
-      return { kind: "unavailable" };
-    }
-    if (response.status === 401) {
-      await discard(response);
-      return { kind: "session_ended" };
-    }
     if (response.status !== 200) {
       return parseContentFailure(response.status, await response.json());
     }
     const value = await read(response);
     return value === null ? { kind: "unavailable" } : { kind: "ok", value };
   } catch {
-    // A network error, the timeout, or a body that isn't what it says.
+    // The timeout while the body arrived, or a body that isn't what it says.
     return { kind: "unavailable" };
   }
 }
@@ -1478,20 +1473,12 @@ export async function signIn(
   password: string,
   fetch: Fetch = globalThis.fetch,
 ): Promise<SignInResult> {
-  let response: Response;
-  try {
-    response = await fetch("/api/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch {
-    return { kind: "unavailable" };
-  }
-  await discard(response);
-  if (!isMarked(response)) return { kind: "unavailable" };
-  switch (response.status) {
+  const reply = await requestStatus(fetch, "POST", "/api/session", {
+    body: { email, password },
+    authenticated: false,
+  });
+  if (reply.kind !== "status") return { kind: "unavailable" };
+  switch (reply.status) {
     case 204:
       return { kind: "ok" };
     case 401:
@@ -1511,119 +1498,27 @@ export async function signIn(
 export async function signOut(
   fetch: Fetch = globalThis.fetch,
 ): Promise<SignOutResult> {
-  let response: Response;
-  try {
-    response = await fetch("/api/session", {
-      method: "DELETE",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch {
-    return { kind: "unavailable" };
-  }
-  await discard(response);
-  if (!isMarked(response)) return { kind: "unavailable" };
-  switch (response.status) {
-    case 204:
-      return { kind: "ok" };
-    case 401:
-      return { kind: "session_ended" };
-    default:
-      return { kind: "unavailable" };
-  }
+  const reply = await requestStatus(fetch, "DELETE", "/api/session");
+  if (reply.kind === "session_ended") return reply;
+  if (reply.kind !== "status") return { kind: "unavailable" };
+  return reply.status === 204 ? { kind: "ok" } : { kind: "unavailable" };
 }
-
-export function isMarked(response: Response): boolean {
-  return response.headers.get(MARKER) === "1";
-}
-
-async function getJSON<T>(
-  fetch: Fetch,
-  path: string,
-  parse: (body: unknown) => T | null,
-): Promise<ApiResult<T>> {
-  try {
-    const response = await fetch(path, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!isMarked(response) || response.status !== 200) {
-      await discard(response);
-      return isMarked(response) && response.status === 401
-        ? { kind: "session_ended" }
-        : { kind: "unavailable" };
-    }
-    const value = parse(await response.json());
-    return value === null ? { kind: "unavailable" } : { kind: "ok", value };
-  } catch {
-    // A network error, the timeout, or a body that isn't JSON.
-    return { kind: "unavailable" };
-  }
-}
-
-/**
- * Reads a body the caller has no use for. A body left unread keeps the
- * request open, and the browser can't reuse its connection.
- */
-async function discard(response: Response): Promise<void> {
-  try {
-    await response.arrayBuffer();
-  } catch {
-    // The answer is already decided by the status and the marker.
-  }
-}
-
-/** A marked answer with its JSON body, or why there was none to read. */
-type Reply =
-  | { kind: "answer"; status: number; body: unknown }
-  | { kind: "session_ended" }
-  | { kind: "unavailable" }
-  | TimedOut;
 
 /**
  * Sends a request that changes something, or a GET whose refusals carry a
  * body. A timeout is told apart, because after a sign-in's 150 seconds the
  * screen says so. A 204's body is null.
  */
-async function send(
+function send(
   fetch: Fetch,
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: Method,
   path: string,
   { body, signsIn = false }: { body?: object; signsIn?: boolean } = {},
-): Promise<Reply> {
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method,
-      ...(body === undefined
-        ? {}
-        : {
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }),
-      signal: AbortSignal.timeout(signsIn ? SIGN_IN_TIMEOUT_MS : TIMEOUT_MS),
-    });
-  } catch (error) {
-    return isTimeout(error) ? { kind: "timed_out" } : { kind: "unavailable" };
-  }
-  if (
-    !isMarked(response) ||
-    response.status === 401 ||
-    response.status === 204
-  ) {
-    await discard(response);
-    if (!isMarked(response)) return { kind: "unavailable" };
-    if (response.status === 401) return { kind: "session_ended" };
-    return { kind: "answer", status: 204, body: null };
-  }
-  try {
-    return {
-      kind: "answer",
-      status: response.status,
-      body: await response.json(),
-    };
-  } catch (error) {
-    // The timeout while the body arrived, or a body that isn't JSON.
-    return isTimeout(error) ? { kind: "timed_out" } : { kind: "unavailable" };
-  }
+): Promise<JSONReply> {
+  return sendJSON(fetch, method, path, {
+    body,
+    timeoutMs: signsIn ? SIGN_IN_TIMEOUT_MS : TIMEOUT_MS,
+  });
 }
 
 /**
@@ -1631,7 +1526,7 @@ async function send(
  * refusals the call can meet. Anything else is unavailable.
  */
 function read<T, K extends Refusal["kind"]>(
-  reply: Reply,
+  reply: JSONReply,
   status: number,
   parse: (body: unknown) => T | null,
   refusals: readonly K[],
@@ -1655,10 +1550,6 @@ function withoutTimedOut<T>(result: T | TimedOut): T | { kind: "unavailable" } {
 
 function isTimedOut(result: unknown): result is TimedOut {
   return field(result, "kind") === "timed_out";
-}
-
-function isTimeout(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "TimeoutError";
 }
 
 function parseRefusal(status: number, body: unknown): Refusal | null {

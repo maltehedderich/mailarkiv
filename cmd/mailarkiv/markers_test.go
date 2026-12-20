@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -23,6 +20,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // Each marker sits in one place that mail content or an address could leak
@@ -76,31 +74,12 @@ func markerMail(n int) []byte {
 	}, "\r\n"))
 }
 
-// importNamed imports content with the marker file name, as the web interface
-// sends it.
-func importNamed(t *testing.T, baseURL, token string, content []byte) importAttempt {
-	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, baseURL+"/api/imports", bytes.NewReader(content))
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("Cookie", "__Host-mailarkiv_session="+token)
-	request.Header.Set("MailArkiv-File-Name", url.PathEscape(markerFileNameFull))
-	response, err := processClient.Do(request)
-	if err != nil {
-		return importAttempt{err: err}
-	}
-	defer response.Body.Close()
-	read, err := io.ReadAll(response.Body)
-	return importAttempt{status: response.StatusCode, body: string(read), err: err}
-}
-
 // importFailing imports one new marker message and expects it to fail with the
 // status the contract gives this category.
 func importFailing(n, status int) func(t *testing.T, server *serverProcess, token, dataDir string) {
 	return func(t *testing.T, server *serverProcess, token, _ string) {
 		t.Helper()
-		attempt := importNamed(t, server.baseURL, token, markerMail(n))
+		attempt := server.tryImport(token, markerMail(n), markerFileNameFull)
 		if attempt.err != nil || attempt.status != status {
 			t.Fatalf("the import = %d %s %v, want %d", attempt.status, attempt.body, attempt.err, status)
 		}
@@ -141,7 +120,7 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 				run.seed(t, dataDir)
 			}
 			started := time.Now().Truncate(time.Millisecond)
-			server := startFaultServer(t, dataDir, run.faults)
+			server := startServerWith(t, serverOpts{dataDir: dataDir, faults: run.faults})
 			token := signInOverHTTP(t, server.baseURL, markerAccount)
 
 			// Submitted sign-in addresses must also stay out of logs.
@@ -178,9 +157,7 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 			}
 			server.assertProblemCount(token, status)
 
-			if code := server.stop(syscall.SIGTERM); code != 0 {
-				t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
-			}
+			stopServer(t, server)
 			stderr := server.stderr()
 			var logged []string
 			for _, entry := range logEntries(t, stderr) {
@@ -230,8 +207,12 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 // createMarkerAccount creates the account whose address is a marker.
 func createMarkerAccount(t *testing.T, dataDir string) {
 	t.Helper()
-	if code, _, stderr := runAccount(t, accountPassword+"\n", "account", "create", "--data-dir", dataDir, markerAccount); code != 0 {
-		t.Fatalf("account create = %d: %s", code, stderr)
+	res := runCLI(t, cliOpts{
+		stdin: accountPassword + "\n",
+		args:  []string{"account", "create", "--data-dir", dataDir, markerAccount},
+	})
+	if res.code != 0 {
+		t.Fatalf("account create = %d: %s", res.code, res.stderr)
 	}
 }
 
@@ -254,15 +235,11 @@ func forceStoredOriginalFailures(t *testing.T, server *serverProcess, token, dat
 	}
 	ids := make([]int64, len(cases))
 	for n := range cases {
-		attempt := importNamed(t, server.baseURL, token, markerMail(n+1))
-		if attempt.err != nil || attempt.status != http.StatusCreated {
-			t.Fatalf("the import = %d %s %v, want 201", attempt.status, attempt.body, attempt.err)
-		}
-		ids[n] = parseImportAnswer(t, attempt.body).Message.ID
+		ids[n] = server.importMail(token, markerMail(n+1), markerFileNameFull)
 	}
 	server.waitForAllIndexed(token, markerSubject, len(cases))
 	for n, tc := range cases {
-		if err := tc.change(blobPath(dataDir, contentHash(markerMail(n+1)))); err != nil {
+		if err := tc.change(blobPath(dataDir, testutil.SHA256Hex(markerMail(n+1)))); err != nil {
 			t.Fatal(err)
 		}
 		response, _ := server.request(http.MethodGet, fmt.Sprintf("/api/messages/%d/original", ids[n]), "", token)
@@ -330,26 +307,14 @@ func newMarkerMailbox(t *testing.T) *markerMailbox {
 // build when faults isn't empty.
 func (m *markerMailbox) start(t *testing.T, keyPath, faults string) *serverProcess {
 	t.Helper()
-	var server *serverProcess
-	if faults == "" {
-		server = startCollecting(t, m.dataDir, keyPath, m.caFile)
-	} else {
-		cmd := exec.Command(faultsBinary, "serve", "--data-dir", m.dataDir, "--listen", "127.0.0.1:0",
-			"--key-file", keyPath)
-		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+m.caFile, "MAILARKIV_FAULTS="+faults)
-		server = startProcess(t, cmd)
-	}
+	server := startServerWith(t, serverOpts{
+		dataDir: m.dataDir,
+		keyFile: keyPath,
+		caFile:  m.caFile,
+		faults:  faults,
+	})
 	m.servers = append(m.servers, server)
 	return server
-}
-
-// syncNow asks for a sync of the source at once.
-func (p *serverProcess) syncNow(token string, id int64) {
-	p.t.Helper()
-	response, body := p.request(http.MethodPost, fmt.Sprintf("/api/sources/%d/sync", id), "", token)
-	if response.StatusCode != http.StatusOK {
-		p.t.Fatalf("POST /api/sources/%d/sync = %d %s, want 200", id, response.StatusCode, body)
-	}
 }
 
 // forcer makes a category happen after the source's first sync, and returns
@@ -385,9 +350,7 @@ func syncPassing(change func(t *testing.T, m *markerMailbox)) forcer {
 // restartWithAnotherKey stops the server and starts it with a new key.
 func restartWithAnotherKey(t *testing.T, m *markerMailbox, server *serverProcess, _ string, _ int64) (*serverProcess, string) {
 	t.Helper()
-	if code := server.stop(syscall.SIGTERM); code != 0 {
-		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
-	}
+	stopServer(t, server)
 	restarted := m.start(t, createKey(t, m.dataDir), "")
 	_, token := attemptSignIn(restarted, adminAddress, accountPassword)
 	return restarted, token
@@ -605,9 +568,7 @@ func testCollectionMarkers(t *testing.T) {
 
 			server.assertProblemCount(token, status)
 
-			if code := server.stop(syscall.SIGTERM); code != 0 {
-				t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
-			}
+			stopServer(t, server)
 			var logs []string
 			for _, started := range m.servers {
 				logs = append(logs, started.stderr())
@@ -732,7 +693,7 @@ func newMarkerDir(t *testing.T) *markerDir {
 // empty, signs in, and submits a failed sign-in with marker values.
 func (d *markerDir) start(t *testing.T, searchFaults string) (*serverProcess, string) {
 	t.Helper()
-	return d.signIn(t, startFaultsWith(t, d.dataDir, "", searchFaults, nil))
+	return d.signIn(t, startServerWith(t, serverOpts{dataDir: d.dataDir, searchFaults: searchFaults}))
 }
 
 func (d *markerDir) signIn(t *testing.T, server *serverProcess) (*serverProcess, string) {
@@ -748,10 +709,7 @@ func (d *markerDir) signIn(t *testing.T, server *serverProcess) (*serverProcess,
 // importMarker imports markerMail(n) under the marker file name.
 func importMarker(t *testing.T, server *serverProcess, token string, n int) {
 	t.Helper()
-	attempt := importNamed(t, server.baseURL, token, markerMail(n))
-	if attempt.err != nil || attempt.status != http.StatusCreated {
-		t.Fatalf("the import = %d %s %v, want 201", attempt.status, attempt.body, attempt.err)
-	}
+	server.importMail(token, markerMail(n), markerFileNameFull)
 }
 
 // indexMarker imports one marker message, waits until search finds it, and
@@ -777,14 +735,6 @@ func waitForActiveCursor(t *testing.T, dataDir string, seq int64) {
 			t.Fatalf("the active index didn't reach %d within %s", seq, processTimeout)
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-// stopFirst stops a server whose start only prepares the data directory.
-func stopFirst(t *testing.T, server *serverProcess) {
-	t.Helper()
-	if code := server.stop(syscall.SIGTERM); code != 0 {
-		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
 	}
 }
 
@@ -830,7 +780,7 @@ func testSearchMarkers(t *testing.T) {
 		{
 			name: "no program",
 			force: func(t *testing.T, d *markerDir) (*serverProcess, string) {
-				server, token := d.signIn(t, startWithoutSearch(t, d.dataDir))
+				server, token := d.signIn(t, startServerWith(t, serverOpts{dataDir: d.dataDir, withoutSearch: true}))
 				importMarker(t, server, token, 1)
 				server.waitForFailure("search_process_did_not_start")
 				server.searchFails(token, "search_unavailable", "search_process_did_not_start")
@@ -860,7 +810,7 @@ func testSearchMarkers(t *testing.T) {
 			force: func(t *testing.T, d *markerDir) (*serverProcess, string) {
 				first, token := d.start(t, "")
 				indexMarker(t, first, token)
-				stopFirst(t, first)
+				stopServer(t, first)
 				server, token := d.start(t, "after-commit=fail")
 				server.waitForState("available", "up_to_date")
 				server.startRebuild(token)
@@ -893,7 +843,7 @@ func testSearchMarkers(t *testing.T) {
 			force: func(t *testing.T, d *markerDir) (*serverProcess, string) {
 				first, token := d.start(t, "")
 				indexMarker(t, first, token)
-				stopFirst(t, first)
+				stopServer(t, first)
 				server, token := d.start(t, "on-open=fail")
 				server.waitForFailure("index_needs_rebuild")
 				server.waitForState("needs_rebuild", "stopped")
@@ -945,9 +895,7 @@ func testSearchMarkers(t *testing.T) {
 			}
 			server.assertProblemCount(token, status)
 
-			if code := server.stop(syscall.SIGTERM); code != 0 {
-				t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
-			}
+			stopServer(t, server)
 			var logs []string
 			for _, started := range d.servers {
 				logs = append(logs, started.stderr())
@@ -1010,17 +958,13 @@ func testExportMarkers(t *testing.T) {
 	}
 	imported := make([]int64, 3)
 	for i := range imported {
-		attempt := importNamed(t, first.baseURL, firstToken, markerMail(i+1))
-		if attempt.err != nil || attempt.status != http.StatusCreated {
-			t.Fatalf("the import = %d %s %v, want 201", attempt.status, attempt.body, attempt.err)
-		}
-		imported[i] = parseImportAnswer(t, attempt.body).Message.ID
+		imported[i] = first.importMail(firstToken, markerMail(i+1), markerFileNameFull)
 	}
 	// A removed source keeps its names and never syncs again.
 	if response, body := first.request(http.MethodDelete, fmt.Sprintf("/api/sources/%d", sourceID), "", firstToken); response.StatusCode != http.StatusNoContent {
 		t.Fatalf("DELETE /api/sources/%d = %d %s, want 204", sourceID, response.StatusCode, body)
 	}
-	stopFirst(t, first)
+	stopServer(t, first)
 	setSourceHost(t, m.dataDir, sourceID, markerServer)
 
 	server := m.start(t, m.keyPath, "")
@@ -1036,7 +980,7 @@ func testExportMarkers(t *testing.T) {
 	server.assertExportState(token, sentID, "sent")
 
 	// The original goes missing before the check, so nothing starts.
-	if err := os.Remove(blobPath(m.dataDir, contentHash(markerMail(2)))); err != nil {
+	if err := os.Remove(blobPath(m.dataDir, testutil.SHA256Hex(markerMail(2)))); err != nil {
 		t.Fatal(err)
 	}
 	if response, body := server.request(http.MethodPost, "/api/exports", exportBody(t, imported[1:2]), token); response.StatusCode != http.StatusConflict ||
@@ -1046,7 +990,7 @@ func testExportMarkers(t *testing.T) {
 
 	// The original changes after the check, so the run leaves it out.
 	incompleteID, address := startExport(t, server, token, []int64{imported[2], imported[0]})
-	appendByte(t, blobPath(m.dataDir, contentHash(markerMail(3))))
+	appendByte(t, blobPath(m.dataDir, testutil.SHA256Hex(markerMail(3))))
 	if incomplete := exporttest.Check(t, fetchExport(t, server, token, address)); incomplete.Manifest.Result != "incomplete" {
 		t.Errorf("result = %q, want incomplete", incomplete.Manifest.Result)
 	}
@@ -1066,11 +1010,12 @@ func testExportMarkers(t *testing.T) {
 
 	// A reader that stopped holds this export until the shutdown stops it.
 	const size = 4 << 20
-	filler := make([][]byte, sendBufferLimit(t)/size+2)
-	for i := range filler {
-		filler[i] = exportMail(i, size)
+	fillerCount := sendBufferLimit(t)/size + 2
+	fillerIDs := make([]int64, fillerCount)
+	for i := range fillerCount {
+		fillerIDs[i] = server.importMail(token, exportMail(i, size))
 	}
-	stoppedID, address := startExport(t, server, token, append(importAll(t, server, token, filler), imported[0]))
+	stoppedID, address := startExport(t, server, token, append(fillerIDs, imported[0]))
 	download := startDownload(t, server, token, address, 8<<10)
 	download.run(64 << 10)
 	waitForSending(t, server, token, stoppedID)
@@ -1095,9 +1040,7 @@ func testExportMarkers(t *testing.T) {
 	}
 	server.assertProblemCount(token, status)
 
-	if code := server.stop(syscall.SIGTERM); code != 0 {
-		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
-	}
+	stopServer(t, server)
 	download.resume()
 	download.cut(t)
 
@@ -1229,18 +1172,18 @@ func testArchiveImportMarkers(t *testing.T) {
 	createMarkerAccount(t, dataDir)
 	server := startServer(t, dataDir)
 	token := signInOverHTTP(t, server.baseURL, markerAccount)
-	entries := []tarEntry{regular(markerEntry+"/noheader.eml", []byte(markerBody+"\r\n"))}
+	tarBuilder := testutil.NewTar(t).File(markerEntry+"/noheader.eml", []byte(markerBody+"\r\n"))
 	for n := 1; n <= 3; n++ {
-		entries = append(entries, regular(fmt.Sprintf("%s/%d.eml", markerEntry, n), markerMail(n)))
+		tarBuilder.File(fmt.Sprintf("%s/%d.eml", markerEntry, n), markerMail(n))
 	}
-	args := []string{"--data-dir", dataDir, "--source", markerLabel, writeArchiveFile(t, markerArchive+".tar.gz", tarGz(t, entries...))}
+	args := []string{"import", "--data-dir", dataDir, "--source", markerLabel, writeArchiveFile(t, markerArchive+".tar.gz", tarBuilder.GzipBytes())}
 
 	// The first message's commit fails, so capture logs a failure.
-	failed := runImport(t, faultsBinary, "commit=EIO", args...)
+	failed := runCLI(t, cliOpts{faults: "commit=EIO", args: args})
 	if failed.code != 1 || !slices.Equal(failed.logged(t), []string{"catalog_write_failed"}) {
 		t.Fatalf("the failing import = %d, want 1 with catalog_write_failed logged:\n%s", failed.code, failed.stderr)
 	}
-	finished := runImport(t, serverBinary, "", args...)
+	finished := runCLI(t, cliOpts{args: args})
 	if finished.code != exitRejected {
 		t.Fatalf("the import = %d, want %d:\n%s%s", finished.code, exitRejected, finished.stdout, finished.stderr)
 	}
@@ -1250,9 +1193,7 @@ func testArchiveImportMarkers(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/status = %d %s, want 200", response.StatusCode, statusBody)
 	}
-	if code := server.stop(syscall.SIGTERM); code != 0 {
-		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
-	}
+	stopServer(t, server)
 	serverLog := strings.ToLower(server.stderr())
 	statusBody = strings.ToLower(statusBody)
 	secrets := slices.Concat(markers, []string{markerLabel, markerArchive, markerEntry, accountPassword, token})
@@ -1264,14 +1205,14 @@ func testArchiveImportMarkers(t *testing.T) {
 		if strings.Contains(statusBody, secret) {
 			t.Errorf("the status holds %q: %s", secret, statusBody)
 		}
-		for _, run := range []importResult{failed, finished} {
+		for _, run := range []cliResult{failed, finished} {
 			if strings.Contains(strings.ToLower(run.logText()), secret) {
 				t.Errorf("the import's log lines hold %q:\n%s", secret, run.logText())
 			}
 		}
 	}
 	for _, marker := range markers {
-		for _, run := range []importResult{failed, finished} {
+		for _, run := range []cliResult{failed, finished} {
 			if strings.Contains(strings.ToLower(run.stderr), strings.ToLower(marker)) {
 				t.Errorf("the import's stderr holds %q:\n%s", marker, run.stderr)
 			}

@@ -2,11 +2,7 @@ package search
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"sync"
-
-	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 )
 
 // Matching is every message a search finds, for Select all.
@@ -35,61 +31,25 @@ func (e *TooManyError) Error() string {
 // the search process. It ignores q.Page. Past limit, it returns a
 // *TooManyError with the total, which the process counts exactly.
 func (m *Module) MatchingIDs(ctx context.Context, q Query, limit int) (Matching, error) {
-	epoch, err := m.config.Archive.SearchEpoch(ctx)
+	run, err := m.runSearch(ctx, q, 0, limit)
 	if err != nil {
 		return Matching{}, err
 	}
-	if epoch < 0 {
-		return Matching{}, ErrDeleting
-	}
-	s, err := m.openSession(ctx)
-	if err != nil {
-		return Matching{}, err
-	}
-	s.searching.RLock()
-	written := sync.OnceFunc(s.searching.RUnlock)
-	defer written()
-	generationID := s.search()
-	if generationID == 0 {
-		return Matching{}, &UnavailableError{Cause: opstatus.IndexNeedsRebuild}
-	}
-	var answer searchAnswer
-	err = s.client.callSent(ctx, opstatus.OperationSearch, func(id int64) any {
-		return searchRequest{
-			ID: id, Op: "search", Generation: generationID,
-			Words: q.Words, From: q.From, To: q.To, Subject: q.Subject, Attachment: q.Attachment,
-			ListDateFrom: unixMilli(q.ListDateFrom), ListDateBefore: unixMilli(q.ListDateBefore),
-			HasAttachments: q.HasAttachments,
-			Offset:         0, Limit: limit,
-			DeadlineMS: searchDeadline.Milliseconds(),
+	var result Matching
+	if run.answer.NoTerms {
+		result = Matching{FullList: true}
+	} else if run.answer.Total <= limit {
+		notIncluded, err := m.notIncluded(ctx, run.generationID)
+		if err != nil {
+			return Matching{}, err
 		}
-	}, &answer, written)
-	switch {
-	case err == nil:
-	case isAnswer(err, "timed_out"):
-		return Matching{}, ErrTookTooLong
-	case errors.Is(err, errStopped):
-		return Matching{}, &UnavailableError{Cause: opstatus.SearchProcessStopped}
-	default:
-		return Matching{}, fmt.Errorf("search for every match: %w", err)
+		result = Matching{IDs: run.answer.IDs, Total: run.answer.Total, NotIncluded: notIncluded}
 	}
-
-	current, err := m.config.Archive.SearchEpoch(ctx)
-	if err != nil {
+	if err := m.checkSearchEpoch(ctx, run.epoch); err != nil {
 		return Matching{}, err
 	}
-	if current != epoch {
-		return Matching{}, ErrDeleting
+	if !run.answer.NoTerms && run.answer.Total > limit {
+		return Matching{}, &TooManyError{Total: run.answer.Total}
 	}
-	if answer.NoTerms {
-		return Matching{FullList: true}, nil
-	}
-	if answer.Total > limit {
-		return Matching{}, &TooManyError{Total: answer.Total}
-	}
-	notIncluded, err := m.notIncluded(ctx, generationID)
-	if err != nil {
-		return Matching{}, err
-	}
-	return Matching{IDs: answer.IDs, Total: answer.Total, NotIncluded: notIncluded}, nil
+	return result, nil
 }

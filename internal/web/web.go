@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -20,78 +22,77 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/search"
 )
 
-// Access is a route's rule for who may call it. The zero value, Undeclared,
-// denies everyone, so a route added without a decision stays closed. Its
-// field is private, so no other package can make a fourth rule.
-type Access struct{ name string }
+// access is a route's rule for who may call it. The zero value, undeclared,
+// denies everyone, so a route added without a decision stays closed.
+type access struct{ name string }
 
 var (
-	Undeclared = Access{}
-	Public     = Access{"public"}
-	SignedIn   = Access{"signed_in"}
+	undeclared = access{}
+	public     = access{"public"}
+	signedIn   = access{"signed_in"}
 )
 
-// Route is one entry in the route table.
-type Route struct {
-	// Method is empty only for the static files. Their handler answers 405 to
+// route is one entry in the route table.
+type route struct {
+	// method is empty only for the static files. Their handler answers 405 to
 	// anything but GET and HEAD itself, because a "GET /" pattern would
 	// conflict with the /api/ catch-all in ServeMux.
-	Method  string
-	Path    string
-	Access  Access
-	Handler func(*server, http.ResponseWriter, *http.Request)
-	// NoSession replaces a SignedIn route's 401 answer for a caller without a
+	method  string
+	path    string
+	access  access
+	handler func(*server, http.ResponseWriter, *http.Request)
+	// noSession replaces a signedIn route's 401 answer for a caller without a
 	// valid session. Nil means the 401. It never runs when the lookup failed.
-	NoSession func(http.ResponseWriter, *http.Request)
+	noSession func(http.ResponseWriter, *http.Request)
 }
 
-func (r Route) pattern() string {
-	if r.Method == "" {
-		return r.Path
+func (r route) pattern() string {
+	if r.method == "" {
+		return r.path
 	}
-	return r.Method + " " + r.Path
+	return r.method + " " + r.path
 }
 
-// Routes returns the route table, newly built on each call so a caller can
+// routes returns the route table, newly built on each call so tests can
 // extend it.
-func Routes() []Route {
-	return []Route{
-		{Method: http.MethodPost, Path: "/api/session", Access: Public, Handler: signIn},
-		{Method: http.MethodGet, Path: "/api/session", Access: SignedIn, Handler: readSession},
-		{Method: http.MethodDelete, Path: "/api/session", Access: SignedIn, Handler: signOut},
-		{Method: http.MethodPost, Path: "/api/imports", Access: SignedIn, Handler: importFile},
-		{Method: http.MethodGet, Path: "/api/messages", Access: SignedIn, Handler: listMessages},
-		{Method: http.MethodGet, Path: "/api/processing-problems", Access: SignedIn, Handler: listProcessingProblems},
-		{Method: http.MethodGet, Path: "/api/messages/ids", Access: SignedIn, Handler: listMessageIDs},
-		{Method: http.MethodGet, Path: "/api/processing-problems/ids", Access: SignedIn, Handler: listProcessingProblemIDs},
-		{Method: http.MethodPost, Path: "/api/processing-problems/retry", Access: SignedIn, Handler: startOperation(archive.Retry)},
-		{Method: http.MethodPost, Path: "/api/processing-problems/delete", Access: SignedIn, Handler: startOperation(archive.Delete)},
-		{Method: http.MethodGet, Path: "/api/operations/{id}", Access: SignedIn, Handler: readOperation},
-		{Method: http.MethodGet, Path: "/api/messages/{id}", Access: SignedIn, Handler: readHistory},
-		{Method: http.MethodPost, Path: "/api/messages/{id}/delete", Access: SignedIn, Handler: deleteMessage},
-		{Method: http.MethodPost, Path: "/api/search", Access: SignedIn, Handler: searchMessages},
-		{Method: http.MethodPost, Path: "/api/search/ids", Access: SignedIn, Handler: selectSearchResults},
-		{Method: http.MethodPost, Path: "/api/search/rebuild", Access: SignedIn, Handler: startRebuild},
-		{Method: http.MethodGet, Path: "/api/messages/{id}/original", Access: SignedIn, Handler: downloadOriginal, NoSession: redirectToSignIn},
-		{Method: http.MethodGet, Path: "/api/messages/{id}/content", Access: SignedIn, Handler: readContent},
-		{Method: http.MethodGet, Path: "/api/messages/{id}/text", Access: SignedIn, Handler: readText},
-		{Method: http.MethodGet, Path: "/api/messages/{id}/html", Access: SignedIn, Handler: readPreview, NoSession: previewWithoutSession},
-		{Method: http.MethodGet, Path: "/api/messages/{id}/attachments/{position}", Access: SignedIn, Handler: downloadAttachment, NoSession: redirectToSignIn},
-		{Method: http.MethodPost, Path: "/api/exports", Access: SignedIn, Handler: startExport},
-		{Method: http.MethodGet, Path: "/api/exports/{id}", Access: SignedIn, Handler: readExport},
-		{Method: http.MethodGet, Path: "/api/exports/{id}/file", Access: SignedIn, Handler: downloadExport},
-		{Method: http.MethodGet, Path: "/api/status", Access: SignedIn, Handler: readStatus},
-		{Method: http.MethodPost, Path: "/api/sources/check", Access: SignedIn, Handler: checkMailbox},
-		{Method: http.MethodPost, Path: "/api/sources", Access: SignedIn, Handler: addSource},
-		{Method: http.MethodGet, Path: "/api/sources", Access: SignedIn, Handler: listSources},
-		{Method: http.MethodGet, Path: "/api/sources/{id}", Access: SignedIn, Handler: readSource},
-		{Method: http.MethodPatch, Path: "/api/sources/{id}", Access: SignedIn, Handler: editSource},
-		{Method: http.MethodPost, Path: "/api/sources/{id}/check", Access: SignedIn, Handler: checkStoredSource},
-		{Method: http.MethodPost, Path: "/api/sources/{id}/pause", Access: SignedIn, Handler: pauseSource},
-		{Method: http.MethodPost, Path: "/api/sources/{id}/resume", Access: SignedIn, Handler: resumeSource},
-		{Method: http.MethodPost, Path: "/api/sources/{id}/sync", Access: SignedIn, Handler: syncSource},
-		{Method: http.MethodDelete, Path: "/api/sources/{id}", Access: SignedIn, Handler: removeSource},
-		{Path: "/", Access: Public, Handler: serveStatic},
+func routes() []route {
+	return []route{
+		{method: http.MethodPost, path: "/api/session", access: public, handler: signIn},
+		{method: http.MethodGet, path: "/api/session", access: signedIn, handler: readSession},
+		{method: http.MethodDelete, path: "/api/session", access: signedIn, handler: signOut},
+		{method: http.MethodPost, path: "/api/imports", access: signedIn, handler: importFile},
+		{method: http.MethodGet, path: "/api/messages", access: signedIn, handler: listMessages},
+		{method: http.MethodGet, path: "/api/processing-problems", access: signedIn, handler: listProcessingProblems},
+		{method: http.MethodGet, path: "/api/messages/ids", access: signedIn, handler: listMessageIDs},
+		{method: http.MethodGet, path: "/api/processing-problems/ids", access: signedIn, handler: listProcessingProblemIDs},
+		{method: http.MethodPost, path: "/api/processing-problems/retry", access: signedIn, handler: startOperation(archive.Retry)},
+		{method: http.MethodPost, path: "/api/processing-problems/delete", access: signedIn, handler: startOperation(archive.Delete)},
+		{method: http.MethodGet, path: "/api/operations/{id}", access: signedIn, handler: readOperation},
+		{method: http.MethodGet, path: "/api/messages/{id}", access: signedIn, handler: readHistory},
+		{method: http.MethodPost, path: "/api/messages/{id}/delete", access: signedIn, handler: deleteMessage},
+		{method: http.MethodPost, path: "/api/search", access: signedIn, handler: searchMessages},
+		{method: http.MethodPost, path: "/api/search/ids", access: signedIn, handler: selectSearchResults},
+		{method: http.MethodPost, path: "/api/search/rebuild", access: signedIn, handler: startRebuild},
+		{method: http.MethodGet, path: "/api/messages/{id}/original", access: signedIn, handler: downloadOriginal, noSession: redirectToSignIn},
+		{method: http.MethodGet, path: "/api/messages/{id}/content", access: signedIn, handler: readContent},
+		{method: http.MethodGet, path: "/api/messages/{id}/text", access: signedIn, handler: readText},
+		{method: http.MethodGet, path: "/api/messages/{id}/html", access: signedIn, handler: readPreview, noSession: previewWithoutSession},
+		{method: http.MethodGet, path: "/api/messages/{id}/attachments/{position}", access: signedIn, handler: downloadAttachment, noSession: redirectToSignIn},
+		{method: http.MethodPost, path: "/api/exports", access: signedIn, handler: startExport},
+		{method: http.MethodGet, path: "/api/exports/{id}", access: signedIn, handler: readExport},
+		{method: http.MethodGet, path: "/api/exports/{id}/file", access: signedIn, handler: downloadExport},
+		{method: http.MethodGet, path: "/api/status", access: signedIn, handler: readStatus},
+		{method: http.MethodPost, path: "/api/sources/check", access: signedIn, handler: checkMailbox},
+		{method: http.MethodPost, path: "/api/sources", access: signedIn, handler: addSource},
+		{method: http.MethodGet, path: "/api/sources", access: signedIn, handler: listSources},
+		{method: http.MethodGet, path: "/api/sources/{id}", access: signedIn, handler: readSource},
+		{method: http.MethodPatch, path: "/api/sources/{id}", access: signedIn, handler: editSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/check", access: signedIn, handler: checkStoredSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/pause", access: signedIn, handler: pauseSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/resume", access: signedIn, handler: resumeSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/sync", access: signedIn, handler: syncSource},
+		{method: http.MethodDelete, path: "/api/sources/{id}", access: signedIn, handler: removeSource},
+		{path: "/", access: public, handler: serveStatic},
 	}
 }
 
@@ -103,8 +104,6 @@ type Deps struct {
 	Identity *identity.Identity
 	Archive  *archive.Archive
 	Status   *opstatus.Status
-	// Labels names the folders of collection entries.
-	Labels *collect.Labeler
 	// Collect is required, including when no password key is configured.
 	Collect *collect.Collector
 	// Search is required, including when the search process can't start.
@@ -123,7 +122,6 @@ type server struct {
 	identity   *identity.Identity
 	archive    *archive.Archive
 	status     *opstatus.Status
-	labels     *collect.Labeler
 	collect    *collect.Collector
 	search     *search.Module
 	processing *processing.Viewer
@@ -135,14 +133,14 @@ type server struct {
 
 // New returns the server's handler.
 func New(deps Deps) http.Handler {
-	return newHandler(deps, Routes())
+	return newHandler(deps, routes())
 }
 
-func newHandler(deps Deps, routes []Route) http.Handler {
+func newHandler(deps Deps, table []route) http.Handler {
 	s := newServer(deps)
 	mux := http.NewServeMux()
-	for _, route := range routes {
-		mux.Handle(route.pattern(), s.guard(route))
+	for _, r := range table {
+		mux.Handle(r.pattern(), s.guard(r))
 	}
 	// Any method on an /api/ path with no route lands here, including a known
 	// path with an unknown method.
@@ -154,11 +152,10 @@ func newHandler(deps Deps, routes []Route) http.Handler {
 func newServer(deps Deps) *server {
 	return &server{
 		logger:      deps.Logger,
-		static:      Static(deps.Files),
+		static:      staticHandler(deps.Files),
 		identity:    deps.Identity,
 		archive:     deps.Archive,
 		status:      deps.Status,
-		labels:      deps.Labels,
 		collect:     deps.Collect,
 		search:      deps.Search,
 		processing:  deps.Processing,
@@ -169,12 +166,12 @@ func newServer(deps Deps) *server {
 
 // guard applies the route's access rule before its handler runs. A handler that
 // reads a body therefore never reads one from a caller without a session.
-func (s *server) guard(route Route) http.Handler {
+func (s *server) guard(rt route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch route.Access {
-		case Public:
-		case SignedIn:
-			noSession := route.NoSession
+		switch rt.access {
+		case public:
+		case signedIn:
+			noSession := rt.noSession
 			if noSession == nil {
 				noSession = answerNoSession
 			}
@@ -187,7 +184,7 @@ func (s *server) guard(route Route) http.Handler {
 			writeError(w, http.StatusForbidden, "no_access_rule")
 			return
 		}
-		route.Handler(s, w, r)
+		rt.handler(s, w, r)
 	})
 }
 
@@ -284,8 +281,41 @@ func (s *server) logFailure(r *http.Request, err error) {
 	)
 }
 
+// positiveInt is a positive whole number with no sign, fraction, exponent, or
+// leading zero.
+var positiveInt = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+// parseID reads a positive integer {id} from the path, or answers 404.
+func parseID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	raw := r.PathValue("id")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || !positiveInt.MatchString(raw) {
+		writeError(w, http.StatusNotFound, "not_found")
+		return 0, false
+	}
+	return id, true
+}
+
+// setWriteDeadline moves the response's write deadline d ahead, or answers 500
+// and returns false when it can't.
+func (s *server) setWriteDeadline(w http.ResponseWriter, r *http.Request, d time.Duration) bool {
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil {
+		s.writeInternalError(w, r, fmt.Errorf("set the write deadline: %w", err))
+		return false
+	}
+	return true
+}
+
 // formatTime writes a time the way the API contract does: RFC 3339 in UTC with
 // milliseconds.
 func formatTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z07:00")
+}
+
+func optionalTime(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	formatted := formatTime(*t)
+	return &formatted
 }

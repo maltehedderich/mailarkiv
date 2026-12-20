@@ -5,42 +5,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/argon2"
-
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
-
-// fakeClock stands in for time, the one nondeterministic collaborator here.
-type fakeClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
 
 type fixture struct {
 	identity *Identity
 	db       *sqlitedb.DB
-	clock    *fakeClock
+	clock    *testutil.FakeClock
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -50,7 +28,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	clock := &fakeClock{now: time.Date(2026, 11, 6, 15, 0, 0, 0, time.UTC)}
+	clock := testutil.NewFakeClock(time.Date(2026, 11, 6, 15, 0, 0, 0, time.UTC))
 	return &fixture{identity: New(db, clock.Now), db: db, clock: clock}
 }
 
@@ -63,28 +41,12 @@ func (f *fixture) create(t *testing.T, address, password string) {
 	}
 }
 
-// lowCostHash is goodPassword's Argon2id hash at the lowest cost. A stored
-// hash names its own cost, so sign-in checks this one in well under a
-// millisecond. A hash at the cost accounts get takes half a second under the
-// race detector on arm64.
-var lowCostHash = func() string {
-	salt := []byte("0123456789abcdef")
-	key := argon2.IDKey([]byte(goodPassword), salt, 1, 8, 1, keyLength)
-	return fmt.Sprintf("$argon2id$v=%d$m=8,t=1,p=1$%s$%s", argon2.Version,
-		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
-}()
-
-// seedAccount stores an account whose password is goodPassword, with
-// lowCostHash. It's for tests of sessions and the sign-in limit, which need
-// an account and not the cost of its hash.
+// seedAccount stores an account whose password is goodPassword, with a
+// minimal-cost hash. It's for tests of sessions and the sign-in limit, which
+// need an account and not the cost of its hash.
 func (f *fixture) seedAccount(t *testing.T, address string) {
 	t.Helper()
-	email, err := ParseAddress(address)
-	if err != nil {
-		t.Fatalf("seed %q: %v", address, err)
-	}
-	if _, err := f.db.Writer.Exec("INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)",
-		email, lowCostHash, f.clock.Now().UnixMilli()); err != nil {
+	if err := f.identity.SeedTestAccount(context.Background(), address, goodPassword); err != nil {
 		t.Fatalf("seed %q: %v", address, err)
 	}
 }

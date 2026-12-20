@@ -67,14 +67,13 @@ type serveOptions struct {
 }
 
 func serve(args []string) int {
-	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	flags.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	flags := newFlagSet("serve")
 	dataDir := flags.String("data-dir", "", "")
 	listen := flags.String("listen", defaultListen, "")
 	keyFile := flags.String("key-file", "", "")
 
 	if err := flags.Parse(args); err != nil {
-		return exitBadArgs
+		return badArgs()
 	}
 	if *dataDir == "" || flags.NArg() != 0 {
 		return badArgs()
@@ -228,10 +227,9 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 	}
 
 	accounts := identity.New(db, time.Now)
-	labels := collect.NewLabeler(db)
 	exports := export.New(export.Config{
 		Archive:  originals,
-		Labels:   labels,
+		Collect:  collector,
 		Identity: accounts,
 		Logger:   logger,
 		Now:      time.Now,
@@ -242,7 +240,6 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Identity:   accounts,
 		Archive:    originals,
 		Status:     status,
-		Labels:     labels,
 		Collect:    collector,
 		Search:     searcher,
 		Processing: processing.NewViewer(originals, interactive, logger),

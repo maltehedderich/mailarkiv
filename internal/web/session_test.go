@@ -19,7 +19,7 @@ const invalidCredentials = `{"error":"invalid_credentials"}`
 // cookie opens GET /api/session.
 func TestSignIn(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createHashedAccount(t, "Admin@example.test")
 
 	body := `{"email":"admin@example.test","password":"correct horse battery"}`
@@ -49,7 +49,7 @@ func TestSignIn(t *testing.T) {
 // never counts on a session that has already ended.
 func TestReadSessionRoundsTheTimeLeftDown(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -67,7 +67,7 @@ func TestReadSessionRoundsTheTimeLeftDown(t *testing.T) {
 // answer, so the answer doesn't reveal which accounts exist.
 func TestSignInRefusals(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createHashedAccount(t, "admin@example.test")
 
 	tests := []struct {
@@ -97,7 +97,7 @@ func TestSignInRefusals(t *testing.T) {
 // HTTP overload must be an unavailable response, without a session or an
 // address block. Releasing an attempt by cancellation restores admission.
 func TestSignInOverload(t *testing.T) {
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.db.Reader.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -154,7 +154,7 @@ func TestSignInOverload(t *testing.T) {
 // credentials answers like wrong credentials and names no address.
 func TestSignInBodyLimits(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createHashedAccount(t, "admin@example.test")
 	credentials := `{"email":"admin@example.test","password":"correct horse battery"}`
 	padTo := func(size int) string {
@@ -211,7 +211,7 @@ func TestSupportedCredentialsSignInOverHTTP(t *testing.T) {
 		{"lowercase expands to limit", strings.Repeat("Ⱥ", 337) + "@example.test", strings.Repeat("ä", 2048)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t, Routes())
+			h := newHarness(t, routes())
 			if err := h.identity.CreateAccount(context.Background(), tt.address, tt.password); err != nil {
 				t.Fatalf("create supported credentials: %v", err)
 			}
@@ -244,7 +244,7 @@ func TestSupportedCredentialsSignInOverHTTP(t *testing.T) {
 // 401, because the credentials or the session may still be valid.
 func TestSessionWhenTheCatalogFails(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createHashedAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	if err := h.db.Close(); err != nil {
@@ -270,7 +270,7 @@ type answer struct {
 // failure and when blocked, so the answers don't reveal which accounts exist.
 func TestSignInLimitAnswersAlike(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createHashedAccount(t, "admin@example.test")
 	const known, unknown = "admin@example.test", "nobody@example.test"
 
@@ -317,7 +317,7 @@ func TestSignInLimitAnswersAlike(t *testing.T) {
 // cookie.
 func TestSignOut(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	token := h.signInToken(t, "admin@example.test")
 	other := h.signIn(t, "admin@example.test")

@@ -11,8 +11,7 @@
   import Sender from "#lib/components/Sender.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { startDownload } from "#lib/download/start.js";
-  import { entryName } from "#lib/format/entry.js";
-  import { rowDisplay, selectionName } from "#lib/format/row.js";
+  import { entryName, rowDisplay, selectionName } from "#lib/format/row.js";
   import { senderSpoken, senderTitle } from "#lib/format/sender.js";
   import { formatSize } from "#lib/format/size.js";
   import { formatListDate, formatTime } from "#lib/format/time.js";

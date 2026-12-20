@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // Two imports of the same new bytes both get a confirmation, one Archived and
@@ -91,7 +92,7 @@ func TestConcurrentImportsAfterInspection(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			f := newFixture(t)
 			body := []byte("Subject: controlled overlap\r\n\r\nOriginal bytes.\r\n")
-			hash := hashOf(body)
+			hash := testutil.SHA256Hex(body)
 			observations := 2
 			if scenario.existing {
 				f.importBytes(t, body, name("initial.eml"))
@@ -280,7 +281,7 @@ func requireStoredImport(t *testing.T, finished concurrentImportResult) Stored {
 
 func assertConcurrentCapture(t *testing.T, f *fixture, body []byte, results []Stored, observations int) {
 	t.Helper()
-	hash := hashOf(body)
+	hash := testutil.SHA256Hex(body)
 	for _, result := range results {
 		if result.Message.ID != results[0].Message.ID || result.Message.ContentHash != hash || result.Message.Size != int64(len(body)) {
 			t.Errorf("message = %+v, want the same ID, hash, and size", result.Message)

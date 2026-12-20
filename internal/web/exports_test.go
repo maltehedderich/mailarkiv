@@ -147,7 +147,7 @@ func idList(first int64, count int) string {
 // the ones before it. None reads the catalog except the last, and none logs.
 func TestExportRequestRefused(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	known := h.importMail(t, admin, mail("known"), "known.eml")
@@ -218,7 +218,7 @@ func TestExportRequestRefused(t *testing.T) {
 
 func TestStartExport(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	ids := []int64{h.importMail(t, admin, mail("one"), "one.eml"), h.importMail(t, admin, mail("two"), "two.eml")}
@@ -265,7 +265,7 @@ func TestStartExport(t *testing.T) {
 
 func TestFileClaim(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "other@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -299,7 +299,7 @@ func TestFileClaim(t *testing.T) {
 
 func TestFileHeaders(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	ids := []int64{h.importMail(t, admin, mail("one"), "one.eml"), h.importMail(t, admin, mail("two"), "two.eml")}
@@ -332,7 +332,7 @@ func TestFileHeaders(t *testing.T) {
 // deletion path can take them while it waits for the browser or sends.
 func TestExportBeforeDeletion(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{smallBuffers: true})
+	h := newHarnessWith(t, routes(), harnessOptions{smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	// Larger than both socket buffers, so the run waits on its write.
@@ -381,7 +381,7 @@ func TestExportBeforeDeletion(t *testing.T) {
 // and starts nothing. The rest can be exported once chosen again.
 func TestDeletionBeforeExport(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	first := h.importMail(t, admin, mail("First"), "first.eml")

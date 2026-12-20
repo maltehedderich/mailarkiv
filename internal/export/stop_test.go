@@ -91,7 +91,7 @@ func assertEnded(t *testing.T, e *Export, state State, reason Reason) {
 func endLines(t *testing.T, f *fixture, id string) []map[string]any {
 	t.Helper()
 	var found []map[string]any
-	for _, line := range f.log.lines(t, "export ended") {
+	for _, line := range f.log.Lines(t, "export ended") {
 		if line["export_id"] == id {
 			found = append(found, line)
 		}
@@ -309,7 +309,7 @@ func TestStartAfterStop(t *testing.T) {
 	if err == nil || e != nil {
 		t.Fatalf("Start after Stop = %v, %v; want an error", e, err)
 	}
-	if lines := f.log.lines(t, "export started"); len(lines) != 0 {
+	if lines := f.log.Lines(t, "export started"); len(lines) != 0 {
 		t.Errorf("export started lines = %v, want none", lines)
 	}
 }

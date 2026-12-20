@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import { openHistory } from "./support/view";
 
@@ -9,8 +10,6 @@ import { openHistory } from "./support/view";
 // read a message, its row shows the sender and subject, so the file name is
 // checked where it always shows: the history.
 
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",
 );
@@ -35,14 +34,6 @@ test.afterEach(async () => {
   await server.stop();
 });
 
-async function signIn(page: Page) {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
-
 test("a hostile name shows as text with its override as a code", async ({
   page,
 }) => {
@@ -56,7 +47,7 @@ test("a hostile name shows as text with its override as a code", async ({
   page.on("console", (message) => {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
-  await signIn(page);
+  await signIn(page, server);
 
   // The browser's session cookie goes with this request. The name goes as the
   // API accepts: percent-encoded UTF-8.

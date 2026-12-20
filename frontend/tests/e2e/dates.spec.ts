@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 
 // A row's date starts on the edge of the "Date" head, marked or not, and
@@ -7,8 +8,6 @@ import { startServer, type TestServer } from "./support/server";
 // archive time is marked, and one note under the list says what the mark
 // means while a marked row is on the page.
 
-const EMAIL = "admin@example.test";
-const PASSWORD = "correct horse battery";
 const NOTE = "Marked dates show when MailArkiv first archived the message";
 
 let server: TestServer;
@@ -22,14 +21,6 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(async () => {
   await server.stop();
 });
-
-async function signIn(page: Page) {
-  await page.goto(server.origin);
-  await page.getByLabel("Email address").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-}
 
 function rowOf(page: Page, subject: string): Locator {
   return page
@@ -57,7 +48,7 @@ async function importMessage(page: Page, subject: string, headers = "") {
 test("dates line up with their head, and a note explains the mark", async ({
   page,
 }) => {
-  await signIn(page);
+  await signIn(page, server);
 
   await importMessage(
     page,

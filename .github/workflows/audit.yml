@@ -24,8 +24,5 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@v5
-      # `mise run setup` stops without musl-gcc, unzip, and bsdtar.
-      - name: Install musl-tools, unzip, and bsdtar
-        run: sudo apt-get update && sudo apt-get install --yes musl-tools unzip libarchive-tools
       - run: mise run setup
       - run: mise run audit

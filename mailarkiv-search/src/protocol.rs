@@ -38,10 +38,6 @@ pub enum Request {
         generation: u64,
         delete: bool,
     },
-    Size {
-        id: u64,
-        generation: u64,
-    },
 }
 
 impl Request {
@@ -50,8 +46,7 @@ impl Request {
             Request::Open { id, .. }
             | Request::Index { id, .. }
             | Request::Maintain { id, .. }
-            | Request::Close { id, .. }
-            | Request::Size { id, .. } => *id,
+            | Request::Close { id, .. } => *id,
             Request::Search(search) => search.id,
         }
     }
@@ -59,10 +54,7 @@ impl Request {
     /// Whether the request keeps the rules a request's frame must keep.
     pub fn is_valid(&self) -> bool {
         let rules = match self {
-            Request::Open { .. }
-            | Request::Maintain { .. }
-            | Request::Close { .. }
-            | Request::Size { .. } => true,
+            Request::Open { .. } | Request::Maintain { .. } | Request::Close { .. } => true,
             Request::Index {
                 documents,
                 remove,
@@ -187,11 +179,8 @@ pub struct Answer {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum Done {
-    /// The answer to `open` and `close`.
+    /// The answer to `open`, `index`, and `close`.
     Empty {},
-    Indexed {
-        committed: bool,
-    },
     Found {
         total: u64,
         ids: Vec<u64>,
@@ -203,9 +192,6 @@ pub enum Done {
     Maintained {
         merges: u64,
         failed: u64,
-    },
-    Sized {
-        bytes: u64,
     },
 }
 

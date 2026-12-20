@@ -38,8 +38,9 @@ import {
   type SearchQuery,
 } from "./api";
 
-// API results: every call ends in success, session_ended for a marked 401, or
-// unavailable for anything else.
+// Endpoint-specific API parsing and status mapping. Shared HTTP transport
+// failures (markers, body disposal, timeouts, network errors, and 401
+// normalization) are tested in ./api/http.test.ts.
 
 const HASH = "ea9449bf2f2e4ba3d3c4f3d61a1f6b8e0c3e5f8b0a9d2c7e6f5a4b3c2d1e0f9a";
 
@@ -91,33 +92,7 @@ describe("getSession", () => {
     expect(calls[0].url).toBe("/api/session");
   });
 
-  test("gives every call a timeout signal", async () => {
-    const { fetch, calls } = answer(200, { problem_count: 0, expires_in: 60 });
-    await getSession(fetch);
-    expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
-  });
-
-  test("a marked 401 means the session ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await getSession(fetch)).toEqual({ kind: "session_ended" });
-  });
-
   test.each([
-    [
-      "an unmarked 401",
-      answer(401, { error: "no_session" }, { marked: false }).fetch,
-    ],
-    ["a marked 500", answer(500, { error: "internal_error" }).fetch],
-    [
-      "an unmarked 200",
-      answer(200, { problem_count: 0, expires_in: 60 }, { marked: false })
-        .fetch,
-    ],
-    [
-      "an unmarked 502",
-      answer(502, "<html>Bad Gateway</html>", { marked: false }).fetch,
-    ],
-    ["a body that doesn't parse", answer(200, "{").fetch],
     [
       "a count as text",
       answer(200, { problem_count: "0", expires_in: 60 }).fetch,
@@ -132,8 +107,6 @@ describe("getSession", () => {
       "a fractional time left",
       answer(200, { problem_count: 0, expires_in: 1.5 }).fetch,
     ],
-    ["a network error", failing(networkError)],
-    ["a timeout", failing(timeout)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await getSession(fetch)).toEqual({ kind: "unavailable" });
   });
@@ -164,13 +137,6 @@ describe("listProcessingProblems", () => {
     });
     await listProcessingProblems(null, fetch);
     expect(calls[0].url).toBe("/api/processing-problems");
-  });
-
-  test("a marked 401 means the session ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await listProcessingProblems(null, fetch)).toEqual({
-      kind: "session_ended",
-    });
   });
 });
 
@@ -306,14 +272,8 @@ describe("listMessages", () => {
     expect(calls[0].url).toBe("/api/messages?page=two%26x%3D1");
   });
 
-  test("a marked 401 means the session ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await listMessages(null, fetch)).toEqual({ kind: "session_ended" });
-  });
-
   test.each([
     ["a bad page", answer(400, { error: "bad_page" }).fetch],
-    ["a marked 500", answer(500, { error: "internal_error" }).fetch],
     ["no items", answer(200, { page: 1, page_size: 50, total: 0 }).fetch],
     [
       "a broken item",
@@ -370,8 +330,6 @@ describe("listMessages", () => {
       }).fetch,
     ],
     ["no total", answer(200, { items: [], page: 1, page_size: 50 }).fetch],
-    ["a network error", failing(networkError)],
-    ["a timeout", failing(timeout)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await listMessages(null, fetch)).toEqual({ kind: "unavailable" });
   });
@@ -683,18 +641,7 @@ describe("searchMessages", () => {
     expect(await searchMessages(query, fetch)).toEqual(expected);
   });
 
-  test("a marked 401 means the session ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await searchMessages(query, fetch)).toEqual({
-      kind: "session_ended",
-    });
-  });
-
   test.each([
-    [
-      "an unmarked 503",
-      answer(503, "<html>Unavailable</html>", { marked: false }).fetch,
-    ],
     ["a marked 500", answer(500, { error: "internal_error" }).fetch],
     [
       "an unknown field",
@@ -740,7 +687,6 @@ describe("searchMessages", () => {
       answer(200, { ...results, items: [{ ...row, processing: "parsed" }] })
         .fetch,
     ],
-    ["a network error", failing(networkError)],
     ["a timeout", failing(timeout)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await searchMessages(query, fetch)).toEqual({ kind: "unavailable" });
@@ -759,7 +705,6 @@ describe("signIn", () => {
       email: "admin@example.test",
       password: "correct horse battery",
     });
-    expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
   });
 
   test("a marked 401 means wrong credentials", async () => {
@@ -779,12 +724,8 @@ describe("signIn", () => {
   // A failure must never show the wrong-password message.
   test.each([
     ["an unmarked 401", answer(401, "", { marked: false }).fetch],
-    ["an unmarked 204", answer(204, undefined, { marked: false }).fetch],
-    ["an unmarked 429", answer(429, "", { marked: false }).fetch],
     ["a marked 500", answer(500, { error: "internal_error" }).fetch],
     ["sign-in overload", answer(503, { error: "sign_in_unavailable" }).fetch],
-    ["an unmarked 502", answer(502, "", { marked: false }).fetch],
-    ["a network error", failing(networkError)],
     ["a timeout", failing(timeout)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await signIn("a@example.test", "x", fetch)).toEqual({
@@ -799,7 +740,6 @@ describe("signOut", () => {
     expect(await signOut(fetch)).toEqual({ kind: "ok" });
     expect(calls[0].url).toBe("/api/session");
     expect(calls[0].init?.method).toBe("DELETE");
-    expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
   });
 
   // The session had already ended, so the browser is signed out either way.
@@ -810,12 +750,8 @@ describe("signOut", () => {
 
   // The administrator is told they're still signed in.
   test.each([
-    ["an unmarked 204", answer(204, undefined, { marked: false }).fetch],
-    ["an unmarked 401", answer(401, "", { marked: false }).fetch],
     ["a marked 403", answer(403, { error: "cross_origin" }).fetch],
     ["a marked 500", answer(500, { error: "internal_error" }).fetch],
-    ["an unmarked 502", answer(502, "", { marked: false }).fetch],
-    ["a network error", failing(networkError)],
     ["a timeout", failing(timeout)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await signOut(fetch)).toEqual({ kind: "unavailable" });
@@ -985,15 +921,8 @@ describe("getMessage", () => {
     expect(calls[0].url).toBe("/api/messages/1%2Foriginal%3Fx%3D1");
   });
 
-  test("reads a marked 401 as session_ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await getMessage("17", fetch)).toEqual({ kind: "session_ended" });
-  });
-
   test.each([
     ["an unknown ID", 404, { error: "not_found" }],
-    ["a server error", 500, { error: "internal_error" }],
-    ["a body that isn't JSON", 200, "<!doctype html>"],
     ["no observations field", 200, { ...HISTORY, observations: undefined }],
     ["a short hash", 200, { ...HISTORY, content_hash: "ea94" }],
     [
@@ -1063,17 +992,6 @@ describe("getMessage", () => {
   ])("reads %s as unavailable", async (_name, status, body) => {
     const { fetch } = answer(status, body);
     expect(await getMessage("17", fetch)).toEqual({ kind: "unavailable" });
-  });
-
-  test("reads an unmarked answer as unavailable", async () => {
-    const { fetch } = answer(200, HISTORY, { marked: false });
-    expect(await getMessage("17", fetch)).toEqual({ kind: "unavailable" });
-  });
-
-  test("reads a network error as unavailable", async () => {
-    expect(await getMessage("17", failing(networkError))).toEqual({
-      kind: "unavailable",
-    });
   });
 });
 
@@ -1756,17 +1674,6 @@ describe("getStatus", () => {
     const { fetch } = answer(status, body);
     expect(await getStatus(fetch)).toEqual({ kind: "unavailable" });
   });
-
-  test("reads an unmarked answer as unavailable", async () => {
-    const { fetch } = answer(200, STATUS, { marked: false });
-    expect(await getStatus(fetch)).toEqual({ kind: "unavailable" });
-  });
-
-  test("reads a network error as unavailable", async () => {
-    expect(await getStatus(failing(networkError))).toEqual({
-      kind: "unavailable",
-    });
-  });
 });
 
 describe("startRebuild", () => {
@@ -1815,11 +1722,6 @@ describe("startRebuild", () => {
 
   test.each([
     [
-      "a marked 401",
-      answer(401, { error: "no_session" }).fetch,
-      "session_ended",
-    ],
-    [
       "not_enough_space without its sizes",
       answer(409, { error: "not_enough_space" }).fetch,
       "unavailable",
@@ -1831,17 +1733,11 @@ describe("startRebuild", () => {
     ],
     ["a 202 without the rebuild", answer(202, {}).fetch, "unavailable"],
     [
-      "an unmarked 202",
-      answer(202, { rebuild: null }, { marked: false }).fetch,
-      "unavailable",
-    ],
-    [
       "a server error",
       answer(500, { error: "internal_error" }).fetch,
       "unavailable",
     ],
     ["a timeout", failing(timeout), "unavailable"],
-    ["a network error", failing(networkError), "unavailable"],
   ] as const)("reads %s as %s", async (_name, fetch, kind) => {
     expect(await startRebuild(fetch)).toEqual({ kind });
   });
@@ -2042,23 +1938,16 @@ describe("listSources", () => {
     });
   });
 
-  test("reads a marked 401 as session_ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await listSources(fetch)).toEqual({ kind: "session_ended" });
-  });
-
   const list = (source: unknown) => ({
     collection: "available",
     sources: [source],
   });
   test.each([
-    ["a server error", 500, { error: "internal_error" }],
     [
       "an unknown path, as without the preview flag",
       404,
       { error: "not_found" },
     ],
-    ["a body that isn't JSON", 200, "<!doctype html>"],
     ["no sources field", 200, { collection: "available" }],
     ["an unknown collection", 200, { collection: "maybe", sources: [] }],
     [
@@ -2112,21 +2001,6 @@ describe("listSources", () => {
   ])("reads %s as unavailable", async (_name, status, body) => {
     const { fetch } = answer(status, body);
     expect(await listSources(fetch)).toEqual({ kind: "unavailable" });
-  });
-
-  test("reads an unmarked answer as unavailable", async () => {
-    const { fetch } = answer(
-      200,
-      { collection: "available", sources: [] },
-      { marked: false },
-    );
-    expect(await listSources(fetch)).toEqual({ kind: "unavailable" });
-  });
-
-  test("reads a timeout as unavailable", async () => {
-    expect(await listSources(failing(timeout))).toEqual({
-      kind: "unavailable",
-    });
   });
 });
 
@@ -2455,21 +2329,8 @@ describe("checkNewSource", () => {
     });
   });
 
-  test("reads a marked 401 as session_ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({
-      kind: "session_ended",
-    });
-  });
-
   test.each([
-    ["a network error", failing(networkError)],
-    [
-      "an unmarked answer",
-      answer(200, { folders: [] }, { marked: false }).fetch,
-    ],
     ["an internal error", answer(500, { error: "internal_error" }).fetch],
-    ["a body that isn't JSON", answer(200, "<html>").fetch],
     [
       "a folder with no name",
       answer(200, { folders: [{ name: null, messages: 1 }] }).fetch,
@@ -2707,15 +2568,9 @@ describe("pauseSource, resumeSource, and syncSource", () => {
   });
 
   test.each([
-    [
-      "a marked 401",
-      answer(401, { error: "no_session" }).fetch,
-      "session_ended",
-    ],
     ["a 404", answer(404, { error: "not_found" }).fetch, "unavailable"],
     // Only a sign-in waits long enough to call a timeout timed out.
     ["a timeout", failing(timeout), "unavailable"],
-    ["a network error", failing(networkError), "unavailable"],
   ] as const)("sync reads %s as %s", async (_name, fetch, kind) => {
     expect(await syncSource("4", fetch)).toEqual({ kind });
   });
@@ -2730,17 +2585,7 @@ describe("removeSource", () => {
   });
 
   test.each([
-    [
-      "a marked 401",
-      answer(401, { error: "no_session" }).fetch,
-      "session_ended",
-    ],
     ["a 404", answer(404, { error: "not_found" }).fetch, "unavailable"],
-    [
-      "an unmarked 204",
-      answer(204, undefined, { marked: false }).fetch,
-      "unavailable",
-    ],
     ["a timeout", failing(timeout), "unavailable"],
   ] as const)("reads %s as %s", async (_name, fetch, kind) => {
     expect(await removeSource("3", fetch)).toEqual({ kind });
@@ -3144,13 +2989,7 @@ describe("selectAllMessages", () => {
     });
   });
 
-  test("a marked 401 means the session ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await selectAllMessages(fetch)).toEqual({ kind: "session_ended" });
-  });
-
   test.each([
-    ["an unmarked 200", answer(200, { messages }, { marked: false }).fetch],
     ["no messages", answer(200, {}).fetch],
     ["a message without a size", answer(200, { messages: [{ id: 17 }] }).fetch],
     [
@@ -3166,7 +3005,6 @@ describe("selectAllMessages", () => {
       answer(409, { error: "too_many_results", total: 12_811 }).fetch,
     ],
     ["a server error", answer(500, { error: "internal_error" }).fetch],
-    ["a network error", failing(networkError)],
     ["a timeout", failing(timeout)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await selectAllMessages(fetch)).toEqual({ kind: "unavailable" });
@@ -3209,22 +3047,13 @@ describe("selectAllProcessingProblems", () => {
     });
   });
 
-  test("a marked 401 means the session ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await selectAllProcessingProblems(fetch)).toEqual({
-      kind: "session_ended",
-    });
-  });
-
   test.each([
-    ["an unmarked 200", answer(200, { messages }, { marked: false }).fetch],
     ["no messages", answer(200, {}).fetch],
     [
       "a search's past-the-limit answer",
       answer(409, { error: "too_many_results", total: 10_044 }).fetch,
     ],
     ["a server error", answer(500, { error: "internal_error" }).fetch],
-    ["a network error", failing(networkError)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await selectAllProcessingProblems(fetch)).toEqual({
       kind: "unavailable",
@@ -3338,15 +3167,7 @@ describe("selectAllResults", () => {
     expect(await selectAllResults(query, fetch)).toEqual(expected);
   });
 
-  test("a marked 401 means the session ended", async () => {
-    const { fetch } = answer(401, { error: "no_session" });
-    expect(await selectAllResults(query, fetch)).toEqual({
-      kind: "session_ended",
-    });
-  });
-
   test.each([
-    ["an unmarked 200", answer(200, found, { marked: false }).fetch],
     ["a page too deep", answer(400, { error: "page_too_deep" }).fetch],
     [
       "results with no count left out",
@@ -3365,7 +3186,6 @@ describe("selectAllResults", () => {
       answer(409, { error: "too_many_results" }).fetch,
     ],
     ["a server error", answer(500, { error: "internal_error" }).fetch],
-    ["a network error", failing(networkError)],
     ["a timeout", failing(timeout)],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await selectAllResults(query, fetch)).toEqual({
@@ -3498,16 +3318,6 @@ describe("startExport", () => {
 
   test.each([
     [
-      "a marked 401",
-      answer(401, { error: "no_session" }).fetch,
-      "session_ended",
-    ],
-    [
-      "an unmarked 201",
-      answer(201, STARTED, { marked: false }).fetch,
-      "unavailable",
-    ],
-    [
       "a 201 without the export",
       answer(201, { export: null }).fetch,
       "unavailable",
@@ -3533,7 +3343,6 @@ describe("startExport", () => {
       "unavailable",
     ],
     ["a timeout", failing(timeout), "unavailable"],
-    ["a network error", failing(networkError), "unavailable"],
   ] as const)("reads %s as %s", async (_name, fetch, kind) => {
     expect(await startExport([17], fetch)).toEqual({ kind });
   });
@@ -3561,16 +3370,6 @@ describe("readExport", () => {
 
   test.each([
     [
-      "a marked 401",
-      answer(401, { error: "no_session" }).fetch,
-      "session_ended",
-    ],
-    [
-      "an unmarked 200",
-      answer(200, STARTED, { marked: false }).fetch,
-      "unavailable",
-    ],
-    [
       "an unknown state",
       answer(200, exportWith({ state: "paused" })).fetch,
       "unavailable",
@@ -3583,22 +3382,11 @@ describe("readExport", () => {
     // MailArkiv keeps exports in memory, so after a restart it holds none.
     ["a marked 404", answer(404, { error: "not_found" }).fetch, "not_found"],
     [
-      "an unmarked 404",
-      answer(404, { error: "not_found" }, { marked: false }).fetch,
-      "unavailable",
-    ],
-    [
       "a 404 with another error",
       answer(404, { error: "no_route" }).fetch,
       "unavailable",
     ],
-    [
-      "a 502 from a proxy",
-      answer(502, { error: "bad_gateway" }, { marked: false }).fetch,
-      "unavailable",
-    ],
     ["a timeout", failing(timeout), "unavailable"],
-    ["a network error", failing(networkError), "unavailable"],
   ] as const)("reads %s as %s", async (_name, fetch, kind) => {
     expect(await readExport("5Vq0cXJ3m1o4b2s9n8k7aA", fetch)).toEqual({
       kind,
@@ -3754,20 +3542,12 @@ describe("deleteMessage", () => {
     ["no removed target", answer(202, { ...accepted, removed_ids: [] }).fetch],
     ["more done than total", answer(202, { ...accepted, done: 2 }).fetch],
     ["a 200 instead of 202", answer(200, accepted).fetch],
-    ["an unmarked 202", answer(202, accepted, { marked: false }).fetch],
     [
       "stale_selection for another message",
       answer(409, { error: "stale_selection", removed_ids: [18] }).fetch,
     ],
-    [
-      "an unmarked rollback",
-      answer(500, { error: "catalog_write_failed" }, { marked: false }).fetch,
-    ],
     ["an internal error", answer(500, { error: "internal_error" }).fetch],
-    ["a 502 from a proxy", answer(502, "Bad gateway", { marked: false }).fetch],
-    ["a body that isn't JSON", answer(202, "{").fetch],
     ["a timeout", failing(timeout)],
-    ["a network error", failing(networkError)],
   ])("reads %s as unknown", async (_name, fetch) => {
     expect(await deleteMessage(key, 17, fetch)).toEqual({
       kind: "unavailable",
@@ -3858,18 +3638,11 @@ describe("reading an operation's progress", () => {
   // same key instead of claiming an outcome.
   test.each([
     [
-      "a 404 from a proxy",
-      answer(404, { error: "unknown_operation" }, { marked: false }).fetch,
-    ],
-    [
       "a marked 404 for another reason",
       answer(404, { error: "not_found" }).fetch,
     ],
     ["a marked 500", answer(500, { error: "internal_error" }).fetch],
-    ["a 502 from a proxy", answer(502, "Bad gateway", { marked: false }).fetch],
-    ["an unmarked snapshot", answer(200, deleting, { marked: false }).fetch],
     ["a 202 instead of 200", answer(202, deleting).fetch],
-    ["a body that isn't JSON", answer(200, "{").fetch],
     [
       "another key",
       answer(200, { ...deleting, id: "other-key-0123456789" }).fetch,
@@ -3894,7 +3667,6 @@ describe("reading an operation's progress", () => {
     ],
     ["an unknown action", answer(200, { ...deleting, action: "erase" }).fetch],
     ["a timeout", failing(timeout)],
-    ["a network error", failing(networkError)],
   ])("reads %s as unavailable", async (_name, fetch) => {
     expect(await problemOperation(key, undefined, fetch)).toEqual({
       kind: "unavailable",

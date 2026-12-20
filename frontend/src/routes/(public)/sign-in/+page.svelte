@@ -3,7 +3,7 @@
   import { page } from "$app/state";
 
   import { signIn, type SignInResult } from "#lib/api.js";
-  import Standalone from "#lib/components/Standalone.svelte";
+  import Logo from "#lib/components/Logo.svelte";
   import { safeNext, showsSessionEnded } from "#lib/session.js";
 
   type Problem = Exclude<SignInResult["kind"], "ok">;
@@ -58,78 +58,117 @@
   <title>Sign in · MailArkiv</title>
 </svelte:head>
 
-<Standalone title="Sign in">
-  {#if ended || !secure}
-    <div class="notices">
-      {#if ended}
-        <p class="notice">Your session ended. Sign in again to continue.</p>
-      {/if}
-      {#if !secure}
-        <p class="notice problem">
-          This address uses plain HTTP, so the browser won't keep the sign-in.
-          Open MailArkiv over HTTPS, or on this machine at localhost.
-        </p>
-      {/if}
+<main>
+  <div class="column">
+    <div class="head">
+      <Logo stacked />
+      <!-- The logo heads the page. Shown under it, the title read as a
+           tagline, so it's for screen readers. -->
+      <h1 class="visually-hidden">Sign in</h1>
     </div>
-  {/if}
 
-  <form onsubmit={submit} novalidate>
-    <label class="field">
-      <span>Email address</span>
-      <input
-        type="email"
-        name="email"
-        autocomplete="username"
-        spellcheck="false"
-        aria-invalid={invalid}
-        aria-describedby={invalid ? "sign-in-problem" : undefined}
-        bind:value={email}
-      />
-    </label>
-    <label class="field">
-      <span>Password</span>
-      <input
-        type="password"
-        name="password"
-        autocomplete="current-password"
-        aria-invalid={invalid}
-        aria-describedby={invalid ? "sign-in-problem" : undefined}
-        bind:value={password}
-      />
-    </label>
-    <!-- aria-disabled, not disabled, so focus stays on the button. -->
-    <button
-      class="button large primary"
-      type="submit"
-      aria-disabled={busy ? "true" : undefined}
-    >
-      {busy ? "Signing in…" : "Sign in"}
-    </button>
-    <p id="sign-in-problem" class="problem" role="status">
-      {problem === null ? "" : PROBLEMS[problem]}
-    </p>
-  </form>
-</Standalone>
+    {#if ended || !secure}
+      <div class="notices">
+        {#if ended}
+          <p class="notice">Your session ended. Sign in again to continue.</p>
+        {/if}
+        {#if !secure}
+          <p class="notice problem">
+            This address uses plain HTTP, so the browser won't keep the sign-in.
+            Open MailArkiv over HTTPS, or on this machine at localhost.
+          </p>
+        {/if}
+      </div>
+    {/if}
+
+    <form onsubmit={submit} novalidate>
+      <label class="field">
+        <span>Email address</span>
+        <input
+          type="email"
+          name="email"
+          autocomplete="username"
+          spellcheck="false"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? "sign-in-problem" : undefined}
+          bind:value={email}
+        />
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input
+          type="password"
+          name="password"
+          autocomplete="current-password"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? "sign-in-problem" : undefined}
+          bind:value={password}
+        />
+      </label>
+      <!-- aria-disabled, not disabled, so focus stays on the button. -->
+      <button
+        class="button large primary"
+        type="submit"
+        aria-disabled={busy ? "true" : undefined}
+      >
+        {busy ? "Signing in…" : "Sign in"}
+      </button>
+      <p id="sign-in-problem" class="problem" role="status">
+        {problem === null ? "" : PROBLEMS[problem]}
+      </p>
+    </form>
+  </div>
+</main>
 
 <style>
+  /* Centred across and set a fifth of the way down, not centred vertically,
+     so a line added below, such as an error, doesn't move the fields. */
+  main {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    min-height: 100dvh;
+    padding: max(var(--space-32), 20vh) var(--space-16) var(--space-32);
+    background: var(--panel);
+  }
+
+  /* The same, on whole pixels, so the logo's tile and grip stay sharp at 1x.
+     Centring by justify-items put the column at x.5 in a window of odd
+     width, and 20vh put it at y.59 in one 803 px tall. */
+  @supports (width: round(1.5px, 1px)) {
+    main {
+      justify-items: stretch;
+      padding-top: max(var(--space-32), round(20vh, 1px));
+      padding-inline: max(
+        var(--space-16),
+        round(down, (100% - var(--form-width)) / 2, 1px)
+      );
+    }
+  }
+
+  .column {
+    display: grid;
+    gap: var(--space-20);
+    width: 100%;
+    max-width: var(--form-width);
+  }
+
+  /* The logo sits centred over the column, 32 px above the content. The
+     content keeps its left edge, so labels and fields line up. */
+  .head {
+    display: grid;
+    justify-items: center;
+    margin-bottom: var(--space-12);
+  }
+
   .notices {
     display: grid;
     gap: var(--space-8);
   }
 
-  /* On --fill-1, like the import box, so it reads as a message and not as part
-     of the form. The transparent border is the edge in forced colours. */
   .notice {
     padding: var(--space-8) var(--space-12);
-    border: 1px solid transparent;
-    border-radius: var(--radius-medium);
-    background: var(--fill-1);
-    color: var(--text-2);
     text-wrap: pretty;
-  }
-
-  .notice.problem {
-    color: var(--state-bad-text);
   }
 
   form {

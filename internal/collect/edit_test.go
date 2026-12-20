@@ -222,8 +222,7 @@ func TestSavedPasswordClearsUnreadable(t *testing.T) {
 
 	// Without a password, nothing can sign in to check a new port.
 	_, err := m.collector.Edit(ctx, id, EditInput{MailboxChange: MailboxChange{Port: new(int64(143))}})
-	var invalid *InvalidFieldsError
-	if !errors.As(err, &invalid) || !slices.Equal(invalid.Fields, []string{"password"}) {
+	if invalid, ok := errors.AsType[*InvalidFieldsError](err); !ok || !slices.Equal(invalid.Fields, []string{"password"}) {
 		t.Errorf("Edit of the port = %v, want invalid password", err)
 	}
 
@@ -294,8 +293,7 @@ func TestEditRefusesHostAndUserName(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := collector.Edit(ctx, id, tt.in)
-			var invalid *InvalidFieldsError
-			if !errors.As(err, &invalid) || !slices.Equal(invalid.Fields, tt.want) {
+			if invalid, ok := errors.AsType[*InvalidFieldsError](err); !ok || !slices.Equal(invalid.Fields, tt.want) {
 				t.Errorf("Edit = %v, want invalid %v", err, tt.want)
 			}
 			if got := f.get(t, collector, id).Name; got != "Anna" {

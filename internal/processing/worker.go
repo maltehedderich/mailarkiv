@@ -46,18 +46,8 @@ type readAnswer struct {
 // viewAnswer describes the bodies for the message view. Each is nil when the
 // message lacks that body.
 type viewAnswer struct {
-	HTML *htmlFlags `json:"html"`
-	Text *textFlags `json:"text"`
-}
-
-type htmlFlags struct {
-	Truncated             bool `json:"truncated"`
-	RemoteImages          bool `json:"remote_images"`
-	EmbeddedImagesLeftOut bool `json:"embedded_images_left_out"`
-}
-
-type textFlags struct {
-	Truncated bool `json:"truncated"`
+	HTML *HTMLBody `json:"html"`
+	Text *TextBody `json:"text"`
 }
 
 // bodyAnswer is a worker's answer to "html" and "text". Body is nil when the
@@ -152,14 +142,14 @@ func read(original []byte, withText, withView bool) readAnswer {
 	if withView {
 		answer.View = &viewAnswer{}
 		if preview != nil {
-			answer.View.HTML = &htmlFlags{
+			answer.View.HTML = &HTMLBody{
 				Truncated:             message.HTML.Truncated,
 				RemoteImages:          preview.RemoteImages,
 				EmbeddedImagesLeftOut: preview.EmbeddedImagesLeftOut,
 			}
 		}
 		if message.Plain != nil {
-			answer.View.Text = &textFlags{Truncated: message.Plain.Truncated}
+			answer.View.Text = &TextBody{Truncated: message.Plain.Truncated}
 		}
 	}
 	answer.Message.Plain, answer.Message.HTML = nil, nil

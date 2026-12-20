@@ -4,6 +4,7 @@ import type {
   SourceProblemCategory,
   SourceState,
 } from "#lib/api.js";
+import { formatCount } from "#lib/format/count.js";
 
 /** A state dot's colour role. Neutral uses `--text-4`. */
 export type Tone = "ok" | "warn" | "bad" | "neutral";
@@ -35,8 +36,6 @@ export const SECURITY_WORDS: Record<Security, string> = {
   starttls: "STARTTLS",
 };
 
-const numbers = new Intl.NumberFormat("en-US");
-
 /** Names each count above zero, or returns null when there are none. */
 export function problemSummary(problems: ProblemCounts): string | null {
   const parts = [
@@ -59,7 +58,7 @@ function counted(
   what: string,
 ): string | null {
   if (count === 0) return null;
-  return `${numbers.format(count)} ${count === 1 ? one : many} ${what}`;
+  return `${formatCount(count)} ${count === 1 ? one : many} ${what}`;
 }
 
 /**

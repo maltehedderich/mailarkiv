@@ -4,16 +4,16 @@ import {
   type SearchQuery,
   type SearchResult,
 } from "#lib/api.js";
+import { formatCount } from "#lib/format/count.js";
 import { formatTimeToday } from "#lib/format/time.js";
 import { CATEGORIES } from "#lib/status/categories.js";
 
 import { hasTerms } from "./form.js";
 
-const counts = new Intl.NumberFormat("en-US");
 const lists = new Intl.ListFormat("en-US", { type: "conjunction" });
 
 function plural(count: number, one: string, many: string): string {
-  return `${counts.format(count)} ${count === 1 ? one : many}`;
+  return `${formatCount(count)} ${count === 1 ? one : many}`;
 }
 
 /** How a search went: what happened, then any notes and next steps. */
@@ -66,7 +66,7 @@ function filtersUsed(query: SearchQuery): string[] {
  * sheet's Next says the same where it stops.
  */
 export function reachNote(reach: number): string {
-  return `Only the first ${counts.format(reach)} can be shown. Add words or filters to narrow the search.`;
+  return `Only the first ${formatCount(reach)} can be shown. Add words or filters to narrow the search.`;
 }
 
 /**
@@ -97,7 +97,7 @@ export function searchOutcome(
         notes.push(
           notIncluded === 1
             ? "1 message can't be searched yet, because processing or indexing hasn't reached it."
-            : `${counts.format(notIncluded)} messages can't be searched yet, because processing or indexing hasn't reached them.`,
+            : `${formatCount(notIncluded)} messages can't be searched yet, because processing or indexing hasn't reached them.`,
         );
       }
       if (reach !== null && total > reach) notes.push(reachNote(reach));
@@ -155,7 +155,7 @@ export function searchOutcome(
       return reach === null
         ? DID_NOT_FINISH
         : {
-            what: `Search shows at most the first ${counts.format(reach)} results.`,
+            what: `Search shows at most the first ${formatCount(reach)} results.`,
             next: "Add words or filters.",
           };
     default:

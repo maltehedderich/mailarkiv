@@ -1,15 +1,23 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // traceCall is one traced syscall: its name, the path it acts on, and for a
@@ -89,13 +97,8 @@ func traceImport(t *testing.T, content []byte, seed func(dataDir string)) (strin
 	server := startProcess(t, cmd)
 
 	cookie := signInOverHTTP(t, server.baseURL, adminAddress)
-	response, body := postImport(t, server.baseURL, cookie, content)
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("import = %d %s, want 201", response.StatusCode, body)
-	}
-	if code := server.stop(syscall.SIGTERM); code != 0 {
-		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
-	}
+	server.importMail(cookie, content)
+	stopServer(t, server)
 
 	read, err := os.ReadFile(traceFile)
 	if err != nil {
@@ -164,7 +167,7 @@ func durableAfterBlob(dataDir, hash string) []traceStep {
 func TestCaptureSyscallOrder(t *testing.T) {
 	t.Run("new bytes", func(t *testing.T) {
 		content := []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Traced\r\n\r\nBody.\r\n")
-		hash := contentHash(content)
+		hash := testutil.SHA256Hex(content)
 
 		dataDir, calls := traceImport(t, content, nil)
 
@@ -180,7 +183,7 @@ func TestCaptureSyscallOrder(t *testing.T) {
 	// entry that depends on it commits, capture must make it durable.
 	t.Run("reused blob", func(t *testing.T) {
 		content := []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Reused\r\n\r\nBody.\r\n")
-		hash := contentHash(content)
+		hash := testutil.SHA256Hex(content)
 
 		dataDir, calls := traceImport(t, content, func(dataDir string) { seedBlob(t, dataDir, content) })
 
@@ -214,4 +217,320 @@ func describe(calls []traceCall) string {
 		fmt.Fprintf(&out, "%5d %s %s %.20q\n", c.line, c.name, c.path, c.data)
 	}
 	return out.String()
+}
+
+// The report reaches stdout only after the original, its directory entries,
+// and the catalog commit are on disk.
+func TestImportSyscallOrder(t *testing.T) {
+	stracePath, err := exec.LookPath("strace")
+	if err != nil {
+		t.Fatalf("this test needs strace: %v", err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(root, "data")
+	createAdmin(t, dataDir)
+	content := []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Traced import\r\n\r\nBody.\r\n")
+	archivePath := filepath.Join(root, "traced.tar.gz")
+	if err := os.WriteFile(archivePath, testutil.NewTar(t).File("traced.eml", content).GzipBytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	traceFile := filepath.Join(root, "trace")
+	stdoutPath := filepath.Join(root, "stdout")
+	stdout, err := os.Create(stdoutPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, stracePath, "-f", "-y", "-s", "256",
+		"-e", "trace=fsync,fdatasync,rename,renameat,renameat2,write",
+		"-o", traceFile,
+		serverBinary, "import", "--data-dir", dataDir, "--source", importLabel, archivePath)
+	cmd.Stdout = stdout
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("the traced import: %v\n%s", err, stderr.String())
+	}
+
+	read, err := os.ReadFile(traceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := parseTrace(string(read))
+	blob := blobPath(dataDir, testutil.SHA256Hex(content))
+	leaf := filepath.Dir(blob)
+	assertTraceOrder(t, calls, []traceStep{
+		tempFileSync(dataDir),
+		{"rename to blobs/ab/cd/<hash>", func(c traceCall) bool { return isRename(c) && c.path == blob }, true},
+		{"fsync of blobs/ab/cd", syncOf(leaf), true},
+		{"fsync of blobs/ab", syncOf(filepath.Dir(leaf)), true},
+		{"fsync of blobs", syncOf(filepath.Join(dataDir, "blobs")), true},
+		{"fsync of the data dir", syncOf(dataDir), false},
+		{"fsync of catalog.db-wal", syncOf(filepath.Join(dataDir, "catalog.db-wal")), false},
+		{"write of the report to stdout", func(c traceCall) bool {
+			return c.name == "write" && c.path == stdoutPath && strings.HasPrefix(c.data, "Imported:")
+		}, true},
+	})
+	if report, err := os.ReadFile(stdoutPath); err != nil || string(report) != counts(1, 0, 0) {
+		t.Errorf("stdout = %q, %v; want %q", report, err, counts(1, 0, 0))
+	}
+}
+
+// Parse workers that hang never hold up capture. Imports and a sync still
+// store their messages, which wait unprocessed, and SIGTERM ends the server
+// and its hung workers inside the grace period.
+func TestHungWorkers(t *testing.T) {
+	double, caFile := newProcessDouble(t)
+	received := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
+	collected := []byte("From: ben@example.test\r\nSubject: Abgeholt\r\n\r\nAus dem Postfach\r\n")
+	if _, err := double.AddMessage("INBOX", collected, received); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	keyPath := createKey(t, dataDir)
+	createAdmin(t, dataDir)
+	server := startServerWith(t, serverOpts{
+		dataDir: dataDir,
+		keyFile: keyPath,
+		caFile:  caFile,
+		faults:  "parse-worker=hang",
+	})
+	token := signInOverHTTP(t, server.baseURL, adminAddress)
+
+	imported := server.importMail(token, plainFixture(t, "html-only.eml"))
+	source := server.addSource(token, sourceRequest(t, double, "INBOX"))
+	if sync := server.waitForSuccessAfter(token, source, ""); sync.LastSuccess.Archived != 1 {
+		t.Fatalf("the sync archived %d, want 1", sync.LastSuccess.Archived)
+	}
+
+	// A working worker reads either message in milliseconds, so after a
+	// second only a hang leaves them waiting.
+	time.Sleep(time.Second)
+	items, total := server.messages(token)
+	if total != 2 {
+		t.Fatalf("the list holds %d messages, want 2", total)
+	}
+	for _, item := range items {
+		if item.Processing != "not_processed" {
+			t.Errorf("message %d is %s, want not_processed", item.ID, item.Processing)
+		}
+	}
+	if items[0].ID != imported && items[1].ID != imported {
+		t.Errorf("the list %+v lacks the imported message %d", items, imported)
+	}
+
+	children := childProcesses(t, server.cmd.Process.Pid)
+	workers := 0
+	for _, child := range children {
+		if len(child.args) == 2 && child.args[1] == "parse-worker" {
+			workers++
+		}
+	}
+	// Two for processing and two for the message view.
+	if workers != 4 {
+		t.Fatalf("the server's children are %+v, want four parse workers", children)
+	}
+
+	started := time.Now()
+	code := server.stop(syscall.SIGTERM)
+	elapsed := time.Since(started)
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0:\n%s", code, server.stderr())
+	}
+	if elapsed > shutdownLimit {
+		t.Errorf("the server took %s to exit, want at most %s", elapsed, shutdownLimit)
+	}
+	for _, child := range children {
+		if isAlive(child.pid) {
+			t.Errorf("child %d %v still runs after the server exited", child.pid, child.args)
+		}
+	}
+}
+
+// parse-worker is for the server alone. Started from a terminal, it refuses,
+// and the usage text doesn't name it.
+func TestParseWorkerRefusesATerminal(t *testing.T) {
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptmx.Close()
+	if err := unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	number, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := os.OpenFile("/dev/pts/"+strconv.Itoa(number), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer terminal.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, serverBinary, "parse-worker")
+	cmd.Stdin = terminal
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		t.Fatal("parse-worker on a terminal didn't exit")
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != exitBadArgs {
+		t.Errorf("parse-worker on a terminal: %v, want exit %d", err, exitBadArgs)
+	}
+	if stderr.String() != usage {
+		t.Errorf("stderr = %q, want the usage text", stderr.String())
+	}
+	if strings.Contains(usage, "parse-worker") {
+		t.Error("the usage text names parse-worker")
+	}
+}
+
+// The search process talks to the server only through its standard input and
+// output, so it holds no socket another host account could connect to. Every
+// file it has open is a pipe, /dev/null, or a file in the data directory.
+func TestSearchProcessHasNoAddress(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	server := startServer(t, dataDir)
+	token := signInOverHTTP(t, server.baseURL, adminAddress)
+	server.importMail(token, plainFixture(t, "html-only.eml"))
+	// A search that finds the message means the index is open and has
+	// committed, so the process holds every file it keeps.
+	server.waitForSearch(token, "quartals")
+
+	resolved, err := filepath.EvalSymlinks(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fdDir := filepath.Join("/proc", strconv.Itoa(server.searchProcess()), "fd")
+	entries, err := os.ReadDir(fdDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("%s lists no open files", fdDir)
+	}
+	for _, entry := range entries {
+		target, err := os.Readlink(filepath.Join(fdDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case strings.HasPrefix(target, "pipe:"), target == "/dev/null":
+		case target == resolved, strings.HasPrefix(target, resolved+"/"):
+		default:
+			t.Errorf("descriptor %s is %s, want a pipe, /dev/null, or a file under %s", entry.Name(), target, resolved)
+		}
+	}
+}
+
+// SIGTERM ends the search process and the parse workers inside the grace
+// period, and the server leaves no child process behind.
+func TestShutdownWithSearchRunning(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	server := startServer(t, dataDir)
+	token := signInOverHTTP(t, server.baseURL, adminAddress)
+	server.importMail(token, plainFixture(t, "html-only.eml"))
+	server.waitForSearch(token, "quartals")
+
+	children := childProcesses(t, server.cmd.Process.Pid)
+	workers, searchProcesses := 0, 0
+	for _, child := range children {
+		switch {
+		case len(child.args) == 2 && filepath.Base(child.args[0]) == "mailarkiv" && child.args[1] == "parse-worker":
+			workers++
+		case len(child.args) == 1 && filepath.Base(child.args[0]) == "mailarkiv-search":
+			searchProcesses++
+		}
+	}
+	// Two parse workers for processing and two for the message view.
+	if len(children) != 5 || workers != 4 || searchProcesses != 1 {
+		t.Fatalf("the server's children are %+v, want four parse workers and one search process", children)
+	}
+
+	started := time.Now()
+	code := server.stop(syscall.SIGTERM)
+	elapsed := time.Since(started)
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0:\n%s", code, server.stderr())
+	}
+	if elapsed > shutdownLimit {
+		t.Errorf("the server took %s to exit, want at most %s", elapsed, shutdownLimit)
+	}
+	for _, child := range children {
+		if isAlive(child.pid) {
+			t.Errorf("child %d %v still runs after the server exited", child.pid, child.args)
+		}
+	}
+}
+
+// searchProcess is the server's running search process, found once it runs.
+func (p *serverProcess) searchProcess() int {
+	p.t.Helper()
+	deadline := time.Now().Add(processTimeout)
+	for {
+		for _, child := range childProcesses(p.t, p.cmd.Process.Pid) {
+			if filepath.Base(child.args[0]) == "mailarkiv-search" {
+				return child.pid
+			}
+		}
+		if time.Now().After(deadline) {
+			p.t.Fatalf("no search process within %s", processTimeout)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// childProcess is a process whose parent was the server.
+type childProcess struct {
+	pid  int
+	args []string
+}
+
+// childProcesses lists pid's children from /proc.
+func childProcesses(t *testing.T, pid int) []childProcess {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var children []childProcess
+	for _, entry := range entries {
+		child, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		stat, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
+		if err != nil {
+			continue // It has exited.
+		}
+		// The name in parentheses can hold spaces, so the fields start after
+		// its last ')': state, then the parent's ID.
+		fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+		if len(fields) < 2 || fields[1] != strconv.Itoa(pid) {
+			continue
+		}
+		cmdline, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
+		if err != nil {
+			continue
+		}
+		children = append(children, childProcess{pid: child, args: strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")})
+	}
+	return children
+}
+
+// isAlive reports whether pid names a process, a zombie included.
+func isAlive(pid int) bool {
+	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }

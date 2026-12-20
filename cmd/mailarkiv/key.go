@@ -31,12 +31,11 @@ func key(args []string) int {
 	if len(args) == 0 || args[0] != "create" {
 		return badArgs()
 	}
-	flags := flag.NewFlagSet("key create", flag.ContinueOnError)
-	flags.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	flags := newFlagSet("key create")
 	dataDir := flags.String("data-dir", "", "")
 	toStdout := flags.Bool("stdout", false, "")
 	if err := flags.Parse(args[1:]); err != nil {
-		return exitBadArgs
+		return badArgs()
 	}
 	dataDirSet := false
 	flags.Visit(func(f *flag.Flag) {

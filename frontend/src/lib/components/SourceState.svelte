@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Source } from "#lib/api.js";
+  import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { stateTone } from "#lib/sources/describe.js";
   import { CATEGORY_WORDS, STATE_WORDS } from "#lib/sources/words.js";
@@ -23,8 +24,6 @@
     aligned?: boolean;
   } = $props();
 
-  const numbers = new Intl.NumberFormat("en-US");
-
   const failure = $derived(
     source.failure === null ? null : CATEGORY_WORDS[source.failure.category],
   );
@@ -40,8 +39,8 @@
         {#if source.progress.found === 0}
           Checking for new messages
         {:else}
-          Archived {numbers.format(source.progress.archived)} of
-          {numbers.format(source.progress.found)} found
+          Archived {formatCount(source.progress.archived)} of
+          {formatCount(source.progress.found)} found
         {/if}
       </span>
     {:else if source.state === "waiting" && source.nextSyncAt !== null}

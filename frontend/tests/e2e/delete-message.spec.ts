@@ -1,22 +1,23 @@
-import { createHash } from "node:crypto";
 import { chmod, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import {
+  blobPath,
+  EMAIL,
+  expectNoSidewaysScroll,
+  hold,
+  PASSWORD,
+  signIn,
+  tabTo,
+} from "./support/app";
 import { importRead, readMail } from "./support/archive";
 import {
   startServer,
   type ServerOptions,
   type TestServer,
 } from "./support/server";
-import {
-  EMAIL,
-  PASSWORD,
-  expectNoSidewaysScroll,
-  signIn,
-  tabTo,
-} from "./support/sources";
 import { messageSheet, settledSheet } from "./support/view";
 
 // The message sheet deletes the one message it shows, whatever its state,
@@ -229,9 +230,12 @@ test("deletes messages whose preview fails, named from their capture", async ({
     { name: "missing.eml", content: ERASE },
     { name: "damaged.eml", content: KEEP },
   ]);
-  await rm(blobPath(ERASE));
-  await rm(blobPath(KEEP));
-  await writeFile(blobPath(KEEP), Buffer.from("not the archived bytes\r\n"));
+  await rm(blobPath(server, ERASE));
+  await rm(blobPath(server, KEEP));
+  await writeFile(
+    blobPath(server, KEEP),
+    Buffer.from("not the archived bytes\r\n"),
+  );
 
   // A direct link over Processing problems, where neither has a row.
   for (const [name, content] of [
@@ -313,18 +317,6 @@ test("the confirmation stays with the message it names", async ({ page }) => {
   await expect(list(page).getByRole("listitem")).toHaveCount(2);
 });
 
-/** Where the server stores the original with these bytes. */
-function blobPath(content: Buffer): string {
-  const hash = createHash("sha256").update(content).digest("hex");
-  return join(
-    server.dataDir,
-    "blobs",
-    hash.slice(0, 2),
-    hash.slice(2, 4),
-    hash,
-  );
-}
-
 /** The tab's deletion notification, in whichever live region shows it. */
 function notification(page: Page): Locator {
   return page
@@ -345,17 +337,6 @@ function readKeys(page: Page): Set<string> {
     if (request.method() === "GET" && match !== null) keys.add(match[1]);
   });
   return keys;
-}
-
-/** Holds the requests that match until the returned function is called. */
-async function hold(page: Page, url: string): Promise<() => void> {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route(url, async (route) => {
-    await held;
-    await route.continue();
-  });
-  return release;
 }
 
 function processing(page: Page): Locator {
@@ -401,7 +382,7 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
     await route.fetch();
     await route.abort();
   });
-  const release = await hold(page, "**/api/operations/*");
+  const { release } = await hold(page, "**/api/operations/*");
   await sheet.getByRole("button", { name: "Delete", exact: true }).click();
   await confirmation(page)
     .getByRole("button", { name: "Permanently delete" })
@@ -483,7 +464,7 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
   await expect(said).not.toContainText("Erase me");
 
   // The original's folder is read-only, so storage cleanup fails and waits.
-  const folder = dirname(blobPath(ERASE));
+  const folder = dirname(blobPath(server, ERASE));
   await chmod(folder, 0o500);
   try {
     await server.restart({ searchFaults: "" });
@@ -522,7 +503,7 @@ test("deletes by keyboard at 360 px from a direct link whose preview failed", as
     { name: "erase.eml", content: ERASE },
     { name: "keep.eml", content: KEEP },
   ]);
-  await rm(blobPath(ERASE));
+  await rm(blobPath(server, ERASE));
   await page.goto(`${server.origin}/?open=${ids.get("erase.eml")}`);
   const sheet = messageSheet(page);
   await settledSheet(sheet);

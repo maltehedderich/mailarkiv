@@ -53,6 +53,19 @@ const RIGHT_TO_LEFT =
 
 const clusters = new Intl.Segmenter("en", { granularity: "grapheme" });
 
+export type DisplayName =
+  | { kind: "missing"; text: "(no file name)" }
+  | ({ kind: "name" } & DisplayText);
+
+/** Formats an untrusted file name, showing "(no file name)" when absent or empty. */
+export function displayName(name: string | null): DisplayName {
+  // An empty name, which only a direct request can store, has nothing to show.
+  if (name === null || name === "") {
+    return { kind: "missing", text: "(no file name)" };
+  }
+  return { kind: "name", ...displayText(name) };
+}
+
 export function displayText(value: string): DisplayText {
   // Cut between clusters, so no symbol is split across the two halves.
   const segments = segment(value);

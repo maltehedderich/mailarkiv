@@ -3,14 +3,13 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { openMessages, PASSWORD } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import { messageSheet, openHistory } from "./support/view";
-import { openMessages } from "./support/views";
 
 // Sign in, import one synthetic file, see it listed, and download the same
 // bytes. No request on the way leaves the server's origin.
 
-const PASSWORD = "correct horse battery";
 const MISMATCH = "That email address and password don't match.";
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",

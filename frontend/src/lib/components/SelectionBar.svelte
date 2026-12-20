@@ -3,6 +3,7 @@
   import { page } from "$app/state";
 
   import { exportMessages } from "#lib/export/follow.js";
+  import { formatCount } from "#lib/format/count.js";
   import { formatSize } from "#lib/format/size.js";
   import { selection } from "#lib/selection/selection.svelte.js";
   import { signInPath } from "#lib/session.js";
@@ -20,7 +21,6 @@
     oncleared: () => void;
   } = $props();
 
-  const numbers = new Intl.NumberFormat("en-US");
   let starting = $state(false);
 
   function clear() {
@@ -47,7 +47,7 @@
       {#if selection.count === 0}
         No messages selected
       {:else}
-        <strong>{numbers.format(selection.count)} selected</strong>
+        <strong>{formatCount(selection.count)} selected</strong>
         <span class="size">{formatSize(selection.totalSize)}</span>
       {/if}
     </p>
@@ -63,7 +63,7 @@
       Clear
     </button>
     <button
-      class="button export"
+      class="button swap"
       class:primary={selection.count > 0}
       type="button"
       disabled={selection.count === 0}
@@ -149,21 +149,6 @@
     color: var(--text-3);
     font-size: var(--size-label);
     font-variant-numeric: tabular-nums;
-  }
-
-  /* Both labels share one cell and the unused one is hidden, so Export is as
-     wide as "Starting…" and Clear never moves. */
-  .export {
-    display: inline-grid;
-    place-items: center;
-  }
-
-  .export > span {
-    grid-area: 1 / 1;
-  }
-
-  .export > .unused {
-    visibility: hidden;
   }
 
   @media (max-width: 960px) {

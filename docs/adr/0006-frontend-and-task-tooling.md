@@ -34,7 +34,7 @@ All of this runs at build or check time. The binary holds only the built output,
 
 ADR 0004 lists the font and icon packages.
 
-**The `deepmerge` exception:** `deepmerge` 4.3.1 stays in the build, with low-severity report GHSA-gcqx-w48m-w2h4, and `mise run audit` ignores that one ID. The report covers `>=4.2.0 <=4.3.1` and lists no patched version, and 4.3.1 is the newest release. `@sveltejs/vite-plugin-svelte` requires `^4.3.1` and calls it only to merge our own Vite plugin options at build time. A search of the build output found no `deepmerge` code. The plan's [Complexity Tracking](../../specs/001-import-browse-retrieve/plan.md#complexity-tracking) records this as an exception to constitution principle IV.
+**The `deepmerge` exception:** `deepmerge` 4.3.1 stays in the build, with low-severity report GHSA-gcqx-w48m-w2h4, and `mise run audit` ignores that one ID. The report covers `>=4.2.0 <=4.3.1` and lists no patched version, and 4.3.1 is the newest release. `@sveltejs/vite-plugin-svelte` requires `^4.3.1` and calls it only to merge our own Vite plugin options at build time. A search of the build output found no `deepmerge` code. This ADR and the comment on the `audit` task in `mise.toml` record this as an exception to constitution principle IV.
 
 We rejected:
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // A chosen folder that the server refuses to open is marked unavailable at
@@ -63,7 +64,7 @@ func TestFolderUnavailable(t *testing.T) {
 	waitForSuccess(t, collector, id, f.clock)
 	f.assertLogged(t, "folder unavailable", 2, unavailable)
 	assertUnavailableSince(t, f, collector, id, nil)
-	if got := f.listed(t); !slices.Contains(got, hashOf(again[0].body)) {
+	if got := f.listed(t); !slices.Contains(got, testutil.SHA256Hex(again[0].body)) {
 		t.Error("the re-created folder's message isn't listed")
 	}
 }

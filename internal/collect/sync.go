@@ -112,8 +112,7 @@ func (m message) collectedMeta() archive.CollectedMeta {
 // rising UID order, and then retries the messages waiting for it.
 func (c *Collector) collectFolder(ctx context.Context, s *session, r *runner, folder folderRow) (int, error) {
 	selected, err := s.examine(folder.name)
-	var imapErr *imap.Error
-	if errors.As(err, &imapErr) && imapErr.Type == imap.StatusResponseTypeNo {
+	if imapErr, ok := errors.AsType[*imap.Error](err); ok && imapErr.Type == imap.StatusResponseTypeNo {
 		// The sync goes on with the next folder, and tries this one again
 		// at the next sync.
 		if err := c.markUnavailable(context.WithoutCancel(ctx), folder.id); err != nil {

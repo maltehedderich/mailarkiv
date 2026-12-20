@@ -2,8 +2,8 @@
 //! it, and the two talk over its standard input and output in frames.
 //!
 //! One thread reads frames and dispatches them, one writes answers in any
-//! order, two run searches, one opens, closes, and measures indexes, one
-//! waits for maintenance merges, and one writer thread runs per open index.
+//! order, two run searches, one opens and closes indexes, one waits for
+//! maintenance merges, and one writer thread runs per open index.
 
 mod analysis;
 mod collector;
@@ -109,9 +109,6 @@ fn main() -> ExitCode {
                     delete,
                 });
             }
-            Request::Size { generation, .. } => {
-                let _ = control.send(Control::Size { id, generation });
-            }
             Request::Maintain { generation, .. } => match open_index(generation) {
                 Some(index) => index.maintain(id),
                 None => {
@@ -211,14 +208,10 @@ enum Control {
         generation: u64,
         delete: bool,
     },
-    Size {
-        id: u64,
-        generation: u64,
-    },
 }
 
-/// Opens, closes, and measures indexes, one request at a time, so a close
-/// can't pass an open of the same index.
+/// Opens and closes indexes, one request at a time, so a close can't pass an
+/// open of the same index.
 fn run_control(
     jobs: Receiver<Control>,
     indexes: &Indexes,
@@ -259,10 +252,6 @@ fn run_control(
                     _ => Answer::ok(id, Done::Empty {}),
                 }
             }
-            Control::Size { id, generation } => match index::size(generation) {
-                Ok(bytes) => Answer::ok(id, Done::Sized { bytes }),
-                Err(failure) => Answer::failed(id, failure),
-            },
         };
         if answers.send(answer.into()).is_err() {
             return;

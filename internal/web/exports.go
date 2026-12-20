@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 	"time"
 
@@ -40,8 +39,7 @@ func encodeExport(view export.View) exportJSON {
 		leftOut[i] = leftOutJSON{ID: message.MessageID, Reason: message.Reason.String()}
 	}
 	var reason *string
-	if view.Reason != nil {
-		name := view.Reason.String()
+	if name := view.Reason.String(); name != "" {
 		reason = &name
 	}
 	return exportJSON{
@@ -71,10 +69,6 @@ type exportRequest struct {
 	MessageIDs json.RawMessage `json:"message_ids"`
 }
 
-// messageIDPattern is a positive whole number with no sign, fraction,
-// exponent, or leading zero.
-var messageIDPattern = regexp.MustCompile(`^[1-9][0-9]*$`)
-
 // parseMessageIDs applies the selection's rules in a fixed order and returns
 // the IDs, or the error code of the first rule broken.
 func parseMessageIDs(raw json.RawMessage) ([]int64, string) {
@@ -90,7 +84,7 @@ func parseMessageIDs(raw json.RawMessage) ([]int64, string) {
 	}
 	ids := make([]int64, len(entries))
 	for i, entry := range entries {
-		if !messageIDPattern.Match(entry) {
+		if !positiveInt.Match(entry) {
 			return nil, "bad_message_id"
 		}
 		id, err := strconv.ParseInt(string(entry), 10, 64)
@@ -204,9 +198,7 @@ func downloadExport(s *server, w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The server's 30 second WriteTimeout started when the headers were read.
-	controller := http.NewResponseController(w)
-	if err := controller.SetWriteDeadline(time.Now().Add(export.NoProgress)); err != nil {
-		s.writeInternalError(w, r, fmt.Errorf("set the write deadline: %w", err))
+	if !s.setWriteDeadline(w, r, export.NoProgress) {
 		return
 	}
 	claimed, err := s.exports.Claim(r.PathValue("id"), signedInSession(r).Key)
@@ -220,6 +212,7 @@ func downloadExport(s *server, w http.ResponseWriter, r *http.Request) {
 	header.Set("Content-Disposition", `attachment; filename="`+claimed.FileName()+`"`)
 	w.WriteHeader(http.StatusOK)
 	// A failed flush means the client left, and the first write reports that.
+	controller := http.NewResponseController(w)
 	_ = controller.Flush()
 
 	if err := s.exports.Send(r.Context(), claimed, exportConn{body: w, controller: controller}); err != nil {

@@ -98,8 +98,8 @@ func assertFailure(t *testing.T, session *session, err error, category Category,
 		session.close()
 		t.Fatal("signed in")
 	}
-	var failed *failure
-	if !errors.As(err, &failed) {
+	failed, ok := errors.AsType[*failure](err)
+	if !ok {
 		t.Fatalf("error = %v, want a failure", err)
 	}
 	if failed.category != category {

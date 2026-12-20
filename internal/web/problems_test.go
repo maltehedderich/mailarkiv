@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 func text(s string) *string { return &s }
@@ -18,7 +19,7 @@ func text(s string) *string { return &s }
 // list's order.
 func TestListProcessingProblems(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -54,7 +55,7 @@ func TestListProcessingProblems(t *testing.T) {
 			`"list_date":"2026-11-02T08:14:55.000Z","list_date_is_archive_time":false,`+
 			`"sender":{"name":"Anna Schmidt","address":"anna@example.com","more":2},"subject":"Teilweise",`+
 			`"has_attachments":true,"observation_count":1,"latest":%s}`,
-			partlyID, hashOf(partly), len(partly), importEntry(testTime, "admin@example.test", `"teilweise.eml"`)) +
+			partlyID, testutil.SHA256Hex(partly), len(partly), importEntry(testTime, "admin@example.test", `"teilweise.eml"`)) +
 		`],"page":1,"page_size":50,"total":2}`
 
 	for _, tt := range []struct {
@@ -80,7 +81,7 @@ func TestListProcessingProblems(t *testing.T) {
 }
 
 func TestProblemOperations(t *testing.T) {
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	id := h.importMail(t, session, mail("Broken"), "broken.eml")
@@ -100,8 +101,8 @@ func TestProblemOperations(t *testing.T) {
 	post("delete", 409, id)
 	h.fetchExport(t, session, started)
 	body := post("delete", 202, id)
-	var op archive.Operation
-	if err := json.Unmarshal([]byte(body), &op); err != nil || op.ID == "" || op.Total != 1 || op.Action != archive.Delete {
+	var op operationJSON
+	if err := json.Unmarshal([]byte(body), &op); err != nil || op.ID == "" || op.Total != 1 || op.Action != string(archive.Delete) {
 		t.Fatal(body)
 	}
 	res, snapshot := h.do(t, http.MethodGet, "/api/operations/"+op.ID, session)
@@ -111,7 +112,7 @@ func TestProblemOperations(t *testing.T) {
 
 func TestOperationProgress(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "other@example.test")
 	owner := h.signIn(t, "admin@example.test")

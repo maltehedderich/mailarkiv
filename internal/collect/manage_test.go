@@ -10,6 +10,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // managed is a fixture whose collector waits on the fake clock, with a
@@ -79,7 +80,7 @@ func (f *fixture) collectionEntries(t *testing.T, body []byte) []archive.Collect
 		t.Fatal(err)
 	}
 	for _, item := range page.Items {
-		if item.ContentHash != hashOf(body) {
+		if item.ContentHash != testutil.SHA256Hex(body) {
 			continue
 		}
 		history, err := f.archive.History(context.Background(), item.ID)
@@ -657,7 +658,7 @@ func TestRemoveSource(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("entries = %+v, want one", entries)
 	}
-	labels, err := NewLabeler(m.db).Labels(ctx, []int64{entries[0].FolderID})
+	labels, err := m.collector.Labels(ctx, []int64{entries[0].FolderID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -720,8 +721,7 @@ func TestDuplicateSource(t *testing.T) {
 			duplicate := input
 			duplicate.Name, duplicate.Host, duplicate.UserName = "Zweite", tt.host, tt.userName
 			_, err := collector.Add(ctx, duplicate)
-			var exists *SourceExistsError
-			if !errors.As(err, &exists) || exists.ID != tt.want {
+			if exists, ok := errors.AsType[*SourceExistsError](err); !ok || exists.ID != tt.want {
 				t.Errorf("Add = %v, want source_exists with ID %d", err, tt.want)
 			}
 		})
@@ -749,8 +749,7 @@ func TestDuplicateSourceAtSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = (&Collector{deps: f.deps()}).save(context.Background(), source)
-	var exists *SourceExistsError
-	if !errors.As(err, &exists) || exists.ID != id {
+	if exists, ok := errors.AsType[*SourceExistsError](err); !ok || exists.ID != id {
 		t.Errorf("save = %v, want source_exists with ID %d", err, id)
 	}
 }

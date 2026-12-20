@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // The words each fixture's subject holds.
@@ -79,7 +80,7 @@ func (f *fixture) indexDirExists(id int64) bool {
 }
 
 func TestRebuild(t *testing.T) {
-	f := rebuildFixture(t, searchProgram(t))
+	f := rebuildFixture(t, testutil.SearchBinary(t))
 	account := f.account()
 	f.module.commitMessages = 1
 	f.runSearch()
@@ -192,7 +193,7 @@ func mapsEqual(a, b map[string][]int64) bool {
 }
 
 func TestRebuildRefusals(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	account := f.account()
 	disk := f.fakeDisk(1 * gib)
 	f.module.diskCheckEvery = 20 * time.Millisecond
@@ -251,7 +252,7 @@ func TestRebuildRefusals(t *testing.T) {
 }
 
 func TestRebuildFails(t *testing.T) {
-	program := faultsSearchProgram(t)
+	program := testutil.FaultsSearchBinary(t)
 	f := newFixture(t, program)
 	f.fastRestarts()
 	f.fastRetries()
@@ -294,7 +295,7 @@ func TestRebuildFails(t *testing.T) {
 }
 
 func TestRebuildSurvivesLowDiskAndRestarts(t *testing.T) {
-	program := faultsSearchProgram(t)
+	program := testutil.FaultsSearchBinary(t)
 	f := newFixture(t, program)
 	f.fastRestarts()
 	f.fastRetries()
@@ -310,7 +311,7 @@ func TestRebuildSurvivesLowDiskAndRestarts(t *testing.T) {
 		cmd.Env = []string{}
 		if crashing.Load() > 0 {
 			crashing.Add(-1)
-			cmd.Env = append(cmd.Env, faultsVariable+"=after-commit=exit")
+			cmd.Env = append(cmd.Env, searchFaultsEnv+"=after-commit=exit")
 		}
 		return cmd
 	}
@@ -355,7 +356,7 @@ func TestRebuildSurvivesLowDiskAndRestarts(t *testing.T) {
 }
 
 func TestSwapWithoutGap(t *testing.T) {
-	f := rebuildFixture(t, searchProgram(t))
+	f := rebuildFixture(t, testutil.SearchBinary(t))
 	account := f.account()
 	f.runSearch()
 	f.waitForIndexing(IndexingUpToDate)

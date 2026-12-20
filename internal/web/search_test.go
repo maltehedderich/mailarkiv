@@ -16,6 +16,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/search"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // searchBody is a words-only search, the way the interface sends one.
@@ -36,7 +37,7 @@ func plainFixture(t *testing.T, name string) []byte {
 
 func TestSearchFindsWords(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	report := plainFixture(t, "html-only.eml")
@@ -58,7 +59,7 @@ func TestSearchFindsWords(t *testing.T) {
 		`"list_date":"2026-11-03T10:00:00.000Z","list_date_is_archive_time":false,`+
 		`"sender":{"name":"Bernd Weber","address":"bernd@example.test","more":0},"subject":"Bericht",`+
 		`"has_attachments":false,"observation_count":1,"latest":%s}`,
-		id, hashOf(report), len(report), importEntry(testTime, "admin@example.test", `"bericht.eml"`))
+		id, testutil.SHA256Hex(report), len(report), importEntry(testTime, "admin@example.test", `"bericht.eml"`))
 	assertJSONResponse(t, response, body, http.StatusOK, `{"items":[`+row+`],"page":1,"page_size":50,"total":1,`+
 		`"not_included":0,"full_list":false,"may_be_incomplete":false}`)
 
@@ -81,7 +82,7 @@ func TestSearchFindsWords(t *testing.T) {
 
 func TestSearchBodyRules(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -158,7 +159,7 @@ func TestSearchBodyRules(t *testing.T) {
 
 func TestSearchWhileTheProgramDoesNotStart(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: filepath.Join(t.TempDir(), "mailarkiv-search")})
+	h := newHarnessWith(t, routes(), harnessOptions{search: filepath.Join(t.TempDir(), "mailarkiv-search")})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -228,7 +229,7 @@ func filtered(t *testing.T, fields map[string]any) string {
 // in 2026 are 23 and 25 hours long.
 func TestSearchFixedSet(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	ids := map[string]int64{}
@@ -380,8 +381,7 @@ func TestSearchFixedSet(t *testing.T) {
 
 func TestSearchCallLimitAnswers(t *testing.T) {
 	t.Run("a search stopped at its deadline", func(t *testing.T) {
-		t.Setenv("MAILARKIV_SEARCH_FAULTS", "during-search=fail")
-		h := newHarnessWith(t, Routes(), harnessOptions{search: faultsSearchProgram(t)})
+		h := newHarnessWith(t, routes(), harnessOptions{search: fakeSearchTimeoutProgram(t)})
 		h.createAccount(t, "admin@example.test")
 		session := h.signIn(t, "admin@example.test")
 		h.importMail(t, session, plainFixture(t, "plain-text.eml"), "plan.eml")
@@ -395,8 +395,8 @@ func TestSearchCallLimitAnswers(t *testing.T) {
 	// The search module's tests make a search pass its call limit. Only the
 	// answer to that error is the handler's, so a route gives it the error.
 	t.Run("a search that doesn't answer", func(t *testing.T) {
-		h := newHarness(t, append(Routes(),
-			Route{Method: http.MethodGet, Path: "/api/unanswered", Access: Public, Handler: func(s *server, w http.ResponseWriter, r *http.Request) {
+		h := newHarness(t, append(routes(),
+			route{method: http.MethodGet, path: "/api/unanswered", access: public, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
 				s.writeSearchError(w, r, search.ErrDidNotAnswer)
 			}},
 		))
@@ -424,7 +424,7 @@ func (h *harness) processingCounts(t *testing.T, session func(*http.Request)) ma
 // cleanup still waits, and Status counts that cleanup as pending.
 func TestSearchDuringDeletion(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), holdSearch: true})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t), holdSearch: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	kept := h.importMail(t, session, []byte("Subject: Keep\r\n\r\nquickkeep1z quickboth1z\r\n"), "keep.eml")

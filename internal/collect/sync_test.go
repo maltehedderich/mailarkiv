@@ -3,8 +3,6 @@ package collect
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"reflect"
 	"slices"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // fixtureMessage is one synthetic message on the double.
@@ -24,11 +23,6 @@ type fixtureMessage struct {
 	body     []byte
 	received time.Time
 	uid      imap.UID
-}
-
-func hashOf(body []byte) string {
-	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:])
 }
 
 // addMessages puts each message on the double and records its UID.
@@ -111,7 +105,7 @@ func TestFirstSync(t *testing.T) {
 	folders := f.folderIDs(t, added.ID)
 	byHash := map[string]fixtureMessage{}
 	for _, message := range mail {
-		byHash[hashOf(message.body)] = message
+		byHash[testutil.SHA256Hex(message.body)] = message
 	}
 	for _, item := range page.Items {
 		message, ok := byHash[item.ContentHash]
@@ -168,7 +162,7 @@ func TestFirstSync(t *testing.T) {
 		t.Errorf("last success = %d with %d archived, want %d with %d", successAt, successArchived, testNow.UnixMilli(), len(mail))
 	}
 
-	labels, err := NewLabeler(f.db).Labels(ctx, []int64{folders["INBOX"], folders["Entwürfe"]})
+	labels, err := collector.Labels(ctx, []int64{folders["INBOX"], folders["Entwürfe"]})
 	if err != nil {
 		t.Fatal(err)
 	}

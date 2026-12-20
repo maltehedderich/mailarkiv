@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // storeArchiveEntry stores content as the import command does for one entry
@@ -35,7 +36,7 @@ func archiveImportEntry(observedAt, label, archiveName, entryPath string) string
 // history. Each name comes through exactly as recorded, whatever it holds.
 func TestArchiveImportEntries(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	minute := func(n int) string { return formatTime(testNow.Add(time.Duration(n) * time.Minute)) }
@@ -70,7 +71,7 @@ func TestArchiveImportEntries(t *testing.T) {
 		response, body := h.do(t, http.MethodGet, "/api/messages/"+strconv.FormatInt(importedID, 10), session)
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(
 			`{"id":%d,"content_hash":%q,"size":%d,"observations":[%s,%s]}`,
-			importedID, hashOf(imported), len(imported),
+			importedID, testutil.SHA256Hex(imported), len(imported),
 			archiveImportEntry(minute(2), "MailArchiva", "export 2.tgz", hostilePath),
 			importEntry(minute(0), "admin@example.test", `"imported.eml"`)))
 	})

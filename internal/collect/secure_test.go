@@ -12,8 +12,8 @@ import (
 // and the server's reply, which is empty when there is none.
 func assertCheckFailed(t *testing.T, err error, category Category, reply string) {
 	t.Helper()
-	var failed *CheckFailedError
-	if !errors.As(err, &failed) {
+	failed, ok := errors.AsType[*CheckFailedError](err)
+	if !ok {
 		t.Fatalf("Add: %v, want a failed check", err)
 	}
 	if failed.Category != category {

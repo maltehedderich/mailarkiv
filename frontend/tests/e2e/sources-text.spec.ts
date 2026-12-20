@@ -1,17 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { EMAIL, expectNoSidewaysScroll, PASSWORD, signIn } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
-import {
-  connect,
-  EMAIL,
-  expectNoSidewaysScroll,
-  expectState,
-  folderChoice,
-  MAILBOX,
-  PASSWORD,
-  signIn,
-} from "./support/sources";
+import { connect, expectState, folderChoice, MAILBOX } from "./support/sources";
 import { messageSheet, openHistory } from "./support/view";
 
 // Folder names come from the mail server, so they're untrusted. Markup shows
