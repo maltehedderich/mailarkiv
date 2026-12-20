@@ -16,6 +16,6 @@ Use `modernc.org/sqlite` v1.61.1, released on 2026-10-31. Run it in WAL mode wit
 
 A test module with this driver and the other adopted libraries builds as a static binary with `CGO_ENABLED=0` on linux/amd64.
 
-`synchronous=FULL` costs write throughput. We accept that because rule 1 in `docs/ARCHITECTURE.md` promises `250` only after durable capture, and with `NORMAL` a commit can roll back after power loss.
+`synchronous=FULL` costs write throughput. We accept that because the SMTP rule in `docs/ARCHITECTURE.md` promises `250` only after durable capture, and with `NORMAL` a commit can roll back after power loss.
 
 We have not measured this driver against the C one. Revisit this decision if the sizing test shows the driver is the bottleneck.

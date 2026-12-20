@@ -8,7 +8,7 @@ Formatting slips, trailing whitespace, conflict markers, and broken YAML or TOML
 
 ## Decision
 
-**Tool:** prek, a Git hook runner with built-in hooks written in Rust, so they need no network and no Python. `mise.toml` requests prek 0.6, and `mise.lock` pins 0.6.1 with each platform's checksum and GitHub attestation. `prek.toml` at the repository root holds the hooks.
+**Tool:** prek, a Git hook runner with built-in hooks written in Rust, so they need no network and no Python. `mise.toml` requests prek by minor version, and `mise.lock` pins the exact release with each platform's checksum and GitHub attestation: 0.6 and 0.6.1 at adoption. `prek.toml` at the repository root holds the hooks.
 
 **pre-commit,** on staged content only, because prek stashes unstaged changes while the hooks run:
 
@@ -19,7 +19,7 @@ Formatting slips, trailing whitespace, conflict markers, and broken YAML or TOML
 
 The hooks call mise tasks rather than gofmt, prettier, or cargo, because mise tasks are the only interface ([ADR 0006](0006-frontend-and-task-tooling.md)) and copies would drift.
 
-**Excluded:** `testdata/` folders and `.eml` files. Test fixtures are exact bytes: `internal/mailparse/testdata/malformed/cut-off.eml` has no final newline on purpose, and `testdata/fuzz` holds Go's fuzz corpus.
+**Excluded:** `testdata/` folders and `.eml` files. Test fixtures are exact bytes, such as a cut-off message that ends without a final newline on purpose, and `testdata/fuzz` holds Go's fuzz corpus.
 
 **Two settings the defaults get wrong:**
 

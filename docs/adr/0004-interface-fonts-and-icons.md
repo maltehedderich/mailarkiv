@@ -8,14 +8,14 @@ The interface needs a typeface, a mono face for hashes, and icons. MailArkiv is 
 
 ## Decision
 
-| Need | Package | Version | Why |
+| Need | Package | Version adopted | Why |
 | ---- | ------- | ------- | --- |
 | Interface text | `@fontsource-variable/inter` | 5.3.0 | Inter "Version 4.001", OFL-1.1. Covers Latin, Greek, and Cyrillic, which file names in mail use. Published 2026-07-19 |
 | Hashes | `@fontsource-variable/geist-mono` | 5.3.0 | Geist Mono "Version 1.701", OFL-1.1. Hashes need no Greek. Published 2026-07-19 |
 | Icon build step | `unplugin-icons` | 24.0.0 | MIT. Inlines each imported icon at build time. Published 2026-09-11 |
 | Icon set | `@iconify-json/lucide` | 1.2.151 | ISC. One consistent line style, used at build time only. Published 2026-11-03 |
 
-All four are development dependencies at build time, and their output is embedded in the binary. Pin exact versions when the frontend is scaffolded. Font imports live in [the root layout](../../frontend/src/routes/+layout.svelte), icon setup in [the Vite config](../../frontend/vite.config.ts), and shared styling in [global.css](../../frontend/src/lib/styles/global.css).
+All four are development dependencies at build time, and their output is embedded in the binary. Pin exact versions when the frontend is scaffolded.
 
 We rejected:
 
@@ -39,7 +39,7 @@ The bundled Inter has only the `wght` axis and no `cv01` or `ss03` alternates. L
 
 Geist Mono has no Greek, so a Greek character in a mono context falls back to the system mono. Only hashes use it in Slice 1.
 
-The SvelteKit toolchain has the `deepmerge` report above. It runs at build time, but constitution principle IV asks for a version with no known vulnerabilities, so the Slice 1 plan must resolve it or record an exception when it pins those packages.
+The SvelteKit toolchain has the `deepmerge` report above. It runs at build time, but constitution principle IV asks for a version with no known vulnerabilities, so it must be resolved or recorded as an exception when those packages are pinned. [ADR 0006](0006-frontend-and-task-tooling.md) records the exception.
 
 SvelteKit 3 has no `svelte.config.js`, so its options go to the `sveltekit()` Vite plugin. It also replaces `$lib` with `#lib`, which needs `"imports": { "#lib": "./src/lib/index.js", "#lib/*": "./src/lib/*" }` in `package.json`. Icon types need `import 'unplugin-icons/types/svelte'` in `src/app.d.ts`.
 

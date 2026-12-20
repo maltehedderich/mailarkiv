@@ -10,11 +10,11 @@ All of this runs at build or check time. The binary holds only the built output,
 
 ## Decision
 
-**Tasks and tool versions:** mise is the only interface, so CI, docs, and people all call `mise run <task>`. `mise.toml` requests Go 1.27, bun 1.4, and Node 26, plus `staticcheck` 2026.2.2 and `govulncheck` v1.9.0 through mise's `go:` backend. `mise.lock` records the exact versions.
+**Tasks and tool versions:** mise is the only interface, so CI, docs, and people all call `mise run <task>`. `mise.toml` requests each tool's version, including `staticcheck` and `govulncheck` through mise's `go:` backend, and `mise.lock` records the exact versions. At adoption it requested Go 1.27, bun 1.4, Node 26, `staticcheck` 2026.2.2, and `govulncheck` v1.9.0.
 
 **Packages:** bun installs them. Node 26 runs Vite and Playwright, which use a Node shebang. ADR 0004's test used npm, but it didn't choose a package manager.
 
-**Frontend versions,** pinned exactly in `frontend/package.json`:
+**Frontend versions** are pinned exactly in `frontend/package.json`. At adoption they were:
 
 | Package | Version | Note |
 | ------- | ------- | ---- |

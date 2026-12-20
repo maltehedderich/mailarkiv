@@ -4,11 +4,11 @@
 
 ## Context
 
-Slice 3 parses every archived message to fill list rows, the index, the message view, the preview, and attachment downloads. The mail is untrusted, and the spec requires processing to stop a message at 60 s. Rule 4 in [ARCHITECTURE.md](../ARCHITECTURE.md) says a broken part may fail processing but never a capture. Parsing in the server can't keep either promise:
+Slice 3 parses every archived message to fill list rows, the index, the message view, the preview, and attachment downloads. The mail is untrusted, and the spec requires processing to stop a message at 60 s. The parsing rule in [ARCHITECTURE.md](../ARCHITECTURE.md) says a broken part may fail processing but never a capture. Parsing in the server can't keep either promise:
 
 - Go can't stop a goroutine from outside. A parse that runs too long keeps its CPU and memory after the server gives up on it.
 - A stack overflow, an out-of-memory error, or a concurrent map write ends a Go process, and `recover` can't catch them. In the server, any of these would stop capture.
-- Originals reach 150,000,000 bytes (`archive.MaxSize`). A parse that allocates several times that should hit the kernel's limit in a worker, not in the server.
+- Originals reach 150,000,000 bytes, capture's size limit. A parse that allocates several times that should hit the kernel's limit in a worker, not in the server.
 
 ## Decision
 
@@ -23,9 +23,9 @@ Parse in long-lived worker processes. A worker is the server binary started with
 | Worker death | The message is tried once more in a fresh worker. If that one dies too, the message is Couldn't be read with "malformed structure", and the log gets `processing_worker_stopped` with the message ID and exit status |
 | What a worker may do | Read one request at a time on standard input and write the answer on standard output. It opens no file and no network connection, and gets an empty environment except the fault settings tests use |
 
-Requests and answers use the search process's length-prefixed JSON frames, with their own operations: `read`, `html`, `text`, and `attachment`. A frame holds at most 64 MiB, so the original follows its request frame as raw bytes, and a decoded attachment follows its answer frame the same way. The server and the worker are the same binary, so the format has no version. Started from a terminal, `parse-worker` exits with status 2, and the usage text doesn't list it.
+Requests and answers use the search process's length-prefixed JSON frames, with their own operations. A frame holds at most 64 MiB, so the original follows its request frame as raw bytes, and a decoded attachment follows its answer frame the same way. The server and the worker are the same binary, so the format has no version. Started from a terminal, `parse-worker` exits with status 2, and the usage text doesn't list it.
 
-The pool takes the time limit as a parameter, so tests run real workers with a 2 s limit, and a unit test pins 60 s.
+The time limit is a parameter, so tests can run real workers against a short limit.
 
 We rejected:
 

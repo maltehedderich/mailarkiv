@@ -10,7 +10,7 @@ MailArkiv had no release packages. Operators built it from source with mise, and
 
 **Versions** are `YYYY.M.N`, such as `2026.12.0`, `2026.12.1`, then `2027.1.0`. N counts the month's releases from 0. MailArkiv makes no compatibility promise that semantic versions could express: the catalog updates itself and refuses an older binary, and the export format has its own `format_version`. A date tells an operator how old their version is. Tags have no leading `v`, so Go's version stamping ignores them.
 
-**The version is set at link time.** `internal/buildinfo` holds `release`, which `mise run server:build` sets with `-ldflags -X` from `MAILARKIV_VERSION`. `Version()` returns it when set, else the version Go recorded, else `(devel)`. The manifest and the `listening` log line both use it. A wrong `-X` path fails silently, so the smoke test (`scripts/smoke-test-image.sh`, run through `mise run image:test`) checks the logged version.
+**The version is set at link time.** `mise run server:build` sets it with `-ldflags -X` from `MAILARKIV_VERSION`. Without `MAILARKIV_VERSION`, the binary reports the version Go recorded, else `(devel)`. The manifest and the `listening` log line both report it. A wrong `-X` path fails silently, so `mise run image:test` checks the logged version.
 
 **The image** comes from `Dockerfile` at the repository root, with `Dockerfile.dockerignore` as an allowlist:
 

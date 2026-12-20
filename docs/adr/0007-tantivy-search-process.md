@@ -61,7 +61,7 @@ Slice 3's research corrected two facts and settled what this ADR left open.
 
 ## Consequences
 
-**A second process.** Constitution principle II asks the plan to justify this boundary against its operational cost. The Slice 3 plan does that. The reason is fault isolation: a search crash stops search, not capture, which removes the risk ADR 0001 accepted. Operators still install no search service, because the release includes the program beside the server and the server starts it.
+**A second process.** Constitution principle II requires a reason for this boundary that outweighs its operational cost. The reason is fault isolation: a search crash stops search, not capture, which removes the risk ADR 0001 accepted. The cost stays small: operators still install no search service, because the release includes the program beside the server and the server starts it.
 
 **A second toolchain.** Slice 3 adds Rust and a C compiler for mimalloc to the build, and adds the program's tests and `cargo audit` to `mise run check` and `AGENTS.md`. Its 113 crates raise the count that principle IV asks us to keep low.
 
