@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // importDated imports a message about "Abgleich" whose Date header is date,
@@ -25,7 +27,7 @@ func (f *fixture) matching(q Query, limit int) (Matching, error) {
 // Select all on a search takes every match from one answer: up to the limit
 // in list order, or only the total past it.
 func TestMatchingIDs(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	early := f.importDated(1, "Mon, 02 Nov 2026 08:00:00 +0000")
 	late := f.importDated(2, "Wed, 04 Nov 2026 08:00:00 +0000")
 	middle := f.importDated(3, "Tue, 03 Nov 2026 08:00:00 +0000")
@@ -76,7 +78,7 @@ func TestMatchingIDs(t *testing.T) {
 // A message archived after the index last caught up isn't in the answer. It
 // counts as not included, as it does in a search.
 func TestMatchingIDsLeaveOutWhatIsNotIncluded(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	first := f.importDated(1, "Mon, 02 Nov 2026 08:00:00 +0000")
 	ctx, stopProcessing := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -102,7 +104,7 @@ func TestMatchingIDsLeaveOutWhatIsNotIncluded(t *testing.T) {
 
 // Without a search process, Select all fails as a search does.
 func TestMatchingIDsWithoutSearch(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 
 	_, err := f.matching(Query{Words: "abgleich"}, 3)
 	unavailable, ok := errors.AsType[*UnavailableError](err)
@@ -117,7 +119,7 @@ func TestMatchingIDsWithoutSearch(t *testing.T) {
 
 // The search process's deadline stops Select all as it stops a search.
 func TestMatchingIDsThatTakeTooLong(t *testing.T) {
-	f := searchingWithFault(t, "during-search=fail", 0)
+	f := searchingWithFake(t, "search_timeout", 0)
 
 	if _, err := f.matching(Query{Words: "wochenplan"}, 3); !errors.Is(err, ErrTookTooLong) {
 		t.Fatalf("matching = %v, want ErrTookTooLong", err)

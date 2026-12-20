@@ -11,16 +11,13 @@ use std::thread;
 
 use tantivy::directory::error::{LockError, OpenDirectoryError, OpenWriteError};
 use tantivy::indexer::NoMergePolicy;
-use tantivy::{
-    Index, IndexReader, IndexSettings, IndexWriter, ReloadPolicy, TantivyDocument, TantivyError,
-    Term,
-};
+use tantivy::{Index, IndexReader, IndexSettings, IndexWriter, ReloadPolicy, TantivyError, Term};
 
 use crate::analysis;
 use crate::directory::RecordingDirectory;
 use crate::faults::{self, Point};
 use crate::maintain::{self, Merged};
-use crate::protocol::{Address, Answer, Cause, Document, Done, ErrorCode, Failure, Outgoing};
+use crate::protocol::{Answer, Cause, Document, Done, ErrorCode, Failure, Outgoing};
 use crate::schema::{self, Fields, SCHEMA_VERSION};
 
 /// The writer's memory budget, shared by its indexing threads.
@@ -183,25 +180,6 @@ pub fn open(
     })
 }
 
-/// The sum of the sizes of the files in `index/<generation>/`.
-pub fn size(generation: u64) -> Result<u64, Failure> {
-    let unreadable = |err: io::Error| match err.kind() {
-        io::ErrorKind::NotFound => Failure::code(ErrorCode::IndexMissing),
-        _ => Failure::code(ErrorCode::IndexDamaged),
-    };
-    let mut bytes = 0;
-    for entry in fs::read_dir(directory(generation)).map_err(unreadable)? {
-        match entry.and_then(|entry| entry.metadata()) {
-            Ok(metadata) if metadata.is_file() => bytes += metadata.len(),
-            Ok(_) => {}
-            // A merge or garbage collection can remove a file meanwhile.
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(unreadable(err)),
-        }
-    }
-    Ok(bytes)
-}
-
 /// Removes `index/<generation>/`. One that is already gone counts as removed.
 pub fn remove(generation: u64) -> Result<(), Failure> {
     match fs::remove_dir_all(directory(generation)) {
@@ -292,7 +270,7 @@ impl Writer {
                     remove,
                     commit,
                 } => Some(match self.write(&documents, &remove, commit) {
-                    Ok(()) => Answer::ok(id, Done::Indexed { committed: commit }),
+                    Ok(()) => Answer::ok(id, Done::Empty {}),
                     Err(cause) => Answer::failed(id, Failure::write_failed(cause)),
                 }),
                 Job::Maintain { id, writer } => self.maintain(id, writer, maintenance),
@@ -406,69 +384,9 @@ impl Writer {
 fn add(writer: &IndexWriter, fields: &Fields, documents: &[Document]) -> tantivy::Result<()> {
     for document in documents {
         writer.delete_term(Term::from_field_u64(fields.id, document.id));
-        writer.add_document(to_tantivy(fields, document))?;
+        writer.add_document(schema::to_tantivy(fields, document))?;
     }
     Ok(())
-}
-
-fn to_tantivy(fields: &Fields, document: &Document) -> TantivyDocument {
-    let mut out = TantivyDocument::default();
-    out.add_u64(fields.id, document.id);
-    out.add_i64(fields.list_date, document.list_date);
-    out.add_i64(fields.first_archived_at, document.first_archived_at);
-    out.add_u64(fields.has_attachments, u64::from(document.has_attachments));
-    if let Some(subject) = &document.subject {
-        out.add_text(fields.subject, subject);
-        out.add_text(fields.all, subject);
-    }
-    for address in &document.from {
-        add_address(
-            &mut out,
-            fields,
-            address,
-            [fields.from, fields.from_address, fields.from_domain],
-        );
-    }
-    for address in &document.to {
-        add_address(
-            &mut out,
-            fields,
-            address,
-            [fields.to, fields.to_address, fields.to_domain],
-        );
-    }
-    for name in &document.attachment_names {
-        out.add_text(fields.attachment, name);
-        out.add_text(fields.all, name);
-    }
-    for text in &document.text {
-        out.add_text(fields.all, text);
-    }
-    out
-}
-
-/// Adds one mailbox to its words, address, and domain fields, and to `all`.
-fn add_address(
-    out: &mut TantivyDocument,
-    fields: &Fields,
-    address: &Address,
-    [words, whole, domain]: [tantivy::schema::Field; 3],
-) {
-    if let Some(name) = address.name.as_deref().filter(|name| !name.is_empty()) {
-        out.add_text(words, name);
-        out.add_text(fields.all, name);
-    }
-    if address.address.is_empty() {
-        return;
-    }
-    out.add_text(words, &address.address);
-    out.add_text(fields.all, &address.address);
-    out.add_text(whole, &address.address);
-    if let Some((_, after)) = address.address.rsplit_once('@')
-        && !after.is_empty()
-    {
-        out.add_text(domain, after);
-    }
 }
 
 /// The cause of a failed write, from the I/O error inside it or else from the

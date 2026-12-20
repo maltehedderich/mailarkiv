@@ -66,24 +66,6 @@ func (e *UnavailableError) Error() string { return "search is unavailable: " + e
 // deadline.
 var ErrTookTooLong = errors.New("the search took too long")
 
-type searchRequest struct {
-	ID         int64  `json:"id"`
-	Op         string `json:"op"`
-	Generation int64  `json:"generation"`
-	Words      string `json:"words"`
-	From       string `json:"from"`
-	To         string `json:"to"`
-	Subject    string `json:"subject"`
-	Attachment string `json:"attachment"`
-	// Unix milliseconds, or null.
-	ListDateFrom   *int64 `json:"list_date_from"`
-	ListDateBefore *int64 `json:"list_date_before"`
-	HasAttachments bool   `json:"has_attachments"`
-	Offset         int    `json:"offset"`
-	Limit          int    `json:"limit"`
-	DeadlineMS     int64  `json:"deadline_ms"`
-}
-
 // unixMilli is t in Unix milliseconds, or nil.
 func unixMilli(t *time.Time) *int64 {
 	if t == nil {
@@ -93,35 +75,31 @@ func unixMilli(t *time.Time) *int64 {
 	return &ms
 }
 
-type searchAnswer struct {
-	Total   int     `json:"total"`
-	IDs     []int64 `json:"ids"`
-	NoTerms bool    `json:"no_terms"`
+type searchRun struct {
+	answer       searchAnswer
+	generationID int64
+	epoch        int64
+	incomplete   bool
 }
 
-// Search finds the messages that match q. It searches the active index, or
-// the one being built when none is active or the active one can't be read.
-func (m *Module) Search(ctx context.Context, q Query) (Result, error) {
-	if q.Page < 1 || q.Page > MaxPage {
-		return Result{}, fmt.Errorf("search page %d: pages run from 1 to %d", q.Page, MaxPage)
-	}
+func (m *Module) runSearch(ctx context.Context, q Query, offset, limit int) (searchRun, error) {
 	epoch, err := m.config.Archive.SearchEpoch(ctx)
 	if err != nil {
-		return Result{}, err
+		return searchRun{}, err
 	}
 	if epoch < 0 {
-		return Result{}, ErrDeleting
+		return searchRun{}, ErrDeleting
 	}
 	s, err := m.openSession(ctx)
 	if err != nil {
-		return Result{}, err
+		return searchRun{}, err
 	}
 	s.searching.RLock()
 	written := sync.OnceFunc(s.searching.RUnlock)
 	defer written()
 	generationID := s.search()
 	if generationID == 0 {
-		return Result{}, &UnavailableError{Cause: opstatus.IndexNeedsRebuild}
+		return searchRun{}, &UnavailableError{Cause: opstatus.IndexNeedsRebuild}
 	}
 	incomplete := m.mayBeIncomplete()
 	var answer searchAnswer
@@ -131,46 +109,65 @@ func (m *Module) Search(ctx context.Context, q Query) (Result, error) {
 			Words: q.Words, From: q.From, To: q.To, Subject: q.Subject, Attachment: q.Attachment,
 			ListDateFrom: unixMilli(q.ListDateFrom), ListDateBefore: unixMilli(q.ListDateBefore),
 			HasAttachments: q.HasAttachments,
-			Offset:         (q.Page - 1) * archive.PageSize, Limit: archive.PageSize,
+			Offset:         offset, Limit: limit,
 			DeadlineMS: searchDeadline.Milliseconds(),
 		}
 	}, &answer, written)
 	switch {
 	case err == nil:
 	case isAnswer(err, "timed_out"):
-		return Result{}, ErrTookTooLong
+		return searchRun{}, ErrTookTooLong
 	case errors.Is(err, errStopped):
-		return Result{}, &UnavailableError{Cause: opstatus.SearchProcessStopped}
+		return searchRun{}, &UnavailableError{Cause: opstatus.SearchProcessStopped}
 	default:
-		return Result{}, fmt.Errorf("search: %w", err)
+		return searchRun{}, fmt.Errorf("search: %w", err)
 	}
+	return searchRun{answer: answer, generationID: generationID, epoch: epoch, incomplete: incomplete}, nil
+}
 
+func (m *Module) checkSearchEpoch(ctx context.Context, epoch int64) error {
+	current, err := m.config.Archive.SearchEpoch(ctx)
+	if err != nil {
+		return err
+	}
+	if current != epoch {
+		return ErrDeleting
+	}
+	return nil
+}
+
+// Search finds the messages that match q. It searches the active index, or
+// the one being built when none is active or the active one can't be read.
+func (m *Module) Search(ctx context.Context, q Query) (Result, error) {
+	if q.Page < 1 || q.Page > MaxPage {
+		return Result{}, fmt.Errorf("search page %d: pages run from 1 to %d", q.Page, MaxPage)
+	}
+	run, err := m.runSearch(ctx, q, (q.Page-1)*archive.PageSize, archive.PageSize)
+	if err != nil {
+		return Result{}, err
+	}
 	var result Result
-	if answer.NoTerms {
+	if run.answer.NoTerms {
 		page, err := m.config.Archive.List(ctx, q.Page)
 		if err != nil {
 			return Result{}, err
 		}
-		result = Result{Rows: page.Items, Total: page.Total, FullList: true, MayBeIncomplete: incomplete}
+		result = Result{Rows: page.Items, Total: page.Total, FullList: true, MayBeIncomplete: run.incomplete}
 	} else {
-		rows, err := m.config.Archive.Rows(ctx, answer.IDs)
+		rows, err := m.config.Archive.Rows(ctx, run.answer.IDs)
 		if err != nil {
 			return Result{}, err
 		}
-		notIncluded, err := m.notIncluded(ctx, generationID)
+		notIncluded, err := m.notIncluded(ctx, run.generationID)
 		if err != nil {
 			return Result{}, err
 		}
-		result = Result{Rows: rows, Total: answer.Total, NotIncluded: notIncluded, MayBeIncomplete: incomplete}
+		result = Result{Rows: rows, Total: run.answer.Total, NotIncluded: notIncluded, MayBeIncomplete: run.incomplete}
 	}
 	// Checked after the catalog reads, so a deletion committed while the page
 	// was read can't leave the index's total counting a row that is gone.
-	current, err := m.config.Archive.SearchEpoch(ctx)
-	if err != nil {
+	if err := m.checkSearchEpoch(ctx, run.epoch); err != nil {
 		return Result{}, err
-	}
-	if current != epoch {
-		return Result{}, ErrDeleting
 	}
 	return result, nil
 }

@@ -3,43 +3,23 @@ package archive
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
-
-type lockedBuffer struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.String()
-}
 
 var testNow = time.Date(2026, 11, 6, 15, 50, 52, 123_000_000, time.UTC)
 
@@ -48,7 +28,7 @@ type fixture struct {
 	db      *sqlitedb.DB
 	status  *opstatus.Status
 	dataDir string
-	log     *lockedBuffer
+	log     *testutil.LockedBuffer
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -63,8 +43,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 
-	log := &lockedBuffer{}
-	logger := slog.New(slog.NewJSONHandler(log, nil))
+	logger, log := testutil.NewLogger()
 	clock := func() time.Time { return testNow }
 	status := opstatus.New(logger, clock)
 	archive, err := Open(dataDir, db, status, logger, clock)
@@ -85,11 +64,6 @@ func (f *fixture) importBytes(t *testing.T, body []byte, fileName *string) Resul
 		t.Fatalf("Import: %v", err)
 	}
 	return result
-}
-
-func hashOf(body []byte) string {
-	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:])
 }
 
 // files lists every regular file under dir, relative to it.
@@ -153,7 +127,7 @@ func blobPath(hash string) string {
 func TestImportNewBytes(t *testing.T) {
 	f := newFixture(t)
 	body := []byte("From: sender@example.test\r\nSubject: Invoice\r\n\r\nBody\r\n")
-	hash := hashOf(body)
+	hash := testutil.SHA256Hex(body)
 
 	result := f.importBytes(t, body, name("invoice.eml"))
 
@@ -272,7 +246,7 @@ func TestHostileFileNames(t *testing.T) {
 	for i, hostile := range names {
 		body := []byte("Subject: hostile " + string(rune('a'+i)) + "\n")
 		f.importBytes(t, body, name(hostile))
-		wantFiles = append(wantFiles, blobPath(hashOf(body)))
+		wantFiles = append(wantFiles, blobPath(testutil.SHA256Hex(body)))
 	}
 
 	var stored []string
@@ -503,7 +477,7 @@ func TestCatalogWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := []byte("Subject: catalog\n")
-	hash := hashOf(body)
+	hash := testutil.SHA256Hex(body)
 
 	result := f.importBytes(t, body, name("x.eml"))
 

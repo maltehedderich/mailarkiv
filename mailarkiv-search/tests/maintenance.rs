@@ -1,4 +1,4 @@
-//! Maintenance by request, closing an index, and its size.
+//! Maintenance by request and closing an index.
 
 mod support;
 
@@ -38,7 +38,7 @@ fn index_in_segments(search: &mut Search, count: u64) {
     assert_eq!(search.open(1, true)["ok"], json!({}));
     for id in 1..=count {
         let answer = search.index(1, vec![document(id, "Apfel")], true);
-        assert_eq!(answer["ok"], json!({"committed": true}), "answer {answer}");
+        assert_eq!(answer["ok"], json!({}), "answer {answer}");
     }
 }
 
@@ -145,25 +145,5 @@ fn close_without_delete_keeps_the_directory() {
     assert_eq!(search.close(1, false)["ok"], json!({}));
     assert_eq!(search.close(1, true)["ok"], json!({}));
     assert!(!dir.generation(1).exists());
-    search.stop();
-}
-
-#[test]
-fn size_answers_the_sum_of_the_file_sizes() {
-    let dir = DataDir::new();
-    let mut search = Search::start(&dir);
-    index_in_segments(&mut search, 3);
-
-    let answer = search.size(1);
-    let mut expected = 0;
-    for entry in fs::read_dir(dir.generation(1)).unwrap() {
-        let metadata = entry.unwrap().metadata().unwrap();
-        if metadata.is_file() {
-            expected += metadata.len();
-        }
-    }
-    assert!(expected > 0);
-    assert_eq!(answer["ok"], json!({"bytes": expected}), "answer {answer}");
-    assert_eq!(search.size(4)["error"], "index_missing");
     search.stop();
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/mailparse"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 func readThrough(t *testing.T, pool *Pool, original []byte, withText bool) readAnswer {
@@ -35,7 +36,7 @@ func readThrough(t *testing.T, pool *Pool, original []byte, withText bool) readA
 }
 
 func TestWorkerRead(t *testing.T) {
-	logger, _ := newLogger()
+	logger, _ := testutil.NewLogger()
 	pool := newTestPool(t, 1, logger)
 	tests := []struct {
 		fixture, sender, subject string
@@ -80,7 +81,7 @@ func TestWorkerOpensNoFile(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("reads the worker's descriptors from /proc, which only Linux has")
 	}
-	logger, _ := newLogger()
+	logger, _ := testutil.NewLogger()
 	pool := newTestPool(t, 1, logger)
 	readThrough(t, pool, plainFixture(t, "attachment.eml"), true)
 
@@ -121,7 +122,7 @@ func isCgroupCPULimit(target string) bool {
 }
 
 func TestWorkerStartsAgain(t *testing.T) {
-	logger, _ := newLogger()
+	logger, _ := testutil.NewLogger()
 	pool := newTestPool(t, 1, logger)
 	before := pool.pids()
 	if err := syscall.Kill(before[0], syscall.SIGKILL); err != nil {
@@ -222,9 +223,9 @@ func TestWorkerReadForTheView(t *testing.T) {
 		fixture string
 		want    *viewAnswer
 	}{
-		{"signature-logo.eml", &viewAnswer{HTML: &htmlFlags{}, Text: &textFlags{}}},
-		{"plain-text.eml", &viewAnswer{Text: &textFlags{}}},
-		{"html-only.eml", &viewAnswer{HTML: &htmlFlags{}}},
+		{"signature-logo.eml", &viewAnswer{HTML: &HTMLBody{}, Text: &TextBody{}}},
+		{"plain-text.eml", &viewAnswer{Text: &TextBody{}}},
+		{"html-only.eml", &viewAnswer{HTML: &HTMLBody{}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.fixture, func(t *testing.T) {
@@ -250,7 +251,7 @@ func TestWorkerReadForTheView(t *testing.T) {
 		if err := ReadFrame(runWorkerOnce(t, workerRequest{Op: "read", View: true}, []byte(original)), &answer); err != nil {
 			t.Fatal(err)
 		}
-		want := &viewAnswer{HTML: &htmlFlags{RemoteImages: true}, Text: &textFlags{Truncated: true}}
+		want := &viewAnswer{HTML: &HTMLBody{RemoteImages: true}, Text: &TextBody{Truncated: true}}
 		if !reflect.DeepEqual(answer.View, want) {
 			t.Errorf("view %+v, want %+v", answer.View, want)
 		}
@@ -385,7 +386,7 @@ func TestWorkerAttachmentOf20MB(t *testing.T) {
 	content := bytes.Repeat(block, 20_000_000/len(block))
 	original := attachmentMessage("gross.bin", base64.StdEncoding.EncodeToString(content))
 	// Parsing 27 MB under the race detector takes longer than testLimit.
-	pool, err := NewPool(1, MessageLimit, testWorkerCommand, slogDiscard())
+	pool, err := NewPool(1, MessageLimit, testutil.ParseWorkerCommand, slogDiscard())
 	if err != nil {
 		t.Fatal(err)
 	}

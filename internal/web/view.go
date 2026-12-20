@@ -2,7 +2,6 @@ package web
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -145,12 +144,8 @@ func nonEmpty(s string) *string {
 
 // readContent answers GET /api/messages/{id}/content.
 func readContent(s *server, w http.ResponseWriter, r *http.Request) {
-	id, ok := parseMessageID(r)
-	if !ok {
-		writeError(w, http.StatusNotFound, "not_found")
-		return
-	}
-	if !s.raiseDeadline(w, r) {
+	id, ok := parseID(w, r)
+	if !ok || !s.setWriteDeadline(w, r, viewDeadline) {
 		return
 	}
 	view, err := s.processing.Content(r.Context(), id)
@@ -164,12 +159,8 @@ func readContent(s *server, w http.ResponseWriter, r *http.Request) {
 // readText answers GET /api/messages/{id}/text with the plain text body.
 func readText(s *server, w http.ResponseWriter, r *http.Request) {
 	replacePolicies(w, inertCSP, "")
-	id, ok := parseMessageID(r)
-	if !ok {
-		writeError(w, http.StatusNotFound, "not_found")
-		return
-	}
-	if !s.raiseDeadline(w, r) {
+	id, ok := parseID(w, r)
+	if !ok || !s.setWriteDeadline(w, r, viewDeadline) {
 		return
 	}
 	body, err := s.processing.Text(r.Context(), id)
@@ -188,12 +179,8 @@ func readPreview(s *server, w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_query")
 		return
 	}
-	id, ok := parseMessageID(r)
-	if !ok {
-		writeError(w, http.StatusNotFound, "not_found")
-		return
-	}
-	if !s.raiseDeadline(w, r) {
+	id, ok := parseID(w, r)
+	if !ok || !s.setWriteDeadline(w, r, viewDeadline) {
 		return
 	}
 	body, err := s.processing.HTML(r.Context(), id)
@@ -231,13 +218,16 @@ func previewWithoutSession(w http.ResponseWriter, r *http.Request) {
 // downloadAttachment answers GET /api/messages/{id}/attachments/{position}
 // with the decoded part, as a file to save and never a page to show.
 func downloadAttachment(s *server, w http.ResponseWriter, r *http.Request) {
-	id, ok := parseMessageID(r)
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
 	position := r.PathValue("position")
-	if !ok || !isPartNumber(position) {
+	if !isPartNumber(position) {
 		writeError(w, http.StatusNotFound, "not_found")
 		return
 	}
-	if !s.raiseDeadline(w, r) {
+	if !s.setWriteDeadline(w, r, viewDeadline) {
 		return
 	}
 	controller := http.NewResponseController(w)
@@ -282,20 +272,13 @@ func isPartNumber(position string) bool {
 	return true
 }
 
-// raiseDeadline gives the view's routes time for the worker. It answers 500
-// itself when it can't.
-func (s *server) raiseDeadline(w http.ResponseWriter, r *http.Request) bool {
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(viewDeadline)); err != nil {
-		s.writeInternalError(w, r, fmt.Errorf("set the write deadline: %w", err))
-		return false
-	}
-	return true
-}
-
 // writeViewError answers a failure of the viewer, as the content route's
 // table gives it.
 func (s *server) writeViewError(w http.ResponseWriter, r *http.Request, err error) {
-	var stopped *processing.WorkerStoppedError
+	if _, ok := errors.AsType[*processing.WorkerStoppedError](err); ok {
+		writeError(w, http.StatusInternalServerError, "could_not_read")
+		return
+	}
 	switch {
 	case errors.Is(err, archive.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found")
@@ -307,8 +290,6 @@ func (s *server) writeViewError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusInternalServerError, "stored_original_damaged")
 	case errors.Is(err, processing.ErrBusy):
 		writeError(w, http.StatusServiceUnavailable, "busy")
-	case errors.As(err, &stopped):
-		writeError(w, http.StatusInternalServerError, "could_not_read")
 	default:
 		s.writeInternalError(w, r, err)
 	}

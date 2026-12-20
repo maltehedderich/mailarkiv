@@ -109,7 +109,7 @@ fn delete_before_add_keeps_one() {
         ],
         true,
     );
-    assert_eq!(answer["ok"], json!({"committed": true}));
+    assert_eq!(answer["ok"], json!({}));
     assert_eq!(search.ids(1, "bericht"), [17]);
     assert_eq!(search.ids(1, "zwischenstand"), [17]);
     assert_eq!(search.ids(1, "entwurf"), Vec::<u64>::new());
@@ -129,13 +129,10 @@ fn documents_wait_for_a_commit() {
     search.open(1, true);
     assert_eq!(
         search.index(1, vec![document(1, "Apfel")], false)["ok"],
-        json!({"committed": false})
+        json!({})
     );
     assert_eq!(search.ids(1, "apfel"), Vec::<u64>::new());
-    assert_eq!(
-        search.index(1, vec![], true)["ok"],
-        json!({"committed": true})
-    );
+    assert_eq!(search.index(1, vec![], true)["ok"], json!({}));
     assert_eq!(search.ids(1, "apfel"), [1]);
     search.stop();
 }
@@ -178,7 +175,7 @@ fn read_only_directory_answers_write_failed_then_recovers() {
     assert_eq!(search.ids(1, "birne"), Vec::<u64>::new());
     assert_eq!(
         search.index(1, vec![document(2, "Birne")], true)["ok"],
-        json!({"committed": true})
+        json!({})
     );
     assert_eq!(search.ids(1, "birne"), [2]);
     assert_eq!(search.ids(1, "apfel"), [1]);
@@ -243,8 +240,8 @@ fn removal_is_durable_and_replayable_in_both_generations() {
             true,
         );
         for _ in 0..2 {
-            let answer=search.call(json!({"op":"index","generation":generation,"documents":[],"remove":[1,3],"commit":true}));
-            assert_eq!(answer["ok"]["committed"], true);
+            let answer = search.call(json!({"op":"index","generation":generation,"documents":[],"remove":[1,3],"commit":true}));
+            assert_eq!(answer["ok"], json!({}));
             assert_eq!(search.ids(generation, "apfel"), vec![2]);
         }
     }

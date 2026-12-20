@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // The policies the contract gives the view's answers.
@@ -24,7 +26,7 @@ func newViewHarness(t *testing.T, options harnessOptions) (*harness, func(*http.
 	if options.views == "" {
 		options.views = "1"
 	}
-	h := newHarnessWith(t, Routes(), options)
+	h := newHarnessWith(t, routes(), options)
 	h.createAccount(t, "admin@example.test")
 	return h, h.signIn(t, "admin@example.test")
 }
@@ -103,7 +105,7 @@ func TestPreviewHeaders(t *testing.T) {
 
 	t.Run("a missing original", func(t *testing.T) {
 		gone := h.importMail(t, session, htmlMail("<p>Weg</p>"), "gone.eml")
-		if err := os.Remove(h.blobFile(hashOf(htmlMail("<p>Weg</p>")))); err != nil {
+		if err := os.Remove(h.blobFile(testutil.SHA256Hex(htmlMail("<p>Weg</p>")))); err != nil {
 			t.Fatal(err)
 		}
 		response, body := h.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d/html", gone), session)

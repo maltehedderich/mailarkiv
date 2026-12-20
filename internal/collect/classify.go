@@ -33,8 +33,7 @@ const (
 // secure_connection_failed, and NO to LOGIN is sign_in_rejected unless its
 // code says the server is unavailable. Everything else is server_error.
 func classify(ctx context.Context, wrapped *conn, at step, err error) error {
-	var failed *failure
-	if errors.As(err, &failed) {
+	if _, ok := errors.AsType[*failure](err); ok {
 		return err
 	}
 	f := &failure{err: err, reply: serverReply(err)}
@@ -66,8 +65,8 @@ func timedOut(ctx context.Context, wrapped *conn, err error) bool {
 // rejected reports whether err is a NO to LOGIN that refuses the sign-in. RFC
 // 5530 marks only UNAVAILABLE as temporary.
 func rejected(err error) bool {
-	var imapErr *imap.Error
-	return errors.As(err, &imapErr) &&
+	imapErr, ok := errors.AsType[*imap.Error](err)
+	return ok &&
 		imapErr.Type == imap.StatusResponseTypeNo &&
 		imapErr.Code != imap.ResponseCodeUnavailable
 }
@@ -75,8 +74,8 @@ func rejected(err error) bool {
 // serverReply returns the code and text of a NO or BAD in err, as the server
 // sent them, or "" when there is none.
 func serverReply(err error) string {
-	var imapErr *imap.Error
-	if !errors.As(err, &imapErr) {
+	imapErr, ok := errors.AsType[*imap.Error](err)
+	if !ok {
 		return ""
 	}
 	reply := imapErr.Text

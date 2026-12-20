@@ -23,7 +23,7 @@ func TestSignInRejectedStops(t *testing.T) {
 	other.Name, other.UserName = "Ben", "ben@example.test"
 	otherID := addSource(t, f, collector, other)
 	id := addSource(t, f, collector, sourceFor(t, rejecting, "tls", "INBOX"))
-	f.clock.waitForTimers(t, 2)
+	f.clock.WaitForTimers(t, 2)
 
 	// The stored password no longer works.
 	rejecting.SetPassword("changed")
@@ -58,7 +58,7 @@ func TestSignInRejectedStops(t *testing.T) {
 
 	// Three retry waits pass. The other source's next sync, 5 minutes after
 	// its last, shows that timers fire.
-	f.clock.waitForTimers(t, 1)
+	f.clock.WaitForTimers(t, 1)
 	for _, wait := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute} {
 		f.clock.Advance(wait)
 	}
@@ -79,7 +79,7 @@ func TestSignInUnavailableRetries(t *testing.T) {
 	cfg.after = f.clock.After
 	collector := f.startWith(t, cfg)
 	id := addSource(t, f, collector, sourceFor(t, double, "tls", "INBOX"))
-	f.clock.waitForTimers(t, 1)
+	f.clock.WaitForTimers(t, 1)
 
 	double.SetHook(func(command imaptest.Command) error {
 		if command.Name == "LOGIN" {
@@ -93,7 +93,7 @@ func TestSignInUnavailableRetries(t *testing.T) {
 		t.Fatalf("the sync failed with %q, want server_error", category)
 	}
 
-	f.clock.waitForTimers(t, 1)
+	f.clock.WaitForTimers(t, 1)
 	source := f.get(t, collector, id)
 	if source.State != Retrying {
 		t.Errorf("state = %v, want retrying", source.State)

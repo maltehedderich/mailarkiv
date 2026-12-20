@@ -17,6 +17,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 const noSession = `{"error":"no_session"}`
@@ -31,14 +32,14 @@ func concretePath(path string, id int64) string {
 
 // routePath fills a route's wildcards: with sourceID under /api/sources/,
 // with exportID under /api/exports/, and with messageID elsewhere.
-func routePath(route Route, messageID, sourceID int64, exportID string) string {
+func routePath(r route, messageID, sourceID int64, exportID string) string {
 	switch {
-	case strings.HasPrefix(route.Path, "/api/sources/"):
-		return concretePath(route.Path, sourceID)
-	case strings.HasPrefix(route.Path, "/api/exports/"):
-		return wildcard.ReplaceAllLiteralString(route.Path, exportID)
+	case strings.HasPrefix(r.path, "/api/sources/"):
+		return concretePath(r.path, sourceID)
+	case strings.HasPrefix(r.path, "/api/exports/"):
+		return wildcard.ReplaceAllLiteralString(r.path, exportID)
 	}
-	return concretePath(route.Path, messageID)
+	return concretePath(r.path, messageID)
 }
 
 // requestBody is what a direct request to the route sends, so a request
@@ -48,7 +49,7 @@ func routePath(route Route, messageID, sourceID int64, exportID string) string {
 // for any other route that takes a body.
 // The host is localhost, so a source for 127.0.0.1 isn't a duplicate. An
 // empty addr stands for port 993.
-func requestBody(t *testing.T, route Route, messageID int64, addr string) io.Reader {
+func requestBody(t *testing.T, r route, messageID int64, addr string) io.Reader {
 	t.Helper()
 	port := 993
 	if addr != "" {
@@ -63,7 +64,7 @@ func requestBody(t *testing.T, route Route, messageID int64, addr string) io.Rea
 	mailbox := map[string]any{
 		"host": "localhost", "port": port, "security": "tls", "user_name": mailboxUser, "password": mailboxPassword,
 	}
-	switch route.pattern() {
+	switch r.pattern() {
 	case "POST /api/sources":
 		mailbox["name"] = "Sent directly"
 		mailbox["folders"] = []string{"INBOX"}
@@ -81,7 +82,7 @@ func requestBody(t *testing.T, route Route, messageID int64, addr string) io.Rea
 	case "POST /api/messages/{id}/delete":
 		return strings.NewReader(deleteBody("direct-deletion-key-0001"))
 	}
-	if route.Method == http.MethodPost && !strings.HasPrefix(route.Path, "/api/sources/") {
+	if r.method == http.MethodPost && !strings.HasPrefix(r.path, "/api/sources/") {
 		return bytes.NewReader(mail("sent without a session"))
 	}
 	return nil
@@ -126,7 +127,7 @@ func (h *harness) sourceState(t *testing.T) string {
 func withSource(t *testing.T) (*harness, *imaptest.Server, int64) {
 	t.Helper()
 	double := newMailbox(t)
-	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: trusting(t, double)})
+	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, double)})
 	h.createAccount(t, "source-owner@example.test")
 	owner := h.signIn(t, "source-owner@example.test")
 	response, body := h.send(t, http.MethodPost, "/api/sources", bytes.NewReader(encode(t, sourceBody(t, double))), owner)
@@ -195,24 +196,24 @@ func TestEveryRouteDeniesWithoutSession(t *testing.T) {
 	sourcesBefore := h.sourceState(t)
 	logBefore := h.log.String()
 	var checked int
-	for _, route := range Routes() {
-		if route.Access != SignedIn {
+	for _, r := range routes() {
+		if r.access != signedIn {
 			continue
 		}
 		checked++
-		path := routePath(route, id, sourceID, started.ID)
+		path := routePath(r, id, sourceID, started.ID)
 		for _, tt := range without {
-			t.Run(route.pattern()+"/"+tt.name, func(t *testing.T) {
-				response, body := h.send(t, route.Method, path, requestBody(t, route, id, double.Addr()), tt.change)
+			t.Run(r.pattern()+"/"+tt.name, func(t *testing.T) {
+				response, body := h.send(t, r.method, path, requestBody(t, r, id, double.Addr()), tt.change)
 
 				want := noSession
-				if route.Path == "/api/messages/{id}/html" {
+				if r.path == "/api/messages/{id}/html" {
 					// The preview loads in a frame, which shows a body as a
 					// page, so its 401 is empty.
 					want = ""
 				}
 				if response.StatusCode != http.StatusUnauthorized || body != want {
-					t.Fatalf("%s %s = %d %q, want 401 %q", route.Method, path, response.StatusCode, body, want)
+					t.Fatalf("%s %s = %d %q, want 401 %q", r.method, path, response.StatusCode, body, want)
 				}
 			})
 		}
@@ -340,7 +341,7 @@ func TestPreviewWithoutSession(t *testing.T) {
 	t.Parallel()
 	// Room for a rebuild, so one that got through would start.
 	disk := &fakeDisk{free: 100 * gib}
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read, views: "1"})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t), freeSpace: disk.read, views: "1"})
 	h.createAccount(t, "admin@example.test")
 
 	// Expiry comes first, because moving the clock ends every session started
@@ -456,7 +457,7 @@ func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
 	t.Parallel()
 	// Room for a rebuild, so one that got through would start.
 	disk := &fakeDisk{free: 100 * gib}
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), freeSpace: disk.read})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t), freeSpace: disk.read})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	h.importMail(t, session, leakMail(), "leak.eml")
@@ -509,19 +510,19 @@ func TestOnlyTheAllowlistIsPublic(t *testing.T) {
 	}
 
 	seen := map[string]bool{}
-	for _, route := range Routes() {
-		pattern := route.pattern()
-		switch route.Access {
-		case Public:
+	for _, r := range routes() {
+		pattern := r.pattern()
+		switch r.access {
+		case public:
 			if !allowlist[pattern] {
 				t.Errorf("%s is Public; only sign-in and static files may be public", pattern)
 			}
 			seen[pattern] = true
-		case SignedIn:
+		case signedIn:
 		default:
 			t.Errorf("%s declares no access rule", pattern)
 		}
-		if route.Handler == nil {
+		if r.handler == nil {
 			t.Errorf("%s has no handler", pattern)
 		}
 	}
@@ -537,8 +538,8 @@ func TestOnlyTheAllowlistIsPublic(t *testing.T) {
 func TestUndeclaredRouteRefusesASignedInCaller(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
-	h := newHarness(t, append(Routes(),
-		Route{Method: http.MethodGet, Path: "/api/undeclared", Handler: recordRun(&ran)},
+	h := newHarness(t, append(routes(),
+		route{method: http.MethodGet, path: "/api/undeclared", handler: recordRun(&ran)},
 	))
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -555,7 +556,7 @@ func TestUndeclaredRouteRefusesASignedInCaller(t *testing.T) {
 // 404 with one.
 func TestUnknownAPIPath(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -589,7 +590,7 @@ func withHeader(name, value string) func(*http.Request) {
 // other request without a session gets 401.
 func TestDownloadWithoutSessionRedirectsANavigation(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	expired := h.signInToken(t, "admin@example.test")
 	h.clock.Advance(12 * time.Hour)
@@ -654,27 +655,27 @@ func TestDownloadWithoutSessionRedirectsANavigation(t *testing.T) {
 func TestEverySignedInRouteFailsClosedWhenTheCatalogFails(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
-	routes := Routes()
-	for i := range routes {
-		if routes[i].Access == SignedIn {
-			routes[i].Handler = recordRun(&ran)
+	table := routes()
+	for i := range table {
+		if table[i].access == signedIn {
+			table[i].handler = recordRun(&ran)
 		}
 	}
-	h := newHarness(t, routes)
+	h := newHarness(t, table)
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	if err := h.db.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	for _, route := range routes {
-		if route.Access != SignedIn {
+	for _, r := range table {
+		if r.access != signedIn {
 			continue
 		}
-		path := concretePath(route.Path, 1)
-		t.Run(route.pattern(), func(t *testing.T) {
+		path := concretePath(r.path, 1)
+		t.Run(r.pattern(), func(t *testing.T) {
 			change := both(session, withHeader("Sec-Fetch-Mode", "navigate"), withHeader("Referer", h.server.URL+"/"))
-			response, body := h.send(t, route.Method, path, requestBody(t, route, 1, ""), change)
+			response, body := h.send(t, r.method, path, requestBody(t, r, 1, ""), change)
 
 			assertJSONResponse(t, response, body, http.StatusInternalServerError, `{"error":"internal_error"}`)
 			if ran.Load() {

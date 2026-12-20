@@ -1,45 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
-
-const accountPassword = "correct horse battery"
-
-// runAccount runs the binary with stdin as the password input. A pipe isn't a
-// terminal, so the command reads one line and asks nothing.
-func runAccount(t *testing.T, stdin string, args ...string) (exitCode int, stdout, stderr string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, serverBinary, args...)
-	cmd.Stdin = strings.NewReader(stdin)
-	var out, errOut bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errOut
-
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		t.Fatalf("mailarkiv %v didn't exit within %s:\n%s", args, processTimeout, errOut.String())
-	}
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		t.Fatalf("mailarkiv %v: %v", args, err)
-	}
-	return cmd.ProcessState.ExitCode(), out.String(), errOut.String()
-}
 
 // storedAccounts reads the account table: address to password hash.
 func storedAccounts(t *testing.T, dataDir string) map[string]string {
@@ -72,16 +43,19 @@ func TestAccountCreate(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "new", "archive")
 
 	t.Run("creates the data directory, the catalog, and the account", func(t *testing.T) {
-		code, stdout, stderr := runAccount(t, accountPassword+"\n", "account", "create", "--data-dir", dataDir, "Admin@example.test")
+		res := runCLI(t, cliOpts{
+			stdin: accountPassword + "\n",
+			args:  []string{"account", "create", "--data-dir", dataDir, "Admin@example.test"},
+		})
 
-		if code != 0 {
-			t.Fatalf("exit = %d, want 0; stderr %q", code, stderr)
+		if res.code != 0 {
+			t.Fatalf("exit = %d, want 0; stderr %q", res.code, res.stderr)
 		}
-		if stderr != "" {
-			t.Errorf("stderr = %q, want nothing", stderr)
+		if res.stderr != "" {
+			t.Errorf("stderr = %q, want nothing", res.stderr)
 		}
-		if strings.Count(stdout, "\n") != 1 || !strings.HasSuffix(stdout, "\n") || strings.TrimSpace(stdout) == "" {
-			t.Errorf("stdout = %q, want one line", stdout)
+		if strings.Count(res.stdout, "\n") != 1 || !strings.HasSuffix(res.stdout, "\n") || strings.TrimSpace(res.stdout) == "" {
+			t.Errorf("stdout = %q, want one line", res.stdout)
 		}
 		info, err := os.Stat(dataDir)
 		if err != nil {
@@ -113,16 +87,19 @@ func TestAccountCreate(t *testing.T) {
 	}
 	for _, tt := range refusals {
 		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := runAccount(t, tt.stdin, "account", "create", "--data-dir", dataDir, tt.address)
+			res := runCLI(t, cliOpts{
+				stdin: tt.stdin,
+				args:  []string{"account", "create", "--data-dir", dataDir, tt.address},
+			})
 
-			if code != 1 {
-				t.Errorf("exit = %d, want 1", code)
+			if res.code != 1 {
+				t.Errorf("exit = %d, want 1", res.code)
 			}
-			if stderr != tt.stderr {
-				t.Errorf("stderr = %q, want %q", stderr, tt.stderr)
+			if res.stderr != tt.stderr {
+				t.Errorf("stderr = %q, want %q", res.stderr, tt.stderr)
 			}
-			if stdout != "" {
-				t.Errorf("stdout = %q, want nothing", stdout)
+			if res.stdout != "" {
+				t.Errorf("stdout = %q, want nothing", res.stdout)
 			}
 			after := storedAccounts(t, dataDir)
 			if len(after) != len(before) || after["admin@example.test"] != before["admin@example.test"] {
@@ -132,9 +109,12 @@ func TestAccountCreate(t *testing.T) {
 	}
 
 	t.Run("a 12-character password is enough", func(t *testing.T) {
-		code, _, stderr := runAccount(t, "twelve chars\n", "account", "create", "--data-dir", dataDir, "twelve@example.test")
-		if code != 0 {
-			t.Fatalf("exit = %d, want 0; stderr %q", code, stderr)
+		res := runCLI(t, cliOpts{
+			stdin: "twelve chars\n",
+			args:  []string{"account", "create", "--data-dir", dataDir, "twelve@example.test"},
+		})
+		if res.code != 0 {
+			t.Fatalf("exit = %d, want 0; stderr %q", res.code, res.stderr)
 		}
 	})
 }
@@ -155,15 +135,15 @@ func TestAccountCreateBadArguments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := runAccount(t, accountPassword+"\n", tt.args...)
-			if code != 2 {
-				t.Errorf("exit = %d, want 2", code)
+			res := runCLI(t, cliOpts{stdin: accountPassword + "\n", args: tt.args})
+			if res.code != 2 {
+				t.Errorf("exit = %d, want 2", res.code)
 			}
-			if !strings.Contains(stderr, "mailarkiv account create --data-dir DIR EMAIL") {
-				t.Errorf("stderr = %q, want the usage text", stderr)
+			if !strings.Contains(res.stderr, "mailarkiv account create --data-dir DIR EMAIL") {
+				t.Errorf("stderr = %q, want the usage text", res.stderr)
 			}
-			if stdout != "" {
-				t.Errorf("stdout = %q, want nothing", stdout)
+			if res.stdout != "" {
+				t.Errorf("stdout = %q, want nothing", res.stdout)
 			}
 		})
 	}
@@ -200,39 +180,32 @@ func TestCheckOwner(t *testing.T) {
 	}
 }
 
-// attemptSignIn returns the answer's status and, on success, the token.
-func attemptSignIn(server *serverProcess, address, password string) (status int, token string) {
-	server.t.Helper()
-	body := fmt.Sprintf(`{"email":%q,"password":%q}`, address, password)
-	response, _ := server.request(http.MethodPost, "/api/session", body, "")
-	for _, cookie := range response.Cookies() {
-		if cookie.Name == "__Host-mailarkiv_session" {
-			token = cookie.Value
-		}
-	}
-	return response.StatusCode, token
-}
-
 // set-password works while the server runs, ends the account's sessions at
 // once, and lifts a sign-in block.
 func TestAccountSetPassword(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "archive")
-	if code, _, stderr := runAccount(t, accountPassword+"\n", "account", "create", "--data-dir", dataDir, "Admin@example.test"); code != 0 {
-		t.Fatalf("account create: exit %d, stderr %q", code, stderr)
+	if res := runCLI(t, cliOpts{
+		stdin: accountPassword + "\n",
+		args:  []string{"account", "create", "--data-dir", dataDir, "Admin@example.test"},
+	}); res.code != 0 {
+		t.Fatalf("account create: exit %d, stderr %q", res.code, res.stderr)
 	}
 	server := startServer(t, dataDir)
 
 	setPassword := func(t *testing.T, password, address string) {
 		t.Helper()
-		code, stdout, stderr := runAccount(t, password+"\n", "account", "set-password", "--data-dir", dataDir, address)
-		if code != 0 {
-			t.Fatalf("exit = %d, want 0; stderr %q", code, stderr)
+		res := runCLI(t, cliOpts{
+			stdin: password + "\n",
+			args:  []string{"account", "set-password", "--data-dir", dataDir, address},
+		})
+		if res.code != 0 {
+			t.Fatalf("exit = %d, want 0; stderr %q", res.code, res.stderr)
 		}
-		if stderr != "" {
-			t.Errorf("stderr = %q, want nothing", stderr)
+		if res.stderr != "" {
+			t.Errorf("stderr = %q, want nothing", res.stderr)
 		}
-		if strings.Count(stdout, "\n") != 1 || !strings.HasSuffix(stdout, "\n") || strings.TrimSpace(stdout) == "" {
-			t.Errorf("stdout = %q, want one line", stdout)
+		if strings.Count(res.stdout, "\n") != 1 || !strings.HasSuffix(res.stdout, "\n") || strings.TrimSpace(res.stdout) == "" {
+			t.Errorf("stdout = %q, want one line", res.stdout)
 		}
 	}
 
@@ -293,16 +266,19 @@ func TestAccountSetPassword(t *testing.T) {
 	}
 	for _, tt := range refusals {
 		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := runAccount(t, tt.stdin, "account", "set-password", "--data-dir", dataDir, tt.address)
+			res := runCLI(t, cliOpts{
+				stdin: tt.stdin,
+				args:  []string{"account", "set-password", "--data-dir", dataDir, tt.address},
+			})
 
-			if code != 1 {
-				t.Errorf("exit = %d, want 1", code)
+			if res.code != 1 {
+				t.Errorf("exit = %d, want 1", res.code)
 			}
-			if stderr != tt.stderr {
-				t.Errorf("stderr = %q, want %q", stderr, tt.stderr)
+			if res.stderr != tt.stderr {
+				t.Errorf("stderr = %q, want %q", res.stderr, tt.stderr)
 			}
-			if stdout != "" {
-				t.Errorf("stdout = %q, want nothing", stdout)
+			if res.stdout != "" {
+				t.Errorf("stdout = %q, want nothing", res.stdout)
 			}
 			after := storedAccounts(t, dataDir)
 			if len(after) != len(before) || after["admin@example.test"] != before["admin@example.test"] {
@@ -330,27 +306,30 @@ func TestAccountSetPasswordBadArguments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := runAccount(t, accountPassword+"\n", tt.args...)
-			if code != 2 {
-				t.Errorf("exit = %d, want 2", code)
+			res := runCLI(t, cliOpts{stdin: accountPassword + "\n", args: tt.args})
+			if res.code != 2 {
+				t.Errorf("exit = %d, want 2", res.code)
 			}
-			if !strings.Contains(stderr, "mailarkiv account set-password --data-dir DIR EMAIL") {
-				t.Errorf("stderr = %q, want the usage text", stderr)
+			if !strings.Contains(res.stderr, "mailarkiv account set-password --data-dir DIR EMAIL") {
+				t.Errorf("stderr = %q, want the usage text", res.stderr)
 			}
-			if stdout != "" {
-				t.Errorf("stdout = %q, want nothing", stdout)
+			if res.stdout != "" {
+				t.Errorf("stdout = %q, want nothing", res.stdout)
 			}
 		})
 	}
 
 	t.Run("a missing data directory", func(t *testing.T) {
 		missing := filepath.Join(dataDir, "missing")
-		code, stdout, stderr := runAccount(t, accountPassword+"\n", "account", "set-password", "--data-dir", missing, "admin@example.test")
-		if code != 1 {
-			t.Errorf("exit = %d, want 1; stderr %q", code, stderr)
+		res := runCLI(t, cliOpts{
+			stdin: accountPassword + "\n",
+			args:  []string{"account", "set-password", "--data-dir", missing, "admin@example.test"},
+		})
+		if res.code != 1 {
+			t.Errorf("exit = %d, want 1; stderr %q", res.code, res.stderr)
 		}
-		if stdout != "" {
-			t.Errorf("stdout = %q, want nothing", stdout)
+		if res.stdout != "" {
+			t.Errorf("stdout = %q, want nothing", res.stdout)
 		}
 		if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("set-password created the data directory: %v", err)

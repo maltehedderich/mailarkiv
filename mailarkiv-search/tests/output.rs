@@ -61,7 +61,6 @@ fn run_every_operation(faults: &str) -> Run {
         json!({"op": "index", "generation": 1, "documents": [marked_document(2)], "commit": true}),
         marked_search(1),
         json!({"op": "maintain", "generation": 1}),
-        json!({"op": "size", "generation": 1}),
         json!({"op": "close", "generation": 1, "delete": false}),
         json!({"op": "open", "generation": 1, "create": false}),
         json!({"op": "close", "generation": 1, "delete": true}),
@@ -192,7 +191,7 @@ fn a_tantivy_warning_arrives_as_a_log_frame_without_text() {
     let mut search = Search::start(&dir);
     search.open(1, true);
     let answer = search.index(1, vec![marked_document(1)], true);
-    assert_eq!(answer["ok"], json!({"committed": true}), "answer {answer}");
+    assert_eq!(answer["ok"], json!({}), "answer {answer}");
     assert!(
         search.logs.contains(
             &json!({"type": "log", "level": "warn", "target": "tantivy::postings::postings_writer"})

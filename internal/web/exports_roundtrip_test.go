@@ -16,6 +16,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // An export carries each original byte for byte, whether or not it is
@@ -24,14 +25,14 @@ import (
 // message.
 func TestExportRoundTrip(t *testing.T) {
 	t.Run("imported", func(t *testing.T) {
-		h := newHarness(t, Routes())
+		h := newHarness(t, routes())
 		h.createAccount(t, "admin@example.test")
 		admin := h.signIn(t, "admin@example.test")
 		inputs := map[string][]byte{}
 		var ids []int64
 		for _, sample := range roundTripSamples {
 			ids = append(ids, h.importMail(t, admin, sample.content, sample.name+".eml"))
-			inputs[hashOf(sample.content)] = sample.content
+			inputs[testutil.SHA256Hex(sample.content)] = sample.content
 		}
 		large := sha256.New()
 		stored := importForRoundTrip(t, h, admin, io.TeeReader(newGenerated(maxImport), large), maxImport)
@@ -55,7 +56,7 @@ func TestExportRoundTrip(t *testing.T) {
 			if _, err := double.AddRawMessage("INBOX", sample.content, testNow); err != nil {
 				t.Fatal(err)
 			}
-			inputs[hashOf(sample.content)] = sample.content
+			inputs[testutil.SHA256Hex(sample.content)] = sample.content
 		}
 		largeHash := addGenerated(t, double, maxImport)
 		h, admin := started(t, double)
@@ -90,7 +91,7 @@ func addGenerated(t *testing.T, double *imaptest.Server, size int64) string {
 	if _, err := double.AddRawMessage("INBOX", body, testNow); err != nil {
 		t.Fatal(err)
 	}
-	return hashOf(body)
+	return testutil.SHA256Hex(body)
 }
 
 // assertExportRoundTrip exports ids: one message for each input, by its hash,
@@ -113,7 +114,7 @@ func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request)
 		left := hashSet(inputs)
 		left[largeHash] = true
 		for i, exported := range result.Messages {
-			hash := hashOf(exported)
+			hash := testutil.SHA256Hex(exported)
 			entry := result.Manifest.Messages[i]
 			if entry.SHA256 != hash || entry.Path == nil || *entry.Path != "messages/"+hash+".eml" {
 				t.Errorf("manifest entry %d names %s at %v, but the file holds bytes whose SHA-256 is %s", i, entry.SHA256, entry.Path, hash)
@@ -136,7 +137,7 @@ func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request)
 			t.Errorf("%d inputs are missing from the file", len(left))
 		}
 
-		other := newHarness(t, Routes())
+		other := newHarness(t, routes())
 		other.createAccount(t, "admin@example.test")
 		otherAdmin := other.signIn(t, "admin@example.test")
 		for i, exported := range result.Messages {
@@ -160,7 +161,7 @@ func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request)
 			result := exporttest.Check(t, file)
 			order := make([]string, len(result.Messages))
 			for i, exported := range result.Messages {
-				order[i] = hashOf(exported)
+				order[i] = testutil.SHA256Hex(exported)
 			}
 			return order
 		}
@@ -218,7 +219,7 @@ func TestExportUnreadableWithoutHeaders(t *testing.T) {
 	sourceID := h.addOverHTTP(t, admin, body)
 	h.waitUntilWaiting(t, admin, sourceID)
 
-	id := h.messageIDs(t, admin)[hashOf(raw)]
+	id := h.messageIDs(t, admin)[testutil.SHA256Hex(raw)]
 	h.recordProcessed(t, id, unreadable())
 
 	response, listBody := h.do(t, http.MethodGet, "/api/processing-problems/ids", admin)
@@ -231,8 +232,8 @@ func TestExportUnreadableWithoutHeaders(t *testing.T) {
 		t.Fatalf("exported bytes = %q, want %q", result.Messages, raw)
 	}
 	entry := result.Manifest.Messages[0]
-	wantPath := "messages/" + hashOf(raw) + ".eml"
-	if entry.MessageID != id || entry.SHA256 != hashOf(raw) || entry.Size != int64(len(raw)) ||
+	wantPath := "messages/" + testutil.SHA256Hex(raw) + ".eml"
+	if entry.MessageID != id || entry.SHA256 != testutil.SHA256Hex(raw) || entry.Size != int64(len(raw)) ||
 		entry.Status != "exported" || entry.Path == nil || *entry.Path != wantPath || len(entry.History) != 1 {
 		t.Fatalf("manifest entry = %+v, want exported message %d at %s with 1 history entry", entry, id, wantPath)
 	}

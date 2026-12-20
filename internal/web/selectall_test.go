@@ -14,6 +14,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/search"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // customer is the sender every message of the 312-result search shares.
@@ -99,7 +100,7 @@ func TestSelectLimitIsTheExportLimit(t *testing.T) {
 // answer, in list order, with each message's size.
 func TestSelectAll(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -155,7 +156,7 @@ func TestSelectAll(t *testing.T) {
 // to narrow the search.
 func TestSelectAllPastTheLimit(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t), selectLimit: 3})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t), selectLimit: 3})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	var fromCustomer []sized
@@ -187,7 +188,7 @@ func TestSelectAllPastTheLimit(t *testing.T) {
 // the same answers while search can't run. The full list needs no search.
 func TestSelectAllWithoutSearch(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -230,8 +231,7 @@ func TestSelectAllWithoutSearch(t *testing.T) {
 // A search the search process stops at its deadline answers as a search
 // does.
 func TestSelectAllThatTakesTooLong(t *testing.T) {
-	t.Setenv("MAILARKIV_SEARCH_FAULTS", "during-search=fail")
-	h := newHarnessWith(t, Routes(), harnessOptions{search: faultsSearchProgram(t)})
+	h := newHarnessWith(t, routes(), harnessOptions{search: fakeSearchTimeoutProgram(t)})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	h.importMail(t, session, plainFixture(t, "plain-text.eml"), "plan.eml")
@@ -249,7 +249,7 @@ func TestSelectAllThatTakesTooLong(t *testing.T) {
 // logs nothing.
 func TestSelectAllProcessingProblems(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -291,7 +291,7 @@ func TestSelectAllProcessingProblems(t *testing.T) {
 // list's total, independent of how many messages the full list holds.
 func TestSelectAllProcessingProblemsPastTheLimit(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{selectLimit: 3})
+	h := newHarnessWith(t, routes(), harnessOptions{selectLimit: 3})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 

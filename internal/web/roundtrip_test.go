@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // The server must store and return each sample byte for byte, whether or not
@@ -44,7 +46,7 @@ type storedResponse struct {
 }
 
 func TestImportedBytesRoundTrip(t *testing.T) {
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "second@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -55,7 +57,7 @@ func TestImportedBytesRoundTrip(t *testing.T) {
 		t.Run(sample.name, func(t *testing.T) {
 			stored := importForRoundTrip(t, h, admin, bytes.NewReader(sample.content), int64(len(sample.content)))
 			ids[sample.name] = stored.Message.ID
-			assertDownload(t, h, admin, stored.Message.ID, hashOf(sample.content), int64(len(sample.content)))
+			assertDownload(t, h, admin, stored.Message.ID, testutil.SHA256Hex(sample.content), int64(len(sample.content)))
 		})
 	}
 
@@ -87,12 +89,12 @@ func TestImportedBytesRoundTrip(t *testing.T) {
 		valid := roundTripSamples[0]
 		listed := false
 		for _, item := range page.Items {
-			listed = listed || (item.ID == ids[valid.name] && item.ContentHash == hashOf(valid.content))
+			listed = listed || (item.ID == ids[valid.name] && item.ContentHash == testutil.SHA256Hex(valid.content))
 		}
 		if !listed {
 			t.Fatalf("the list doesn't hold %s: %s", valid.name, body)
 		}
-		assertDownload(t, h, second, ids[valid.name], hashOf(valid.content), int64(len(valid.content)))
+		assertDownload(t, h, second, ids[valid.name], testutil.SHA256Hex(valid.content), int64(len(valid.content)))
 	})
 
 	// Contract: a download of a matching file records no failure event.

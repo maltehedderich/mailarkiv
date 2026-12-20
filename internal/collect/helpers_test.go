@@ -1,7 +1,6 @@
 package collect
 
 import (
-	"bytes"
 	"context"
 	"crypto/x509"
 	"database/sql"
@@ -14,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +21,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // The mailbox every double serves. The password is a marker, so a leak of it
@@ -47,85 +46,6 @@ func shortLimits(connect, idle time.Duration) config {
 	return cfg
 }
 
-type lockedBuffer struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.String()
-}
-
-// fakeClock stands in for time. Deadlines on connections use real time.
-// Its timers fire only when Advance passes them.
-type fakeClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*fakeTimer
-}
-
-type fakeTimer struct {
-	at    time.Time
-	fired chan time.Time
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-	c.timers = slices.DeleteFunc(c.timers, func(timer *fakeTimer) bool {
-		if timer.at.After(c.now) {
-			return false
-		}
-		timer.fired <- c.now
-		return true
-	})
-}
-
-// After is the timer option for the fake clock.
-func (c *fakeClock) After(d time.Duration) (<-chan time.Time, func() bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	timer := &fakeTimer{at: c.now.Add(d), fired: make(chan time.Time, 1)}
-	if d <= 0 {
-		timer.fired <- c.now
-		return timer.fired, func() bool { return false }
-	}
-	c.timers = append(c.timers, timer)
-	return timer.fired, func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		before := len(c.timers)
-		c.timers = slices.DeleteFunc(c.timers, func(other *fakeTimer) bool { return other == timer })
-		return len(c.timers) < before
-	}
-}
-
-// waitForTimers waits until n timers are set, so an Advance after it fires
-// them.
-func (c *fakeClock) waitForTimers(t *testing.T, n int) {
-	t.Helper()
-	waitFor(t, strconv.Itoa(n)+" timers", func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return len(c.timers) == n
-	})
-}
-
 // fixture is a data directory with a real catalog and archive, and a key
 // outside it.
 type fixture struct {
@@ -134,15 +54,15 @@ type fixture struct {
 	archive *archive.Archive
 	status  *opstatus.Status
 	key     *passwordkey.Key
-	log     *lockedBuffer
-	clock   *fakeClock
+	log     *testutil.LockedBuffer
+	clock   *testutil.FakeClock
 	roots   *x509.CertPool
 }
 
 // newFixture trusts the CA of each double.
 func newFixture(t *testing.T, doubles ...*imaptest.Server) *fixture {
 	t.Helper()
-	f := &fixture{log: &lockedBuffer{}, clock: &fakeClock{now: testNow}, roots: x509.NewCertPool()}
+	f := &fixture{log: &testutil.LockedBuffer{}, clock: testutil.NewFakeClock(testNow), roots: x509.NewCertPool()}
 	for _, double := range doubles {
 		if !f.roots.AppendCertsFromPEM(double.CAPEM()) {
 			t.Fatal("the double's CA isn't PEM")
@@ -322,7 +242,7 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 
 // waitForSuccess waits until the source's last success is at the clock's
 // current time, and returns the source.
-func waitForSuccess(t *testing.T, collector *Collector, id int64, clock *fakeClock) Source {
+func waitForSuccess(t *testing.T, collector *Collector, id int64, clock *testutil.FakeClock) Source {
 	t.Helper()
 	var source Source
 	waitFor(t, "a successful sync", func() bool {
@@ -507,7 +427,7 @@ func (f *fixture) listed(t *testing.T) []string {
 func hashesOf(bodies ...[]byte) []string {
 	var hashes []string
 	for _, body := range bodies {
-		hashes = append(hashes, hashOf(body))
+		hashes = append(hashes, testutil.SHA256Hex(body))
 	}
 	slices.Sort(hashes)
 	return hashes

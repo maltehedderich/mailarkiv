@@ -506,7 +506,6 @@ func TestDetailWords(t *testing.T) {
 		{OperationSearch, "search"},
 		{OperationMaintain, "maintain"},
 		{OperationClose, "close"},
-		{OperationSize, "size"},
 	}
 	for _, tt := range tests {
 		if tt.got.String() != tt.want {

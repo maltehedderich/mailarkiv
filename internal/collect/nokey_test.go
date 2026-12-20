@@ -119,7 +119,7 @@ func TestPasswordUnreadableAtSignIn(t *testing.T) {
 	collector := f.startWith(t, cfg)
 	input := sourceFor(t, double, "tls", "INBOX")
 	id := addSource(t, f, collector, input)
-	f.clock.waitForTimers(t, 1)
+	f.clock.WaitForTimers(t, 1)
 
 	// Another key sealed the password in the row now.
 	path := filepath.Join(t.TempDir(), "other-key")

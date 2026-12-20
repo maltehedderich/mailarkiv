@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 type listedObservation struct {
@@ -43,7 +45,7 @@ func (h *harness) history(t *testing.T, session func(*http.Request), id int64) l
 // Repeat imports add history and no copies.
 func TestRepeatImports(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	// Created with a capital letter, and recorded in lowercase.
 	h.createHashedAccount(t, "Admin@example.test")
 	h.createHashedAccount(t, "second@example.test")
@@ -102,8 +104,8 @@ func TestRepeatImports(t *testing.T) {
 		`],"page":1,"page_size":50,"total":1}`)
 
 	history := h.history(t, admin, id)
-	if history.ID != id || history.ContentHash != hashOf(content) || history.Size != int64(len(content)) {
-		t.Errorf("history = %d %s %d, want %d %s %d", history.ID, history.ContentHash, history.Size, id, hashOf(content), len(content))
+	if history.ID != id || history.ContentHash != testutil.SHA256Hex(content) || history.Size != int64(len(content)) {
+		t.Errorf("history = %d %s %d, want %d %s %d", history.ID, history.ContentHash, history.Size, id, testutil.SHA256Hex(content), len(content))
 	}
 	if len(history.Observations) != len(imports) {
 		t.Fatalf("observations = %d, want %d", len(history.Observations), len(imports))
@@ -133,7 +135,7 @@ func TestRepeatImports(t *testing.T) {
 // that has one stays apart from one that doesn't.
 func TestHistoryOfAnImportWithNoName(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	content := mail("unnamed")
@@ -147,13 +149,13 @@ func TestHistoryOfAnImportWithNoName(t *testing.T) {
 	response, body = h.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d", id), session)
 	assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(
 		`{"id":%d,"content_hash":%q,"size":%d,"observations":[{"source_type":"manual_import","observed_at":%q,"account_email":"admin@example.test","file_name":null}]}`,
-		id, hashOf(content), len(content), testTime))
+		id, testutil.SHA256Hex(content), len(content), testTime))
 }
 
 // Bytes identify a message, and headers don't.
 func TestFilesDifferingByOneByteAreTwoMessages(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -184,7 +186,7 @@ func TestFilesDifferingByOneByteAreTwoMessages(t *testing.T) {
 // Contract: GET /api/messages/{id} answers 404 not_found for an unknown ID.
 func TestHistoryOfAnUnknownMessage(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 

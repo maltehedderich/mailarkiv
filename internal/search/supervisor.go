@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"regexp"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -53,17 +52,6 @@ const (
 	maxRestartWait   = 60 * time.Second
 )
 
-// The hello this server's search program sends. Both are built from the same
-// repository, so anything else is the wrong program.
-var wantHello = hello{Type: "hello", Protocol: 2, Tantivy: "0.27.0", SchemaVersion: schemaVersion}
-
-type hello struct {
-	Type          string `json:"type"`
-	Protocol      int    `json:"protocol"`
-	Tantivy       string `json:"tantivy"`
-	SchemaVersion int    `json:"schema_version"`
-}
-
 // panicLine is the only line the search process writes on standard error.
 // The server logs its location and only counts any other line, which could
 // quote mail.
@@ -89,8 +77,7 @@ type Module struct {
 	maintainAfter  time.Duration
 	callLimit      func(opstatus.Operation) time.Duration
 
-	// faultsGiven is set once a process got the search fault list.
-	faultsGiven atomic.Bool
+	faults searchFaults
 	// wake asks the indexing loop to look for a rebuild that started.
 	wake chan struct{}
 	// startMu lets one rebuild start at a time, and markMu one mark.
@@ -147,19 +134,11 @@ func New(config Config) *Module {
 	return m
 }
 
-// faultsVariable holds the fault list that the search program's test build
-// reads. Release builds ignore it.
-const faultsVariable = "MAILARKIV_SEARCH_FAULTS"
-
-// programCommand starts the program with an empty environment. When the
-// server's environment sets a fault list, only the first process gets it,
-// so a fault that ends the process fires once and the next one recovers.
+// programCommand starts the program with an empty environment.
 func (m *Module) programCommand() *exec.Cmd {
 	cmd := exec.Command(m.config.Program)
 	cmd.Env = []string{}
-	if faults, set := os.LookupEnv(faultsVariable); set && m.faultsGiven.CompareAndSwap(false, true) {
-		cmd.Env = append(cmd.Env, faultsVariable+"="+faults)
-	}
+	m.faults.attach(cmd)
 	return cmd
 }
 
@@ -276,19 +255,21 @@ func (m *Module) start(ctx context.Context) (*process, error) {
 		close(p.exited)
 	}()
 
-	output := bufio.NewReader(stdout)
 	greeted := make(chan error, 1)
 	go func() {
 		var got hello
-		err := processing.ReadFrame(output, &got)
+		err := processing.ReadFrame(stdout, &got)
 		if err == nil && got != wantHello {
 			err = errors.New("a wrong hello")
 		}
 		greeted <- err
 	}()
-	fail := func(err error) (*process, error) {
+	fail := func(err error, waitGreeted bool) (*process, error) {
 		_ = cmd.Process.Kill()
 		<-p.exited
+		if waitGreeted {
+			<-greeted
+		}
 		stdin.Close()
 		stdout.Close()
 		return nil, err
@@ -296,18 +277,14 @@ func (m *Module) start(ctx context.Context) (*process, error) {
 	select {
 	case err := <-greeted:
 		if err != nil {
-			return fail(&startError{cause: opstatus.CauseBadHello})
+			return fail(&startError{cause: opstatus.CauseBadHello}, false)
 		}
 	case <-time.After(helloWait):
-		return fail(&startError{cause: opstatus.CauseBadHello})
+		return fail(&startError{cause: opstatus.CauseBadHello}, true)
 	case <-ctx.Done():
-		return fail(ctx.Err())
+		return fail(ctx.Err(), true)
 	}
-	p.client = newClient(stdin, output, m.config.Status, m.config.Logger, m.callLimit)
-	go func() {
-		<-p.exited
-		stdout.Close()
-	}()
+	p.client = newClient(stdin, stdout, m.config.Status, m.config.Logger, m.callLimit)
 	return p, nil
 }
 
@@ -383,6 +360,7 @@ func (m *Module) supervise(ctx context.Context, p *process) {
 	}
 	endSession()
 	<-indexing
+	<-p.client.done
 
 	m.mu.Lock()
 	m.current = nil

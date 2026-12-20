@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	// ErrNotFound means no message has the requested ID.
+	// ErrNotFound means no message or operation has the requested ID.
 	ErrNotFound = errors.New("no message has that ID")
 	// ErrOriginalMissing means the message exists and its stored file doesn't.
 	ErrOriginalMissing = errors.New("the stored original is missing")

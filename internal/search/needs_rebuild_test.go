@@ -3,11 +3,15 @@ package search
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // indexedOnce starts processing and the search module, with one message
@@ -24,7 +28,7 @@ func indexedOnce(f *fixture) int64 {
 
 func TestNeedsRebuildAfterCrashes(t *testing.T) {
 	t.Run("five crashes within 30 minutes", func(t *testing.T) {
-		f := newFixture(t, searchProgram(t))
+		f := newFixture(t, testutil.SearchBinary(t))
 		f.fastRestarts()
 		first := indexedOnce(f)
 
@@ -71,7 +75,7 @@ func TestNeedsRebuildAfterCrashes(t *testing.T) {
 	})
 
 	t.Run("a fifth crash 31 minutes after the first", func(t *testing.T) {
-		f := newFixture(t, searchProgram(t))
+		f := newFixture(t, testutil.SearchBinary(t))
 		f.fastRestarts()
 		indexedOnce(f)
 
@@ -94,44 +98,69 @@ func TestNeedsRebuildAfterCrashes(t *testing.T) {
 }
 
 func TestNeedsRebuildAfterMaintenanceFailures(t *testing.T) {
-	f := newFixture(t, faultsSearchProgram(t))
-	f.fastRestarts()
-	setFaults := f.switchableFaults(faultsSearchProgram(t))
-	setFaults("during-merge=fail")
-	f.module.maintainEvery = 1
+	f := newFixture(t, testutil.SearchBinary(t))
+	f.module.maintainEvery = 100
+	f.module.maintainAfter = time.Hour
+	f.module.diskCheckEvery = 20 * time.Millisecond
+	var commits atomic.Int32
+	f.module.batchSent = func(b sentBatch) {
+		if b.commit {
+			commits.Add(1)
+		}
+	}
 	runs := f.maintenanceRuns()
 	f.runProcessing()
 	f.runSearch()
 	f.waitForIndexing(IndexingUpToDate)
 	generation := f.activeID()
+	indexDir := filepath.Join(f.dataDir, "index", itoa64(generation))
+	t.Cleanup(func() { _ = os.Chmod(indexDir, 0o700) })
 
-	failedRuns := func(n int) {
+	noteSeq := 0
+	commitNote := func() {
 		t.Helper()
-		f.waitFor("failed maintenance runs", func() bool { return f.failureCount(opstatus.IndexMaintenanceFailed) == n })
+		noteSeq++
+		before := commits.Load()
+		f.importNote(noteSeq)
+		f.waitFor("commit", func() bool { return commits.Load() > before })
 	}
-	f.importNote(1)
-	failedRuns(1)
-	f.importNote(2)
-	failedRuns(2)
+	failMaintenance := func(want int) {
+		t.Helper()
+		if err := os.Chmod(indexDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		f.advance(time.Hour)
+		f.waitFor("failed maintenance runs", func() bool { return f.failureCount(opstatus.IndexMaintenanceFailed) == want })
+		if err := os.Chmod(indexDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	// A run that succeeds resets the count.
-	setFaults("")
-	f.killSearch()
-	f.importNote(3)
+	// LogMergePolicy merges once a level reaches 8 segments.
+	for range 8 {
+		commitNote()
+	}
+	failMaintenance(1)
+	commitNote()
+	failMaintenance(2)
+
+	// A run that succeeds resets the count and merges the segments into one.
+	commitNote()
+	f.advance(time.Hour)
 	f.waitFor("a run that succeeds", func() bool {
 		return slices.ContainsFunc(runs(), func(run maintenanceRun) bool { return run.answer.Failed == 0 })
 	})
-	setFaults("during-merge=fail")
-	f.killSearch()
-	f.importNote(4)
-	failedRuns(3)
-	f.importNote(5)
-	failedRuns(4)
+	for range 8 {
+		commitNote()
+	}
+	failMaintenance(3)
+	commitNote()
+	failMaintenance(4)
 	if got := f.needsRebuild(); got != "" {
 		t.Fatalf("marked %q after two failed runs in a row", got)
 	}
-	f.importNote(6)
-	failedRuns(5)
+	commitNote()
+	failMaintenance(5)
 	f.waitFor("the mark", func() bool { return f.needsRebuild() == "index_maintenance_failed" })
 
 	for _, event := range f.failures(opstatus.IndexMaintenanceFailed) {
@@ -156,7 +185,7 @@ func TestMaintenanceValues(t *testing.T) {
 	}
 
 	// The rule is the same at any count, so the test reaches it in 3 commits.
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	f.module.maintainEvery = 3
 	recorded := f.maintenanceRuns()
 	f.runProcessing()
@@ -189,12 +218,15 @@ func TestMaintenanceValues(t *testing.T) {
 }
 
 func TestIndexDamaged(t *testing.T) {
-	f := newFixture(t, faultsSearchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	f.fastRestarts()
-	setFaults := f.switchableFaults(faultsSearchProgram(t))
 	indexedOnce(f)
+	active := f.activeID()
 
-	setFaults("on-open=fail")
+	meta := filepath.Join(f.dataDir, "index", itoa64(active), "meta.json")
+	if err := os.WriteFile(meta, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	f.killSearch()
 	f.waitFor("the mark", func() bool { return f.needsRebuild() == "index_damaged" })
 	f.waitFor("index_needs_rebuild", func() bool { return len(f.failures(opstatus.IndexNeedsRebuild)) == 1 })
@@ -213,7 +245,7 @@ func TestIndexDamaged(t *testing.T) {
 }
 
 func TestNeedsRebuildSurvivesRestart(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	account := f.account()
 	id := f.importFixture("plain-text.eml")
 	f.runProcessing()

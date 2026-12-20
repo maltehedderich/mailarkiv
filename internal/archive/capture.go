@@ -236,7 +236,7 @@ func (a *Archive) ensureBlob(tempPath, contentHash string) (blobState, error) {
 	found := a.inspectBlob(blob, contentHash)
 	if found == blobMatching {
 		a.removeTemp(tempPath)
-		if err := syncFile(blob); err != nil {
+		if err := syncPath(blob, "a stored original"); err != nil {
 			return found, err
 		}
 	} else if err := moveIntoPlace(tempPath, blob); err != nil {
@@ -247,7 +247,7 @@ func (a *Archive) ensureBlob(tempPath, contentHash string) (blobState, error) {
 		return found, fmt.Errorf("sync a directory: %w", err)
 	}
 	for _, dir := range []string{leaf, filepath.Dir(leaf), a.blobsDir, a.dataDir} {
-		if err := syncDir(dir); err != nil {
+		if err := syncPath(dir, "a directory"); err != nil {
 			return found, err
 		}
 	}
@@ -291,9 +291,7 @@ func moveIntoPlace(tempPath, blob string) error {
 }
 
 // decideOutcome classifies the import from catalog and blob state. The second
-// result is the failure event to record, or noEvent. A row that was there
-// before and is gone at commit can't happen, because no operation deletes
-// message rows.
+// result is the failure event to record, or noEvent.
 func decideOutcome(rowBefore, rowAtCommit bool, blob blobState) (Outcome, opstatus.Category) {
 	switch {
 	case !rowAtCommit && blob == blobNotMatching:
@@ -393,35 +391,19 @@ func storageCategory(err error) opstatus.Category {
 	return opstatus.StorageWriteFailed
 }
 
-// syncFile fsyncs a file that's already in place.
-func syncFile(path string) error {
+// syncPath fsyncs a file or directory that's already in place.
+func syncPath(path, what string) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("open a stored original to sync it: %w", err)
+		return fmt.Errorf("open %s to sync it: %w", what, err)
 	}
 	syncErr := file.Sync()
 	closeErr := file.Close()
 	if syncErr != nil {
-		return fmt.Errorf("sync a stored original: %w", syncErr)
+		return fmt.Errorf("sync %s: %w", what, syncErr)
 	}
 	if closeErr != nil {
-		return fmt.Errorf("close a synced stored original: %w", closeErr)
-	}
-	return nil
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("open a directory to sync it: %w", err)
-	}
-	syncErr := dir.Sync()
-	closeErr := dir.Close()
-	if syncErr != nil {
-		return fmt.Errorf("sync a directory: %w", syncErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close a synced directory: %w", closeErr)
+		return fmt.Errorf("close %s after sync: %w", what, closeErr)
 	}
 	return nil
 }

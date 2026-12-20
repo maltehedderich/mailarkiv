@@ -385,7 +385,6 @@ export const SEARCH_OPERATIONS = [
   "search",
   "maintain",
   "close",
-  "size",
 ] as const;
 
 export type SearchOperation = (typeof SEARCH_OPERATIONS)[number];

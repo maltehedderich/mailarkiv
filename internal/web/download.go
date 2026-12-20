@@ -18,9 +18,8 @@ import (
 // downloadOriginal answers GET /api/messages/{id}/original with the stored
 // bytes, after checking them against the content hash.
 func downloadOriginal(s *server, w http.ResponseWriter, r *http.Request) {
-	id, ok := parseMessageID(r)
+	id, ok := parseID(w, r)
 	if !ok {
-		writeError(w, http.StatusNotFound, "not_found")
 		return
 	}
 	original, err := s.archive.OpenVerified(r.Context(), id)
@@ -30,9 +29,7 @@ func downloadOriginal(s *server, w http.ResponseWriter, r *http.Request) {
 
 	// The server's 30 second WriteTimeout started when the headers were read, so
 	// after a slow hash no answer would leave, including the failure answers.
-	controller := http.NewResponseController(w)
-	if err := controller.SetWriteDeadline(time.Now().Add(transferStall)); err != nil {
-		s.writeInternalError(w, r, fmt.Errorf("set the write deadline: %w", err))
+	if !s.setWriteDeadline(w, r, transferStall) {
 		return
 	}
 	switch {
@@ -59,6 +56,7 @@ func downloadOriginal(s *server, w http.ResponseWriter, r *http.Request) {
 	// Sent now, so even a failure on the first read shows as a broken transfer
 	// and not an error answer. A failed flush means the client left, and the
 	// first write reports that.
+	controller := http.NewResponseController(w)
 	_ = controller.Flush()
 
 	sink := &stallWriter{body: w, controller: controller}

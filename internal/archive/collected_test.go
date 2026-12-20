@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // Folders the collection tests store into. Folder 1 and 2 belong to source
@@ -105,7 +106,7 @@ func TestStoreCollectedNewBytes(t *testing.T) {
 	f := newFixture(t)
 	f.addSources(t)
 	body := []byte("From: sender@example.test\r\nSubject: Collected\r\n\r\nBody\r\n")
-	hash := hashOf(body)
+	hash := testutil.SHA256Hex(body)
 
 	result := f.collectBytes(t, body, CollectedMeta{SourceID: sourceAnna, FolderID: annaInbox, ReceivedAt: receivedAt(received)})
 
@@ -356,7 +357,7 @@ func TestStoreCollectedRestoresAMissingOriginal(t *testing.T) {
 	f := newFixture(t)
 	f.addSources(t)
 	body := []byte("Subject: restored\r\n\r\nbody\r\n")
-	hash := hashOf(body)
+	hash := testutil.SHA256Hex(body)
 	meta := CollectedMeta{SourceID: sourceAnna, FolderID: annaInbox}
 	first := f.collectBytes(t, body, meta).(Stored)
 	if err := os.Remove(filepath.Join(f.dataDir, blobPath(hash))); err != nil {

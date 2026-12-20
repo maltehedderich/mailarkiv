@@ -4,8 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/flate"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
@@ -14,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 var startedAt = time.Date(2026, 12, 6, 14, 3, 22, 418_000_000, time.UTC)
@@ -38,18 +38,13 @@ type draft struct {
 	manifest map[string]any
 }
 
-func hashOf(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
 // newDraft is a complete export of bodies, with one import, one collection,
 // and one archive import in each message's history.
 func newDraft() *draft {
 	d := &draft{}
 	var messages []any
 	for i, body := range bodies {
-		hash := hashOf(body)
+		hash := testutil.SHA256Hex(body)
 		d.emls = append(d.emls, part{name: "messages/" + hash + ".eml", data: body})
 		messages = append(messages, map[string]any{
 			"path": "messages/" + hash + ".eml", "sha256": hash, "size": len(body), "message_id": i + 1,
@@ -108,7 +103,7 @@ func (d *draft) parts(t *testing.T) []part {
 	t.Helper()
 	var sums bytes.Buffer
 	for _, eml := range d.emls {
-		fmt.Fprintf(&sums, "%s  %s\n", hashOf(eml.data), eml.name)
+		fmt.Fprintf(&sums, "%s  %s\n", testutil.SHA256Hex(eml.data), eml.name)
 	}
 	manifest, err := json.MarshalIndent(d.manifest, "", "  ")
 	if err != nil {
@@ -350,7 +345,7 @@ func TestCheckRefusesWhatTheContractForbids(t *testing.T) {
 			name: "a left-out message with a path",
 			draft: func(d *draft) {
 				d.leaveOut(1)
-				d.message(1)["path"] = "messages/" + hashOf(bodies[1]) + ".eml"
+				d.message(1)["path"] = "messages/" + testutil.SHA256Hex(bodies[1]) + ".eml"
 			},
 			want: "was left out but has path",
 		},

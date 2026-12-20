@@ -98,9 +98,12 @@ func (c *Collector) sync(ctx context.Context, r *runner) bool {
 			logger.Error("sync failed", "category", CatalogWriteFailed.String(), "error", err.Error())
 		}
 		return true
-	case !errors.As(err, &failed):
-		failed = &failure{category: CatalogWriteFailed, err: err}
-		logger = logger.With("error", err.Error())
+	default:
+		var ok bool
+		if failed, ok = errors.AsType[*failure](err); !ok {
+			failed = &failure{category: CatalogWriteFailed, err: err}
+			logger = logger.With("error", err.Error())
+		}
 	}
 
 	attempts := c.attempts(r) + 1

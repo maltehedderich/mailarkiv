@@ -192,8 +192,7 @@ func (s *session) messageCount(name string) (*int, error) {
 	err := s.do(func() error {
 		var err error
 		data, err = s.client.Status(name, &imap.StatusOptions{NumMessages: true}).Wait()
-		var refused *imap.Error
-		if errors.As(err, &refused) {
+		if _, ok := errors.AsType[*imap.Error](err); ok {
 			data = nil
 			return nil
 		}

@@ -1,17 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // startupFailure finds the refused-start log entry that names the cause.
@@ -81,12 +86,12 @@ func TestServeStartup(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				code, stderr := runToExit(t, tt.args...)
-				if code != 2 {
-					t.Errorf("exit code = %d, want 2", code)
+				res := runCLI(t, cliOpts{args: tt.args})
+				if res.code != 2 {
+					t.Errorf("exit code = %d, want 2", res.code)
 				}
-				if !strings.Contains(stderr, "Usage:") {
-					t.Errorf("stderr holds no usage text: %q", stderr)
+				if !strings.Contains(res.stderr, "Usage:") {
+					t.Errorf("stderr holds no usage text: %q", res.stderr)
 				}
 			})
 		}
@@ -99,12 +104,12 @@ func TestServeStartup(t *testing.T) {
 		}
 		defer taken.Close()
 
-		code, stderr := runToExit(t, "serve", "--data-dir", t.TempDir(), "--listen", taken.Addr().String())
+		res := runCLI(t, cliOpts{args: []string{"serve", "--data-dir", t.TempDir(), "--listen", taken.Addr().String()}})
 
-		if code != 1 {
-			t.Errorf("exit code = %d, want 1", code)
+		if res.code != 1 {
+			t.Errorf("exit code = %d, want 1", res.code)
 		}
-		if got := startupFailure(t, stderr)["cause"]; got != "port" {
+		if got := startupFailure(t, res.stderr)["cause"]; got != "port" {
 			t.Errorf("cause = %v, want port", got)
 		}
 	})
@@ -122,12 +127,12 @@ func TestServeStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		code, stderr := runToExit(t, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
+		res := runCLI(t, cliOpts{args: []string{"serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0"}})
 
-		if code != 1 {
-			t.Errorf("exit code = %d, want 1", code)
+		if res.code != 1 {
+			t.Errorf("exit code = %d, want 1", res.code)
 		}
-		entry := startupFailure(t, stderr)
+		entry := startupFailure(t, res.stderr)
 		if entry["cause"] != "catalog" {
 			t.Errorf("cause = %v, want catalog", entry["cause"])
 		}
@@ -143,12 +148,12 @@ func TestServeStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		code, stderr := runToExit(t, "serve", "--data-dir", filepath.Join(file, "archive"), "--listen", "127.0.0.1:0")
+		res := runCLI(t, cliOpts{args: []string{"serve", "--data-dir", filepath.Join(file, "archive"), "--listen", "127.0.0.1:0"}})
 
-		if code != 1 {
-			t.Errorf("exit code = %d, want 1", code)
+		if res.code != 1 {
+			t.Errorf("exit code = %d, want 1", res.code)
 		}
-		if got := startupFailure(t, stderr)["cause"]; got != "storage" {
+		if got := startupFailure(t, res.stderr)["cause"]; got != "storage" {
 			t.Errorf("cause = %v, want storage", got)
 		}
 	})
@@ -183,14 +188,10 @@ func TestServeStartup(t *testing.T) {
 	t.Run("reopens its own catalog", func(t *testing.T) {
 		dataDir := t.TempDir()
 		first := startServer(t, dataDir)
-		if code := first.stop(syscall.SIGTERM); code != 0 {
-			t.Fatalf("first exit code = %d, want 0", code)
-		}
+		stopServer(t, first)
 
 		second := startServer(t, dataDir)
-		if code := second.stop(syscall.SIGTERM); code != 0 {
-			t.Fatalf("second exit code = %d, want 0:\n%s", code, second.stderr())
-		}
+		stopServer(t, second)
 	})
 }
 
@@ -253,5 +254,224 @@ func TestServeLogsNoRequests(t *testing.T) {
 
 	if stderr := server.stderr(); strings.Contains(stderr, marker) {
 		t.Fatalf("the log holds a request value:\n%s", stderr)
+	}
+}
+
+// A second server on one data directory would delete the first's temp files
+// in its recovery, and lose an upload in progress.
+func TestSecondServerRefused(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	first := startServer(t, dataDir)
+	token := signInOverHTTP(t, first.baseURL, adminAddress)
+
+	content := crashFile("second server")
+	const sentFirst = 8 << 10 // Past the 4 KiB file check.
+	upload := startStalledUpload(t, first.baseURL, token, content[:sentFirst])
+	inProgress := waitForTempFile(t, dataDir)
+
+	res := runCLI(t, cliOpts{args: []string{"serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0"}})
+
+	if res.code != 1 {
+		t.Errorf("exit code = %d, want 1", res.code)
+	}
+	if got := startupFailure(t, res.stderr)["cause"]; got != "lock" {
+		t.Errorf("cause = %v, want lock", got)
+	}
+	if left := tempFiles(t, dataDir); !slices.Equal(left, []string{inProgress}) {
+		t.Fatalf("tmp/ holds %v, want the first server's %s left alone", left, inProgress)
+	}
+
+	// The first server never noticed.
+	upload.send(content[sentFirst:])
+	attempt := upload.finish()
+	if attempt.err != nil {
+		t.Fatalf("the upload got no answer: %v", attempt.err)
+	}
+	if attempt.status != http.StatusCreated {
+		t.Fatalf("the upload = %d %s, want 201", attempt.status, attempt.body)
+	}
+	first.assertListedOnce(token, content, 1)
+	assertOneBlob(t, dataDir, content)
+}
+
+// The server refuses to start on storage or a catalog it can't use, and the
+// log says which. Plain files in the way keep this true when the test runs as
+// root.
+func TestUnusableStartup(t *testing.T) {
+	garbage := bytes.Repeat([]byte("this is not a database\n"), 200)
+	tests := []struct {
+		name    string
+		path    string
+		content []byte
+		cause   string
+	}{
+		{"a plain file where tmp belongs", "tmp", nil, "storage"},
+		{"a plain file where blobs belongs", "blobs", nil, "storage"},
+		{"a catalog that isn't a database", "catalog.db", garbage, "catalog"},
+		// Both directories exist, so only writing the probe can find this.
+		{"a probe that can't be written in tmp", "tmp/.probe/in-the-way", nil, "storage"},
+		{"a probe that can't be written in blobs", "blobs/.probe/in-the-way", nil, "storage"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			path := filepath.Join(dataDir, filepath.FromSlash(tt.path))
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, tt.content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			res := runCLI(t, cliOpts{args: []string{"serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0"}})
+
+			if res.code != 1 {
+				t.Errorf("exit code = %d, want 1", res.code)
+			}
+			if got := startupFailure(t, res.stderr)["cause"]; got != tt.cause {
+				t.Errorf("cause = %v, want %s", got, tt.cause)
+			}
+		})
+	}
+}
+
+// A database can open and still fail when recovery reads it, and the log has
+// to name the catalog then too.
+func TestCatalogUnusableInRecovery(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Writer.Exec("DROP TABLE source_observation; DROP TABLE message"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	res := runCLI(t, cliOpts{args: []string{"serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0"}})
+
+	if res.code != 1 {
+		t.Errorf("exit code = %d, want 1", res.code)
+	}
+	if got := startupFailure(t, res.stderr)["cause"]; got != "catalog" {
+		t.Errorf("cause = %v, want catalog", got)
+	}
+}
+
+// A temp file recovery can't remove is harmless, so the server still starts
+// and reports it.
+func TestTempFileNotRemoved(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	seedTempFile(t, dataDir)
+
+	server := startServerWith(t, serverOpts{dataDir: dataDir, faults: "temp-remove=EACCES"})
+	token := signInOverHTTP(t, server.baseURL, adminAddress)
+
+	if left := tempFiles(t, dataDir); len(left) != 1 {
+		t.Errorf("tmp/ holds %v, want the file that couldn't be removed", left)
+	}
+	status := server.status(token)
+	if status.Recovery.TempFilesRemoved != 0 || status.Recovery.TempFilesNotRemoved != 1 {
+		t.Errorf("recovery = %+v, want none removed and 1 not removed", status.Recovery)
+	}
+	if len(status.Failures) != 1 {
+		t.Fatalf("failures = %+v, want one", status.Failures)
+	}
+	failure := status.Failures[0]
+	if failure.Category != "temp_file_not_removed" || failure.At == "" {
+		t.Errorf("failure = %+v, want temp_file_not_removed with a time", failure)
+	}
+	if failure.MessageID != nil || failure.ContentHash != nil {
+		t.Errorf("failure = %+v, want no message ID or content hash", failure)
+	}
+	server.assertLogged("temp_file_not_removed")
+}
+
+// A stalled upload can't hold the process past the grace period, and the client
+// that sent it never sees success.
+func TestShutdownDuringImport(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	server := startServer(t, dataDir)
+	token := signInOverHTTP(t, server.baseURL, adminAddress)
+
+	const sentFirst = 8 << 10 // Past the 4 KiB file check.
+	upload := startStalledUpload(t, server.baseURL, token, crashFile("shutdown")[:sentFirst])
+	waitForTempFile(t, dataDir)
+
+	started := time.Now()
+	code := server.stop(syscall.SIGTERM)
+	elapsed := time.Since(started)
+
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0:\n%s", code, server.stderr())
+	}
+	if elapsed > shutdownLimit {
+		t.Errorf("the server took %s to exit, want at most %s", elapsed, shutdownLimit)
+	}
+	attempt := upload.abandon()
+	if attempt.err == nil && attempt.status < http.StatusMultipleChoices {
+		t.Errorf("the client saw success: %d %s", attempt.status, attempt.body)
+	}
+
+	next := startServer(t, dataDir)
+	assertNoTempFiles(t, dataDir)
+	next.assertNothingListed(token)
+	if blobs := blobFiles(t, dataDir); len(blobs) != 0 {
+		t.Errorf("blobs/ holds %v, want nothing", blobs)
+	}
+}
+
+// A sync held partway through a message can't hold the process past the
+// grace period. The message isn't archived, and the next start archives it
+// once.
+func TestShutdownDuringSync(t *testing.T) {
+	// The 5 second grace period plus one second.
+	const limit = 6 * time.Second
+	double, caFile := newProcessDouble(t)
+	// Half of it is past capture's 4 KiB file check, so a temp file exists.
+	content := append(faultMail("held partway through"), bytes.Repeat([]byte("Body.\r\n"), 8<<10)...)
+	uid, err := double.AddMessage("INBOX", content, time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := double.SetFault("INBOX", uid, imaptest.Fault{Body: imaptest.BodyStalled}); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	keyPath := createKey(t, dataDir)
+	createAdmin(t, dataDir)
+	server := startServerWith(t, serverOpts{dataDir: dataDir, keyFile: keyPath, caFile: caFile})
+	token := signInOverHTTP(t, server.baseURL, adminAddress)
+	response, body := server.request(http.MethodPost, "/api/sources", sourceRequest(t, double, "INBOX"), token)
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/sources = %d %s, want 201", response.StatusCode, body)
+	}
+	waitForTempFile(t, dataDir)
+
+	started := time.Now()
+	code := server.stop(syscall.SIGTERM)
+	elapsed := time.Since(started)
+
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0:\n%s", code, server.stderr())
+	}
+	if elapsed > limit {
+		t.Errorf("the server took %s to exit, want at most %s", elapsed, limit)
+	}
+	assertNoTempFiles(t, dataDir)
+
+	if err := double.SetFault("INBOX", uid, imaptest.Fault{}); err != nil {
+		t.Fatal(err)
+	}
+	next := startServerWith(t, serverOpts{dataDir: dataDir, keyFile: keyPath, caFile: caFile})
+	next.waitForSuccessAfter(token, next.onlySource(token).ID, "")
+	if got := next.listedHashes(token); !slices.Equal(got, []string{testutil.SHA256Hex(content)}) {
+		t.Errorf("after a restart the list holds %v, want the message once", got)
 	}
 }

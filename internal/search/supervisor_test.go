@@ -5,16 +5,18 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 func TestProgramThatDoesNotStart(t *testing.T) {
@@ -67,7 +69,7 @@ func TestProgramThatDoesNotStart(t *testing.T) {
 }
 
 func TestKilledProcessIsStartedAgain(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	f.runSearch()
 	f.waitFor("the search process", func() bool { return f.module.pid() != 0 })
 	first := f.module.pid()
@@ -100,21 +102,24 @@ func TestKilledProcessIsStartedAgain(t *testing.T) {
 	}
 }
 
-// A real panic line is logged with its location alone, and the panic is a
-// stop like any other.
+// A panic line is logged with its location alone, and the panic is a stop like
+// any other.
 func TestPanicLineIsLogged(t *testing.T) {
 	f := newFixture(t, "")
-	setFaults := f.switchableFaults(faultsSearchProgram(t))
-	setFaults("on-open=panic")
+	var panicked atomic.Bool
+	f.module.command = func() *exec.Cmd {
+		if panicked.CompareAndSwap(false, true) {
+			return fakeSearchCommand("panic")()
+		}
+		return fakeSearchCommand("ok")()
+	}
 	f.fastRestarts()
 	f.runSearch()
 	f.waitFor("the panic line", func() bool { return len(f.logged("search process panic")) > 0 })
-	setFaults("")
 
 	entry := f.logged("search process panic")[0]
-	location, _ := entry["location"].(string)
-	if !regexp.MustCompile(`^src/faults\.rs:[0-9]+$`).MatchString(location) || entry["level"] != "ERROR" {
-		t.Errorf("log entry %v, want an error with the location in src/faults.rs", entry)
+	if entry["location"] != "src/query.rs:42" || entry["level"] != "ERROR" {
+		t.Errorf("log entry %v, want an error with location src/query.rs:42", entry)
 	}
 	f.waitFor("search_process_stopped", func() bool { return len(f.failures(opstatus.SearchProcessStopped)) > 0 })
 	stopped := f.failures(opstatus.SearchProcessStopped)[0]
@@ -172,7 +177,7 @@ func TestStandardErrorLinesAreOnlyCounted(t *testing.T) {
 }
 
 func TestRunStopsTheProcess(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -205,7 +210,7 @@ func TestRunStopsTheProcess(t *testing.T) {
 // for 10 minutes resets it. The failed starts are one event that repeats.
 func TestRestartWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logger, log := newLogger()
+		logger, log := testutil.NewLogger()
 		status := opstatus.New(logger, time.Now)
 		m := New(Config{
 			DataDir: t.TempDir(), Program: filepath.Join(t.TempDir(), "missing"),
@@ -223,7 +228,7 @@ func TestRestartWait(t *testing.T) {
 		<-done
 
 		var starts []time.Time
-		for _, entry := range log.entries(t) {
+		for _, entry := range log.Entries(t) {
 			if entry["msg"] != "search failure" {
 				continue
 			}

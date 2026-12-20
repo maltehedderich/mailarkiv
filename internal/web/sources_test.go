@@ -18,6 +18,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 const (
@@ -116,7 +117,7 @@ func TestAddSource(t *testing.T) {
 	if _, err := double.AddMessage("Archiv", archived, received.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
+	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	body := sourceBody(t, double)
@@ -209,7 +210,7 @@ func TestAddSource(t *testing.T) {
 			ids[item.ContentHash] = item.ID
 		}
 		item := func(content []byte, latest string) string {
-			return notProcessedRow(ids[hashOf(content)], content, testTime, 1, latest)
+			return notProcessedRow(ids[testutil.SHA256Hex(content)], content, testTime, 1, latest)
 		}
 		// Every entry has the same time, so the most recent is the one
 		// recorded last. The sync took INBOX before Archiv.
@@ -228,7 +229,7 @@ func TestAddSource(t *testing.T) {
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(
 			`{"id":%d,"content_hash":%q,"size":%d,"observations":[`+
 				`{"source_type":"manual_import","observed_at":%q,"account_email":"admin@example.test","file_name":"undated.eml"},%s]}`,
-			undatedID, hashOf(undated), len(undated), testTime, collected("INBOX", "null")))
+			undatedID, testutil.SHA256Hex(undated), len(undated), testTime, collected("INBOX", "null")))
 	})
 }
 
@@ -238,7 +239,7 @@ func TestAddSource(t *testing.T) {
 // accepted cases don't reach a mail server.
 func TestAddSourceInputRules(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	valid := func() map[string]any {
@@ -380,7 +381,7 @@ func TestAddSourceInputRules(t *testing.T) {
 func TestAddSourceWithoutKey(t *testing.T) {
 	t.Parallel()
 	double := newMailbox(t)
-	h := newHarnessWith(t, Routes(), harnessOptions{roots: trusting(t, double), start: true})
+	h := newHarnessWith(t, routes(), harnessOptions{roots: trusting(t, double), start: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -414,7 +415,7 @@ func TestAddSourceCheckFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed.Close()
-	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
+	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -461,7 +462,7 @@ func TestAddSourceCheckFailed(t *testing.T) {
 	t.Run("timed_out", func(t *testing.T) {
 		stalled := newMailbox(t)
 		stalled.SetHook(login(imaptest.ErrStall))
-		h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: trusting(t, stalled), start: true, checkLimit: 2 * time.Second})
+		h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, stalled), start: true, checkLimit: 2 * time.Second})
 		h.createAccount(t, "admin@example.test")
 		session := h.signIn(t, "admin@example.test")
 
@@ -481,7 +482,7 @@ const nextSync = `"2026-11-06T15:55:52.123Z"`
 // double, signed in as an administrator.
 func started(t *testing.T, double *imaptest.Server) (*harness, func(*http.Request)) {
 	t.Helper()
-	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
+	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
 	h.createAccount(t, "admin@example.test")
 	return h, h.signIn(t, "admin@example.test")
 }
@@ -809,7 +810,7 @@ func TestPauseResumeSyncRoutes(t *testing.T) {
 // no_key. A rename and a pause still work.
 func TestManageWithoutKey(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{start: true})
+	h := newHarnessWith(t, routes(), harnessOptions{start: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	id := h.insertKeylessSource(t)
@@ -887,7 +888,7 @@ func TestRemoveSourceRoute(t *testing.T) {
 // nothing.
 func TestSourcePageListsProblems(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	id := h.insertKeylessSource(t)

@@ -17,17 +17,6 @@ const (
 	maintenanceFailuresForRebuild = 3
 )
 
-type maintainRequest struct {
-	ID         int64  `json:"id"`
-	Op         string `json:"op"`
-	Generation int64  `json:"generation"`
-}
-
-type maintainAnswer struct {
-	Merges int `json:"merges"`
-	Failed int `json:"failed"`
-}
-
 // maybeMaintain starts a maintenance run for f's generation once one is
 // due and none runs for it. A merge writes its new segment before the old
 // files go, so a run that falls due while indexing is paused for low disk

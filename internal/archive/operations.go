@@ -29,14 +29,14 @@ var ErrBusy = errors.New("selection already in use")
 var ErrRolledBack = errors.New("operation rolled back")
 
 type Operation struct {
-	ID        string  `json:"id"`
-	Action    Action  `json:"action"`
-	Total     int     `json:"total"`
-	Done      int     `json:"done"`
-	Remaining int     `json:"remaining"`
-	Original  int     `json:"original"`
-	Worker    int     `json:"worker"`
-	Removed   []int64 `json:"removed_ids"`
+	ID        string
+	Action    Action
+	Total     int
+	Done      int
+	Remaining int
+	Original  int
+	Worker    int
+	Removed   []int64
 }
 
 func (a *Archive) Operation(ctx context.Context, id string, account int64) (Operation, error) {
@@ -72,7 +72,7 @@ func (a *Archive) Operation(ctx context.Context, id string, account int64) (Oper
 		return op, err
 	}
 	if op.Total == 0 {
-		return op, sql.ErrNoRows
+		return op, ErrNotFound
 	}
 	return op, nil
 }
@@ -141,23 +141,8 @@ func (a *Archive) startIn(ctx context.Context, tx *sql.Tx, id string, account in
 		}
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT j.value FROM json_each(?) j LEFT JOIN message m ON m.id=j.value AND `+eligible+` WHERE m.id IS NULL`, selection)
+	stale, err := scanIDs(tx.QueryContext(ctx, `SELECT j.value FROM json_each(?) j LEFT JOIN message m ON m.id=j.value AND `+eligible+` WHERE m.id IS NULL`, selection))
 	if err != nil {
-		return err
-	}
-	var stale []int64
-	for rows.Next() {
-		var mid int64
-		if err := rows.Scan(&mid); err != nil {
-			rows.Close()
-			return err
-		}
-		stale = append(stale, mid)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	if len(stale) > 0 {
@@ -230,20 +215,15 @@ func (a *Archive) lockBlobs(mode int) (*os.File, error) {
 
 func (a *Archive) Cleanup(ctx context.Context, limit int) (int, error) {
 	// Defer failed files so they cannot block unrelated deletions.
-	rows, err := a.db.Reader.QueryContext(ctx, `SELECT message_id FROM problem_item
+	ids, err := scanIDs(a.db.Reader.QueryContext(ctx, `SELECT message_id FROM problem_item
  WHERE stage <> 'done' AND stage='unlink' AND (retry_at IS NULL OR retry_at<=?)
- ORDER BY message_id LIMIT ?`, a.now().UnixMilli(), limit)
+ ORDER BY message_id LIMIT ?`, a.now().UnixMilli(), limit))
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
 	cleaned := 0
 	var failed error
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return cleaned, err
-		}
+	for _, id := range ids {
 		if err := a.unlink(ctx, id); err != nil {
 			if ctx.Err() != nil {
 				return cleaned, ctx.Err()
@@ -257,7 +237,7 @@ func (a *Archive) Cleanup(ctx context.Context, limit int) (int, error) {
 		}
 		cleaned++
 	}
-	return cleaned, errors.Join(failed, rows.Err())
+	return cleaned, failed
 }
 
 func (a *Archive) unlink(ctx context.Context, id int64) error {
@@ -283,7 +263,7 @@ func (a *Archive) unlink(ctx context.Context, id int64) error {
 		if err := fault.At("delete-after-unlink"); err != nil {
 			return err
 		}
-		if err := syncDir(filepath.Dir(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := syncPath(filepath.Dir(path), "a directory"); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.New("sync deleted original directory")
 		}
 		if err := fault.At("delete-after-sync"); err != nil {

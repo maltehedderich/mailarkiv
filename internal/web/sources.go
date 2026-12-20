@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -53,7 +51,7 @@ type changeRequest struct {
 // source is saved only if its mailbox accepts the password.
 func addSource(s *server, w http.ResponseWriter, r *http.Request) {
 	request, ok := decodeBody[sourceRequest](w, r, maxSourceBody)
-	if !ok || !s.allowSignIn(w, r) {
+	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
 	source, err := s.collect.Add(r.Context(), collect.SourceInput{
@@ -76,7 +74,7 @@ func addSource(s *server, w http.ResponseWriter, r *http.Request) {
 // and lists the server's folders.
 func checkMailbox(s *server, w http.ResponseWriter, r *http.Request) {
 	request, ok := decodeBody[checkRequest](w, r, maxSourceBody)
-	if !ok || !s.allowSignIn(w, r) {
+	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
 	folders, err := s.collect.Check(r.Context(), collect.CheckInput{
@@ -96,12 +94,12 @@ func checkMailbox(s *server, w http.ResponseWriter, r *http.Request) {
 // checkStoredSource answers POST /api/sources/{id}/check: it signs in with
 // the stored details, or the ones the request changes, and lists folders.
 func checkStoredSource(s *server, w http.ResponseWriter, r *http.Request) {
-	id, ok := sourceID(w, r)
+	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
 	request, ok := decodeBody[changeRequest](w, r, maxSourceBody)
-	if !ok || !s.allowSignIn(w, r) {
+	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
 	folders, err := s.collect.CheckSource(r.Context(), id, collect.MailboxChange{
@@ -119,12 +117,12 @@ func checkStoredSource(s *server, w http.ResponseWriter, r *http.Request) {
 // editSource answers PATCH /api/sources/{id}. A change of port, security,
 // or password signs in first, so it has the sign-in limits.
 func editSource(s *server, w http.ResponseWriter, r *http.Request) {
-	id, ok := sourceID(w, r)
+	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
 	request, ok := decodeBody[sourceRequest](w, r, maxSourceBody)
-	if !ok || !s.allowSignIn(w, r) {
+	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
 	source, err := s.collect.Edit(r.Context(), id, collect.EditInput{
@@ -162,7 +160,7 @@ func syncSource(s *server, w http.ResponseWriter, r *http.Request) {
 // act runs an action on the source the path names and answers its list
 // entry.
 func (s *server) act(w http.ResponseWriter, r *http.Request, action func(context.Context, int64) (collect.Source, error)) {
-	id, ok := sourceID(w, r)
+	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
@@ -176,7 +174,7 @@ func (s *server) act(w http.ResponseWriter, r *http.Request, action func(context
 
 // removeSource answers DELETE /api/sources/{id}.
 func removeSource(s *server, w http.ResponseWriter, r *http.Request) {
-	id, ok := sourceID(w, r)
+	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
@@ -187,43 +185,24 @@ func removeSource(s *server, w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// sourceID reads the path's source ID. One that isn't a number answers 404,
-// like an unknown one.
-func sourceID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found")
-		return 0, false
-	}
-	return id, true
-}
-
-// allowSignIn raises the write deadline for a request that may sign in to a
-// mail server. It answers 500 and returns false when it can't.
-func (s *server) allowSignIn(w http.ResponseWriter, r *http.Request) bool {
-	controller := http.NewResponseController(w)
-	if err := controller.SetWriteDeadline(time.Now().Add(signInWriteDeadline)); err != nil {
-		s.writeInternalError(w, r, fmt.Errorf("set the write deadline: %w", err))
-		return false
-	}
-	return true
-}
-
 // writeSourceError answers an error from a source action.
 func (s *server) writeSourceError(w http.ResponseWriter, r *http.Request, err error) {
-	var invalid *collect.InvalidFieldsError
-	var checkFailed *collect.CheckFailedError
-	var exists *collect.SourceExistsError
-	switch {
-	case errors.As(err, &invalid):
+	if invalid, ok := errors.AsType[*collect.InvalidFieldsError](err); ok {
 		writeInvalidFields(w, invalid.Fields)
-	case errors.As(err, &checkFailed):
+		return
+	}
+	if checkFailed, ok := errors.AsType[*collect.CheckFailedError](err); ok {
 		writeCheckFailed(w, checkFailed)
-	case errors.As(err, &exists):
+		return
+	}
+	if exists, ok := errors.AsType[*collect.SourceExistsError](err); ok {
 		writeJSON(w, http.StatusConflict, struct {
 			Error    string `json:"error"`
 			SourceID int64  `json:"source_id"`
 		}{"source_exists", exists.ID})
+		return
+	}
+	switch {
 	case errors.Is(err, collect.ErrNoKey):
 		writeError(w, http.StatusConflict, "no_key")
 	case errors.Is(err, collect.ErrAlreadySyncing):
@@ -348,7 +327,7 @@ func listSources(s *server, w http.ResponseWriter, r *http.Request) {
 // readSource answers GET /api/sources/{id}, with each folder's state and the
 // messages that need attention.
 func readSource(s *server, w http.ResponseWriter, r *http.Request) {
-	id, ok := sourceID(w, r)
+	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
@@ -507,12 +486,4 @@ func newSourceJSON(source collect.Source) sourceJSON {
 		}
 	}
 	return entry
-}
-
-func optionalTime(t *time.Time) *string {
-	if t == nil {
-		return nil
-	}
-	formatted := formatTime(*t)
-	return &formatted
 }

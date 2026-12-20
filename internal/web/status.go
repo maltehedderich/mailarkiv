@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/search"
 )
@@ -102,8 +101,9 @@ type indexingJSON struct {
 
 func newSearchStatusJSON(report search.Report) searchStatusJSON {
 	status := searchStatusJSON{
-		State:    string(report.State.Search),
-		Restarts: report.Restarts,
+		State:       string(report.State.Search),
+		NextStartAt: optionalTime(report.NextStartAt),
+		Restarts:    report.Restarts,
 		Indexing: indexingJSON{
 			State:           string(report.State.Indexing),
 			Waiting:         report.Waiting,
@@ -111,10 +111,6 @@ func newSearchStatusJSON(report search.Report) searchStatusJSON {
 			PauseBelowBytes: search.PauseBelowBytes,
 			ResumeAtBytes:   search.ResumeAtBytes,
 		},
-	}
-	if report.NextStartAt != nil {
-		next := formatTime(*report.NextStartAt)
-		status.NextStartAt = &next
 	}
 	if mark := report.NeedsRebuild; mark != nil {
 		status.NeedsRebuild = &needsRebuildJSON{Cause: mark.Cause.String(), Since: formatTime(mark.Since)}
@@ -132,7 +128,7 @@ func newSearchStatusJSON(report search.Report) searchStatusJSON {
 // sources its events point to, the sources with problems, the processing
 // counts, and the search module's report. No route here changes the archive.
 func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
-	problemSources, err := s.problemSources(r)
+	problemSources, err := s.collect.ProblemSources(r.Context())
 	if err != nil {
 		s.writeInternalError(w, r, err)
 		return
@@ -154,7 +150,7 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 			sourceIDs = append(sourceIDs, *failure.SourceID)
 		}
 	}
-	names, err := s.labels.SourceNames(r.Context(), sourceIDs)
+	names, err := s.collect.SourceNames(r.Context(), sourceIDs)
 	if err != nil {
 		s.writeInternalError(w, r, err)
 		return
@@ -224,11 +220,6 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		newSearchStatusJSON(report),
 		recovery, sources, unreferenced, failures,
 	})
-}
-
-// problemSources returns the sources the status screen lists.
-func (s *server) problemSources(r *http.Request) ([]collect.ProblemSource, error) {
-	return s.collect.ProblemSources(r.Context())
 }
 
 // problemCount is the number every signed-in page shows: every failure with

@@ -22,7 +22,7 @@ func TestListAtTenThousand(t *testing.T) {
 	const pageSize = 50
 	const budget = 2 * time.Second
 
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 	seedMessages(t, h, messages)

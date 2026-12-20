@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -38,8 +37,7 @@ const exitRejected = 3
 // catalog writes, and capture is safe against concurrent captures of the
 // same bytes.
 func importArchive(args []string) int {
-	flags := flag.NewFlagSet("import", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+	flags := newFlagSet("import")
 	dataDir := flags.String("data-dir", "", "")
 	source := flags.String("source", "", "")
 	if err := flags.Parse(args); err != nil {

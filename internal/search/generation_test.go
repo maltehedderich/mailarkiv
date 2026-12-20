@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 func TestPrepareMakesIndexAndRemovesUnnamedDirectories(t *testing.T) {
@@ -45,7 +46,7 @@ func TestPrepareMakesIndexAndRemovesUnnamedDirectories(t *testing.T) {
 }
 
 func TestFirstStartBuildsThenActivates(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	f.importFixture("plain-text.eml")
 	report := f.importFixture("html-only.eml")
 	f.importFixture("attachment.eml")
@@ -75,7 +76,7 @@ func TestFirstStartBuildsThenActivates(t *testing.T) {
 }
 
 func TestMissingActiveDirectoryStartsANewBuild(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	if _, err := f.db.Writer.Exec(
 		"INSERT INTO search_generation (id, role, schema_version, cursor, created_at) VALUES (5, 'active', 1, 9, 0)"); err != nil {
 		t.Fatal(err)
@@ -95,8 +96,39 @@ func TestMissingActiveDirectoryStartsANewBuild(t *testing.T) {
 	}
 }
 
+func TestSchemaMismatchStartsANewBuild(t *testing.T) {
+	f := newFixture(t, testutil.SearchBinary(t))
+	plan := f.importFixture("plain-text.eml")
+	f.runProcessing()
+	f.waitForProcessed(1)
+	stop := f.startSearch()
+	f.waitForIndexing(IndexingUpToDate)
+	old := f.activeID()
+	stop()
+
+	if err := os.WriteFile(filepath.Join(f.dataDir, "index", itoa64(old), "schema_version"), []byte("2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.newModule()
+	f.runSearch()
+	f.waitForIndexing(IndexingUpToDate)
+
+	if got, want := f.generations(), []generationRow{{old + 1, "active", 1}}; !slices.Equal(got, want) {
+		t.Errorf("generations %+v, want %+v", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(f.dataDir, "index", itoa64(old))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("old index directory still exists: %v", err)
+	}
+	if got := f.ids("wochenplan"); !slices.Equal(got, []int64{plan}) {
+		t.Errorf("wochenplan finds %v, want %d", got, plan)
+	}
+	if got := f.needsRebuild(); got != "" {
+		t.Errorf("needs_rebuild = %q, want empty", got)
+	}
+}
+
 func TestRestartOpensTheActiveIndex(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	plan := f.importFixture("plain-text.eml")
 	f.runProcessing()
 	f.waitForProcessed(1)

@@ -27,7 +27,6 @@ const OPERATIONS: Record<SearchOperation, string> = {
   search: "During search",
   maintain: "During maintenance",
   close: "During closing",
-  size: "During the size check",
 };
 
 /** Why search needs a rebuild, named as its failure category is. */

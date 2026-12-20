@@ -57,36 +57,20 @@ var (
 // String returns the state's name, which the API shares.
 func (s State) String() string { return s.name }
 
-// Reason is why an export stopped or didn't start: a StopReason or a
-// NotStartedReason.
-type Reason interface {
-	String() string
-	isReason()
-}
-
-// StopReason is why an export stopped.
-type StopReason struct{ name string }
+// Reason is why an export stopped or didn't start. The zero value means none.
+type Reason struct{ name string }
 
 var (
-	StopTransferBroke = StopReason{"transfer_broke"}
-	StopNoProgress    = StopReason{"no_progress"}
-	StopSessionEnded  = StopReason{"session_ended"}
-	StopServerStopped = StopReason{"server_stopped"}
-	StopReadFailed    = StopReason{"read_failed"}
+	StopTransferBroke  = Reason{"transfer_broke"}
+	StopNoProgress     = Reason{"no_progress"}
+	StopSessionEnded   = Reason{"session_ended"}
+	StopServerStopped  = Reason{"server_stopped"}
+	StopReadFailed     = Reason{"read_failed"}
+	BrowserDidNotFetch = Reason{"browser_did_not_fetch"}
 )
 
 // String returns the reason's name, which the API shares.
-func (r StopReason) String() string { return r.name }
-func (StopReason) isReason()        {}
-
-// NotStartedReason is why an export never sent its file.
-type NotStartedReason struct{ name string }
-
-var BrowserDidNotFetch = NotStartedReason{"browser_did_not_fetch"}
-
-// String returns the reason's name, which the API shares.
-func (r NotStartedReason) String() string { return r.name }
-func (NotStartedReason) isReason()        {}
+func (r Reason) String() string { return r.name }
 
 // LeftOutReason is why a message isn't in the file.
 type LeftOutReason struct{ name string }
@@ -119,7 +103,7 @@ func (e *UnavailableError) Error() string {
 // and windows, which tests replace.
 type Config struct {
 	Archive  *archive.Archive
-	Labels   *collect.Labeler
+	Collect  *collect.Collector
 	Identity *identity.Identity
 	Logger   *slog.Logger
 	Now      func() time.Time
@@ -203,7 +187,7 @@ type View struct {
 	Exported  int
 	LeftOut   []LeftOut
 	BytesSent int64
-	// Reason is nil unless State is Stopped or NotStarted.
+	// Reason is zero unless State is Stopped or NotStarted.
 	Reason Reason
 }
 
@@ -316,7 +300,7 @@ func (m *Module) readHistory(ctx context.Context, items []archive.Item) ([][]his
 			}
 		}
 	}
-	labels, err := m.config.Labels.Labels(ctx, folderIDs)
+	labels, err := m.config.Collect.Labels(ctx, folderIDs)
 	if err != nil {
 		return nil, err
 	}

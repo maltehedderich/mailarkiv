@@ -1,10 +1,8 @@
 package main
 
 import (
-	"archive/tar"
 	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -14,12 +12,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/bulkimport"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 const importLabel = "MailArchiva"
@@ -37,48 +35,15 @@ const (
 	wantChecking = "Checking the archive file…\n"
 )
 
-// importResult is how one run of the import command ended.
-type importResult struct {
-	code   int
-	stdout string
-	stderr string
-	state  *os.ProcessState
-}
-
-// runImport runs binary's import command with args. faults, if set, is the
-// MAILARKIV_FAULTS setting for the faults binary.
-func runImport(t *testing.T, binary, faults string, args ...string) importResult {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, binary, append([]string{"import"}, args...)...)
-	if faults != "" {
-		cmd.Env = append(os.Environ(), "MAILARKIV_FAULTS="+faults)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		t.Fatalf("mailarkiv import %q didn't exit within %s:\n%s", args, processTimeout, stderr.String())
-	}
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		t.Fatalf("mailarkiv import %q: %v", args, err)
-	}
-	return importResult{code: cmd.ProcessState.ExitCode(), stdout: stdout.String(), stderr: stderr.String(), state: cmd.ProcessState}
-}
-
 // importFileInto runs the normal binary's import of path into dataDir.
-func importFileInto(t *testing.T, dataDir, path string) importResult {
+func importFileInto(t *testing.T, dataDir, path string) cliResult {
 	t.Helper()
-	return runImport(t, serverBinary, "", "--data-dir", dataDir, "--source", importLabel, path)
+	return runCLI(t, cliOpts{args: []string{"import", "--data-dir", dataDir, "--source", importLabel, path}})
 }
 
 // assertEnded checks the exit code, stdout, and the text stderr holds for
 // people. Its JSON log lines are left out of that text, and must parse.
-func (r importResult) assertEnded(t *testing.T, code int, stdout, stderrText string) {
+func (r cliResult) assertEnded(t *testing.T, code int, stdout, stderrText string) {
 	t.Helper()
 	if r.code != code {
 		t.Errorf("exit = %d, want %d:\n%s", r.code, code, r.stderr)
@@ -96,7 +61,7 @@ func (r importResult) assertEnded(t *testing.T, code int, stdout, stderrText str
 // leaves it out.
 var progressLine = regexp.MustCompile(`^So far: imported \d+, duplicates \d+, rejected \d+, ignored \d+\.\n$`)
 
-func (r importResult) stderrText(t *testing.T) string {
+func (r cliResult) stderrText(t *testing.T) string {
 	t.Helper()
 	var text strings.Builder
 	for line := range strings.Lines(r.stderr) {
@@ -116,7 +81,7 @@ func (r importResult) stderrText(t *testing.T) string {
 }
 
 // logText is stderr's JSON log lines.
-func (r importResult) logText() string {
+func (r cliResult) logText() string {
 	var text strings.Builder
 	for line := range strings.Lines(r.stderr) {
 		if strings.HasPrefix(line, "{") {
@@ -127,7 +92,7 @@ func (r importResult) logText() string {
 }
 
 // logged returns the categories of stderr's JSON log lines.
-func (r importResult) logged(t *testing.T) []string {
+func (r cliResult) logged(t *testing.T) []string {
 	t.Helper()
 	var categories []string
 	for _, entry := range logEntries(t, r.logText()) {
@@ -141,65 +106,6 @@ func (r importResult) logged(t *testing.T) []string {
 // counts is the report the command prints when no entry was rejected.
 func counts(imported, duplicates, ignored int) string {
 	return fmt.Sprintf("Imported:   %d\nDuplicates: %d\nRejected:   0\nIgnored:    %d\n", imported, duplicates, ignored)
-}
-
-// tarEntry is one entry of a test archive.
-type tarEntry struct {
-	name     string
-	body     []byte
-	typeflag byte
-	linkname string
-}
-
-func regular(name string, body []byte) tarEntry {
-	return tarEntry{name: name, body: body, typeflag: tar.TypeReg}
-}
-
-// tarOf writes entries as a tar and returns it with the offset each entry's
-// header starts at.
-func tarOf(t *testing.T, entries ...tarEntry) (content []byte, offsets []int) {
-	t.Helper()
-	var out bytes.Buffer
-	w := tar.NewWriter(&out)
-	for _, entry := range entries {
-		header := &tar.Header{Name: entry.name, Typeflag: entry.typeflag, Linkname: entry.linkname, Mode: 0o600}
-		if entry.typeflag == tar.TypeReg {
-			header.Size = int64(len(entry.body))
-		}
-		offsets = append(offsets, out.Len())
-		if err := w.WriteHeader(header); err != nil {
-			t.Fatalf("write the header of %q: %v", entry.name, err)
-		}
-		if _, err := w.Write(entry.body); err != nil {
-			t.Fatal(err)
-		}
-		if err := w.Flush(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return out.Bytes(), offsets
-}
-
-func gzipOf(t *testing.T, content []byte) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	w := gzip.NewWriter(&out)
-	if _, err := w.Write(content); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return out.Bytes()
-}
-
-func tarGz(t *testing.T, entries ...tarEntry) []byte {
-	t.Helper()
-	content, _ := tarOf(t, entries...)
-	return gzipOf(t, content)
 }
 
 // writeArchiveFile writes content as name in a new directory and returns its
@@ -270,7 +176,7 @@ func assertStored(t *testing.T, dataDir string, contents ...[]byte) {
 		t.Errorf("blobs/ holds %d files, want %d", len(blobs), len(contents))
 	}
 	for _, content := range contents {
-		stored, err := os.ReadFile(blobPath(dataDir, contentHash(content)))
+		stored, err := os.ReadFile(blobPath(dataDir, testutil.SHA256Hex(content)))
 		if err != nil {
 			t.Errorf("the stored original: %v", err)
 			continue
@@ -291,7 +197,7 @@ func TestImportBadArguments(t *testing.T) {
 		}
 	}
 	dataDir := filepath.Join(t.TempDir(), "data")
-	file := writeArchiveFile(t, "mail.tar.gz", tarGz(t, regular("a.eml", archivedMail(1, "x"))))
+	file := writeArchiveFile(t, "mail.tar.gz", testutil.NewTar(t).File("a.eml", archivedMail(1, "x")).GzipBytes())
 	tests := []struct {
 		name string
 		args []string
@@ -306,7 +212,7 @@ func TestImportBadArguments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runImport(t, serverBinary, "", tt.args...).assertEnded(t, 2, "", usage)
+			runCLI(t, cliOpts{args: append([]string{"import"}, tt.args...)}).assertEnded(t, 2, "", usage)
 		})
 	}
 	if _, err := os.Stat(dataDir); !errors.Is(err, os.ErrNotExist) {
@@ -321,7 +227,7 @@ func TestImportRefusals(t *testing.T) {
 	createAdmin(t, archiveDir)
 	noCatalog := t.TempDir()
 	missingDir := filepath.Join(t.TempDir(), "missing")
-	good := writeArchiveFile(t, "mail.tar.gz", tarGz(t, regular("a.eml", archivedMail(1, "x"))))
+	good := writeArchiveFile(t, "mail.tar.gz", testutil.NewTar(t).File("a.eml", archivedMail(1, "x")).GzipBytes())
 	missingFile := filepath.Join(t.TempDir(), "missing.tar.gz")
 	whole := zipFile(t, "a.eml", archivedMail(2, "x"))
 	withoutEnd := writeArchiveFile(t, "mail.zip", whole[:bytes.Index(whole, []byte("PK\x01\x02"))])
@@ -343,13 +249,13 @@ func TestImportRefusals(t *testing.T) {
 		{"data directory without a catalog", noCatalog, importLabel, good, wantNoArchive},
 		{"data directory owned by another user", otherOwner, importLabel, good, msgNotOwner + "\n"},
 		{"one message", archiveDir, importLabel, writeArchiveFile(t, "mail.tar.gz", archivedMail(3, "x")), wantNotArchive},
-		{"gzip of one message", archiveDir, importLabel, writeArchiveFile(t, "mail.eml.gz", gzipOf(t, archivedMail(3, "x"))), wantNotArchive},
+		{"gzip of one message", archiveDir, importLabel, writeArchiveFile(t, "mail.eml.gz", testutil.Gzip(t, archivedMail(3, "x"))), wantNotArchive},
 		{"directory", archiveDir, importLabel, t.TempDir(), wantNotArchive},
 		{"ZIP without its end", archiveDir, importLabel, withoutEnd, wantZIPEndMissing},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runImport(t, serverBinary, "", "--data-dir", tt.dataDir, "--source", tt.label, tt.file).assertEnded(t, 1, "", tt.want)
+			runCLI(t, cliOpts{args: []string{"import", "--data-dir", tt.dataDir, "--source", tt.label, tt.file}}).assertEnded(t, 1, "", tt.want)
 		})
 	}
 
@@ -364,7 +270,7 @@ func TestImportRefusals(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root reads any file")
 		}
-		unreadable := writeArchiveFile(t, "mail.tar.gz", tarGz(t, regular("a.eml", archivedMail(4, "x"))))
+		unreadable := writeArchiveFile(t, "mail.tar.gz", testutil.NewTar(t).File("a.eml", archivedMail(4, "x")).GzipBytes())
 		if err := os.Chmod(unreadable, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -430,18 +336,18 @@ func TestImportReport(t *testing.T) {
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	one, two, three := archivedMail(1, "x"), archivedMail(2, "x"), archivedMail(3, "x")
-	path := writeArchiveFile(t, "mail.tar.gz", tarGz(t,
-		tarEntry{name: "a/", typeflag: tar.TypeDir},
-		regular("a/one.eml", one),
-		regular("a/two.eml", two),
-		regular("a/empty.eml", nil),
-		regular("b/copy.eml", one),
-		regular("notes.txt", two),
-		tarEntry{name: "link.eml", typeflag: tar.TypeSymlink, linkname: "a/one.eml"},
+	path := writeArchiveFile(t, "mail.tar.gz", testutil.NewTar(t).
+		Dir("a/").
+		File("a/one.eml", one).
+		File("a/two.eml", two).
+		File("a/empty.eml", nil).
+		File("b/copy.eml", one).
+		File("notes.txt", two).
+		Symlink("link.eml", "a/one.eml").
 		// ESC, CR, U+202E, and a backslash.
-		regular("x/\x1b[31m\r\xe2\x80\xaeevil\\name.eml", []byte("This line is no header.\r\n")),
-		regular("a/three.eml", three),
-	))
+		File("x/\x1b[31m\r\xe2\x80\xaeevil\\name.eml", []byte("This line is no header.\r\n")).
+		File("a/three.eml", three).
+		GzipBytes())
 	const rejected = "Rejected:   2\nIgnored:    2\n\nRejected entries:\n" +
 		"  a/empty.eml: empty\n" +
 		`  x/\u001B[31m\u000D\u202Eevil\\name.eml: no header line` + "\n"
@@ -452,9 +358,9 @@ func TestImportReport(t *testing.T) {
 	assertNoTempFiles(t, dataDir)
 	messages, observations, imports := catalogCounts(t, dataDir)
 	want := []archiveImportRow{
-		{contentHash(one), importLabel, "mail.tar.gz", "a/one.eml"},
-		{contentHash(two), importLabel, "mail.tar.gz", "a/two.eml"},
-		{contentHash(three), importLabel, "mail.tar.gz", "a/three.eml"},
+		{testutil.SHA256Hex(one), importLabel, "mail.tar.gz", "a/one.eml"},
+		{testutil.SHA256Hex(two), importLabel, "mail.tar.gz", "a/two.eml"},
+		{testutil.SHA256Hex(three), importLabel, "mail.tar.gz", "a/three.eml"},
 	}
 	if messages != 3 || observations != 3 || !slices.Equal(imports, want) {
 		t.Errorf("the catalog holds %d messages, %d history entries, and imports %v; want 3, 3, and %v", messages, observations, imports, want)
@@ -512,15 +418,14 @@ func TestImportRerun(t *testing.T) {
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	mail := [][]byte{archivedMail(1, "x"), archivedMail(2, "x"), archivedMail(3, "x")}
-	var entries []tarEntry
+	tarBuilder := testutil.NewTar(t)
 	var want []archiveImportRow
 	for i, content := range mail {
 		name := fmt.Sprintf("%d.eml", i+1)
-		entries = append(entries, regular(name, content))
-		want = append(want, archiveImportRow{contentHash(content), importLabel, "mail.tar", name})
+		tarBuilder.File(name, content)
+		want = append(want, archiveImportRow{testutil.SHA256Hex(content), importLabel, "mail.tar", name})
 	}
-	content, _ := tarOf(t, entries...)
-	path := writeArchiveFile(t, "mail.tar", content)
+	path := writeArchiveFile(t, "mail.tar", tarBuilder.Bytes())
 
 	importFileInto(t, dataDir, path).assertEnded(t, 0, counts(3, 0, 0), "")
 	importFileInto(t, dataDir, path).assertEnded(t, 0, counts(0, 3, 0), "")
@@ -530,7 +435,7 @@ func TestImportRerun(t *testing.T) {
 		t.Errorf("after a rerun the catalog holds %d messages, %d history entries, and imports %v; want 3, 3, and %v", messages, observations, imports, want)
 	}
 
-	runImport(t, serverBinary, "", "--data-dir", dataDir, "--source", " mailarchiva\t", path).assertEnded(t, 0, counts(0, 3, 0), "")
+	runCLI(t, cliOpts{args: []string{"import", "--data-dir", dataDir, "--source", " mailarchiva\t", path}}).assertEnded(t, 0, counts(0, 3, 0), "")
 
 	messages, observations, imports = catalogCounts(t, dataDir)
 	for _, row := range want {
@@ -550,16 +455,17 @@ func TestImportDamagedArchive(t *testing.T) {
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	mail := [][]byte{archivedMail(1, "x"), append(archivedMail(2, "x"), bytes.Repeat([]byte("Line.\r\n"), 600)...), archivedMail(3, "x")}
-	plain, offsets := tarOf(t, regular("m/1.eml", mail[0]), regular("m/\x1b2.eml", mail[1]), regular("m/3.eml", mail[2]))
+	tarBuilder := testutil.NewTar(t).File("m/1.eml", mail[0]).File("m/\x1b2.eml", mail[1]).File("m/3.eml", mail[2])
+	plain, offsets := tarBuilder.Bytes(), tarBuilder.Offsets()
 	insideSecond := offsets[1] + 512 + 1000
-	whole := gzipOf(t, plain)
+	whole := testutil.Gzip(t, plain)
 	wrongChecksum := slices.Clone(whole)
 	// The gzip trailer is the CRC-32 and then the length, 4 bytes each.
 	wrongChecksum[len(wrongChecksum)-8] ^= 0xff
 
 	for name, content := range map[string][]byte{
 		"tar.gz with a wrong checksum": wrongChecksum,
-		"tar.gz cut inside an entry":   gzipCutAt(t, plain, insideSecond),
+		"tar.gz cut inside an entry":   testutil.GzipCut(t, plain, insideSecond),
 	} {
 		t.Run(name, func(t *testing.T) {
 			importFileInto(t, dataDir, writeArchiveFile(t, "mail.tar.gz", content)).assertEnded(t, 1, "", wantChecking+wantDamaged)
@@ -588,22 +494,6 @@ func TestImportDamagedArchive(t *testing.T) {
 	})
 }
 
-// gzipCutAt compresses content and cuts the result, so it decompresses to
-// exactly content[:at] and then ends early.
-func gzipCutAt(t *testing.T, content []byte, at int) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	w := gzip.NewWriter(&out)
-	if _, err := w.Write(content[:at]); err != nil {
-		t.Fatal(err)
-	}
-	// A flush makes everything written so far decodable on its own.
-	if err := w.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	return out.Bytes()
-}
-
 // A storage failure stops the import at the entry it hit, says so in the
 // contract's words, and is logged with its category. A normal rerun then
 // archives everything.
@@ -623,9 +513,12 @@ func TestImportStorageFaults(t *testing.T) {
 			dataDir := t.TempDir()
 			createAdmin(t, dataDir)
 			mail := [][]byte{archivedMail(1, "x"), archivedMail(2, "x")}
-			path := writeArchiveFile(t, "mail.tar.gz", tarGz(t, regular("m/1.eml", mail[0]), regular("m/2.eml", mail[1])))
+			path := writeArchiveFile(t, "mail.tar.gz", testutil.NewTar(t).File("m/1.eml", mail[0]).File("m/2.eml", mail[1]).GzipBytes())
 
-			result := runImport(t, faultsBinary, tt.fault, "--data-dir", dataDir, "--source", importLabel, path)
+			result := runCLI(t, cliOpts{
+				faults: tt.fault,
+				args:   []string{"import", "--data-dir", dataDir, "--source", importLabel, path},
+			})
 
 			result.assertEnded(t, 1, counts(0, 0, 0), wantChecking+"The import stopped: "+tt.words+".\nIt stopped at m/1.eml.\n"+wantRunAgain)
 			if logged := result.logged(t); !slices.Equal(logged, []string{tt.category}) {
@@ -656,12 +549,12 @@ func TestImportWhileServing(t *testing.T) {
 	server := startServer(t, dataDir)
 	token := signInOverHTTP(t, server.baseURL, adminAddress)
 	mail := [][]byte{archivedMail(1, word), archivedMail(2, word), archivedMail(3, word)}
-	var entries []tarEntry
+	tarBuilder := testutil.NewTar(t)
 	for i, content := range mail {
-		entries = append(entries, regular(fmt.Sprintf("%d.eml", i+1), content))
+		tarBuilder.File(fmt.Sprintf("%d.eml", i+1), content)
 	}
 
-	importFileInto(t, dataDir, writeArchiveFile(t, "mail.tar.gz", tarGz(t, entries...))).assertEnded(t, 0, counts(3, 0, 0), wantChecking)
+	importFileInto(t, dataDir, writeArchiveFile(t, "mail.tar.gz", tarBuilder.GzipBytes())).assertEnded(t, 0, counts(3, 0, 0), wantChecking)
 	imported := time.Now()
 
 	items, total := server.messages(token)
@@ -672,7 +565,7 @@ func TestImportWhileServing(t *testing.T) {
 		ids = append(ids, item.ID)
 	}
 	slices.Sort(hashes)
-	wantHashes := []string{contentHash(mail[0]), contentHash(mail[1]), contentHash(mail[2])}
+	wantHashes := []string{testutil.SHA256Hex(mail[0]), testutil.SHA256Hex(mail[1]), testutil.SHA256Hex(mail[2])}
 	slices.Sort(wantHashes)
 	if total != 3 || !slices.Equal(hashes, wantHashes) {
 		t.Fatalf("the list holds %+v with total %d, want the 3 imported messages", items, total)
@@ -698,9 +591,7 @@ func TestImportWhileServing(t *testing.T) {
 
 	_, address := startExport(t, server, token, ids)
 	exported := fetchExport(t, server, token, address)
-	if code := server.stop(syscall.SIGTERM); code != 0 {
-		t.Fatalf("exit = %d, want 0:\n%s", code, server.stderr())
-	}
+	stopServer(t, server)
 
 	fresh := t.TempDir()
 	createAdmin(t, fresh)
@@ -728,11 +619,16 @@ func TestImportInterrupted(t *testing.T) {
 	const total = 200
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
-	entries := make([]tarEntry, total)
-	for i := range entries {
-		entries[i] = regular(fmt.Sprintf("m/%d.eml", i+1), archivedMail(i+1, "x"))
+	tarBuilder := testutil.NewTar(t)
+	var firstMail []byte
+	for i := range total {
+		body := archivedMail(i+1, "x")
+		if i == 0 {
+			firstMail = body
+		}
+		tarBuilder.File(fmt.Sprintf("m/%d.eml", i+1), body)
 	}
-	path := writeArchiveFile(t, "mail.tar.gz", tarGz(t, entries...))
+	path := writeArchiveFile(t, "mail.tar.gz", tarBuilder.GzipBytes())
 	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, serverBinary, "import", "--data-dir", dataDir, "--source", importLabel, path)
@@ -742,7 +638,7 @@ func TestImportInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first := blobPath(dataDir, contentHash(entries[0].body))
+	first := blobPath(dataDir, testutil.SHA256Hex(firstMail))
 	for {
 		if _, err := os.Stat(first); err == nil {
 			break
@@ -755,11 +651,10 @@ func TestImportInterrupted(t *testing.T) {
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
-	var exit *exec.ExitError
-	if err := cmd.Wait(); !errors.As(err, &exit) || ctx.Err() != nil {
-		t.Fatalf("the interrupted import ended with %v, want exit 1:\n%s", err, stderr.String())
+	if _, ok := errors.AsType[*exec.ExitError](cmd.Wait()); !ok || ctx.Err() != nil {
+		t.Fatalf("the interrupted import ended without exit 1:\n%s", stderr.String())
 	}
-	result := importResult{code: cmd.ProcessState.ExitCode(), stdout: stdout.String(), stderr: stderr.String()}
+	result := cliResult{code: cmd.ProcessState.ExitCode(), stdout: stdout.String(), stderr: stderr.String()}
 
 	var imported int
 	if _, err := fmt.Sscanf(result.stdout, "Imported:   %d\n", &imported); err != nil || imported < 1 || imported >= total {
@@ -826,7 +721,7 @@ func TestHostImportDuringDeletionCleanup(t *testing.T) {
 	createAdmin(t, dir)
 	content := indexMail("wiederholt")
 	old := captureUnprocessed(t, dir, content)[0]
-	faults := startFaultsWith(t, dir, "delete-after-index-ack=kill", "", nil)
+	faults := startServerWith(t, serverOpts{dataDir: dir, faults: "delete-after-index-ack=kill"})
 	token := signInOverHTTP(t, faults.baseURL, adminAddress)
 	faults.waitForAllIndexed(token, "wiederholt", 1)
 	const key = "sheet-deletion-key-0001"
@@ -838,7 +733,7 @@ func TestHostImportDuringDeletionCleanup(t *testing.T) {
 		t.Fatalf("after the crash the deletion is %+v, want waiting for cleanup", items)
 	}
 
-	archiveFile, _ := tarOf(t, regular("wiederholt.eml", content))
+	archiveFile := testutil.NewTar(t).File("wiederholt.eml", content).Bytes()
 	if result := importFileInto(t, dir, writeArchiveFile(t, "wiederholt.tar", archiveFile)); result.code != 0 {
 		t.Fatalf("the host import = %d:\n%s", result.code, result.stderr)
 	}
@@ -847,7 +742,7 @@ func TestHostImportDuringDeletionCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var again int64
-	err = db.Reader.QueryRow("SELECT id FROM message WHERE content_hash = ?", contentHash(content)).Scan(&again)
+	err = db.Reader.QueryRow("SELECT id FROM message WHERE content_hash = ?", testutil.SHA256Hex(content)).Scan(&again)
 	db.Close()
 	if err != nil || again == old {
 		t.Fatalf("the imported message is %d, %v; want a new ID, not %d", again, err, old)

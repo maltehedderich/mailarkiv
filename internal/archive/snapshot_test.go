@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // itemIDs returns the items' message IDs in order.
@@ -68,7 +69,7 @@ func TestSnapshotSortsIntoListOrder(t *testing.T) {
 			k := order[i]
 			want := Item{
 				MessageID:       ids[k],
-				ContentHash:     hashOf(bodies[k]),
+				ContentHash:     testutil.SHA256Hex(bodies[k]),
 				Size:            int64(len(bodies[k])),
 				FirstArchivedAt: time.UnixMilli(dates[k].firstArchived).UTC(),
 			}
@@ -309,7 +310,7 @@ func TestCheckStored(t *testing.T) {
 		ids = append(ids, stored.Message.ID)
 	}
 	blob := func(label string) string {
-		return filepath.Join(f.dataDir, blobPath(hashOf(bodies[label])))
+		return filepath.Join(f.dataDir, blobPath(testutil.SHA256Hex(bodies[label])))
 	}
 	items, err := f.archive.Snapshot(context.Background(), ids)
 	if err != nil {
@@ -359,8 +360,8 @@ func TestCheckStored(t *testing.T) {
 			id       int64
 			hash     string
 		}{
-			{opstatus.StoredOriginalDamaged, ids[2], hashOf(bodies["grown"])},
-			{opstatus.StoredOriginalMissing, ids[1], hashOf(bodies["removed"])},
+			{opstatus.StoredOriginalDamaged, ids[2], testutil.SHA256Hex(bodies["grown"])},
+			{opstatus.StoredOriginalMissing, ids[1], testutil.SHA256Hex(bodies["removed"])},
 		}
 		if len(failures) != len(wantEvents) {
 			t.Fatalf("failures = %+v, want %d", failures, len(wantEvents))
@@ -384,7 +385,7 @@ func TestCheckStoredReadsNoFile(t *testing.T) {
 	if !ok {
 		t.Fatalf("import = %#v, want Stored", stored)
 	}
-	path := filepath.Join(f.dataDir, blobPath(hashOf(body)))
+	path := filepath.Join(f.dataDir, blobPath(testutil.SHA256Hex(body)))
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}

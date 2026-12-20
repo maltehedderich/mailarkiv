@@ -135,17 +135,17 @@ type Parsed struct {
 // HTMLBody describes the HTML body.
 type HTMLBody struct {
 	// Truncated is true when the body passed 2,000,000 bytes.
-	Truncated bool
+	Truncated bool `json:"truncated"`
 	// RemoteImages is true when it references http: or https: images.
-	RemoteImages bool
+	RemoteImages bool `json:"remote_images"`
 	// EmbeddedImagesLeftOut is true when an embedded image wasn't placed
 	// because of the 10,000,000-byte limit.
-	EmbeddedImagesLeftOut bool
+	EmbeddedImagesLeftOut bool `json:"embedded_images_left_out"`
 }
 
 // TextBody describes the plain text body.
 type TextBody struct {
-	Truncated bool
+	Truncated bool `json:"truncated"`
 }
 
 // Attachment is one part other than the displayed bodies.
@@ -209,16 +209,8 @@ func parsed(answer readAnswer) *Parsed {
 		p.From = []Address{{Name: *m.FromText}}
 	}
 	if view := answer.View; view != nil {
-		if view.HTML != nil {
-			p.HTML = &HTMLBody{
-				Truncated:             view.HTML.Truncated,
-				RemoteImages:          view.HTML.RemoteImages,
-				EmbeddedImagesLeftOut: view.HTML.EmbeddedImagesLeftOut,
-			}
-		}
-		if view.Text != nil {
-			p.Text = &TextBody{Truncated: view.Text.Truncated}
-		}
+		p.HTML = view.HTML
+		p.Text = view.Text
 	}
 	for _, a := range m.Attachments {
 		p.Attachments = append(p.Attachments, Attachment{

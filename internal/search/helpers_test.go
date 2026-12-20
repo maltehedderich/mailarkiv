@@ -5,17 +5,14 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -26,21 +23,21 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/processing"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // The test binary is also the parse worker and, in a few tests, a search
 // program that misbehaves.
 func TestMain(m *testing.M) {
-	if os.Getenv("MAILARKIV_TEST_PARSE_WORKER") == "1" {
-		os.Exit(processing.RunWorker(os.Stdin, os.Stdout))
-	}
+	testutil.MaybeRunParseWorker(processing.RunWorker)
 	if mode := os.Getenv("MAILARKIV_TEST_SEARCH"); mode != "" {
 		os.Exit(fakeSearchProgram(mode))
 	}
 	os.Exit(m.Run())
 }
 
-// fakeSearchProgram plays a search program that breaks the contract.
+// fakeSearchProgram plays a search program that breaks the contract or returns
+// canned search answers without running Tantivy.
 func fakeSearchProgram(mode string) int {
 	hello := map[string]any{"type": "hello", "protocol": 2, "tantivy": "0.27.0", "schema_version": 1}
 	switch mode {
@@ -53,6 +50,11 @@ func fakeSearchProgram(mode string) int {
 			fmt.Fprintf(os.Stderr, "Quartalsbericht line %d\n", i)
 		}
 		return 0
+	case "panic":
+		_ = processing.WriteFrame(os.Stdout, hello)
+		fmt.Fprintln(os.Stderr, "mailarkiv-search panic at src/query.rs:42")
+		_ = syscall.Exec("/bin/sh", []string{"sh", "-c", "kill -ABRT $$"}, nil)
+		return 1
 	case "log":
 		// One log frame as the real program sends it, and one whose level
 		// and target hold text.
@@ -63,6 +65,29 @@ func fakeSearchProgram(mode string) int {
 		_ = processing.WriteFrame(os.Stdout, map[string]any{
 			"type": "log", "level": "Quartalsbericht", "target": "Quartalsbericht Müller",
 		})
+	case "ok", "search_hang", "search_timeout":
+		_ = processing.WriteFrame(os.Stdout, hello)
+		in := bufio.NewReader(os.Stdin)
+		for {
+			var req struct {
+				ID int64  `json:"id"`
+				Op string `json:"op"`
+			}
+			if err := processing.ReadFrame(in, &req); err != nil {
+				return 0
+			}
+			if req.Op == "search" {
+				if mode == "search_timeout" {
+					_ = processing.WriteFrame(os.Stdout, map[string]any{"id": req.ID, "error": "timed_out"})
+				}
+				if mode == "search_hang" {
+					continue
+				}
+			}
+			if req.Op != "search" || mode == "ok" {
+				_ = processing.WriteFrame(os.Stdout, map[string]any{"id": req.ID, "ok": map[string]any{}})
+			}
+		}
 	default:
 		return 1
 	}
@@ -79,48 +104,6 @@ func fakeSearchCommand(mode string) func() *exec.Cmd {
 	}
 }
 
-func testWorkerCommand() *exec.Cmd {
-	cmd := exec.Command(os.Args[0])
-	cmd.Env = []string{"MAILARKIV_TEST_PARSE_WORKER=1"}
-	return cmd
-}
-
-// searchProgram finds bin/mailarkiv-search from the repository root.
-func searchProgram(t *testing.T) string {
-	t.Helper()
-	return builtProgram(t, filepath.Join("bin", "mailarkiv-search"), "search:build")
-}
-
-// faultsSearchProgram finds the search program's build with fault points.
-func faultsSearchProgram(t *testing.T) string {
-	t.Helper()
-	return builtProgram(t, filepath.Join("bin", "faults", "mailarkiv-search"), "search:build:faults")
-}
-
-// builtProgram finds path from the repository root, which task builds.
-func builtProgram(t *testing.T, path, task string) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("no go.mod above the test's directory")
-		}
-		dir = parent
-	}
-	program := filepath.Join(dir, path)
-	if _, err := os.Stat(program); err != nil {
-		t.Fatalf("%s is missing: run mise run %s", program, task)
-	}
-	return program
-}
-
 type fixture struct {
 	t         *testing.T
 	dataDir   string
@@ -129,10 +112,8 @@ type fixture struct {
 	status    *opstatus.Status
 	processor *processing.Processor
 	module    *Module
-	log       *lockedBuffer
-
-	clockMu sync.Mutex
-	clock   time.Time
+	log       *testutil.LockedBuffer
+	clock     *testutil.FakeClock
 }
 
 // newFixture prepares a data directory and a module that starts program. Its
@@ -148,14 +129,14 @@ func newFixture(t *testing.T, program string) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	logger, log := newLogger()
-	f := &fixture{t: t, dataDir: dataDir, db: db, log: log, clock: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)}
+	logger, log := testutil.NewLogger()
+	f := &fixture{t: t, dataDir: dataDir, db: db, log: log, clock: testutil.NewFakeClock(time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))}
 	f.status = opstatus.New(logger, f.now)
 	f.archive, err = archive.Open(dataDir, db, f.status, logger, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := processing.NewPool(processing.BackgroundWorkers, processing.MessageLimit, testWorkerCommand, logger)
+	pool, err := processing.NewPool(processing.BackgroundWorkers, processing.MessageLimit, testutil.ParseWorkerCommand, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,11 +152,7 @@ func newFixture(t *testing.T, program string) *fixture {
 	return f
 }
 
-func (f *fixture) now() time.Time {
-	f.clockMu.Lock()
-	defer f.clockMu.Unlock()
-	return f.clock
-}
+func (f *fixture) now() time.Time { return f.clock.Now() }
 
 // background runs fn until the test ends.
 func (f *fixture) background(fn func(context.Context)) {
@@ -221,11 +198,7 @@ func (f *fixture) newModule() {
 }
 
 // advance moves the fixture's clock.
-func (f *fixture) advance(d time.Duration) {
-	f.clockMu.Lock()
-	defer f.clockMu.Unlock()
-	f.clock = f.clock.Add(d)
-}
+func (f *fixture) advance(d time.Duration) { f.clock.Advance(d) }
 
 // fastRestarts starts the search process again 10 ms after it stops.
 func (f *fixture) fastRestarts() {
@@ -237,6 +210,8 @@ func (f *fixture) fastRetries() {
 	f.module.retryAfter = func(time.Duration) <-chan time.Time { return time.After(10 * time.Millisecond) }
 }
 
+const searchFaultsEnv = "MAILARKIV_SEARCH_FAULTS"
+
 // switchableFaults starts program with the fault list setFaults last set,
 // read anew at each start.
 func (f *fixture) switchableFaults(program string) (setFaults func(string)) {
@@ -247,7 +222,7 @@ func (f *fixture) switchableFaults(program string) (setFaults func(string)) {
 		cmd := exec.Command(program)
 		cmd.Env = []string{}
 		if list := *faults.Load(); list != "" {
-			cmd.Env = append(cmd.Env, faultsVariable+"="+list)
+			cmd.Env = append(cmd.Env, searchFaultsEnv+"="+list)
 		}
 		return cmd
 	}
@@ -312,23 +287,12 @@ func (f *fixture) needsRebuild() string {
 	return category
 }
 
-// indexSize sums the sizes of the files in index/<id>, as the search
-// program's size does.
+// indexSize sums the sizes of the files in index/<id>.
 func (f *fixture) indexSize(id int64) int64 {
 	f.t.Helper()
-	entries, err := os.ReadDir(filepath.Join(f.dataDir, "index", itoa64(id)))
+	size, err := indexSize(filepath.Join(f.dataDir, "index", itoa64(id)))
 	if err != nil {
 		f.t.Fatal(err)
-	}
-	var size int64
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		if info.Mode().IsRegular() {
-			size += info.Size()
-		}
 	}
 	return size
 }
@@ -526,13 +490,7 @@ func (f *fixture) maintenanceRuns() func() []maintenanceRun {
 
 // logged returns the log entries with this msg.
 func (f *fixture) logged(msg string) []map[string]any {
-	var out []map[string]any
-	for _, entry := range f.log.entries(f.t) {
-		if entry["msg"] == msg {
-			out = append(out, entry)
-		}
-	}
-	return out
+	return f.log.Lines(f.t, msg)
 }
 
 func plainFixture(t *testing.T, name string) []byte {
@@ -573,43 +531,6 @@ func (f *fixture) collectBytes(original []byte) int64 {
 		f.t.Fatalf("collection gave %#v, want Stored", result)
 	}
 	return stored.Message.ID
-}
-
-type lockedBuffer struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.String()
-}
-
-// entries decodes the JSON log lines written so far.
-func (b *lockedBuffer) entries(t *testing.T) []map[string]any {
-	t.Helper()
-	var entries []map[string]any
-	scanner := bufio.NewScanner(strings.NewReader(b.String()))
-	for scanner.Scan() {
-		var entry map[string]any
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			t.Fatalf("log line %q: %v", scanner.Text(), err)
-		}
-		entries = append(entries, entry)
-	}
-	return entries
-}
-
-func newLogger() (*slog.Logger, *lockedBuffer) {
-	log := &lockedBuffer{}
-	return slog.New(slog.NewJSONHandler(log, nil)), log
 }
 
 func itoa64(n int64) string { return strconv.FormatInt(n, 10) }

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // flatMessage is a multipart message of n text parts.
@@ -218,7 +219,7 @@ func TestMalformedSet(t *testing.T) {
 
 	// The production limit, so a slow parse under the race detector can't
 	// pass for a hung worker.
-	f := newProcessingFixtureWith(t, 2, MessageLimit, testWorkerCommand)
+	f := newProcessingFixtureWith(t, 2, MessageLimit, testutil.ParseWorkerCommand)
 	ids := make([]int64, len(set))
 	for i, message := range set {
 		if message.collected {

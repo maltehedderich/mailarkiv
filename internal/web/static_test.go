@@ -131,7 +131,7 @@ func TestStaticRefusesOtherMethods(t *testing.T) {
 // HEAD bodies and content headers lives in the server, not in the handler.
 func requestStatic(t *testing.T, method, path string) (*http.Response, string) {
 	t.Helper()
-	server := httptest.NewServer(Static(staticFiles()))
+	server := httptest.NewServer(staticHandler(staticFiles()))
 	t.Cleanup(server.Close)
 
 	request, err := http.NewRequest(method, server.URL+path, nil)

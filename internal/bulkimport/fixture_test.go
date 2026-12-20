@@ -1,29 +1,24 @@
 package bulkimport
 
 import (
-	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"compress/flate"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 var testNow = time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
@@ -38,7 +33,7 @@ type fixture struct {
 	archive *archive.Archive
 	root    string
 	dataDir string
-	log     *lockedBuffer
+	log     *testutil.LockedBuffer
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -53,25 +48,13 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	log := &lockedBuffer{}
-	logger := slog.New(slog.NewJSONHandler(log, nil))
+	logger, log := testutil.NewLogger()
 	clock := func() time.Time { return testNow }
 	originals, err := archive.Open(dataDir, db, opstatus.New(logger, clock), logger, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{archive: originals, root: root, dataDir: dataDir, log: log}
-}
-
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
 }
 
 // importFile opens and checks path, and runs the import with a clock that
@@ -141,7 +124,7 @@ func (f *fixture) archiveImports(t *testing.T, id int64) []archive.ArchiveImport
 // byte, with one archive import entry that records entryPath.
 func (f *fixture) assertImportedOnce(t *testing.T, messages map[string]archive.Message, content []byte, archiveName, entryPath string) {
 	t.Helper()
-	hash := hashOf(content)
+	hash := testutil.SHA256Hex(content)
 	message, ok := messages[hash]
 	if !ok {
 		t.Errorf("no message holds the bytes of %q", entryPath)
@@ -161,7 +144,7 @@ func (f *fixture) assertBlob(t *testing.T, hash string, content []byte) {
 		t.Errorf("the stored original: %v", err)
 		return
 	}
-	if hashOf(stored) != hash || !bytes.Equal(stored, content) {
+	if testutil.SHA256Hex(stored) != hash || !bytes.Equal(stored, content) {
 		t.Errorf("the stored original differs from the entry (%d bytes, want %d)", len(stored), len(content))
 	}
 }
@@ -172,7 +155,7 @@ func (f *fixture) blobPath(hash string) string {
 
 func (f *fixture) assertNoBlob(t *testing.T, content []byte) {
 	t.Helper()
-	if _, err := os.Stat(f.blobPath(hashOf(content))); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(f.blobPath(testutil.SHA256Hex(content))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a blob holds bytes that weren't stored: %v", err)
 	}
 }
@@ -201,11 +184,6 @@ func (f *fixture) assertNoTempFiles(t *testing.T) {
 	if len(entries) != 0 {
 		t.Errorf("tmp/ holds %d files, want none", len(entries))
 	}
-}
-
-func hashOf(content []byte) string {
-	sum := sha256.Sum256(content)
-	return hex.EncodeToString(sum[:])
 }
 
 // message is a small synthetic message. Each n gives different bytes.
@@ -257,111 +235,6 @@ func writeArchive(t *testing.T, name string, content []byte) string {
 		t.Fatal(err)
 	}
 	return path
-}
-
-// tarBuilder writes a tar in memory and records where each entry's header
-// starts.
-type tarBuilder struct {
-	t       *testing.T
-	buf     bytes.Buffer
-	w       *tar.Writer
-	offsets []int
-}
-
-func newTar(t *testing.T) *tarBuilder {
-	b := &tarBuilder{t: t}
-	b.w = tar.NewWriter(&b.buf)
-	return b
-}
-
-func (b *tarBuilder) add(header *tar.Header, body []byte) *tarBuilder {
-	b.t.Helper()
-	if header.Mode == 0 && header.Typeflag != tar.TypeXGlobalHeader {
-		header.Mode = 0o600
-	}
-	if header.Typeflag == tar.TypeReg {
-		header.Size = int64(len(body))
-	}
-	b.offsets = append(b.offsets, b.buf.Len())
-	if err := b.w.WriteHeader(header); err != nil {
-		b.t.Fatalf("write the header of %q: %v", header.Name, err)
-	}
-	if _, err := b.w.Write(body); err != nil {
-		b.t.Fatal(err)
-	}
-	if err := b.w.Flush(); err != nil {
-		b.t.Fatal(err)
-	}
-	return b
-}
-
-// raw adds an entry written by hand, such as one Go's writer can't write.
-func (b *tarBuilder) raw(entry []byte) *tarBuilder {
-	b.offsets = append(b.offsets, b.buf.Len())
-	b.buf.Write(entry)
-	return b
-}
-
-func (b *tarBuilder) file(name string, body []byte) *tarBuilder {
-	b.t.Helper()
-	return b.add(&tar.Header{Name: name, Typeflag: tar.TypeReg}, body)
-}
-
-func (b *tarBuilder) dir(name string) *tarBuilder {
-	b.t.Helper()
-	return b.add(&tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o700}, nil)
-}
-
-func (b *tarBuilder) bytes() []byte {
-	b.t.Helper()
-	if err := b.w.Close(); err != nil {
-		b.t.Fatal(err)
-	}
-	return b.buf.Bytes()
-}
-
-func gzipped(t *testing.T, content []byte) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	w := gzip.NewWriter(&out)
-	if _, err := w.Write(content); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return out.Bytes()
-}
-
-// gzipCut compresses content and cuts the result, so it decompresses to
-// exactly content[:at] and then ends early.
-func gzipCut(t *testing.T, content []byte, at int) []byte {
-	t.Helper()
-	whole, cut := gzipFlushedAt(t, content, at)
-	return whole[:cut]
-}
-
-// gzipFlushedAt compresses content whole, and returns where to cut the
-// result so it decompresses to exactly content[:at].
-func gzipFlushedAt(t *testing.T, content []byte, at int) (whole []byte, cut int) {
-	t.Helper()
-	var out bytes.Buffer
-	w := gzip.NewWriter(&out)
-	if _, err := w.Write(content[:at]); err != nil {
-		t.Fatal(err)
-	}
-	// A flush makes everything written so far decodable on its own.
-	if err := w.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	cut = out.Len()
-	if _, err := w.Write(content[at:]); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return out.Bytes(), cut
 }
 
 // zipEntry is one entry for zipBytes. A raw entry's body is written as its

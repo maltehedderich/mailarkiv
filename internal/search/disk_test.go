@@ -12,10 +12,11 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 func TestLowDiskPausesIndexing(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	disk := f.fakeDisk(3 * gib)
 	f.module.diskCheckEvery = 20 * time.Millisecond
 	first := indexedOnce(f)
@@ -57,7 +58,7 @@ func TestLowDiskPausesIndexing(t *testing.T) {
 // A merge writes its new segment before the old files go, so maintenance
 // that falls due while indexing is paused waits for the resume.
 func TestLowDiskPausesMaintenance(t *testing.T) {
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	disk := f.fakeDisk(3 * gib)
 	f.module.diskCheckEvery = 20 * time.Millisecond
 	recorded := f.maintenanceRuns()
@@ -111,7 +112,7 @@ func TestDiskValues(t *testing.T) {
 	}
 
 	// A reading comes before each batch.
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	f.module.batchMessages = 1
 	var mu sync.Mutex
 	var events []string
@@ -169,7 +170,7 @@ func TestDiskValues(t *testing.T) {
 func TestLowDiskSpaceHoldsNoMarkers(t *testing.T) {
 	markers := []string{"subjectmarkerk5d2", "fromnamemarkerk5d2", "frommarkerk5d2", "tomarkerk5d2",
 		"bodymarkerk5d2", "attachmentmarkerk5d2"}
-	f := newFixture(t, searchProgram(t))
+	f := newFixture(t, testutil.SearchBinary(t))
 	disk := f.fakeDisk(3 * gib)
 	f.module.diskCheckEvery = 20 * time.Millisecond
 	f.runProcessing()

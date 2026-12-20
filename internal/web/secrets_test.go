@@ -42,7 +42,7 @@ func TestSourceResponsesHaveNoPassword(t *testing.T) {
 	if _, err := double.AddMessage("INBOX", mail("collected for the secrets test"), testNow); err != nil {
 		t.Fatal(err)
 	}
-	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
+	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -92,28 +92,28 @@ func TestSourceResponsesHaveNoPassword(t *testing.T) {
 		{"DELETE /api/sources/{id}", "", nil},
 	}
 
-	routes := map[string]Route{}
-	for _, route := range Routes() {
-		if strings.HasPrefix(route.Path, "/api/sources") {
-			routes[route.pattern()] = route
+	byPattern := map[string]route{}
+	for _, r := range routes() {
+		if strings.HasPrefix(r.path, "/api/sources") {
+			byPattern[r.pattern()] = r
 		}
 	}
 	covered := map[string]bool{}
 	for _, step := range steps {
 		covered[step.pattern] = true
 	}
-	for pattern := range routes {
+	for pattern := range byPattern {
 		if !covered[pattern] {
 			t.Errorf("%s has no step, so its answer isn't searched", pattern)
 		}
 	}
 
 	for _, step := range steps {
-		route, ok := routes[step.pattern]
+		r, ok := byPattern[step.pattern]
 		if !ok {
 			t.Fatalf("the step %s names no route", step.pattern)
 		}
-		response, body := h.send(t, route.Method, concretePath(route.Path, id), strings.NewReader(step.body), session)
+		response, body := h.send(t, r.method, concretePath(r.path, id), strings.NewReader(step.body), session)
 		assertNoPassword(t, step.pattern, response, body)
 		if id == 0 {
 			id = createdID(t, body)

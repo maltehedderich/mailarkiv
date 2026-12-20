@@ -10,10 +10,7 @@ fn indexed(documents: Vec<Value>) -> (DataDir, Search) {
     let dir = DataDir::new();
     let mut search = Search::start(&dir);
     assert_eq!(search.open(1, true)["ok"], json!({}));
-    assert_eq!(
-        search.index(1, documents, true)["ok"],
-        json!({"committed": true})
-    );
+    assert_eq!(search.index(1, documents, true)["ok"], json!({}));
     (dir, search)
 }
 

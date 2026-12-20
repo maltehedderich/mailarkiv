@@ -14,7 +14,7 @@ use crate::collector::Deadline;
 use crate::faults::{self, Point};
 use crate::index::OpenIndex;
 use crate::protocol::{Done, ErrorCode, Search};
-use crate::schema::{FIRST_ARCHIVED_AT, Fields, ID, LIST_DATE};
+use crate::schema::{FIRST_ARCHIVED_AT, Fields, ID, LIST_DATE, MailboxFields};
 
 /// Runs search on index, unless deadline passes first. Every word and every
 /// filter must match.
@@ -62,14 +62,8 @@ pub fn search(index: &OpenIndex, search: &Search, deadline: Instant) -> Result<D
 /// every filter is empty.
 fn parts(fields: &Fields, search: &Search) -> Vec<Box<dyn Query>> {
     let mut parts = words(fields.all, &search.words);
-    parts.extend(mailbox(
-        [fields.from, fields.from_address, fields.from_domain],
-        &search.from,
-    ));
-    parts.extend(mailbox(
-        [fields.to, fields.to_address, fields.to_domain],
-        &search.to,
-    ));
+    parts.extend(mailbox(fields.from, &search.from));
+    parts.extend(mailbox(fields.to, &search.to));
     parts.extend(words(fields.subject, &search.subject));
     parts.extend(words(fields.attachment, &search.attachment));
     if search.list_date_from.is_some() || search.list_date_before.is_some() {
@@ -109,23 +103,23 @@ fn words(field: Field, text: &str) -> Vec<Box<dyn Query>> {
 /// sides is a complete address. A value that starts with `@` or contains a
 /// dot is a domain, matched whole, so `example.com` doesn't find
 /// `attacker-example.com`. A value with spaces, or anything else, is words.
-fn mailbox([words_field, address, domain]: [Field; 3], value: &str) -> Vec<Box<dyn Query>> {
+fn mailbox(fields: MailboxFields, value: &str) -> Vec<Box<dyn Query>> {
     let value = value.trim();
     if !value.contains(char::is_whitespace) && value.contains(char::is_alphanumeric) {
         if let Some((local, after)) = value.rsplit_once('@')
             && !local.is_empty()
             && !after.is_empty()
         {
-            return vec![exact(address, &analysis::whole(value))];
+            return vec![exact(fields.address, &analysis::whole(value))];
         }
         if let Some(after) = value.strip_prefix('@') {
-            return vec![exact(domain, &analysis::whole(after))];
+            return vec![exact(fields.domain, &analysis::whole(after))];
         }
         if value.contains('.') {
-            return vec![exact(domain, &analysis::whole(value))];
+            return vec![exact(fields.domain, &analysis::whole(value))];
         }
     }
-    words(words_field, value)
+    words(fields.words, value)
 }
 
 /// Matches the one term in field, which must already be analyzed.

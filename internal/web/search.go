@@ -125,16 +125,11 @@ func searchMessages(s *server, w http.ResponseWriter, r *http.Request) {
 // route that searches.
 func (s *server) writeSearchError(w http.ResponseWriter, r *http.Request, err error) {
 	if unavailable, ok := errors.AsType[*search.UnavailableError](err); ok {
-		var next *string
-		if unavailable.NextStartAt != nil {
-			formatted := formatTime(*unavailable.NextStartAt)
-			next = &formatted
-		}
 		writeJSON(w, http.StatusServiceUnavailable, struct {
 			Error       string  `json:"error"`
 			Cause       string  `json:"cause"`
 			NextStartAt *string `json:"next_start_at"`
-		}{"search_unavailable", unavailable.Cause.String(), next})
+		}{"search_unavailable", unavailable.Cause.String(), optionalTime(unavailable.NextStartAt)})
 		return
 	}
 	switch {

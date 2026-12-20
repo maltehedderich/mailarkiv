@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 func deleteBody(key string) string { return fmt.Sprintf(`{"request_id":%q}`, key) }
@@ -48,7 +49,7 @@ func (h *harness) assertReadable(t *testing.T, session func(*http.Request), id i
 // carries the response marker.
 func TestDeleteMessageRefused(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "other@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -152,7 +153,7 @@ func TestDeleteMessageRefused(t *testing.T) {
 // the deletion can follow it.
 func TestDeleteMessage(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "other@example.test")
 	admin := h.signIn(t, "admin@example.test")
@@ -227,7 +228,7 @@ func TestDeleteMessage(t *testing.T) {
 // catalog_write_failed. Nothing changes, and the same key works afterwards.
 func TestDeleteMessageRolledBack(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	id := h.importMail(t, admin, mail("Held"), "held.eml")
@@ -275,7 +276,7 @@ func confidential() []byte {
 func (h *harness) messageWithHash(t *testing.T, content []byte) int64 {
 	t.Helper()
 	var id int64
-	if err := h.db.Reader.QueryRow("SELECT id FROM message WHERE content_hash = ?", hashOf(content)).Scan(&id); err != nil {
+	if err := h.db.Reader.QueryRow("SELECT id FROM message WHERE content_hash = ?", testutil.SHA256Hex(content)).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -331,7 +332,7 @@ func TestDeletedMessageUnreachable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHarnessWith(t, Routes(), harnessOptions{key: true, roots: trusting(t, double), start: true, views: "1", smallBuffers: true})
+	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, double), start: true, views: "1", smallBuffers: true})
 	h.createAccount(t, "admin@example.test")
 	admin := h.signIn(t, "admin@example.test")
 	source := h.addOverHTTP(t, admin, sourceBody(t, double))
@@ -415,9 +416,9 @@ func TestDeletedMessageUnreachable(t *testing.T) {
 	if n, err := h.archive.Cleanup(t.Context(), 10); err != nil || n != 2 {
 		t.Fatalf("cleanup = %d, %v; want 2", n, err)
 	}
-	for _, hash := range []string{hashOf(confidential()), hashOf(control)} {
+	for _, hash := range []string{testutil.SHA256Hex(confidential()), testutil.SHA256Hex(control)} {
 		_, err := os.Stat(h.blobFile(hash))
-		if deleted := hash == hashOf(confidential()); deleted != errors.Is(err, fs.ErrNotExist) {
+		if deleted := hash == testutil.SHA256Hex(confidential()); deleted != errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("blob %s after cleanup: %v", hash[:8], err)
 		}
 	}

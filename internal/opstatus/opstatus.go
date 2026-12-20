@@ -78,7 +78,6 @@ var (
 	OperationSearch   = Operation{"search"}
 	OperationMaintain = Operation{"maintain"}
 	OperationClose    = Operation{"close"}
-	OperationSize     = Operation{"size"}
 )
 
 func (o Operation) String() string { return o.name }

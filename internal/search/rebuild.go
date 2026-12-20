@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/fault"
@@ -57,21 +60,27 @@ type Progress struct {
 	ToDo int64
 }
 
-type sizeRequest struct {
-	ID         int64  `json:"id"`
-	Op         string `json:"op"`
-	Generation int64  `json:"generation"`
-}
-
-type sizeAnswer struct {
-	Bytes int64 `json:"bytes"`
-}
-
-type closeRequest struct {
-	ID         int64  `json:"id"`
-	Op         string `json:"op"`
-	Generation int64  `json:"generation"`
-	Delete     bool   `json:"delete"`
+// indexSize sums the sizes of regular files in dir, ignoring files removed
+// concurrently by a merge or garbage collection.
+func indexSize(dir string) (int64, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	var bytes int64
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if info.Mode().IsRegular() {
+			bytes += info.Size()
+		}
+	}
+	return bytes, nil
 }
 
 // StartRebuild starts a rebuild for accountID. It checks free space against
@@ -81,11 +90,11 @@ func (m *Module) StartRebuild(ctx context.Context, accountID int64) (Rebuild, er
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()
-	s := m.session
+	hasSession := m.session != nil
 	running := m.rebuild != nil
 	unavailable := m.unavailableLocked()
 	m.mu.Unlock()
-	if s == nil {
+	if !hasSession {
 		return Rebuild{}, unavailable
 	}
 	if running {
@@ -101,13 +110,7 @@ func (m *Module) StartRebuild(ctx context.Context, accountID int64) (Rebuild, er
 	if err != nil {
 		return Rebuild{}, fmt.Errorf("read the active index: %w", err)
 	}
-	var size sizeAnswer
-	err = s.client.call(ctx, opstatus.OperationSize, func(id int64) any {
-		return sizeRequest{ID: id, Op: "size", Generation: active}
-	}, &size)
-	if errors.Is(err, errStopped) {
-		return Rebuild{}, &UnavailableError{Cause: opstatus.SearchProcessStopped}
-	}
+	size, err := indexSize(filepath.Join(m.config.DataDir, "index", strconv.FormatInt(active, 10)))
 	if err != nil {
 		return Rebuild{}, fmt.Errorf("measure the active index: %w", err)
 	}
@@ -115,7 +118,7 @@ func (m *Module) StartRebuild(ctx context.Context, accountID int64) (Rebuild, er
 	if err != nil {
 		return Rebuild{}, fmt.Errorf("read free space: %w", err)
 	}
-	if needed := pauseBelow + size.Bytes; free <= needed {
+	if needed := pauseBelow + size; free <= needed {
 		return Rebuild{}, &NotEnoughSpaceError{Needed: needed, Free: free}
 	}
 

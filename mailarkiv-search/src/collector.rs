@@ -7,7 +7,7 @@ use std::time::Instant;
 use tantivy::collector::{Collector, SegmentCollector};
 use tantivy::query::Weight;
 use tantivy::schema::Schema;
-use tantivy::{COLLECT_BLOCK_BUFFER_LEN, DocId, DocSet, SegmentOrdinal, SegmentReader, TERMINATED};
+use tantivy::{COLLECT_BLOCK_BUFFER_LEN, DocId, DocSet, SegmentOrdinal, SegmentReader};
 
 /// How many documents pass between two looks at the clock. A multiple of
 /// the block length.
@@ -83,33 +83,18 @@ where
         if self.passed() {
             return Ok(None);
         }
+        debug_assert!(!self.inner.requires_scoring());
         let mut child = self.inner.for_segment(segment_ord, reader)?;
         let mut scorer = weight.scorer(reader, 1.0)?;
-        let scoring = self.inner.requires_scoring();
         let alive = reader.alive_bitset();
         let mut buffer = [0; COLLECT_BLOCK_BUFFER_LEN];
         let mut since_check = 0;
         loop {
-            let filled = if scoring {
-                // One document at a time, so each gets its score.
-                let doc = scorer.doc();
-                if doc == TERMINATED {
-                    0
-                } else {
-                    if alive.is_none_or(|alive| alive.is_alive(doc)) {
-                        child.collect(doc, scorer.score());
-                    }
-                    scorer.advance();
-                    1
-                }
-            } else {
-                let filled = scorer.fill_buffer(&mut buffer);
-                collect_block(&mut child, &buffer[..filled], alive);
-                filled
-            };
+            let filled = scorer.fill_buffer(&mut buffer);
             if filled == 0 {
                 return Ok(Some(child.harvest()));
             }
+            collect_block(&mut child, &buffer[..filled], alive);
             since_check += filled;
             if since_check >= CHECK_EVERY {
                 since_check = 0;

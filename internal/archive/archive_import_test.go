@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 const (
@@ -104,7 +105,7 @@ func archiveObservation(messageID int64, meta ArchiveImportMeta) observation {
 func TestStoreArchiveEntryNewBytes(t *testing.T) {
 	f := newFixture(t)
 	body := []byte("From: sender@example.test\r\nSubject: Exported\r\n\r\nBody\r\n")
-	hash := hashOf(body)
+	hash := testutil.SHA256Hex(body)
 	meta := entryMeta(mailArchiva, "ab/cd/1234.eml")
 
 	result := f.storeEntry(t, body, meta)
@@ -420,7 +421,7 @@ func TestStoreArchiveEntryReadError(t *testing.T) {
 func TestStoreArchiveEntryRestoresAMissingOriginal(t *testing.T) {
 	f := newFixture(t)
 	body := []byte("Subject: restored\r\n\r\nbody\r\n")
-	hash := hashOf(body)
+	hash := testutil.SHA256Hex(body)
 	meta := entryMeta(mailArchiva, "ab/cd/1234.eml")
 	first := f.storeEntry(t, body, meta).(Stored)
 	if err := os.Remove(filepath.Join(f.dataDir, blobPath(hash))); err != nil {
@@ -492,7 +493,7 @@ func TestStoreArchiveEntryTempFileRemoved(t *testing.T) {
 	if stored, ok := f.storeEntry(t, body, meta).(Stored); !ok || stored.Outcome != Archived {
 		t.Fatalf("storing again = %#v, want Stored with Archived", stored)
 	}
-	f.assertBytes(t, filepath.Join(f.dataDir, blobPath(hashOf(body))), body)
+	f.assertBytes(t, filepath.Join(f.dataDir, blobPath(testutil.SHA256Hex(body))), body)
 }
 
 // The original was stored, so it stays, and the next start lists it as
@@ -503,7 +504,7 @@ func TestStoreArchiveEntryCatalogWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := []byte("Subject: catalog\r\n\r\n")
-	hash := hashOf(body)
+	hash := testutil.SHA256Hex(body)
 
 	result := f.storeEntry(t, body, entryMeta(mailArchiva, "x.eml"))
 
@@ -532,7 +533,7 @@ func TestStoreArchiveEntryHostilePaths(t *testing.T) {
 		if stored, ok := f.storeEntry(t, body, meta).(Stored); !ok || stored.Outcome != Archived {
 			t.Fatalf("storing %q = %#v, want Stored with Archived", path, stored)
 		}
-		wantBlobs = append(wantBlobs, strings.TrimPrefix(blobPath(hashOf(body)), "blobs/"))
+		wantBlobs = append(wantBlobs, strings.TrimPrefix(blobPath(testutil.SHA256Hex(body)), "blobs/"))
 	}
 
 	var stored []string

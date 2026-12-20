@@ -12,7 +12,7 @@ import (
 // real total.
 func TestListMessages(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -72,7 +72,7 @@ func TestListMessages(t *testing.T) {
 // for processing or couldn't be read.
 func TestListUnreadableRow(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, Routes())
+	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 

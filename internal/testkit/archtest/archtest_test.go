@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -91,6 +92,8 @@ var allowedImports = map[string][]string{
 	"internal/testkit/imagehost": {},
 	// Checks export files with unzip and bsdtar. Only test files import it.
 	"internal/testkit/exporttest": {},
+	// Shared Go test helpers. Only test files import it.
+	"internal/testkit/testutil": {},
 	// The sizing tool, which nothing imports. It signs in through identity,
 	// because a rebuild names the account that started it.
 	"internal/sizing/cmd/sizing": {
@@ -117,6 +120,10 @@ var tableOwners = map[string]string{
 	"imap_message_problem":    "internal/collect",
 	"message_summary":         "internal/archive",
 	"message_problem":         "internal/archive",
+	"mime_recheck":            "internal/archive",
+	"processing_counter":      "internal/archive",
+	"problem_operation":       "internal/archive",
+	"problem_item":            "internal/archive",
 	"search_generation":       "internal/search",
 	"search_rebuild":          "internal/search",
 	"search_needs_rebuild":    "internal/search",
@@ -151,6 +158,10 @@ func checkFile(module string, file *ast.File) []string {
 	}
 
 	ast.Inspect(file, func(node ast.Node) bool {
+		if sel, ok := node.(*ast.SelectorExpr); ok && sel.Sel.Name == "SeedTestAccount" {
+			problems = append(problems, fmt.Sprintf("%s calls SeedTestAccount, which is only for tests", module))
+			return true
+		}
 		literal, isLiteral := node.(*ast.BasicLit)
 		if !isLiteral || literal.Kind != token.STRING {
 			return true
@@ -207,14 +218,9 @@ func TestModuleRules(t *testing.T) {
 		}
 	}
 
-	// A walk from the wrong directory would find nothing and pass.
-	for _, module := range []string{
-		"cmd/mailarkiv", "internal/web", "internal/sqlitedb", "internal/opstatus",
-		"internal/collect", "internal/passwordkey", "internal/testkit/imaptest",
-		"internal/testkit/imaptest/cmd/imaptestserver", "internal/testkit/imagehost",
-		"internal/processing", "internal/testkit/exporttest",
-		"internal/bulkimport",
-	} {
+	// A walk from the wrong directory would find nothing and pass, and a
+	// removed module would leave a dead rule behind.
+	for module := range allowedImports {
 		if !visited[module] {
 			t.Errorf("the walk didn't reach %s, only %v", module, visited)
 		}
@@ -238,112 +244,38 @@ func usingSQL(sql string) string {
 	return fmt.Sprintf("package x\nconst query = %s\n", "`"+sql+"`")
 }
 
-// Each row breaks one import rule, so the checker can't pass on an empty tree.
-func TestCheckerCatchesEachImportRule(t *testing.T) {
-	tests := []struct {
-		module string
-		target string
-	}{
-		{"internal/web", "internal/sqlitedb"},
-		{"internal/web", "frontend"},
-		{"internal/archive", "internal/identity"},
-		{"internal/archive", "internal/web"},
-		{"internal/archive", "frontend"},
-		{"internal/identity", "internal/archive"},
-		{"internal/identity", "internal/opstatus"},
-		{"internal/identity", "internal/web"},
-		{"internal/identity", "internal/fault"},
-		{"internal/identity", "frontend"},
-		{"internal/opstatus", "internal/sqlitedb"},
-		{"internal/opstatus", "internal/fault"},
-		{"internal/sqlitedb", "internal/opstatus"},
-		{"internal/sqlitedb", "internal/fault"},
-		{"internal/fault", "internal/opstatus"},
-		{"internal/fault", "internal/sqlitedb"},
-		{"internal/collect", "internal/web"},
-		{"internal/collect", "internal/identity"},
-		{"internal/collect", "internal/testkit/imaptest"},
-		{"internal/collect", "frontend"},
-		{"internal/archive", "internal/collect"},
-		{"internal/archive", "internal/passwordkey"},
-		{"internal/opstatus", "internal/collect"},
-		{"internal/identity", "internal/collect"},
-		{"internal/web", "internal/passwordkey"},
-		{"internal/web", "internal/sqlitedb"},
-		{"internal/web", "internal/testkit/imaptest"},
-		{"cmd/mailarkiv", "internal/testkit/imaptest"},
-		{"internal/passwordkey", "internal/sqlitedb"},
-		{"internal/passwordkey", "internal/opstatus"},
-		{"internal/passwordkey", "internal/fault"},
-		{"internal/buildinfo", "internal/opstatus"},
-		{"internal/testkit/imaptest", "internal/collect"},
-		{"internal/testkit/imaptest", "internal/archive"},
-		{"internal/testkit/imaptest", "internal/passwordkey"},
-		{"internal/mailparse", "internal/archive"},
-		{"internal/mailparse", "internal/fault"},
-		{"internal/mailparse", "internal/processing"},
-		{"internal/mailparse", "internal/sqlitedb"},
-		{"internal/processing", "internal/search"},
-		{"internal/processing", "internal/sqlitedb"},
-		{"internal/processing", "internal/opstatus"},
-		{"internal/processing", "internal/web"},
-		{"internal/search", "internal/web"},
-		{"internal/search", "internal/mailparse"},
-		{"internal/search", "internal/collect"},
-		{"internal/search", "internal/identity"},
-		{"internal/archive", "internal/processing"},
-		{"internal/archive", "internal/search"},
-		{"internal/archive", "internal/mailparse"},
-		{"internal/collect", "internal/processing"},
-		{"internal/collect", "internal/search"},
-		{"internal/web", "internal/mailparse"},
-		{"internal/web", "internal/testkit/imagehost"},
-		{"internal/web", "internal/sizing/cmd/sizing"},
-		{"cmd/mailarkiv", "internal/mailparse"},
-		{"cmd/mailarkiv", "internal/testkit/imagehost"},
-		{"cmd/mailarkiv", "internal/sizing/cmd/sizing"},
-		{"internal/testkit/imagehost", "internal/archive"},
-		{"internal/testkit/imagehost", "internal/web"},
-		{"internal/sizing/cmd/sizing", "internal/web"},
-		{"internal/sizing/cmd/sizing", "internal/mailparse"},
-		{"internal/sizing/cmd/sizing", "internal/testkit/imagehost"},
-		{"internal/archive", "internal/export"},
-		{"internal/collect", "internal/export"},
-		{"internal/identity", "internal/export"},
-		{"internal/processing", "internal/export"},
-		{"internal/search", "internal/export"},
-		{"internal/opstatus", "internal/export"},
-		{"internal/sqlitedb", "internal/export"},
-		{"internal/fault", "internal/export"},
-		{"internal/sizing/cmd/sizing", "internal/export"},
-		{"internal/export", "internal/web"},
-		{"internal/export", "internal/sqlitedb"},
-		{"internal/export", "internal/search"},
-		{"internal/export", "internal/processing"},
-		{"internal/export", "internal/opstatus"},
-		{"internal/export", "internal/testkit/exporttest"},
-		{"internal/export", "frontend"},
-		{"internal/web", "internal/testkit/exporttest"},
-		{"cmd/mailarkiv", "internal/testkit/exporttest"},
-		{"internal/testkit/exporttest", "internal/archive"},
-		{"internal/testkit/exporttest", "internal/export"},
-		{"internal/bulkimport", "internal/sqlitedb"},
-		{"internal/bulkimport", "internal/collect"},
-		{"internal/bulkimport", "internal/fault"},
-		{"internal/bulkimport", "internal/web"},
-		{"internal/bulkimport", "internal/processing"},
-		{"internal/archive", "internal/bulkimport"},
-		{"internal/web", "internal/bulkimport"},
-		{"internal/collect", "internal/bulkimport"},
+// TestCheckerEnforcesAllowedImports checks both halves of checkFile against
+// allowedImports: every declared import passes, and every undeclared
+// repository import fails.
+func TestCheckerEnforcesAllowedImports(t *testing.T) {
+	targets := []string{"frontend"}
+	for module := range allowedImports {
+		targets = append(targets, module)
 	}
-	for _, tt := range tests {
-		t.Run(tt.module+" imports "+tt.target, func(t *testing.T) {
-			problems := checkFile(tt.module, parseSource(t, importing(tt.target)))
-			if len(problems) != 1 {
-				t.Fatalf("problems = %v, want exactly one", problems)
+	slices.Sort(targets)
+
+	for module, allowed := range allowedImports {
+		for _, target := range targets {
+			if target == module {
+				continue
 			}
-		})
+			problems := checkFile(module, parseSource(t, importing(target)))
+			want := 1
+			if slices.Contains(allowed, target) {
+				want = 0
+			}
+			if len(problems) != want {
+				t.Errorf("%s importing %s: got %d problems (%v), want %d", module, target, len(problems), problems, want)
+			}
+		}
 	}
+
+	t.Run("outside this repository", func(t *testing.T) {
+		source := "package x\nimport _ \"modernc.org/sqlite\"\nimport _ \"net/http\"\n"
+		if problems := checkFile("internal/fault", parseSource(t, source)); len(problems) != 0 {
+			t.Fatalf("problems = %v, want none", problems)
+		}
+	})
 }
 
 func TestCheckerRefusesAModuleWithNoRule(t *testing.T) {
@@ -353,78 +285,39 @@ func TestCheckerRefusesAModuleWithNoRule(t *testing.T) {
 	}
 }
 
-// The other half of the rule. A checker that flags everything would also pass
-// the test above.
-func TestCheckerAllowsTheDeclaredImports(t *testing.T) {
-	tests := []struct {
-		module string
-		target string
-	}{
-		{"internal/web", "internal/archive"},
-		{"internal/web", "internal/identity"},
-		{"internal/web", "internal/opstatus"},
-		{"internal/web", "internal/fault"},
-		{"internal/archive", "internal/opstatus"},
-		{"internal/archive", "internal/sqlitedb"},
-		{"internal/archive", "internal/fault"},
-		{"internal/identity", "internal/sqlitedb"},
-		{"cmd/mailarkiv", "frontend"},
-		{"cmd/mailarkiv", "internal/web"},
-		{"cmd/mailarkiv", "internal/identity"},
-		{"cmd/mailarkiv", "internal/archive"},
-		{"cmd/mailarkiv", "internal/sqlitedb"},
-		{"cmd/mailarkiv", "internal/opstatus"},
-		{"cmd/mailarkiv", "internal/collect"},
-		{"cmd/mailarkiv", "internal/passwordkey"},
-		{"internal/web", "internal/collect"},
-		{"internal/collect", "internal/archive"},
-		{"internal/collect", "internal/opstatus"},
-		{"internal/collect", "internal/sqlitedb"},
-		{"internal/collect", "internal/fault"},
-		{"internal/collect", "internal/passwordkey"},
-		{"internal/testkit/imaptest/cmd/imaptestserver", "internal/testkit/imaptest"},
-		{"cmd/mailarkiv", "internal/processing"},
-		{"cmd/mailarkiv", "internal/search"},
-		{"internal/web", "internal/processing"},
-		{"internal/web", "internal/search"},
-		{"internal/processing", "internal/archive"},
-		{"internal/processing", "internal/mailparse"},
-		{"internal/processing", "internal/fault"},
-		{"internal/search", "internal/archive"},
-		{"internal/search", "internal/processing"},
-		{"internal/search", "internal/opstatus"},
-		{"internal/search", "internal/sqlitedb"},
-		{"internal/search", "internal/fault"},
-		{"internal/sizing/cmd/sizing", "internal/archive"},
-		{"internal/sizing/cmd/sizing", "internal/identity"},
-		{"internal/sizing/cmd/sizing", "internal/processing"},
-		{"internal/sizing/cmd/sizing", "internal/search"},
-		{"internal/sizing/cmd/sizing", "internal/opstatus"},
-		{"internal/sizing/cmd/sizing", "internal/sqlitedb"},
-		{"internal/export", "internal/archive"},
-		{"internal/export", "internal/collect"},
-		{"internal/export", "internal/identity"},
-		{"internal/export", "internal/fault"},
-		{"internal/web", "internal/export"},
-		{"cmd/mailarkiv", "internal/export"},
-		{"internal/bulkimport", "internal/archive"},
-		{"internal/bulkimport", "internal/opstatus"},
-		{"cmd/mailarkiv", "internal/bulkimport"},
+func TestCheckerCatchesSeedTestAccount(t *testing.T) {
+	source := "package x\nfunc f(id any) { _ = id.SeedTestAccount }\n"
+	if problems := checkFile("internal/web", parseSource(t, source)); len(problems) != 1 {
+		t.Fatalf("problems = %v, want exactly one", problems)
 	}
-	for _, tt := range tests {
-		t.Run(tt.module+" imports "+tt.target, func(t *testing.T) {
-			if problems := checkFile(tt.module, parseSource(t, importing(tt.target))); len(problems) != 0 {
-				t.Fatalf("problems = %v, want none", problems)
-			}
-		})
-	}
+}
 
-	t.Run("outside this repository", func(t *testing.T) {
-		source := "package x\nimport _ \"modernc.org/sqlite\"\nimport _ \"net/http\"\n"
-		if problems := checkFile("internal/fault", parseSource(t, source)); len(problems) != 0 {
-			t.Fatalf("problems = %v, want none", problems)
+// TestTableOwnersCoversMigrations ensures every table created by SQLite
+// migrations (other than temporary *_new rebuild tables) has a declared owner.
+func TestTableOwnersCoversMigrations(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("..", "..", "sqlitedb", "migrations", "*.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) == 0 {
+		t.Fatal("found no migration files")
+	}
+	createTable := regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(\w+)`)
+	for _, path := range paths {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
+		for _, match := range createTable.FindAllStringSubmatch(string(content), -1) {
+			table := strings.ToLower(match[1])
+			if strings.HasSuffix(table, "_new") {
+				continue
+			}
+			if _, ok := tableOwners[table]; !ok {
+				t.Errorf("%s creates table %q, which has no entry in tableOwners", filepath.Base(path), table)
+			}
+		}
+	}
 }
 
 func TestCheckerCatchesAWriteToEachTable(t *testing.T) {

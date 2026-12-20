@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 const BINARY = fileURLToPath(
   new URL("../../../../bin/mailarkiv", import.meta.url),
 );
+const FAULTS_BINARY = fileURLToPath(
+  new URL("../../../../bin/faults/mailarkiv", import.meta.url),
+);
 const FAULTS_SEARCH = fileURLToPath(
   new URL("../../../../bin/faults/mailarkiv-search", import.meta.url),
 );
@@ -82,7 +85,10 @@ export async function startServer(
         env: {},
         search: options.search !== "missing",
       };
-      await copyFile(BINARY, program.binary);
+      await copyFile(
+        options.search === "missing" ? BINARY : FAULTS_BINARY,
+        program.binary,
+      );
       if (options.search !== "missing") {
         await copyFile(FAULTS_SEARCH, join(binDir, "mailarkiv-search"));
         program.env.MAILARKIV_SEARCH_FAULTS = options.search.faults;

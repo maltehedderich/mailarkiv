@@ -57,8 +57,7 @@ func importFile(s *server, w http.ResponseWriter, r *http.Request) {
 
 	// The server's 30 second WriteTimeout started when the headers were read, so
 	// after a long upload no answer would leave, including the 500 below.
-	if err := controller.SetWriteDeadline(time.Now().Add(transferStall)); err != nil {
-		s.writeInternalError(w, r, fmt.Errorf("set the write deadline: %w", err))
+	if !s.setWriteDeadline(w, r, transferStall) {
 		return
 	}
 	if importErr != nil {

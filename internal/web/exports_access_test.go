@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // globalPolicy is the Content-Security-Policy on every answer but a preview's.
@@ -55,7 +56,7 @@ func requestLines(log, before string) []string {
 // an export gets its file.
 func TestExportAccess(t *testing.T) {
 	t.Parallel()
-	h := newHarnessWith(t, Routes(), harnessOptions{search: searchProgram(t)})
+	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t)})
 	h.createAccount(t, "admin@example.test")
 	h.createAccount(t, "second@example.test")
 
