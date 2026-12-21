@@ -26,6 +26,7 @@ var allowedImports = map[string][]string{
 	"cmd/mailarkiv": {
 		"frontend",
 		"internal/archive",
+		"internal/backup",
 		"internal/buildinfo",
 		"internal/bulkimport",
 		"internal/collect",
@@ -53,6 +54,16 @@ var allowedImports = map[string][]string{
 	// Reads archive files and stores their entries through archive's capture.
 	// opstatus names the capture failures it maps.
 	"internal/bulkimport": {"internal/archive", "internal/opstatus"},
+	// Copies the catalog and the originals it references. identity and search
+	// clear their own tables in that copy, so each table keeps one writer.
+	"internal/backup": {
+		"internal/archive",
+		"internal/buildinfo",
+		"internal/fault",
+		"internal/identity",
+		"internal/search",
+		"internal/sqlitedb",
+	},
 	"internal/collect": {
 		"internal/archive",
 		"internal/opstatus",
@@ -329,7 +340,7 @@ func TestCheckerCatchesAWriteToEachTable(t *testing.T) {
 	for table, owner := range tableOwners {
 		for _, statement := range statements {
 			sql := fmt.Sprintf(statement, table)
-			for _, module := range append([]string{"internal/web", "cmd/mailarkiv", "internal/sqlitedb", "internal/export"}, otherOwners(owner)...) {
+			for _, module := range append([]string{"internal/web", "cmd/mailarkiv", "internal/sqlitedb", "internal/export", "internal/backup"}, otherOwners(owner)...) {
 				t.Run(module+" "+sql, func(t *testing.T) {
 					problems := checkFile(module, parseSource(t, usingSQL(sql)))
 					if len(problems) != 1 {
