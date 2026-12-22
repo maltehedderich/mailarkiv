@@ -296,6 +296,60 @@ func TestGarbageFileRefusesToOpen(t *testing.T) {
 	}
 }
 
+func TestIsDamaged(t *testing.T) {
+	db, path := openCatalog(t)
+	garbage := filepath.Join(t.TempDir(), "garbage.db")
+	if err := os.WriteFile(garbage, []byte(strings.Repeat("not a database ", 1024)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, notADatabase := OpenReadOnly(t.Context(), garbage)
+
+	// Every page after the first, filled with a byte no page starts with.
+	broken := filepath.Join(t.TempDir(), "broken.db")
+	if _, err := db.Writer.Exec("VACUUM INTO ?", broken); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pageSize = 4096
+	copy(content[pageSize:], bytes.Repeat([]byte{0xff}, len(content)-pageSize))
+	if err := os.WriteFile(broken, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	brokenDB, _, err := OpenReadOnly(t.Context(), broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer brokenDB.Close()
+	var count int
+	damagedPage := brokenDB.QueryRow("SELECT COUNT(*) FROM account").Scan(&count)
+
+	_, _, missing := OpenReadOnly(t.Context(), path+"-missing")
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for _, tt := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"a file that isn't a database", notADatabase, true},
+		{"a damaged page", fmt.Errorf("count: %w", damagedPage), true},
+		{"a missing file", missing, false},
+		{"a refused write", db.Reader.QueryRow("INSERT INTO account (email, password_hash, created_at) VALUES ('a', 'x', 1) RETURNING id").Scan(&count), false},
+		{"a cancelled read", db.Reader.QueryRowContext(cancelled, "SELECT 1").Scan(&count), false},
+	} {
+		if tt.err == nil {
+			t.Errorf("%s gave no error", tt.name)
+		}
+		if got := IsDamaged(tt.err); got != tt.want {
+			t.Errorf("%s: IsDamaged(%v) = %t, want %t", tt.name, tt.err, got, tt.want)
+		}
+	}
+}
+
 func TestPathWithURICharacters(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "odd ?#% name")
 	if err := os.Mkdir(dir, 0o700); err != nil {

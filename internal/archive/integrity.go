@@ -7,16 +7,21 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
 	"syscall"
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
 // checkPageSize is how many messages the check reads at a time. Each page is
 // its own short read, so a check that takes hours never keeps SQLite from
 // checkpointing its WAL.
 const checkPageSize = 1000
+
+// errCatalogDamaged marks what the check itself finds wrong with the catalog.
+var errCatalogDamaged = errors.New("the catalog is damaged")
 
 // StartIntegrityCheck starts a check of the catalog and every stored original,
 // which RunIntegrityChecks carries out, and returns its state and true. While
@@ -63,11 +68,13 @@ func (a *Archive) checkIntegrity(ctx context.Context, total int64) {
 		case ctx.Err() != nil:
 			return
 		case err == nil:
-		case errors.Is(err, ErrCatalogUnusable):
+		case errors.Is(err, errCatalogDamaged), sqlitedb.IsDamaged(err):
+			// The operator's next step is to restore a backup, so a read that
+			// failed for another reason mustn't count as damage.
 			catalogDamaged = true
 			a.logger.Error("check the catalog", "error", err.Error())
 		default:
-			a.logger.Error("read the stored originals", "error", err.Error())
+			a.logger.Error("read the catalog or the stored originals", "error", err.Error())
 			a.status.StopIntegrityCheck(stopCause(err))
 			return
 		}
@@ -86,22 +93,29 @@ func stopCause(err error) opstatus.IntegrityStopCause {
 	}
 }
 
+// unreadPage matches what integrity_check says about a page that the disk
+// didn't give it. It lists that as a finding instead of failing.
+var unreadPage = regexp.MustCompile(`(unable to get the|failed to get) page`)
+
 // checkCatalog has SQLite check the catalog's structure and references.
 func (a *Archive) checkCatalog(ctx context.Context) error {
 	// SQLite names a table, an index, or a page here, and never a value.
 	var result string
 	if err := a.db.Reader.QueryRowContext(ctx, "PRAGMA integrity_check(1)").Scan(&result); err != nil {
-		return fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
+		return fmt.Errorf("read the catalog: %w", err)
+	}
+	if unreadPage.MatchString(result) {
+		return fmt.Errorf("read the catalog: %s", result)
 	}
 	if result != "ok" {
-		return fmt.Errorf("%w: %s", ErrCatalogUnusable, result)
+		return fmt.Errorf("%w: %s", errCatalogDamaged, result)
 	}
 	var broken bool
 	if err := a.db.Reader.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
-		return fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
+		return fmt.Errorf("read the catalog: %w", err)
 	}
 	if broken {
-		return fmt.Errorf("%w: a row refers to one that doesn't exist", ErrCatalogUnusable)
+		return fmt.Errorf("%w: a row refers to one that doesn't exist", errCatalogDamaged)
 	}
 	return nil
 }
@@ -156,13 +170,23 @@ type checkedMessage struct {
 }
 
 // checkOriginals reads the original of every message, including those captured
-// meanwhile.
-func (a *Archive) checkOriginals(ctx context.Context, total int64) error {
+// meanwhile. If it ends early, the earlier findings about the messages it
+// didn't get to stay.
+func (a *Archive) checkOriginals(ctx context.Context, total int64) (err error) {
+	blobs, err := os.Stat(a.blobsDir)
+	if err != nil {
+		return fmt.Errorf("read the blob directory: %w", err)
+	}
 	checked, last := int64(0), int64(0)
+	defer func() {
+		if err != nil {
+			a.status.KeepFindingsAfter(last)
+		}
+	}()
 	for {
 		page, err := a.messagesAfter(ctx, last)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
+			return fmt.Errorf("read the catalog: %w", err)
 		}
 		if len(page) == 0 {
 			return nil
@@ -171,13 +195,12 @@ func (a *Archive) checkOriginals(ctx context.Context, total int64) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := a.checkOriginal(ctx, message); err != nil {
+			if err := a.checkOriginal(ctx, blobs, message); err != nil {
 				return err
 			}
-			checked++
+			checked, last = checked+1, message.id
 			a.status.IntegrityProgress(checked, total)
 		}
-		last = page[len(page)-1].id
 	}
 }
 
@@ -192,16 +215,18 @@ func (a *Archive) messagesAfter(ctx context.Context, id int64) ([]checkedMessage
 	for rows.Next() {
 		var message checkedMessage
 		if err := rows.Scan(&message.id, &message.contentHash, &message.size, &message.firstArchived); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errCatalogDamaged, err)
 		}
 		page = append(page, message)
 	}
 	return page, rows.Err()
 }
 
-func (a *Archive) checkOriginal(ctx context.Context, message checkedMessage) error {
+// checkOriginal reports the message's original if it's missing or damaged.
+// blobs is what blobs/ led to before the first original was read.
+func (a *Archive) checkOriginal(ctx context.Context, blobs fs.FileInfo, message checkedMessage) error {
 	if !blobName.MatchString(message.contentHash) {
-		return fmt.Errorf("%w: message %d has no valid content hash", ErrCatalogUnusable, message.id)
+		return fmt.Errorf("%w: message %d has no valid content hash", errCatalogDamaged, message.id)
 	}
 	var category opstatus.Category
 	switch a.inspectBlob(a.blobPath(message.contentHash), message.contentHash) {
@@ -212,11 +237,14 @@ func (a *Archive) checkOriginal(ctx context.Context, message checkedMessage) err
 	default:
 		category = opstatus.StoredOriginalDamaged
 	}
+	if err := CheckBlobsUnchanged(a.blobsDir, blobs); err != nil {
+		return err
+	}
 	// A deletion removes the row before the original, so a message that's
 	// still there didn't lose its original that way.
 	var exists bool
 	if err := a.db.Reader.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM message WHERE id = ?)", message.id).Scan(&exists); err != nil {
-		return fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
+		return fmt.Errorf("read the catalog: %w", err)
 	}
 	if !exists {
 		return nil

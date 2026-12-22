@@ -1097,13 +1097,13 @@ A missing or damaged original shows its message's ID, capture date, size, and ha
 tar -xf /srv/backup/mailarkiv-2026-12-21.tar --wildcards 'blobs/38/f9/38f912ff*'
 ```
 
-The results stay until the next check finishes or the server restarts, and the log keeps them. Deleting the message, or importing its original again in the browser, takes a finding off at once. The screen lists the first 100 findings and counts all of them. The log lists the first 1,000 of each check.
+The results stay until the next check finishes or the server restarts, and the log keeps them. If a damaged catalog keeps a check from reading some originals, the earlier findings about them stay. Deleting the message, or importing its original again in the browser, takes a finding off at once. The screen lists the first 100 findings and counts all of them. The log lists the first 1,000 of each check.
 
-If the check can't read `blobs/` or a directory in it, it stops and says why. Earlier findings then stay:
+If the check can't read the catalog, `blobs/`, or a directory in it, it stops and says why. Earlier findings then stay:
 
 - `MailArkiv isn't allowed to read all of the stored originals.` Fix the permissions on the storage location.
 - `The folder with the stored originals is missing or isn't a folder.` Check that the storage location is mounted.
-- `Reading the stored originals failed.` Check the disk and the log.
+- `Reading the catalog or the stored originals failed.` Check the disk and the server log, then check again.
 
 ## Status screen and log
 
@@ -1148,7 +1148,7 @@ An integrity check logs:
 | INFO          | `integrity check started`  | `total`                                                                                                                                                   | Someone started a check                                                      |
 | INFO          | `integrity check finished` | `missing_original`, `damaged_original`, `unreferenced_original`, `catalog_damaged`, `duration_ms`, and `omitted_findings` when there were more than 1,000 | It ended, with exact counts                                                  |
 | ERROR or WARN | `integrity finding`        | `category`. For an original also `content_hash` and `size`, and for a message's original `message_id` and `captured_at`                                   | Once for each of the first 1,000 findings. WARN for an unreferenced original |
-| ERROR         | `integrity check stopped`  | `cause`: `permission_denied`, `storage_unreadable`, or `storage_error`                                                                                    | It couldn't read the stored originals                                        |
+| ERROR         | `integrity check stopped`  | `cause`: `permission_denied`, `storage_unreadable`, or `storage_error`                                                                                    | It couldn't read the catalog or the stored originals                         |
 
 A check that a shutdown cuts short logs no end and reports nothing.
 

@@ -225,6 +225,65 @@ func TestFinishedCheckReplacesEarlierFindings(t *testing.T) {
 	f.assertCounts(t, IntegrityCounts{})
 }
 
+// A check that a damaged catalog ended early after message 10 replaces the
+// findings up to there. The ones after it stay, each with its own time, unless
+// something resolved them meanwhile.
+func TestCheckEndedEarlyKeepsTheFindingsAfter(t *testing.T) {
+	f := newFixture(t)
+	f.check(t, false,
+		missing(9), damaged(10), missing(11), damaged(12), missing(13), damaged(14), missing(15), damaged(16))
+
+	f.now = later
+	f.status.StartIntegrityCheck(20)
+	f.status.AddIntegrityFinding(damaged(9))
+	f.status.ResolveDeletedMessages([]int64{13})
+	f.status.ResolveRestoredOriginal(14, testHash(14), false)
+	f.status.RecordFailure(runtimeFailure(StoredOriginalDamaged, 11))
+	f.status.KeepFindingsAfter(10)
+	f.status.ResolveDeletedMessages([]int64{15})
+	f.status.ResolveRestoredOriginal(16, testHash(16), false)
+	f.status.FinishIntegrityCheck(true)
+
+	f.assertListed(t, "catalog_damaged", "stored_original_damaged 9", "stored_original_damaged 11", "stored_original_damaged 12")
+	f.assertTotals(t, 0, 3, 0)
+	f.assertCounts(t, IntegrityCounts{DamagedOriginal: 3, CatalogDamaged: 1})
+	failures := f.status.Snapshot().Failures
+	if got := failures[len(failures)-1].At; !got.Equal(startTime) {
+		t.Errorf("the finding of the check before is from %s, want %s", got, startTime)
+	}
+
+	// A check that got through the catalog replaces them all.
+	f.check(t, false)
+	f.assertListed(t)
+	f.assertTotals(t, 0, 0, 0)
+}
+
+// The findings that stay count in full, and those past the first 1,000 have no
+// details to keep.
+func TestKeptFindingsBeyondTheStoredEntries(t *testing.T) {
+	const found = MaxLoggedFindings + 500
+	f := newFixture(t)
+	var findings []IntegrityFinding
+	for id := int64(1); id <= found; id++ {
+		findings = append(findings, missing(id), damaged(found+id))
+	}
+	f.check(t, false, findings...)
+
+	f.status.StartIntegrityCheck(2 * found)
+	f.status.AddIntegrityFinding(damaged(1))
+	f.status.KeepFindingsAfter(2)
+	if got := f.status.run.stored(); got > MaxLoggedFindings {
+		t.Errorf("the running check keeps %d details, want at most %d", got, MaxLoggedFindings)
+	}
+	f.status.FinishIntegrityCheck(true)
+
+	f.assertTotals(t, found-2, found+1, 0)
+	f.assertProblemCount(t, 2*found)
+	f.status.ResolveDeletedMessages([]int64{found, 2 * found})
+	f.assertTotals(t, found-3, found, 0)
+	f.assertCounts(t, IntegrityCounts{MissingOriginal: found - 3, DamagedOriginal: found, CatalogDamaged: 1})
+}
+
 // One message counts once, however often and by whom its original was found
 // missing or damaged. The newest finding decides which of the two it is.
 func TestFindingAndFailedReadCountOnce(t *testing.T) {

@@ -111,7 +111,7 @@ test("each stop cause says what happened and what to do", () => {
       next: "Check that the storage location is mounted, then check again.",
     },
     storage_error: {
-      what: "Reading the stored originals failed.",
+      what: "Reading the catalog or the stored originals failed.",
       next: "Check the disk and the server log, then check again.",
     },
   });

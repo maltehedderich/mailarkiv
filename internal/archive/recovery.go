@@ -17,7 +17,8 @@ import (
 )
 
 // ErrCatalogUnusable marks a recovery error caused by the catalog, so startup
-// can name it as the cause. Any other recovery error is storage.
+// can name it as the cause. Any other recovery error is storage. It covers
+// every failed read, whether or not the catalog is damaged.
 var ErrCatalogUnusable = errors.New("the catalog can't be read")
 
 // probeName is the fixed name of the startup probe. The lock is held while it
@@ -44,6 +45,22 @@ func CheckStorage(dataDir string) error {
 		if err := os.Remove(probe); err != nil {
 			return fmt.Errorf("remove a probe file: %w", err)
 		}
+	}
+	return nil
+}
+
+// CheckBlobsUnchanged returns an error unless blobsDir still leads to the
+// directory that before describes. When the disk behind blobs/ goes away, every
+// original looks missing, so whoever finds one missing asks here before
+// reporting it.
+func CheckBlobsUnchanged(blobsDir string, before fs.FileInfo) error {
+	now, err := os.Stat(blobsDir)
+	if err != nil {
+		return fmt.Errorf("read the blob directory: %w", err)
+	}
+	// An unmounted disk leaves its empty mount point behind.
+	if !os.SameFile(before, now) {
+		return fmt.Errorf("read the blob directory: %w: another directory is in its place", fs.ErrNotExist)
 	}
 	return nil
 }
@@ -88,46 +105,56 @@ func (a *Archive) removeTempFiles() (removed, notRemoved int, err error) {
 		return 0, 0, fmt.Errorf("read the temp directory: %w", err)
 	}
 	for _, entry := range entries {
-		if a.backupRunning(entry.Name()) {
+		lock, running := a.lockBackup(entry.Name())
+		if running {
 			continue
 		}
 		if err := a.removeTempFile(filepath.Join(a.tmpDir, entry.Name())); err != nil {
 			notRemoved++
 			a.logger.Error("remove a leftover temp file", "error", err.Error())
 			a.status.RecordFailure(opstatus.FailureEvent{Category: opstatus.TempFileNotRemoved})
-			continue
+		} else {
+			removed++
 		}
-		removed++
+		if lock != nil {
+			lock.Close()
+		}
 	}
 	return removed, notRemoved, nil
 }
 
 // backupTemp matches the files a backup keeps in tmp/ while it runs: its
-// catalog snapshot, the lock beside it, and any copy or journal next to the
-// snapshot, all named backup-<hex>.<suffix>.
+// catalog snapshot, the snapshot's journal, and the lock beside them, all named
+// backup-<hex>.<suffix>.
 var backupTemp = regexp.MustCompile(`^backup-([0-9a-f]+)\.`)
 
-// backupRunning reports whether name belongs to a backup that still holds
-// LOCK_EX on its lock file, backup-<hex>.lock. A backup can run beside a
-// starting server, and the kernel releases a killed backup's lock, so its
-// files are removed like any other leftover. When the lock can't be checked,
-// the files stay: a temp file left over costs less than a backup cut short.
-func (a *Archive) backupRunning(name string) bool {
+// lockBackup takes the lock of the backup that name belongs to,
+// backup-<hex>.lock, or reports that the backup still runs and holds it. A
+// backup can run beside a starting server, and the kernel releases a killed
+// backup's lock, so its files are removed like any other leftover. When the
+// lock can't be checked, the files stay: a temp file left over costs less than
+// a backup cut short.
+//
+// The caller closes the lock once the file is gone. A backup that created its
+// lock file but hasn't locked it yet waits until then, and starts only if the
+// file is still there. The lock is nil when there is none to take.
+func (a *Archive) lockBackup(name string) (lock *os.File, running bool) {
 	match := backupTemp.FindStringSubmatch(name)
 	if match == nil {
-		return false
+		return nil, false
 	}
 	lock, err := os.Open(filepath.Join(a.tmpDir, "backup-"+match[1]+".lock"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return false
+		return nil, false
 	}
 	if err != nil {
-		return true
+		return nil, true
 	}
-	// Opened for reading only, so closing it, which releases a lock taken
-	// here, can't lose anything.
-	defer lock.Close()
-	return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, true
+	}
+	return lock, false
 }
 
 func (a *Archive) removeTempFile(path string) error {

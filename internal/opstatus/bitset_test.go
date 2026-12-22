@@ -58,6 +58,18 @@ func TestBitsetFreesEmptyChunks(t *testing.T) {
 	}
 }
 
+func TestBitsetAddAfter(t *testing.T) {
+	var from, set bitset
+	for _, id := range []int64{1, 4095, 4096, 4097, 9000} {
+		from.Set(id)
+	}
+	set.Set(2)
+	set.AddAfter(4096, &from)
+	if !set.Has(2) || !set.Has(4097) || !set.Has(9000) || set.Count() != 3 {
+		t.Errorf("the set holds %d IDs, want 2, 4097, and 9000", set.Count())
+	}
+}
+
 // Every message of the largest supported archive fits in 1,221 chunks of
 // 512 bytes.
 func TestBitsetSize(t *testing.T) {

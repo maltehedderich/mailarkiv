@@ -17,12 +17,26 @@ import (
 	"path/filepath"
 
 	// Registers the "sqlite" driver. ADR 0002 records the choice.
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // ErrNewerDatabase means the catalog was migrated by a newer binary, which
 // this one can't read safely.
 var ErrNewerDatabase = errors.New("the catalog is newer than this binary")
+
+// IsDamaged reports whether err is SQLite saying that the file itself is
+// broken. A read that fails for another reason, such as a disk error or too
+// many open files, says nothing about the catalog.
+func IsDamaged(err error) bool {
+	failure, ok := errors.AsType[*sqlite.Error](err)
+	if !ok {
+		return false
+	}
+	// The low byte is the primary code. The rest narrows it down.
+	code := failure.Code() & 0xff
+	return code == sqlite3.SQLITE_CORRUPT || code == sqlite3.SQLITE_NOTADB
+}
 
 // settings apply to every connection. The driver runs each _pragma when it opens
 // a connection, so connections the pool opens later get them too.

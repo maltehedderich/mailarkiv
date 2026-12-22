@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
@@ -144,6 +146,41 @@ func (f *fixture) overwritePage(t *testing.T, name string) *fixture {
 	return (&fixture{db: db, dataDir: f.dataDir}).restarted(t)
 }
 
+// failCatalogReads makes SQLite's reads of the catalog file fail, as on a disk
+// with bad sectors: each open descriptor of the file becomes one that can only
+// write.
+func (f *fixture) failCatalogReads(t *testing.T) {
+	t.Helper()
+	// The pages have to come from the file, not from the WAL or the cache of a
+	// connection that's already open.
+	if _, err := f.db.Writer.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	f.db.Reader.SetMaxIdleConns(0)
+	f.db.Reader.SetMaxIdleConns(1)
+	if err := f.db.Reader.Ping(); err != nil {
+		t.Fatal(err)
+	}
+	writeOnly, err := os.OpenFile(filepath.Join(f.dataDir, "catalog.db"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writeOnly.Close()
+	replacement := int(writeOnly.Fd())
+	var catalog, other unix.Stat_t
+	if err := unix.Fstat(replacement, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for fd := range 1024 {
+		if fd == replacement || unix.Fstat(fd, &other) != nil || other.Dev != catalog.Dev || other.Ino != catalog.Ino {
+			continue
+		}
+		if err := unix.Dup2(replacement, fd); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCheckFindsPlantedDamage(t *testing.T) {
 	f := newFixture(t)
 	f.storeMail(t, "healthy")
@@ -188,27 +225,90 @@ func TestCheckWithAnUnreadableCatalog(t *testing.T) {
 	}
 }
 
-func TestCheckFindsABrokenReference(t *testing.T) {
+// Damage that ends the check early leaves the earlier findings about the
+// messages it didn't get to, starting with the one it ended at.
+func TestCheckCutShortKeepsEarlierFindings(t *testing.T) {
 	f := newFixture(t)
-	message := f.storeMail(t, "one")
-	conn, err := f.db.Writer.Conn(t.Context())
+	f.storeMail(t, "healthy")
+	back, unreadable, later := f.storeMail(t, "back"), f.storeMail(t, "unreadable"), f.storeMail(t, "later")
+	backPath := f.archive.blobPath(back.ContentHash)
+	original, err := os.ReadFile(backPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, statement := range []string{
-		"PRAGMA foreign_keys = OFF",
-		fmt.Sprintf("UPDATE message SET latest_observation_id = 999 WHERE id = %d", message.ID),
-		"PRAGMA foreign_keys = ON",
-	} {
-		if _, err := conn.ExecContext(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
+	for _, message := range []Message{back, unreadable, later} {
+		f.removeOriginal(t, message)
 	}
-	if err := conn.Close(); err != nil {
+	assertFinished(t, f.check(t), opstatus.IntegrityCounts{MissingOriginal: 3})
+	if err := os.WriteFile(backPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Writer.Exec("UPDATE message SET content_hash = 'x' WHERE id = ?", unreadable.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	assertFinished(t, f.check(t), opstatus.IntegrityCounts{CatalogDamaged: 1})
+	snapshot := f.check(t)
+
+	assertFinished(t, snapshot, opstatus.IntegrityCounts{MissingOriginal: 2, CatalogDamaged: 1})
+	var missing []int64
+	for _, event := range snapshot.Failures {
+		if event.Category == opstatus.StoredOriginalMissing {
+			missing = append(missing, *event.MessageID)
+		}
+	}
+	if want := []int64{unreadable.ID, later.ID}; !slices.Equal(missing, want) {
+		t.Errorf("messages with a missing original = %v, want %v", missing, want)
+	}
+}
+
+func TestCheckFindsBadRows(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		statements []string
+	}{
+		{"a broken reference", []string{
+			"PRAGMA foreign_keys = OFF",
+			"UPDATE message SET latest_observation_id = 999",
+			"PRAGMA foreign_keys = ON",
+		}},
+		{"a value of the wrong type", []string{
+			"PRAGMA writable_schema = ON",
+			"UPDATE sqlite_schema SET sql = replace(sql, 'STRICT', '') WHERE name = 'message'",
+			"PRAGMA writable_schema = RESET",
+			"UPDATE message SET size = 'x'",
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.storeMail(t, "one")
+			conn, err := f.db.Writer.Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, statement := range tt.statements {
+				if _, err := conn.ExecContext(t.Context(), statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			assertFinished(t, f.check(t), opstatus.IntegrityCounts{CatalogDamaged: 1})
+		})
+	}
+}
+
+// SQLite's own check lists a page that the disk didn't give it among its
+// findings, and that isn't damage.
+func TestCheckCatalogWithADiskError(t *testing.T) {
+	f := newFixture(t)
+	f.storeMail(t, "one")
+	f.failCatalogReads(t)
+
+	if err := f.archive.checkCatalog(t.Context()); err == nil || errors.Is(err, errCatalogDamaged) {
+		t.Errorf("checkCatalog = %v, want an error other than damage", err)
+	}
 }
 
 // An operator can keep blobs/ on another disk behind a symbolic link.
@@ -269,8 +369,8 @@ func TestCheckIgnoresPendingDeletions(t *testing.T) {
 	f.assertNoFailures(t)
 }
 
-// A check that can't read part of blobs/ stops and says why. It doesn't
-// report what it couldn't see, and earlier findings stay.
+// A check that can't read the catalog or part of blobs/ stops and says why. It
+// doesn't report what it couldn't see, and earlier findings stay.
 func TestCheckStops(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -295,6 +395,24 @@ func TestCheckStops(t *testing.T) {
 		{"a file in its place", opstatus.StopCauseStorageUnreadable, func(t *testing.T, f *fixture, _ Message) {
 			blobs := filepath.Join(f.dataDir, "blobs")
 			if err := errors.Join(os.RemoveAll(blobs), os.WriteFile(blobs, nil, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a disk that goes away during the check", opstatus.StopCauseStorageUnreadable, func(t *testing.T, f *fixture, message Message) {
+			f.onInspect(message, func(look func() blobState) blobState {
+				blobs := filepath.Join(f.dataDir, "blobs")
+				// The empty directory is the mount point that's left.
+				if err := errors.Join(os.Rename(blobs, blobs+"-gone"), os.Mkdir(blobs, 0o700)); err != nil {
+					t.Error(err)
+				}
+				return look()
+			})
+		}},
+		{"a catalog that can't be opened", opstatus.StopCauseStorageError, func(t *testing.T, f *fixture, _ Message) {
+			// Closes the open connection, so the check needs a new one.
+			f.db.Reader.SetMaxIdleConns(0)
+			catalog := filepath.Join(f.dataDir, "catalog.db")
+			if err := errors.Join(os.Rename(catalog, catalog+"-gone"), os.Mkdir(catalog, 0o700)); err != nil {
 				t.Fatal(err)
 			}
 		}},

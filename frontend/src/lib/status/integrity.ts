@@ -28,7 +28,7 @@ export const STOP_CAUSE_WORDS: Record<
     next: "Check that the storage location is mounted, then check again.",
   },
   storage_error: {
-    what: "Reading the stored originals failed.",
+    what: "Reading the catalog or the stored originals failed.",
     next: "Check the disk and the server log, then check again.",
   },
 };

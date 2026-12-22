@@ -32,6 +32,17 @@ func (b *bitset) Set(id int64) {
 	b.count++
 }
 
+// AddAfter adds each ID in from that is higher than last.
+func (b *bitset) AddAfter(last int64, from *bitset) {
+	for n := range from.chunks {
+		for id := max(n*chunkBits, last+1); id < (n+1)*chunkBits; id++ {
+			if from.Has(id) {
+				b.Set(id)
+			}
+		}
+	}
+}
+
 // Clear takes the ID out, and frees its chunk when that empties it.
 func (b *bitset) Clear(id int64) {
 	if !b.Has(id) {

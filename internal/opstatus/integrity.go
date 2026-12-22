@@ -28,7 +28,8 @@ var (
 
 func (s IntegrityState) String() string { return s.name }
 
-// IntegrityStopCause is why a check couldn't read the stored originals.
+// IntegrityStopCause is why a check couldn't read the catalog or the stored
+// originals.
 type IntegrityStopCause struct{ name string }
 
 var (
@@ -235,9 +236,30 @@ func (s *Status) AddIntegrityFinding(finding IntegrityFinding) {
 	})
 }
 
-// FinishIntegrityCheck shows the running check's findings in place of every
-// earlier one, whether recovery, a failed read, or another check found it, and
-// logs them.
+// KeepFindingsAfter adds the earlier missing and damaged originals of messages
+// with a higher ID to the running check's findings. The check calls it when it
+// ends without reading those messages.
+func (s *Status) KeepFindingsAfter(messageID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run := s.run
+	if run == nil {
+		return
+	}
+	// First the findings with details, because addOriginal skips a message
+	// that's already in the set.
+	for _, event := range s.failures {
+		if isFinding(event) && *event.MessageID > messageID {
+			run.addOriginal(event)
+		}
+	}
+	run.missing.AddAfter(messageID, &s.found.missing)
+	run.damaged.AddAfter(messageID, &s.found.damaged)
+}
+
+// FinishIntegrityCheck shows the running check's findings, with those that
+// KeepFindingsAfter added, in place of every earlier one, whether recovery, a
+// failed read, or another check found it, and logs them.
 func (s *Status) FinishIntegrityCheck(catalogDamaged bool) {
 	now := s.now()
 	s.mu.Lock()
@@ -318,7 +340,8 @@ func (s *Status) logFindings(counts IntegrityCounts, duration time.Duration, eve
 }
 
 // StopIntegrityCheck ends the running check because it couldn't read the
-// stored originals. It drops what the check found, and earlier findings stay.
+// catalog or the stored originals. It drops what the check found, and earlier
+// findings stay.
 func (s *Status) StopIntegrityCheck(cause IntegrityStopCause) {
 	now := s.now()
 	s.mu.Lock()
