@@ -483,6 +483,30 @@ test("more findings than Status lists are counted exactly at 360 px", async ({
   await expectNoSidewaysScroll(page, "Status with 1,000 findings");
 });
 
+test("Problems never says there are none while findings without details are left", async ({
+  page,
+}) => {
+  await start();
+  await signIn(page);
+  // The server keeps the details of a check's first 1,000 findings. Settling
+  // that many takes too long here, so the page is told what would be left.
+  await page.route("**/api/status", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), damaged_original_total: 500 },
+    });
+  });
+  await openStatus(page);
+
+  const problems = section(page, "Problems");
+  await expect(problems).toContainText(
+    "Showing 0 of 500 findings. The server log lists up to 1,000 from each check.",
+  );
+  await expect(problems).not.toContainText(NO_PROBLEMS);
+  await expect(problems.getByRole("list")).toHaveCount(0);
+});
+
 test("a check that can't start or can't read the originals says why", async ({
   page,
 }) => {

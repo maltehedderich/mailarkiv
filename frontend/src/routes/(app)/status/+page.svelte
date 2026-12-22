@@ -109,11 +109,7 @@
       <section aria-labelledby="problems">
         <h2 id="problems">Problems</h2>
         <div class="content">
-          {#if groups.length === 0 && unreferencedTotal === 0 && sources.length === 0}
-            <p class="value">
-              No failures and no unreferenced originals since the latest start.
-            </p>
-          {:else}
+          {#if groups.length > 0 || unreferencedTotal > 0 || sources.length > 0}
             <ul class="groups">
               <!-- A source's problem lasts until a sync clears it, so these
                    come before what happened since the start. The name links
@@ -248,9 +244,13 @@
                 </li>
               {/if}
             </ul>
-            {#if leftOut !== null}
-              <p class="note">{leftOut}</p>
-            {/if}
+          {:else if leftOut === null}
+            <p class="value">
+              No failures and no unreferenced originals since the latest start.
+            </p>
+          {/if}
+          {#if leftOut !== null}
+            <p class="note">{leftOut}</p>
           {/if}
         </div>
       </section>
@@ -361,6 +361,7 @@
   section {
     display: grid;
     grid-template-columns: 200px minmax(0, 1fr);
+    align-items: baseline;
     gap: var(--space-8) var(--space-16);
     padding: var(--space-16) 0;
   }
