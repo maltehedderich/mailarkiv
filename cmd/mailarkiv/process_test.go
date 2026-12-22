@@ -872,22 +872,41 @@ type recoveryEntry struct {
 }
 
 type statusAnswer struct {
-	StartedAt    string                `json:"started_at"`
-	Search       searchEntry           `json:"search"`
-	Recovery     recoveryEntry         `json:"recovery"`
-	Sources      []problemSourceAnswer `json:"sources"`
-	Unreferenced []unreferencedEntry   `json:"unreferenced"`
-	Failures     []failureEntry        `json:"failures"`
+	StartedAt            string                `json:"started_at"`
+	Search               searchEntry           `json:"search"`
+	Integrity            integrityEntry        `json:"integrity"`
+	Recovery             recoveryEntry         `json:"recovery"`
+	Sources              []problemSourceAnswer `json:"sources"`
+	UnreferencedTotal    int                   `json:"unreferenced_total"`
+	Unreferenced         []unreferencedEntry   `json:"unreferenced"`
+	MissingOriginalTotal int                   `json:"missing_original_total"`
+	DamagedOriginalTotal int                   `json:"damaged_original_total"`
+	Failures             []failureEntry        `json:"failures"`
 }
 
-// problems is the problem count the status implies: every failure with its
-// repeats, the unreferenced originals, and the problem sources, plus one
-// while search is Unavailable or Needs rebuild and one while indexing is
-// Paused.
+type integrityEntry struct {
+	State  string          `json:"state"`
+	Counts integrityCounts `json:"counts"`
+}
+
+type integrityCounts struct {
+	MissingOriginal      int `json:"missing_original"`
+	DamagedOriginal      int `json:"damaged_original"`
+	UnreferencedOriginal int `json:"unreferenced_original"`
+	CatalogDamaged       int `json:"catalog_damaged"`
+}
+
+// problems is the problem count the status implies: each missing, damaged,
+// and unreferenced original once, every other failure with its repeats, and
+// the problem sources, plus one while search is Unavailable or Needs rebuild
+// and one while indexing is Paused.
 func (s statusAnswer) problems() int {
-	n := len(s.Unreferenced) + len(s.Sources)
+	n := s.MissingOriginalTotal + s.DamagedOriginalTotal + s.UnreferencedTotal + len(s.Sources)
 	for _, failure := range s.Failures {
-		n += failure.Repeats
+		original := failure.Category == "stored_original_missing" || failure.Category == "stored_original_damaged"
+		if !original || failure.Restored {
+			n += failure.Repeats
+		}
 	}
 	if s.Search.State != "available" {
 		n++
@@ -910,6 +929,26 @@ func (p *serverProcess) status(token string) statusAnswer {
 		p.t.Fatalf("the status isn't JSON: %q: %v", body, err)
 	}
 	return answer
+}
+
+// checkIntegrity runs an integrity check and returns the status after it.
+func (p *serverProcess) checkIntegrity(token string) statusAnswer {
+	p.t.Helper()
+	response, body := p.request(http.MethodPost, "/api/integrity/check", "", token)
+	if response.StatusCode != http.StatusAccepted {
+		p.t.Fatalf("POST /api/integrity/check = %d %s, want 202", response.StatusCode, body)
+	}
+	deadline := time.Now().Add(2 * processTimeout)
+	for {
+		status := p.status(token)
+		if status.Integrity.State == "finished" {
+			return status
+		}
+		if status.Integrity.State != "running" || time.Now().After(deadline) {
+			p.t.Fatalf("the integrity check is %s, want finished within %s:\n%s", status.Integrity.State, 2*processTimeout, p.stderr())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // problemCount reads GET /api/session. The server runs on the real clock, so

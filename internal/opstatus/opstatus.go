@@ -1,7 +1,7 @@
 // Package opstatus holds what the status screen shows: the start time, the
-// recovery result, the unreferenced originals, and the failure events since the
-// latest start. Each of these also goes to the log, so a restart loses nothing
-// an operator can't still read.
+// recovery result, the integrity check, the unreferenced originals, and the
+// failure events since the latest start. Each of these also goes to the log, so
+// a restart loses nothing an operator can't still read.
 //
 // No type here has a field for a subject, a message address, a body, a file
 // name, or an account address.
@@ -10,7 +10,6 @@ package opstatus
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 )
@@ -34,6 +33,9 @@ var (
 	// MessageTooLarge and MessageRemoved name a source, never a message.
 	MessageTooLarge = Category{name: "message_too_large"}
 	MessageRemoved  = Category{name: "message_removed"}
+	// Only an integrity check finds these two.
+	CatalogDamaged       = Category{name: "catalog_damaged"}
+	OriginalUnreferenced = Category{name: "unreferenced_original"}
 
 	SearchProcessStopped      = Category{name: "search_process_stopped", search: true}
 	SearchProcessDidNotStart  = Category{name: "search_process_did_not_start", search: true}
@@ -150,6 +152,10 @@ type FailureEvent struct {
 	ContentHash *string
 	SourceID    *int64
 	Restored    bool
+	// CapturedAt and Size are the message's, set only for
+	// StoredOriginalMissing and StoredOriginalDamaged.
+	CapturedAt *time.Time
+	Size       *int64
 	// Detail is set only for the search categories. A repeat keeps the
 	// first failure's detail.
 	Detail *Detail
@@ -159,12 +165,18 @@ type FailureEvent struct {
 	LastAt  time.Time
 }
 
-// Snapshot is a copy of the status at one moment.
+// Snapshot is a copy of the status at one moment. Unreferenced and Failures
+// together list at most MaxDisplayedFindings missing, damaged, and unreferenced
+// originals, and the totals count every one.
 type Snapshot struct {
-	StartedAt    time.Time
-	Recovery     *RecoveryResult // Nil until recovery has run.
-	Unreferenced []UnreferencedOriginal
-	Failures     []FailureEvent
+	StartedAt            time.Time
+	Recovery             *RecoveryResult // Nil until recovery has run.
+	Integrity            IntegrityCheck
+	UnreferencedTotal    int
+	MissingOriginalTotal int
+	DamagedOriginalTotal int
+	Unreferenced         []UnreferencedOriginal
+	Failures             []FailureEvent
 }
 
 // Status is safe for concurrent use.
@@ -172,26 +184,41 @@ type Status struct {
 	logger *slog.Logger
 	now    func() time.Time
 
-	mu           sync.Mutex
-	startedAt    time.Time
-	recovery     *RecoveryResult
-	unreferenced []UnreferencedOriginal
-	failures     []FailureEvent
+	mu        sync.Mutex
+	startedAt time.Time
+	recovery  *RecoveryResult
+	// failures lists every failure, except that it holds only the first of
+	// the messages in found. listed counts those.
+	failures []FailureEvent
+	listed   int
 	// repeating says the newest event takes the next failure of its
 	// category, because no success of that kind has come since.
 	repeating bool
+
+	// found is what recovery, failed reads, and the latest finished check
+	// found and nothing has resolved.
+	found findings
+	// sinceCheck holds the messages in found that the latest finished check
+	// didn't count.
+	sinceCheck bitset
+	// deleted holds every message deleted since the start.
+	deleted bitset
+	check   IntegrityCheck
+	run     *integrityRun // Nil unless a check runs.
 }
 
 // New starts the status at the clock's current time.
 func New(logger *slog.Logger, now func() time.Time) *Status {
-	return &Status{logger: logger, now: now, startedAt: now()}
+	return &Status{logger: logger, now: now, startedAt: now(), check: IntegrityCheck{State: IntegrityNotRun}}
 }
 
 // RecordFailure lists the event at the current time and logs it. Search
 // failures arrive without anyone acting, often in runs while the search
 // process keeps failing, so a search failure of the newest event's category
 // adds a repeat to that event instead, until RecordSuccess ends the run. That
-// bounds the list by changes of category, not by time. Every failure logs.
+// bounds the list by changes of category, not by time. A message whose original
+// is missing or damaged is listed once, however often a read fails. Every
+// failure logs.
 func (s *Status) RecordFailure(event FailureEvent) {
 	if event.Category == (Category{}) {
 		panic("opstatus: a failure event needs a category")
@@ -199,13 +226,15 @@ func (s *Status) RecordFailure(event FailureEvent) {
 	now := s.now()
 
 	s.mu.Lock()
-	if last := len(s.failures) - 1; s.repeating && s.failures[last].Category == event.Category {
+	last := len(s.failures) - 1
+	switch {
+	case aboutOriginal(event):
+		s.recordOriginal(event, now)
+	case s.repeating && s.failures[last].Category == event.Category:
 		s.failures[last].Repeats++
 		s.failures[last].LastAt = now
-	} else {
-		event.At, event.LastAt, event.Repeats = now, now, 1
-		s.failures = append(s.failures, event)
-		s.repeating = event.Category.search
+	default:
+		s.list(event, now)
 	}
 	s.mu.Unlock()
 
@@ -230,6 +259,13 @@ func (s *Status) RecordFailure(event FailureEvent) {
 		}
 	}
 	s.logger.LogAttrs(context.Background(), slog.LevelError, msg, attrs...)
+}
+
+// list appends the event as a new one.
+func (s *Status) list(event FailureEvent, now time.Time) {
+	event.At, event.LastAt, event.Repeats = now, now, 1
+	s.failures = append(s.failures, event)
+	s.repeating = event.Category.search
 }
 
 // RecordSuccess ends the newest event's run of repeats if it has this
@@ -262,7 +298,10 @@ func (s *Status) RecordRecovery(result RecoveryResult) {
 // AddUnreferenced lists a stored original that has no catalog entry and logs it.
 func (s *Status) AddUnreferenced(original UnreferencedOriginal) {
 	s.mu.Lock()
-	s.unreferenced = append(s.unreferenced, original)
+	s.found.unreferencedTotal++
+	if len(s.found.unreferenced) < MaxLoggedFindings {
+		s.found.unreferenced = append(s.found.unreferenced, original)
+	}
 	s.mu.Unlock()
 
 	s.logger.LogAttrs(context.Background(), slog.LevelWarn, "unreferenced original",
@@ -276,19 +315,20 @@ func (s *Status) AddUnreferenced(original UnreferencedOriginal) {
 func (s *Status) RemoveUnreferenced(contentHash string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.unreferenced = slices.DeleteFunc(s.unreferenced, func(original UnreferencedOriginal) bool {
-		return original.ContentHash == contentHash
-	})
+	s.claim(contentHash, false)
 }
 
 // ProblemCount is this package's part of the number every signed-in page
-// shows: every failure, counting each repeat, plus unreferenced originals.
+// shows: each missing, damaged, or unreferenced original once, plus every other
+// failure, counting each repeat.
 func (s *Status) ProblemCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	count := len(s.unreferenced)
+	count := s.found.unreferencedTotal + s.found.missing.Count() + s.found.damaged.Count()
 	for _, event := range s.failures {
-		count += event.Repeats
+		if !isFinding(event) {
+			count += event.Repeats
+		}
 	}
 	return count
 }
@@ -299,10 +339,13 @@ func (s *Status) Snapshot() Snapshot {
 	defer s.mu.Unlock()
 
 	snapshot := Snapshot{
-		StartedAt:    s.startedAt,
-		Unreferenced: slices.Clone(s.unreferenced),
-		Failures:     slices.Clone(s.failures),
+		StartedAt:            s.startedAt,
+		Integrity:            s.check,
+		UnreferencedTotal:    s.found.unreferencedTotal,
+		MissingOriginalTotal: s.found.missing.Count(),
+		DamagedOriginalTotal: s.found.damaged.Count(),
 	}
+	snapshot.Failures, snapshot.Unreferenced = s.displayed()
 	if s.recovery != nil {
 		recovery := *s.recovery
 		snapshot.Recovery = &recovery

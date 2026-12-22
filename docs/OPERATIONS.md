@@ -2,7 +2,7 @@
 
 This guide is for the person who runs MailArkiv on a server. It covers running the container image or building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
-MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. It backs the archive up to one tar file while it runs and restores that file into a new data directory. SMTP journaling, journal reports, and archive-wide integrity verification are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. It backs the archive up to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request. SMTP journaling and journal reports are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
@@ -409,7 +409,7 @@ An [export](#exports) is a ZIP file, so the command reads it like any other. Eac
 
 - **A plain tar isn't checked.** It has no checksum over its data, so changed bytes inside an entry are stored as they are, and a tar cut exactly between two entries reads as complete. Compare the file against a checksum from the old archiver, or ask it for a tar.gz or ZIP.
 - **Some tars are refused.** An empty tar, which holds nothing but its end marker, and a tar from before POSIX, without `ustar` in its header, are refused as not tar files.
-- **The server's status screen doesn't see the import.** Its failures print in the command's output only. An unreferenced original that the import then uses stays listed until the server's next restart.
+- **The server's status screen doesn't see the import.** Its failures print in the command's output only. An unreferenced, missing, or damaged original that the import then uses or restores stays listed until the next [integrity check](#check-integrity) or restart.
 - **A restored message waits for a restart.** When an import restores a missing or damaged original, the message is processed after the server's next start, not right away.
 - **No other metadata.** Folder layout, file names, `manifest.json`, and anything else an archiver adds aren't read.
 
@@ -533,7 +533,7 @@ Select rows in Messages, in search results, or on Processing problems, then pres
 - The selection belongs to one list or search in one tab, so selections on Messages, search results, and Processing problems stay separate. It lasts across pages, opening a message, other screens, and a reload. Clear, a changed search, selecting in another list, and signing out empty it. Exporting doesn't.
 - The file goes only to the session that started the export, once, and only if the browser asks for it within 60 seconds. MailArkiv writes the file as it sends it and keeps no copy.
 
-Before the download starts, MailArkiv checks that each selected original exists with its recorded size. If any doesn't, nothing downloads. The page names those messages with Stored original missing or Stored original damaged, and offers to export the others. Each failed original also shows on the status screen, as it does for a download.
+Before the download starts, MailArkiv checks that each selected original exists with its recorded size. If any doesn't, nothing downloads. The page names those messages with Missing original or Damaged original, and offers to export the others. Each failed original also shows on the status screen, as it does for a download.
 
 A notification follows the export on every screen, and after a reload, until you dismiss it:
 
@@ -1041,6 +1041,8 @@ Restore into the same MailArkiv version as the backup, or a newer one. A backup 
 
 ### After a restore
 
+Run [Check integrity](#check-integrity) once the server is up. It lists each message whose original the backup omitted, by ID.
+
 The restored archive holds what the catalog held at the backup's start:
 
 - Messages captured after the backup aren't there. Collection resumes from the backup's position, so mail still in the mailboxes comes back at the next sync. Re-import uploads and archive files from that time.
@@ -1063,7 +1065,7 @@ sudo -u mailarkiv mailarkiv restore --data-dir /srv/drill --input /srv/backup/ma
 sudo -u mailarkiv mailarkiv serve --data-dir /srv/drill --listen 127.0.0.1:8081
 ```
 
-Sign in with an SSH tunnel to port 8081, check the message count and a search, then stop the server and remove `/srv/drill`. In containers, restore into a scratch volume and run it with `-p 127.0.0.1:8081:8080` and no key secret.
+Sign in with an SSH tunnel to port 8081, check the message count and a search, and run [Check integrity](#check-integrity). Then stop the server and remove `/srv/drill`. In containers, restore into a scratch volume and run it with `-p 127.0.0.1:8081:8080` and no key secret.
 
 ## Recovery
 
@@ -1072,13 +1074,48 @@ At each start, before it accepts imports, the server:
 - Removes leftover files in `tmp/` from imports that never finished. An import command running at that moment loses the file of its entry in progress and stops, and running it again stores that entry. A running backup's catalog copy stays; one a killed backup left goes.
 - Finds unreferenced originals: stored files with no catalog entry, usually left by a crash between storing the file and writing its catalog entry.
 
-Recovery never deletes a stored original. The status screen lists each unreferenced original by hash and size. Importing the same file again puts it back in the list and uses the stored copy.
+Recovery never deletes a stored original. The status screen lists each unreferenced original by hash and size. It needs no action. Importing the same file again uses the stored copy.
 
 Only a [deletion's](#deleting-messages) cleanup removes an original. While that cleanup is pending, recovery doesn't list the original as unreferenced, and the deleted message is never reported as missing or damaged. Recovery resumes unfinished cleanup at each start.
 
+## Check integrity
+
+On the status screen, under **Integrity**, press **Check integrity**. MailArkiv then:
+
+- Checks that the catalog is consistent in itself.
+- Looks for unreferenced originals: files under `blobs/` that no message uses.
+- Reads the original of every message and compares its bytes with its hash.
+
+The check changes nothing. It runs in the background, one at a time, so you can leave the page, and capture, search, and downloads go on. The screen shows how many originals it has checked. It reads every original once, so its duration depends on the archive's size and the disk. It hasn't been timed at 5,000,000 messages yet. Mail that arrives or is deleted during the check causes no findings.
+
+Run it after a [restore](#restoring), after a disk or filesystem problem, and now and then while you still have a good backup.
+
+What it finds joins **Problems** on the status screen:
+
+| Finding               | What it means                                                           | Next step                                                                                              |
+| --------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Missing original      | The message's stored file is gone                                       | Import the original again, or delete the message if it was deleted on purpose, such as during a backup |
+| Damaged original      | The stored file can't be read, or its bytes don't match its hash        | The same as for a missing original                                                                     |
+| Unreferenced original | A stored file that no message uses, usually left by a crash             | None. Importing the same file again uses it                                                            |
+| Catalog damaged       | The catalog can't be read in full, or its entries contradict each other | Stop the server and [restore](#restoring) the latest backup                                            |
+
+A missing or damaged original shows its message's ID, capture date, size, and hash. The ID opens the message, with **Delete** and **History**. To get the original from an older backup, extract the file named by the hash and import it. For the hash `38f912ff…`, the file is under `blobs/38/f9/`:
+
+```sh
+tar -xf /srv/backup/mailarkiv-2026-12-21.tar --wildcards 'blobs/38/f9/38f912ff*'
+```
+
+The results stay until the next check finishes or the server restarts, and the log keeps them. Deleting the message, or importing its original again in the browser, takes a finding off at once. The screen lists the first 100 findings and counts all of them. The log lists the first 1,000 of each check.
+
+If the check can't read `blobs/` or a directory in it, it stops and says why. Earlier findings then stay:
+
+- `MailArkiv isn't allowed to read all of the stored originals.` Fix the permissions on the storage location.
+- `The folder with the stored originals is missing or isn't a folder.` Check that the storage location is mounted.
+- `Reading the stored originals failed.` Check the disk and the log.
+
 ## Status screen and log
 
-The status screen shows the latest start, what recovery found, unreferenced originals, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
+The status screen shows the latest start, what recovery and the latest [integrity check](#check-integrity) found, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
 
 Its **Search** section shows:
 
@@ -1089,7 +1126,7 @@ Its **Search** section shows:
 
 Its **Processing** section counts messages Not processed yet, Processed with problems, and Couldn't be read. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
 
-The problem count adds each failure, unreferenced original, and source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
+The problem count adds each failure, each missing, damaged, or unreferenced original, a damaged catalog, and each source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. A message whose original is missing or damaged counts once, however often that was noticed. Above 999, the count beside Status reads `999+`, and the status screen has the exact totals. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
 
 The log is JSON lines on stderr, one object per event, with `time`, `level`, and `msg`. Failures have `"msg":"failure"` and a `category`:
 
@@ -1098,11 +1135,22 @@ The log is JSON lines on stderr, one object per event, with `time`, `level`, and
 | `storage_full`            | Free disk space, then import the file again                                                       |
 | `storage_write_failed`    | Fix the storage location, such as its permissions, then import the file again                     |
 | `catalog_write_failed`    | Import the same file again. If this repeats, check the rest of the log                            |
-| `stored_original_missing` | Import the same file again, if you still have it, to restore the original                         |
-| `stored_original_damaged` | Import the same file again, if you still have it, to restore the original                         |
+| `stored_original_missing` | Import the original again, or delete the message. See [Check integrity](#check-integrity)         |
+| `stored_original_damaged` | Import the original again, or delete the message. See [Check integrity](#check-integrity)         |
 | `temp_file_not_removed`   | Check the permissions on `tmp/`. The file is harmless, and recovery tries again at the next start |
 
 Where they apply, entries carry `message_id` and `content_hash`. Recovery logs `recovery finished` with its counts and `duration_ms`, and one `unreferenced original` line for each.
+
+An integrity check logs:
+
+| `level`       | `msg`                      | Fields                                                                                                                                                    | When                                                                         |
+| ------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| INFO          | `integrity check started`  | `total`                                                                                                                                                   | Someone started a check                                                      |
+| INFO          | `integrity check finished` | `missing_original`, `damaged_original`, `unreferenced_original`, `catalog_damaged`, `duration_ms`, and `omitted_findings` when there were more than 1,000 | It ended, with exact counts                                                  |
+| ERROR or WARN | `integrity finding`        | `category`. For an original also `content_hash` and `size`, and for a message's original `message_id` and `captured_at`                                   | Once for each of the first 1,000 findings. WARN for an unreferenced original |
+| ERROR         | `integrity check stopped`  | `cause`: `permission_denied`, `storage_unreadable`, or `storage_error`                                                                                    | It couldn't read the stored originals                                        |
+
+A check that a shutdown cuts short logs no end and reports nothing.
 
 Search and index failures have `"msg":"search failure"`, a `category`, and the internal IDs and closed causes in the third column. Each repeat logs its own line.
 
@@ -1182,7 +1230,7 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 
 ## What this version doesn't promise
 
-- **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught when someone downloads it, not prevented.
+- **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught by a download or an [integrity check](#check-integrity), not prevented.
 - **No encryption of archived mail by MailArkiv.** Originals are plain files and the catalog is a plain SQLite database. Only saved IMAP passwords are encrypted with the separate key. Use disk encryption if you need it.
 - **No trash, undo, or retention rules.** [Deletion](#deleting-messages) is permanent and only on request: one message from its own view, or a selection on Processing problems. It doesn't erase backups, earlier downloads and exports, source mailboxes, or disk blocks.
 - **No splitting of mbox files.** An mbox file is stored as one message.

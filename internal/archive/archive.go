@@ -59,6 +59,9 @@ type Archive struct {
 	deleting chan struct{}
 	captured chan struct{}
 	restored chan struct{}
+	// checking passes a started integrity check, with the number of
+	// originals to expect, to RunIntegrityChecks.
+	checking chan int64
 }
 
 // Open prepares tmp/ and blobs/ in the data directory. status records failure
@@ -75,6 +78,7 @@ func Open(dataDir string, db *sqlitedb.DB, status *opstatus.Status, logger *slog
 		inspectBlob: inspectBlob,
 		deleting:    make(chan struct{}, 1), captured: make(chan struct{}, 1),
 		restored: make(chan struct{}, 1),
+		checking: make(chan int64, 1),
 	}
 	for _, dir := range []string{a.tmpDir, a.blobsDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

@@ -150,26 +150,49 @@ func validBlobPath(relative string) bool {
 	return parts[0] == parts[2][0:2] && parts[1] == parts[2][2:4]
 }
 
-// findUnreferenced walks blobs/, and adds each valid blob with no message row to
-// the unreferenced list. It logs only the count of invalid names, because they
-// aren't ours and could hold anything.
-func (a *Archive) findUnreferenced(ctx context.Context) (int, error) {
+// prepareReferenced prepares the read that referenced runs for each blob. A
+// pending deletion's blob counts as referenced until cleanup removes it.
+func (a *Archive) prepareReferenced(ctx context.Context) (*sql.Stmt, error) {
 	lookup, err := a.db.Reader.PrepareContext(ctx, "SELECT 1 FROM message WHERE content_hash = ?1 UNION ALL SELECT 1 FROM problem_item WHERE blob=?1")
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
+		return nil, fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
 	}
-	// A prepared read holds nothing a failed close could lose.
-	defer lookup.Close()
+	return lookup, nil
+}
 
-	unreferenced, invalid := 0, 0
-	err = filepath.WalkDir(a.blobsDir, func(path string, entry fs.DirEntry, err error) error {
+func referenced(ctx context.Context, lookup *sql.Stmt, contentHash string) (bool, error) {
+	var present int
+	err := lookup.QueryRowContext(ctx, contentHash).Scan(&present)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
+	}
+	return true, nil
+}
+
+// walkBlobs calls visit with each valid blob, in the order of their hashes. It
+// logs only the count of invalid names, because they aren't ours and could
+// hold anything.
+func (a *Archive) walkBlobs(visit func(path, contentHash string, entry fs.DirEntry) error) error {
+	// WalkDir doesn't follow a symbolic link, and blobs/ may be one.
+	root, err := filepath.EvalSymlinks(a.blobsDir)
+	if err != nil {
+		return fmt.Errorf("walk the blob directory: %w", err)
+	}
+	invalid := 0
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("walk the blob directory: %w", err)
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		relative, err := filepath.Rel(a.blobsDir, path)
+		if path == root {
+			return fmt.Errorf("walk the blob directory: %w", syscall.ENOTDIR)
+		}
+		relative, err := filepath.Rel(root, path)
 		if err != nil {
 			return fmt.Errorf("walk the blob directory: %w", err)
 		}
@@ -177,15 +200,31 @@ func (a *Archive) findUnreferenced(ctx context.Context) (int, error) {
 			invalid++
 			return nil
 		}
+		return visit(path, entry.Name(), entry)
+	})
+	if err != nil {
+		return err
+	}
+	if invalid > 0 {
+		a.logger.Warn("invalid names in blobs", "count", invalid)
+	}
+	return nil
+}
 
-		contentHash := entry.Name()
-		var present int
-		err = lookup.QueryRowContext(ctx, contentHash).Scan(&present)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: %w", ErrCatalogUnusable, err)
+// findUnreferenced adds each valid blob with no message row to the
+// unreferenced list and returns how many there are.
+func (a *Archive) findUnreferenced(ctx context.Context) (int, error) {
+	lookup, err := a.prepareReferenced(ctx)
+	if err != nil {
+		return 0, err
+	}
+	// A prepared read holds nothing a failed close could lose.
+	defer lookup.Close()
+
+	unreferenced := 0
+	err = a.walkBlobs(func(_, contentHash string, entry fs.DirEntry) error {
+		if known, err := referenced(ctx, lookup, contentHash); err != nil || known {
+			return err
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -197,9 +236,6 @@ func (a *Archive) findUnreferenced(ctx context.Context) (int, error) {
 	})
 	if err != nil {
 		return 0, err
-	}
-	if invalid > 0 {
-		a.logger.Warn("invalid names in blobs", "count", invalid)
 	}
 	return unreferenced, nil
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { getStatus } from "./status";
-import { answer, HASH } from "./testing";
+import { getStatus, startIntegrityCheck } from "./status";
+import { answer, failing, HASH, networkError, timeout } from "./testing";
 
 // The contract's example problem sources.
 const PROBLEM_SOURCES = [
@@ -77,6 +77,52 @@ const NO_DETAIL = {
   freeBytes: null,
 };
 
+const COUNTS = {
+  missing_original: 1,
+  damaged_original: 2,
+  unreferenced_original: 3,
+  catalog_damaged: 1,
+};
+
+const PARSED_COUNTS = {
+  missingOriginal: 1,
+  damagedOriginal: 2,
+  unreferencedOriginal: 3,
+  catalogDamaged: 1,
+};
+
+const FINISHED_AT = "2026-12-21T12:15:30.000Z";
+const STARTED_AT = "2026-12-21T12:20:00.000Z";
+
+// The server sends every key in every state.
+const NOT_RUN = {
+  state: "not_run",
+  started_at: null,
+  checked: null,
+  total: null,
+  last_finished_at: null,
+  stopped_at: null,
+  stop_cause: null,
+  counts: COUNTS,
+};
+
+const RUNNING = {
+  ...NOT_RUN,
+  state: "running",
+  started_at: STARTED_AT,
+  checked: 0,
+  total: 1284,
+};
+
+const PARSED_RUNNING = {
+  state: "running",
+  startedAt: STARTED_AT,
+  checked: 0,
+  total: 1284,
+  lastFinishedAt: null,
+  counts: PARSED_COUNTS,
+};
+
 describe("getStatus", () => {
   const STATUS = {
     started_at: "2026-11-06T15:00:00.000Z",
@@ -92,14 +138,20 @@ describe("getStatus", () => {
       temp_files_not_removed: 0,
       unreferenced_found: 1,
     },
+    integrity: NOT_RUN,
     sources: [],
+    unreferenced_total: 7,
     unreferenced: [{ content_hash: HASH, size: 2048 }],
+    missing_original_total: 0,
+    damaged_original_total: 1,
     failures: [
       {
         at: "2026-11-06T15:20:00.000Z",
         category: "stored_original_damaged",
         message_id: 17,
         content_hash: HASH,
+        captured_at: "2026-11-05T09:10:00.000Z",
+        size: 8192,
         restored: false,
         repeats: 1,
         last_at: "2026-11-06T15:20:00.000Z",
@@ -132,14 +184,20 @@ describe("getStatus", () => {
           tempFilesNotRemoved: 0,
           unreferencedFound: 1,
         },
+        integrity: { state: "not_run", counts: PARSED_COUNTS },
         sources: [],
+        unreferencedTotal: 7,
         unreferenced: [{ contentHash: HASH, size: 2048 }],
+        missingOriginalTotal: 0,
+        damagedOriginalTotal: 1,
         failures: [
           {
             at: "2026-11-06T15:20:00.000Z",
             category: "stored_original_damaged",
             messageId: 17,
             contentHash: HASH,
+            capturedAt: "2026-11-05T09:10:00.000Z",
+            size: 8192,
             restored: false,
             source: null,
             repeats: 1,
@@ -151,6 +209,8 @@ describe("getStatus", () => {
             category: "temp_file_not_removed",
             messageId: null,
             contentHash: null,
+            capturedAt: null,
+            size: null,
             restored: false,
             source: null,
             repeats: 1,
@@ -162,6 +222,69 @@ describe("getStatus", () => {
     });
     expect(calls[0].url).toBe("/api/status");
     expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test.each<[string, object, object]>([
+    ["running", RUNNING, PARSED_RUNNING],
+    [
+      "running after a finished one",
+      { ...RUNNING, checked: 12, last_finished_at: FINISHED_AT },
+      { ...PARSED_RUNNING, checked: 12, lastFinishedAt: FINISHED_AT },
+    ],
+    [
+      "finished",
+      { ...NOT_RUN, state: "finished", last_finished_at: FINISHED_AT },
+      { state: "finished", lastFinishedAt: FINISHED_AT, counts: PARSED_COUNTS },
+    ],
+  ])("reads a check that is %s", async (_, integrity, parsed) => {
+    const { fetch } = answer(200, { ...STATUS, integrity });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.integrity).toEqual(parsed);
+  });
+
+  test.each(["permission_denied", "storage_unreadable", "storage_error"])(
+    "reads a check stopped by %s",
+    async (cause) => {
+      const { fetch } = answer(200, {
+        ...STATUS,
+        integrity: {
+          ...NOT_RUN,
+          state: "stopped",
+          stopped_at: STARTED_AT,
+          stop_cause: cause,
+        },
+      });
+      const status = await getStatus(fetch);
+      expect(status.kind).toBe("ok");
+      if (status.kind !== "ok") return;
+      expect(status.value.integrity).toEqual({
+        state: "stopped",
+        lastFinishedAt: null,
+        stoppedAt: STARTED_AT,
+        stopCause: cause,
+        counts: PARSED_COUNTS,
+      });
+    },
+  );
+
+  test.each([
+    ["an unknown state", { ...NOT_RUN, state: "paused" }],
+    ["a running check without progress", { ...RUNNING, checked: null }],
+    ["a finished check without its time", { ...NOT_RUN, state: "finished" }],
+    [
+      "an unknown stop cause",
+      {
+        ...NOT_RUN,
+        state: "stopped",
+        stopped_at: STARTED_AT,
+        stop_cause: "other",
+      },
+    ],
+  ])("%s makes the status unavailable", async (_, integrity) => {
+    const { fetch } = answer(200, { ...STATUS, integrity });
+    expect(await getStatus(fetch)).toEqual({ kind: "unavailable" });
   });
 
   test("reads a search that is starting again", async () => {
@@ -307,6 +430,8 @@ describe("getStatus", () => {
     const common = {
       messageId: null,
       contentHash: null,
+      capturedAt: null,
+      size: null,
       source: null,
       restored: false,
     };
@@ -375,6 +500,7 @@ describe("getStatus", () => {
       "catalog_write_failed",
       "stored_original_missing",
       "stored_original_damaged",
+      "catalog_damaged",
       "temp_file_not_removed",
       "message_too_large",
       "message_removed",
@@ -439,6 +565,8 @@ describe("getStatus", () => {
         category: "message_too_large",
         messageId: null,
         contentHash: null,
+        capturedAt: null,
+        size: null,
         source: { id: 3, name: "Anna" },
         restored: false,
         repeats: 1,
@@ -450,6 +578,8 @@ describe("getStatus", () => {
         category: "message_removed",
         messageId: null,
         contentHash: null,
+        capturedAt: null,
+        size: null,
         source: { id: 5, name: "<b>Büro</b>" },
         restored: false,
         repeats: 1,
@@ -686,5 +816,38 @@ describe("getStatus", () => {
   ])("reads %s as unavailable", async (_name, status, body) => {
     const { fetch } = answer(status, body);
     expect(await getStatus(fetch)).toEqual({ kind: "unavailable" });
+  });
+});
+
+describe("startIntegrityCheck", () => {
+  // 202 for a check it started, 200 for one that already ran.
+  test.each([202, 200])("reads the running check from a %i", async (code) => {
+    const { fetch, calls } = answer(code, { integrity: RUNNING });
+    expect(await startIntegrityCheck(fetch)).toEqual({
+      kind: "ok",
+      value: PARSED_RUNNING,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/integrity/check");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(calls[0].init?.body).toBeUndefined();
+  });
+
+  test("an ended session is told apart", async () => {
+    const { fetch } = answer(401, { error: "no_session" });
+    expect(await startIntegrityCheck(fetch)).toEqual({ kind: "session_ended" });
+  });
+
+  test.each([
+    ["a refused origin", answer(403, { error: "cross_origin" }).fetch],
+    ["a body that isn't a check", answer(202, { integrity: {} }).fetch],
+    [
+      "a proxy's answer",
+      answer(202, { integrity: RUNNING }, { marked: false }).fetch,
+    ],
+    ["no connection", failing(networkError)],
+    ["no answer in time", failing(timeout)],
+  ])("%s is unavailable", async (_, fetch) => {
+    expect(await startIntegrityCheck(fetch)).toEqual({ kind: "unavailable" });
   });
 });

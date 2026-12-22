@@ -192,7 +192,7 @@ func (a *Archive) CheckStored(ctx context.Context, items []Item) ([]Unavailable,
 		default:
 			continue
 		}
-		a.recordFailedRead(category, item.MessageID, item.ContentHash)
+		a.recordFailedRead(category, item.MessageID, item.ContentHash, item.Size, item.FirstArchivedAt)
 		unavailable = append(unavailable, Unavailable{MessageID: item.MessageID, Category: category})
 	}
 	return unavailable, nil

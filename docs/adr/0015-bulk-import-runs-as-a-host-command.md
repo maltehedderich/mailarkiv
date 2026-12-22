@@ -25,7 +25,7 @@ We rejected:
 ## Consequences
 
 - A server that starts during an import runs recovery, which empties `tmp/` and so removes the temp file of the entry in progress. That entry fails with `storage_write_failed`, the import stops and names it, and running the same command again stores it.
-- A server keeps its list of unreferenced originals in memory. If it listed an original at its start and an import then stores the same bytes, the status screen keeps listing it until the server's next restart.
+- A server keeps its list of unreferenced originals in memory. If it listed an original at its start and an import then stores the same bytes, the status screen keeps listing it until the next integrity check or restart.
 - A server keeps the messages it skipped as missing or damaged in memory, and a poll doesn't clear them. If an import restores such an original, the server processes the message after its next restart.
 - The command's storage and catalog failures go to its own stderr, not to the server's status screen.
 - The command opens the catalog as `serve` does and applies any pending migration. Operators run the same version as the server.

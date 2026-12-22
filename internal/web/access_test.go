@@ -333,7 +333,7 @@ func (h *harness) rebuildCount(t *testing.T) int {
 	return count
 }
 
-// The routes that read mail or start a rebuild deny a caller whose session is
+// The routes that read mail or start a rebuild or a check deny a caller whose session is
 // missing, expired, or signed out, however the browser asks, and no answer
 // carries anything from the message. With a valid session, the same requests
 // return the markers, so a leak would show.
@@ -417,7 +417,9 @@ func TestPreviewWithoutSession(t *testing.T) {
 		)},
 		{"in a frame", both(withHeader("Sec-Fetch-Mode", "navigate"), withHeader("Sec-Fetch-Dest", "iframe"))},
 	}
-	denied := append(routes, mailRoute{http.MethodPost, "/api/search/rebuild", "", nil})
+	denied := append(routes,
+		mailRoute{http.MethodPost, "/api/search/rebuild", "", nil},
+		mailRoute{http.MethodPost, "/api/integrity/check", "", nil})
 	for _, route := range denied {
 		for _, session := range sessions {
 			for _, ask := range asks {
@@ -443,6 +445,9 @@ func TestPreviewWithoutSession(t *testing.T) {
 	if n := h.rebuildCount(t); n != 0 {
 		t.Errorf("%d rebuilds started, want none", n)
 	}
+	if state := h.integrity(t, valid).State; state != "not_run" {
+		t.Errorf("the integrity check is %s, want not_run", state)
+	}
 	// The valid session still searches, so the denials weren't about search.
 	response, body := send(t, http.MethodPost, "/api/search", searchBody(leakSubject, 1), valid)
 	if response.StatusCode != http.StatusOK || !strings.Contains(body, leakSubject) {
@@ -450,8 +455,8 @@ func TestPreviewWithoutSession(t *testing.T) {
 	}
 }
 
-// Another site can't make a signed-in administrator's browser search or
-// start a rebuild. The same rebuild from this site starts one, so the refusal
+// Another site can't make a signed-in administrator's browser search, or
+// start a rebuild or a check. The same rebuild from this site starts one, so the refusal
 // is what kept the row out.
 func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
 	t.Parallel()
@@ -473,6 +478,7 @@ func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
 	}
 	for _, route := range []struct{ path, body string }{
 		{"/api/search/rebuild", ""},
+		{"/api/integrity/check", ""},
 		{"/api/processing-problems/retry", exportBody(1)}, {"/api/processing-problems/delete", exportBody(1)},
 		{"/api/search", searchBody(leakSubject, 1)},
 	} {
@@ -489,6 +495,9 @@ func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
 	}
 	if n := h.rebuildCount(t); n != 0 {
 		t.Fatalf("%d rebuilds started, want none", n)
+	}
+	if state := h.integrity(t, session).State; state != "not_run" {
+		t.Errorf("the integrity check is %s, want not_run", state)
 	}
 
 	response, body := h.send(t, http.MethodPost, "/api/search/rebuild", nil, both(session, withHeader("Sec-Fetch-Site", "same-origin")))

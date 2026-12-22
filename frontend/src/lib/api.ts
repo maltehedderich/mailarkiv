@@ -75,11 +75,15 @@ export {
 
 export {
   getStatus,
+  startIntegrityCheck,
   type FailureCategory,
   type FailureCause,
   type FailureDetail,
   type FailureEvent,
   type IndexingState,
+  type IntegrityCheck,
+  type IntegrityCounts,
+  type IntegrityStopCause,
   type NeedsRebuildCause,
   type SearchOperation,
   type SearchState,

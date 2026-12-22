@@ -84,6 +84,8 @@ type failure struct {
 	Category    string `json:"category"`
 	MessageID   *int64 `json:"message_id"`
 	ContentHash string `json:"content_hash"`
+	CapturedAt  string `json:"captured_at"`
+	Size        int64  `json:"size"`
 	Repeats     int    `json:"repeats"`
 }
 
@@ -115,7 +117,8 @@ func assertFailures(t *testing.T, got []failure, want ...failure) {
 	t.Helper()
 	equal := slices.EqualFunc(got, want, func(a, b failure) bool {
 		return a.Category == b.Category && a.MessageID != nil && b.MessageID != nil &&
-			*a.MessageID == *b.MessageID && a.ContentHash == b.ContentHash && a.Repeats == b.Repeats
+			*a.MessageID == *b.MessageID && a.ContentHash == b.ContentHash &&
+			a.CapturedAt == b.CapturedAt && a.Size == b.Size && a.Repeats == b.Repeats
 	})
 	if !equal {
 		t.Errorf("failures = %s, want %s", describeFailures(got), describeFailures(want))
@@ -129,13 +132,16 @@ func describeFailures(failures []failure) string {
 		if f.MessageID != nil {
 			id = fmt.Sprint(*f.MessageID)
 		}
-		parts[i] = fmt.Sprintf("%s of message %s (%s) ×%d", f.Category, id, f.ContentHash, f.Repeats)
+		parts[i] = fmt.Sprintf("%s of message %s (%s, %d bytes, captured %s) ×%d", f.Category, id, f.ContentHash, f.Size, f.CapturedAt, f.Repeats)
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
 func failureOf(category string, id int64, content []byte) failure {
-	return failure{Category: category, MessageID: &id, ContentHash: testutil.SHA256Hex(content), Repeats: 1}
+	return failure{
+		Category: category, MessageID: &id, ContentHash: testutil.SHA256Hex(content),
+		CapturedAt: testTime, Size: int64(len(content)), Repeats: 1,
+	}
 }
 
 // importGenerated imports a generated message of size bytes straight into

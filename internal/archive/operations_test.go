@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 )
 
 // catalogState is what a refused or rolled-back operation must leave as it
@@ -396,5 +398,52 @@ func TestConcurrentDeletions(t *testing.T) {
 	}
 	if _, err := os.Stat(f.archive.blobPath(target.ContentHash)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the deleted original after cleanup: %v, want it gone", err)
+	}
+}
+
+// Deleting a message takes its missing original off the status, whether a
+// check or a failed read found it.
+func TestDeletionClearsFindings(t *testing.T) {
+	f := newFixture(t)
+	f.withAccounts(t)
+	ctx := t.Context()
+	checked, read, both, kept := f.storeMail(t, "checked"), f.storeMail(t, "read"), f.storeMail(t, "both"), f.storeMail(t, "kept")
+	for _, message := range []Message{checked, both, kept} {
+		f.removeOriginal(t, message)
+	}
+	assertFinished(t, f.check(t), opstatus.IntegrityCounts{MissingOriginal: 3})
+	f.removeOriginal(t, read)
+	for _, message := range []Message{read, both} {
+		if _, err := f.archive.OpenVerified(ctx, message.ID); !errors.Is(err, ErrOriginalMissing) {
+			t.Fatalf("OpenVerified(%d) = %v, want a missing original", message.ID, err)
+		}
+	}
+	if got := f.status.ProblemCount(); got != 4 {
+		t.Fatalf("problem count = %d, want 4", got)
+	}
+
+	f.record(t, checked.ID, unreadableAt(testNow))
+	f.record(t, read.ID, unreadableAt(testNow))
+	if err := f.archive.StartOperation(ctx, "deletion-key-0001", 1, Delete, []int64{checked.ID, read.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.DeleteMessage(ctx, "deletion-key-0002", 1, both.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot := f.status.Snapshot()
+	if len(snapshot.Failures) != 1 || snapshot.MissingOriginalTotal != 1 {
+		t.Errorf("failures = %+v, want only message %d", snapshot.Failures, kept.ID)
+	}
+	assertFinding(t, snapshot.Failures, opstatus.StoredOriginalMissing, kept)
+	assertFinished(t, f.check(t), opstatus.IntegrityCounts{MissingOriginal: 1})
+
+	// A retry leaves the message and its finding in place.
+	f.record(t, kept.ID, unreadableAt(testNow))
+	if err := f.archive.StartOperation(ctx, "retry-key-0001", 1, Retry, []int64{kept.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.status.ProblemCount(); got != 1 {
+		t.Errorf("problem count after a retry = %d, want 1", got)
 	}
 }

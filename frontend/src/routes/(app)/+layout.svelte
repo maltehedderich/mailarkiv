@@ -18,7 +18,7 @@
     restoreExports,
     stopFollowing,
   } from "#lib/export/follow.js";
-  import { formatCount } from "#lib/format/count.js";
+  import { formatCount, formatPill } from "#lib/format/count.js";
   import { followOperation, forgetOperation } from "#lib/problems.svelte.js";
   import { selection } from "#lib/selection/selection.svelte.js";
   import { clearSignedIn, signInPath, watchSession } from "#lib/session.js";
@@ -27,7 +27,7 @@
 
   let { children, data }: LayoutProps = $props();
 
-  // Failure events plus unreferenced originals, read at each page load. A
+  // Every problem Status lists, read at each page load. A
   // failed read shows no count, and the page shows the failed-load state, so
   // it never looks like zero.
   const problemCount = $derived(
@@ -148,8 +148,10 @@
         Status
         {#if problemCount > 0}
           <span class="count">
-            {formatCount(problemCount)}<span class="visually-hidden">
-              {problemCount === 1 ? " problem" : " problems"}
+            <span aria-hidden="true">{formatPill(problemCount)}</span>
+            <span class="visually-hidden">
+              {formatCount(problemCount)}
+              {problemCount === 1 ? "problem" : "problems"}
             </span>
           </span>
         {/if}

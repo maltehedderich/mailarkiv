@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,6 +33,18 @@ const idleSearch = `{
 		"pause_below_bytes": 2147483648, "resume_at_bytes": 3221225472},
 	"rebuild": null
 }`
+
+// notChecked is the integrity object before the first check.
+const notChecked = `{
+	"state": "not_run", "started_at": null, "checked": null, "total": null,
+	"last_finished_at": null, "stopped_at": null, "stop_cause": null,
+	"counts": {"missing_original": 0, "damaged_original": 0, "unreferenced_original": 0, "catalog_damaged": 0}
+}`
+
+// noFindings are the keys about findings in the status of an archive with
+// none, before the first check.
+const noFindings = `"integrity": ` + notChecked + `, "unreferenced_total": 0, "unreferenced": [],
+	"missing_original_total": 0, "damaged_original_total": 0`
 
 // noProcessing is the processing object with nothing to count.
 const noProcessing = `{"not_processed": 0, "processed_with_problems": 0, "unreadable": 0}`
@@ -79,10 +92,14 @@ func TestStatus(t *testing.T) {
 				"unreferenced_found": 2
 			},
 			"sources": [],
+			"integrity": %[11]s,
+			"unreferenced_total": 2,
 			"unreferenced": [
 				{"content_hash": %[4]q, "size": 2048},
 				{"content_hash": %[5]q, "size": 150000000}
 			],
+			"missing_original_total": 0,
+			"damaged_original_total": 1,
 			"failures": [
 				{"at": %[3]q, "category": "stored_original_damaged", "message_id": 17, "content_hash": %[6]q, "restored": false, "repeats": 1, "last_at": %[3]q},
 				{"at": %[3]q, "category": "stored_original_missing", "message_id": 18, "content_hash": %[7]q, "restored": true, "repeats": 1, "last_at": %[3]q},
@@ -91,7 +108,7 @@ func TestStatus(t *testing.T) {
 				{"at": %[3]q, "category": "storage_write_failed", "restored": false, "repeats": 1, "last_at": %[3]q},
 				{"at": %[3]q, "category": "temp_file_not_removed", "restored": false, "repeats": 1, "last_at": %[3]q}
 			]
-		}`, testTime, testNowPlus410ms, testNowPlus20min, hashOne, hashTwo, hashDamaged, hashMissing, hashCatalog, noProcessing, idleSearch))
+		}`, testTime, testNowPlus410ms, testNowPlus20min, hashOne, hashTwo, hashDamaged, hashMissing, hashCatalog, noProcessing, idleSearch, notChecked))
 	})
 
 	// A message event names its source, removed or not, and never the folder.
@@ -122,7 +139,7 @@ func TestStatus(t *testing.T) {
 			"search": %[3]s,
 			"recovery": null,
 			"sources": [],
-			"unreferenced": [],
+			`+noFindings+`,
 			"failures": [
 				{"at": %[1]q, "category": "message_too_large", "source_id": 3, "source_name": "Anna", "restored": false, "repeats": 1, "last_at": %[1]q},
 				{"at": %[1]q, "category": "message_removed", "source_id": 5, "source_name": "Büro <b>", "restored": false, "repeats": 1, "last_at": %[1]q}
@@ -173,7 +190,7 @@ func TestStatus(t *testing.T) {
 				{"id": 3, "name": "Anna", "category": "timed_out", "since": %[2]q, "failed_attempts": 3},
 				{"id": 5, "name": "Office", "category": "folder_unavailable", "since": %[3]q, "failed_attempts": null}
 			],
-			"unreferenced": [],
+			`+noFindings+`,
 			"failures": []
 		}`, testTime, formatTime(failingSince), formatTime(unavailableSince), noProcessing, idleSearch))
 		for _, marker := range []string{"MARKER-USER", folder, reply} {
@@ -197,7 +214,7 @@ func TestStatus(t *testing.T) {
 			"search": %[3]s,
 			"recovery": {"finished_at": %[1]q, "temp_files_removed": 0, "temp_files_not_removed": 0, "unreferenced_found": 0},
 			"sources": [],
-			"unreferenced": [],
+			`+noFindings+`,
 			"failures": []
 		}`, testTime, noProcessing, idleSearch))
 	})
@@ -227,7 +244,11 @@ func TestStatus(t *testing.T) {
 			"search": %s,
 			"recovery": %s,
 			"sources": [],
+			"integrity": `+notChecked+`,
+			"unreferenced_total": 1,
 			"unreferenced": [{"content_hash": %q, "size": %d}],
+			"missing_original_total": 0,
+			"damaged_original_total": 0,
 			"failures": []
 		}`, testTime, noProcessing, idleSearch, recovery, hash, len(content)))
 		// The unreferenced original, and search, which never started.
@@ -246,7 +267,7 @@ func TestStatus(t *testing.T) {
 			"search": %s,
 			"recovery": %s,
 			"sources": [],
-			"unreferenced": [],
+			`+noFindings+`,
 			"failures": []
 		}`, testTime, idleSearch, recovery))
 		response, body = h.do(t, http.MethodGet, "/api/session", session)
@@ -308,6 +329,177 @@ func TestProblemCountAddsFailuresAndUnreferenced(t *testing.T) {
 
 	h.status.RemoveUnreferenced(first)
 	assertCount(t, `{"problem_count":5,"expires_in":43200}`)
+}
+
+// integrityAnswer is the integrity object in the form the contract gives it.
+type integrityAnswer struct {
+	State          string  `json:"state"`
+	StartedAt      *string `json:"started_at"`
+	Checked        *int64  `json:"checked"`
+	Total          *int64  `json:"total"`
+	LastFinishedAt *string `json:"last_finished_at"`
+	StoppedAt      *string `json:"stopped_at"`
+	StopCause      *string `json:"stop_cause"`
+}
+
+// integrity reads the integrity object of GET /api/status.
+func (h *harness) integrity(t *testing.T, session func(*http.Request)) integrityAnswer {
+	t.Helper()
+	response, body := h.do(t, http.MethodGet, "/api/status", session)
+	var status struct {
+		Integrity integrityAnswer `json:"integrity"`
+	}
+	if err := json.Unmarshal([]byte(body), &status); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/status = %d %s", response.StatusCode, body)
+	}
+	return status.Integrity
+}
+
+// The check goes from not run to running, finished, running again, and
+// stopped. A start while one runs answers with that one.
+func TestIntegrityCheckRoute(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	kept, missing := mail("kept"), mail("missing")
+	h.importMail(t, session, kept, "kept.eml")
+	id := h.importMail(t, session, missing, "missing.eml")
+	hash := testutil.SHA256Hex(missing)
+	if err := os.Remove(h.blobFile(hash)); err != nil {
+		t.Fatal(err)
+	}
+	start := func(status int, want string) {
+		t.Helper()
+		response, body := h.send(t, http.MethodPost, "/api/integrity/check", nil, session)
+		assertJSONResponse(t, response, body, status, `{"integrity":`+want+`}`)
+	}
+
+	// A download finds the original missing before the check does.
+	response, body := h.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d/original", id), session)
+	assertJSONResponse(t, response, body, http.StatusNotFound, `{"error":"stored_original_missing"}`)
+
+	running := fmt.Sprintf(`{
+		"state": "running", "started_at": %q, "checked": 0, "total": 2,
+		"last_finished_at": null, "stopped_at": null, "stop_cause": null,
+		"counts": {"missing_original": 0, "damaged_original": 0, "unreferenced_original": 0, "catalog_damaged": 0}
+	}`, testTime)
+	// Nothing carries out checks yet, so the first one is still at its start.
+	start(http.StatusAccepted, running)
+	start(http.StatusOK, running)
+
+	h.clock.Advance(20 * time.Minute)
+	stop := background(t, h.archive.RunIntegrityChecks)
+	waitFor(t, "the finished check", func() bool { return h.integrity(t, session).State == "finished" })
+	stop()
+	const counts = `{"missing_original": 1, "damaged_original": 0, "unreferenced_original": 0, "catalog_damaged": 0}`
+	response, body = h.do(t, http.MethodGet, "/api/status", session)
+	assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
+		"started_at": %[1]q,
+		"processing": {"not_processed": 2, "processed_with_problems": 0, "unreadable": 0},
+		"search": %[3]s,
+		"integrity": {
+			"state": "finished", "started_at": null, "checked": null, "total": null,
+			"last_finished_at": %[2]q, "stopped_at": null, "stop_cause": null, "counts": %[4]s
+		},
+		"recovery": null,
+		"sources": [],
+		"unreferenced_total": 0,
+		"unreferenced": [],
+		"missing_original_total": 1,
+		"damaged_original_total": 0,
+		"failures": [
+			{"at": %[2]q, "category": "stored_original_missing", "message_id": %[5]d, "captured_at": %[1]q, "size": %[6]d,
+				"content_hash": %[7]q, "restored": false, "repeats": 1, "last_at": %[2]q}
+		]
+	}`, testTime, testNowPlus20min, idleSearch, counts, id, len(missing), hash))
+	// The message the download and the check both found counts once. Search,
+	// which never started, is the other problem.
+	response, body = h.do(t, http.MethodGet, "/api/session", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":2,"expires_in":42000}`)
+
+	// The next check runs beside the finished one's result, and stops.
+	start(http.StatusAccepted, fmt.Sprintf(`{
+		"state": "running", "started_at": %[1]q, "checked": 0, "total": 2,
+		"last_finished_at": %[1]q, "stopped_at": null, "stop_cause": null, "counts": %[2]s
+	}`, testNowPlus20min, counts))
+	if err := os.RemoveAll(filepath.Join(h.dataDir, "blobs")); err != nil {
+		t.Fatal(err)
+	}
+	background(t, h.archive.RunIntegrityChecks)
+	waitFor(t, "the stopped check", func() bool { return h.integrity(t, session).State == "stopped" })
+	got := h.integrity(t, session)
+	if got.StartedAt != nil || got.Checked != nil || got.Total != nil {
+		t.Errorf("a stopped check shows progress: %+v", got)
+	}
+	for name, field := range map[string]struct {
+		got  *string
+		want string
+	}{
+		"last_finished_at": {got.LastFinishedAt, testNowPlus20min},
+		"stopped_at":       {got.StoppedAt, testNowPlus20min},
+		"stop_cause":       {got.StopCause, "storage_unreadable"},
+	} {
+		if field.got == nil || *field.got != field.want {
+			t.Errorf("%s = %v, want %s", name, field.got, field.want)
+		}
+	}
+}
+
+// The status lists at most 100 findings and counts all of them. Other
+// failures are listed besides.
+func TestStatusCapsFindings(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	h.status.RecordFailure(opstatus.FailureEvent{Category: opstatus.StorageFull})
+	h.status.StartIntegrityCheck(0)
+	for i := range 150 {
+		h.status.AddIntegrityFinding(opstatus.IntegrityFinding{Category: opstatus.OriginalUnreferenced, Size: 1, ContentHash: fmt.Sprintf("%064d", i)})
+	}
+	captured := testNow
+	for i := range int64(60) {
+		id := i + 1
+		category := opstatus.StoredOriginalMissing
+		if i%2 == 1 {
+			category = opstatus.StoredOriginalDamaged
+		}
+		h.status.AddIntegrityFinding(opstatus.IntegrityFinding{
+			Category: category, MessageID: &id, CapturedAt: &captured, Size: 1, ContentHash: fmt.Sprintf("%064d", 1000+i),
+		})
+	}
+	h.status.FinishIntegrityCheck(true)
+
+	response, body := h.do(t, http.MethodGet, "/api/status", session)
+	var status struct {
+		UnreferencedTotal    int               `json:"unreferenced_total"`
+		Unreferenced         []json.RawMessage `json:"unreferenced"`
+		MissingOriginalTotal int               `json:"missing_original_total"`
+		DamagedOriginalTotal int               `json:"damaged_original_total"`
+		Failures             []struct {
+			Category string `json:"category"`
+		} `json:"failures"`
+	}
+	if err := json.Unmarshal([]byte(body), &status); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/status = %d %s", response.StatusCode, body)
+	}
+	listed := map[string]int{}
+	for _, failure := range status.Failures {
+		listed[failure.Category]++
+	}
+	want := map[string]int{"storage_full": 1, "catalog_damaged": 1, "stored_original_missing": 30, "stored_original_damaged": 30}
+	if !maps.Equal(listed, want) || len(status.Unreferenced) != 100-61 {
+		t.Errorf("the status lists %v and %d unreferenced originals, want %v and 39", listed, len(status.Unreferenced), want)
+	}
+	if status.UnreferencedTotal != 150 || status.MissingOriginalTotal != 30 || status.DamagedOriginalTotal != 30 {
+		t.Errorf("totals = %d unreferenced, %d missing, %d damaged; want 150, 30, 30",
+			status.UnreferencedTotal, status.MissingOriginalTotal, status.DamagedOriginalTotal)
+	}
+	// 210 originals, the catalog, the full storage, and search, which never
+	// started.
+	response, body = h.do(t, http.MethodGet, "/api/session", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":213,"expires_in":43200}`)
 }
 
 // Contract: the problem count adds one for each problem source on the status
@@ -375,7 +567,7 @@ func TestStatusSearchFailures(t *testing.T) {
 		"search": %[4]s,
 		"recovery": null,
 		"sources": [],
-		"unreferenced": [],
+		`+noFindings+`,
 		"failures": [
 			{"at": %[1]q, "category": "search_process_stopped", "restored": false, "repeats": 2, "last_at": %[2]q, "detail": {"signal": 9}},
 			{"at": %[2]q, "category": "search_process_did_not_start", "restored": false, "repeats": 1, "last_at": %[2]q, "detail": {"cause": "missing"}},
@@ -415,7 +607,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 		response, body := h.do(t, http.MethodGet, "/api/status", session)
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
 			"started_at": %q, "processing": %s, "search": %s,
-			"recovery": null, "sources": [], "unreferenced": [], "failures": %s
+			"recovery": null, "sources": [], `+noFindings+`, "failures": %s
 		}`, testTime, processing, search, failures))
 	}
 	processed := func(t *testing.T, n int64) {

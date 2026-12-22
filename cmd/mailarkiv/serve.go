@@ -224,7 +224,7 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Logger:    logger,
 		Now:       time.Now,
 	})
-	tasks := []func(context.Context){processor.Run}
+	tasks := []func(context.Context){processor.Run, originals.RunIntegrityChecks}
 	if prepareErr != nil {
 		searcher.PrepareFailed(prepareErr)
 	} else {

@@ -211,7 +211,7 @@ function failed(id: number, reason: FailedOriginal["reason"]): FailedOriginal {
 
 // The status screen's next step for both categories.
 const RESTORE =
-  "Import the same file again, if you still have it, to restore the original.";
+  "Import the original again, for example by extracting the file named by the hash from an older backup, or delete the message if it was deleted on purpose, such as during a backup.";
 
 describe("unavailableWords", () => {
   test("names the reason of each failed message and offers the others", () => {
@@ -227,7 +227,7 @@ describe("unavailableWords", () => {
       tone: "bad",
       word: "Not started",
       what: "Nothing was exported. 2 selected messages' stored originals are missing or damaged:",
-      reasons: ["Stored original missing", "Stored original damaged"],
+      reasons: ["Missing original", "Damaged original"],
       next: RESTORE,
       offer: "Export the other 5 messages",
     });
@@ -240,7 +240,7 @@ describe("unavailableWords", () => {
       tone: "bad",
       word: "Not started",
       what: "Nothing was exported. 1 selected message's stored original is missing or damaged:",
-      reasons: ["Stored original missing"],
+      reasons: ["Missing original"],
       next: RESTORE,
     });
   });

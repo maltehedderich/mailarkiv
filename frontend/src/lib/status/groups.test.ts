@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 
 import type { FailureEvent } from "#lib/api.js";
 
-import { groupFailures } from "./groups";
+import { CATEGORIES, UNREFERENCED_NEXT_STEP } from "./categories";
+import { groupCount, groupFailures } from "./groups";
 
 function event(
   at: string,
@@ -14,6 +15,8 @@ function event(
     category,
     messageId: null,
     contentHash: null,
+    capturedAt: null,
+    size: null,
     source: null,
     restored,
     repeats: 1,
@@ -185,5 +188,55 @@ describe("groupFailures with repeats", () => {
       },
     ]);
     expect(groups[0].events).toEqual([first, second]);
+  });
+});
+
+describe("groupCount", () => {
+  const TOTALS = { missingOriginalTotal: 1234, damagedOriginalTotal: 1 };
+  const AT = "2026-12-21T12:15:30.000Z";
+
+  test("counts missing and damaged originals in messages, listed or not", () => {
+    const [missing] = groupFailures([event(AT, "stored_original_missing")]);
+    expect(groupCount(missing, TOTALS)).toBe("1,234 messages");
+  });
+
+  test("an original noticed several times is still one message", () => {
+    const [damaged] = groupFailures([
+      repeated(AT, "stored_original_damaged", 3, AT),
+    ]);
+    expect(groupCount(damaged, TOTALS)).toBeNull();
+  });
+
+  test("counts restored originals and other failures in times", () => {
+    const [restored] = groupFailures([
+      event(AT, "stored_original_missing", true),
+      event(AT, "stored_original_missing", true),
+    ]);
+    expect(groupCount(restored, TOTALS)).toBe("2 times");
+    const [full] = groupFailures([event(AT, "storage_full")]);
+    expect(groupCount(full, TOTALS)).toBeNull();
+  });
+});
+
+describe("the words for findings", () => {
+  const RESTORE_OR_DELETE =
+    "Import the original again, for example by extracting the file named by the hash from an older backup, or delete the message if it was deleted on purpose, such as during a backup.";
+
+  test.each([
+    ["stored_original_missing", "Missing original", RESTORE_OR_DELETE],
+    ["stored_original_damaged", "Damaged original", RESTORE_OR_DELETE],
+    [
+      "catalog_damaged",
+      "Catalog damaged",
+      "Stop the server and restore the latest backup.",
+    ],
+  ] as const)("%s is %s", (category, name, nextStep) => {
+    expect(CATEGORIES[category]).toMatchObject({ name, nextStep });
+  });
+
+  test("an unreferenced original needs nothing", () => {
+    expect(UNREFERENCED_NEXT_STEP).toBe(
+      "None needed. Importing the same file again uses it.",
+    );
   });
 });

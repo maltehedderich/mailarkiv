@@ -142,7 +142,9 @@ func (a *Archive) capture(ctx context.Context, head []byte, rest io.Reader, kind
 			Restored:    true,
 		})
 	}
-	a.status.RemoveUnreferenced(contentHash)
+	// Before the lock goes, so a running check can't report the original as
+	// unreferenced after this.
+	a.status.ResolveRestoredOriginal(message.ID, contentHash, !rowAtCommit && blob != blobAbsent)
 	return Stored{Outcome: outcome, Message: message}, nil
 }
 

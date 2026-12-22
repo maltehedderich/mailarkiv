@@ -197,6 +197,7 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 		{"export", testExportMarkers},
 		{"archive import", testArchiveImportMarkers},
 		{"backup and restore", testBackupRestoreMarkers},
+		{"integrity check", testIntegrityMarkers},
 	} {
 		t.Run(group.name, func(t *testing.T) {
 			t.Parallel()
@@ -1265,6 +1266,53 @@ func testBackupRestoreMarkers(t *testing.T) {
 			if strings.Contains(strings.ToLower(printed), strings.ToLower(secret)) {
 				t.Errorf("%s printed %q:\n%s", run.name, secret, printed)
 			}
+		}
+	}
+}
+
+// The integrity check reads every message, and names only IDs, hashes, sizes,
+// and times: not in the log, and not in the status.
+func testIntegrityMarkers(t *testing.T) {
+	dataDir := t.TempDir()
+	createMarkerAccount(t, dataDir)
+	server := startServer(t, dataDir)
+	token := signInOverHTTP(t, server.baseURL, markerAccount)
+	for n := 1; n <= 3; n++ {
+		server.importMail(token, markerMail(n), markerFileNameFull)
+	}
+	// Processing or indexing would report a broken original, too.
+	server.waitForAllIndexed(token, markerSubject, 3)
+	if err := os.Remove(blobPath(dataDir, testutil.SHA256Hex(markerMail(1)))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blobPath(dataDir, testutil.SHA256Hex(markerMail(2))), markerMail(20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedBlob(t, dataDir, markerMail(4))
+
+	status := server.checkIntegrity(token)
+
+	want := integrityCounts{MissingOriginal: 1, DamagedOriginal: 1, UnreferencedOriginal: 1}
+	if status.Integrity.Counts != want {
+		t.Errorf("the check counts %+v, want %+v", status.Integrity.Counts, want)
+	}
+	server.assertProblemCount(token, status)
+	_, statusBody := server.request(http.MethodGet, "/api/status", "", token)
+	stopServer(t, server)
+	stderr := server.stderr()
+	var logged []any
+	for _, entry := range server.logLines("integrity finding") {
+		logged = append(logged, entry["category"])
+	}
+	if !slices.Equal(logged, []any{"stored_original_missing", "stored_original_damaged", "unreferenced_original"}) {
+		t.Errorf("logged findings = %v, want one of each kind:\n%s", logged, stderr)
+	}
+	for _, secret := range append(slices.Clone(markers), accountPassword, token) {
+		if strings.Contains(strings.ToLower(stderr), strings.ToLower(secret)) {
+			t.Errorf("the log holds %q:\n%s", secret, stderr)
+		}
+		if strings.Contains(strings.ToLower(statusBody), strings.ToLower(secret)) {
+			t.Errorf("the status holds %q: %s", secret, statusBody)
 		}
 	}
 }

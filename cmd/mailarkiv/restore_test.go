@@ -417,6 +417,67 @@ func TestRestoreLeavesOutMailCapturedAfterTheSnapshot(t *testing.T) {
 	}
 }
 
+// A message deleted while the backup ran is in the restored catalog without
+// its original. The check names it, and nothing about a message captured after
+// the snapshot, and deleting it settles it.
+func TestCheckAfterRestoringABackupWithADeletion(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	createAdmin(t, dataDir)
+	var contents [][]byte
+	builder := testutil.NewTar(t)
+	for i := range 5 {
+		contents = append(contents, largeMail(i+1, "durchlauf"))
+		builder.File(fmt.Sprintf("%d.eml", i+1), contents[i])
+	}
+	if result := importFileInto(t, dataDir, writeArchiveFile(t, "mail.tar", builder.Bytes())); result.code != 0 {
+		t.Fatalf("import = %d: %s", result.code, result.stderr)
+	}
+	server := startServer(t, dataDir)
+	token := signInOverHTTP(t, server.baseURL, adminAddress)
+	deleted := testutil.SHA256Hex(highestHash(contents))
+	id := messageIDs(t, dataDir)[deleted]
+	path := fmt.Sprintf("/api/messages/%d", id)
+
+	held := startHeldBackup(t, serverBinary, dataDir)
+	if status, body := postDeletion(t, server.baseURL, token, path+"/delete", `{"request_id":"backup-deletion-key-0001"}`); status != http.StatusAccepted {
+		t.Fatalf("the deletion = %d %s", status, body)
+	}
+	server.importMail(token, archivedMail(6, "nachher"))
+	waitForGone(t, blobPath(dataDir, deleted))
+	backup, result := held.drain()
+	if result.code != 3 {
+		t.Fatalf("backup = %d, want 3:\n%s", result.code, result.stderr)
+	}
+	stopServer(t, server)
+	target := filepath.Join(t.TempDir(), "restored")
+	if result := restoreFrom(t, target, writeArchiveFile(t, "backup.tar", backup)); result.code != 0 {
+		t.Fatalf("restore = %d:\n%s", result.code, result.stderr)
+	}
+
+	restored := startServer(t, target)
+	token = signInOverHTTP(t, restored.baseURL, adminAddress)
+	status := restored.checkIntegrity(token)
+
+	if want := (integrityCounts{MissingOriginal: 1}); status.Integrity.Counts != want {
+		t.Errorf("the check counts %+v, want %+v", status.Integrity.Counts, want)
+	}
+	if len(status.Failures) != 1 || status.Failures[0].Category != "stored_original_missing" ||
+		status.Failures[0].MessageID == nil || *status.Failures[0].MessageID != id {
+		t.Errorf("failures = %+v, want message %d missing alone", status.Failures, id)
+	}
+	if response, body := restored.request(http.MethodGet, path, "", token); response.StatusCode != http.StatusOK {
+		t.Errorf("GET %s = %d %s, want the message's history", path, response.StatusCode, body)
+	}
+	if status, body := postDeletion(t, restored.baseURL, token, path+"/delete", `{"request_id":"restored-deletion-key-0001"}`); status != http.StatusAccepted {
+		t.Fatalf("the deletion = %d %s", status, body)
+	}
+	for name, status := range map[string]statusAnswer{"the deletion": restored.status(token), "the next check": restored.checkIntegrity(token)} {
+		if len(status.Failures) != 0 || status.MissingOriginalTotal != 0 || status.Integrity.Counts != (integrityCounts{}) {
+			t.Errorf("after %s the status shows %+v with %+v, want no finding", name, status.Failures, status.Integrity.Counts)
+		}
+	}
+}
+
 // No command uses a directory that an unfinished restore left, so none
 // creates a catalog there that a later restore would refuse to replace.
 func TestUnfinishedRestoreRefusesEveryCommand(t *testing.T) {

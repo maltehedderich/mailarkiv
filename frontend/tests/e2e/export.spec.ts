@@ -187,7 +187,7 @@ test("a missing original stops the export before the download, and the offer exp
     .getByRole("listitem");
   await expect(named).toHaveCount(1);
   await expect(named).toContainText("Valid");
-  await expect(named).toContainText("Stored original missing");
+  await expect(named).toContainText("Missing original");
   expect(downloads).toBe(0);
 
   const others = SAMPLES.length - 1;
