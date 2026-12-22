@@ -359,9 +359,10 @@ func TestCheckStored(t *testing.T) {
 			category opstatus.Category
 			id       int64
 			hash     string
+			size     int64
 		}{
-			{opstatus.StoredOriginalDamaged, ids[2], testutil.SHA256Hex(bodies["grown"])},
-			{opstatus.StoredOriginalMissing, ids[1], testutil.SHA256Hex(bodies["removed"])},
+			{opstatus.StoredOriginalDamaged, ids[2], testutil.SHA256Hex(bodies["grown"]), int64(len(bodies["grown"]))},
+			{opstatus.StoredOriginalMissing, ids[1], testutil.SHA256Hex(bodies["removed"]), int64(len(bodies["removed"]))},
 		}
 		if len(failures) != len(wantEvents) {
 			t.Fatalf("failures = %+v, want %d", failures, len(wantEvents))
@@ -371,6 +372,10 @@ func TestCheckStored(t *testing.T) {
 			if got.Category != want.category || got.MessageID == nil || *got.MessageID != want.id ||
 				got.ContentHash == nil || *got.ContentHash != want.hash || got.Repeats != 1 {
 				t.Errorf("failure %d = %+v, want %s for message %d with hash %s", i, got, want.category, want.id, want.hash)
+			}
+			// The size is the message's, not that of what is on disk.
+			if got.CapturedAt == nil || !got.CapturedAt.Equal(testNow) || got.Size == nil || *got.Size != want.size {
+				t.Errorf("failure %d = %+v, want captured at %s with %d bytes", i, got, testNow, want.size)
 			}
 		}
 	})

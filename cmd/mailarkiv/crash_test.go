@@ -10,10 +10,12 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1203,4 +1205,146 @@ func TestDeleteCrashMatrix(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A backup killed at any point leaves an output that restore refuses, and
+// the next server start removes its temp files, because its lock is gone.
+func TestBackupCrashMatrix(t *testing.T) {
+	dataDir, _ := seedArchive(t, 3, "absturz")
+	for _, point := range []string{"backup-after-snapshot", "backup-blob-write", "backup-before-completion"} {
+		t.Run(point, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "backup.tar")
+			result := runCLI(t, cliOpts{faults: point + "=kill", args: []string{"backup", "--data-dir", dataDir, "--output", output}})
+			assertKilled(t, result.state, result.stderr)
+			content, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(content, []byte("backup-complete.json")) {
+				t.Error("the killed backup's output holds a completion record")
+			}
+			if restored := restoreFrom(t, filepath.Join(t.TempDir(), "restored"), output); restored.code != 1 {
+				t.Errorf("restore of the killed backup = %d, want 1:\n%s", restored.code, restored.stderr)
+			}
+		})
+	}
+	if left := tempFiles(t, dataDir); len(left) == 0 {
+		t.Fatal("the killed backups left no temp files, so the restart checks nothing")
+	}
+	server := startServer(t, dataDir)
+	stopServer(t, server)
+	assertNoTempFiles(t, dataDir)
+}
+
+func TestBackupWriteFailures(t *testing.T) {
+	dataDir, _ := seedArchive(t, 3, "x")
+	for _, tt := range []struct{ fault, reason string }{
+		{"ENOSPC", "the disk is full"},
+		{"EIO", "input/output error"},
+	} {
+		t.Run(tt.fault, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "backup.tar")
+			result := runCLI(t, cliOpts{faults: "backup-blob-write=" + tt.fault, args: []string{"backup", "--data-dir", dataDir, "--output", output}})
+			result.assertEnded(t, 1, "", "The backup stopped: "+tt.reason+".\n")
+			assertNoTempFiles(t, dataDir)
+		})
+	}
+}
+
+// heldDataDir is an archive of five large originals, so a backup to a pipe
+// nobody reads waits partway through.
+func heldDataDir(t *testing.T) string {
+	t.Helper()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	createAdmin(t, dataDir)
+	builder := testutil.NewTar(t)
+	for i := range 5 {
+		builder.File(fmt.Sprintf("%d.eml", i+1), largeMail(i+1, "x"))
+	}
+	if result := importFileInto(t, dataDir, writeArchiveFile(t, "mail.tar", builder.Bytes())); result.code != 0 {
+		t.Fatalf("import = %d: %s", result.code, result.stderr)
+	}
+	return dataDir
+}
+
+// stop sends signal to the held backup and waits for it to end without
+// reading more.
+func (h *heldBackup) stop(signal syscall.Signal) cliResult {
+	h.t.Helper()
+	if err := h.cmd.Process.Signal(signal); err != nil {
+		h.t.Fatal(err)
+	}
+	waitErr := h.cmd.Wait()
+	if _, ok := errors.AsType[*exec.ExitError](waitErr); waitErr != nil && !ok {
+		h.t.Fatalf("backup: %v", waitErr)
+	}
+	return cliResult{code: h.cmd.ProcessState.ExitCode(), stderr: h.stderr.String(), state: h.cmd.ProcessState}
+}
+
+// A signal stops a backup even while it waits to write, and the backup
+// removes its snapshot before it exits.
+func TestBackupInterrupted(t *testing.T) {
+	dataDir := heldDataDir(t)
+	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(signal.String(), func(t *testing.T) {
+			result := startHeldBackup(t, serverBinary, dataDir).stop(signal)
+			result.assertEnded(t, 1, "", "The backup stopped: it was interrupted.\n")
+			assertNoTempFiles(t, dataDir)
+		})
+	}
+}
+
+// A reader that goes away stops the backup with a reason, not a silent
+// SIGPIPE.
+func TestBackupReaderGone(t *testing.T) {
+	dataDir := heldDataDir(t)
+	held := startHeldBackup(t, serverBinary, dataDir)
+	if err := held.stdout.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitErr := held.cmd.Wait()
+	if _, ok := errors.AsType[*exec.ExitError](waitErr); waitErr != nil && !ok {
+		t.Fatalf("backup: %v", waitErr)
+	}
+	result := cliResult{code: held.cmd.ProcessState.ExitCode(), stderr: held.stderr.String()}
+	result.assertEnded(t, 1, "", "The backup stopped: standard output was closed.\n")
+	assertNoTempFiles(t, dataDir)
+}
+
+// A restore killed before it finishes leaves its marker, and the server
+// refuses the directory. One killed after it removed the marker is done.
+func TestRestoreCrashMatrix(t *testing.T) {
+	dataDir, _ := seedArchive(t, 3, "x")
+	input := backupFile(t, dataDir)
+	for _, point := range []string{"restore-after-marker", "restore-blob-write", "restore-after-catalog", "restore-before-unmark"} {
+		t.Run(point, func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "restored")
+			result := runCLI(t, cliOpts{faults: point + "=kill", args: []string{"restore", "--data-dir", target, "--input", input}})
+			assertKilled(t, result.state, result.stderr)
+			if _, err := os.Stat(filepath.Join(target, ".restore-in-progress")); err != nil {
+				t.Fatalf("the killed restore left no marker: %v", err)
+			}
+			assertRefusedUnfinished(t, runCLI(t, cliOpts{args: []string{"serve", "--data-dir", target, "--listen", "127.0.0.1:0"}}))
+		})
+	}
+
+	t.Run("a full disk", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "restored")
+		result := runCLI(t, cliOpts{faults: "restore-blob-write=ENOSPC", args: []string{"restore", "--data-dir", target, "--input", input}})
+		result.assertEnded(t, 1, "", "The restore stopped: the disk is full.\n"+wantRestoreAgain)
+		if _, err := os.Stat(filepath.Join(target, ".restore-in-progress")); err != nil {
+			t.Errorf("the failed restore left no marker: %v", err)
+		}
+	})
+
+	t.Run("killed after the marker is removed", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "restored")
+		result := runCLI(t, cliOpts{faults: "restore-after-unmark=kill", args: []string{"restore", "--data-dir", target, "--input", input}})
+		assertKilled(t, result.state, result.stderr)
+		server := startServer(t, target)
+		token := signInOverHTTP(t, server.baseURL, adminAddress)
+		if _, total := server.messages(token); total != 3 {
+			t.Errorf("the restored archive lists %d messages, want 3", total)
+		}
+	})
 }

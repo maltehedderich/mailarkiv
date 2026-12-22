@@ -5,7 +5,9 @@
 package archive
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -18,6 +20,29 @@ import (
 // MaxSize is the largest file an import accepts, in bytes. A file of exactly
 // this size is accepted.
 const MaxSize = 150_000_000
+
+// RestoreInProgressFile marks a data directory that a restore is still
+// filling. Restore writes it before anything else and removes it last, so a
+// directory that holds it is unfinished, however the restore ended.
+const RestoreInProgressFile = ".restore-in-progress"
+
+// ErrRestoreInProgress refuses a data directory that holds
+// RestoreInProgressFile.
+var ErrRestoreInProgress = errors.New("the data directory holds an unfinished restore: remove the directory and restore again")
+
+// CheckNotRestoring returns ErrRestoreInProgress for a data directory that
+// holds an unfinished restore. Every command that uses a data directory calls
+// it first, so none creates a catalog in one.
+func CheckNotRestoring(dataDir string) error {
+	_, err := os.Lstat(filepath.Join(dataDir, RestoreInProgressFile))
+	if err == nil {
+		return ErrRestoreInProgress
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("look for an unfinished restore: %w", err)
+}
 
 // Archive is safe for concurrent use.
 type Archive struct {
@@ -34,6 +59,9 @@ type Archive struct {
 	deleting chan struct{}
 	captured chan struct{}
 	restored chan struct{}
+	// checking passes a started integrity check, with the number of
+	// originals to expect, to RunIntegrityChecks.
+	checking chan int64
 }
 
 // Open prepares tmp/ and blobs/ in the data directory. status records failure
@@ -50,6 +78,7 @@ func Open(dataDir string, db *sqlitedb.DB, status *opstatus.Status, logger *slog
 		inspectBlob: inspectBlob,
 		deleting:    make(chan struct{}, 1), captured: make(chan struct{}, 1),
 		restored: make(chan struct{}, 1),
+		checking: make(chan int64, 1),
 	}
 	for _, dir := range []string{a.tmpDir, a.blobsDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

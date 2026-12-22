@@ -30,9 +30,6 @@ const (
 	msgDamaged     = "The archive ends early or is damaged. Nothing was imported."
 )
 
-// exitRejected is an import that read every entry and rejected at least one.
-const exitRejected = 3
-
 // importArchive runs beside a server, so it takes no lock: SQLite orders the
 // catalog writes, and capture is safe against concurrent captures of the
 // same bytes.
@@ -103,6 +100,9 @@ func checkImportDataDir(dataDir string) string {
 	if refusal := ownerRefusal(info); refusal != "" {
 		return refusal
 	}
+	if refusal := restoreRefusalFor(dataDir); refusal != "" {
+		return refusal
+	}
 	_, err = os.Stat(filepath.Join(dataDir, "catalog.db"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return msgNoArchive
@@ -138,7 +138,7 @@ func importInto(dataDir string, db *sqlitedb.DB, file *bulkimport.File, label bu
 		fmt.Fprint(os.Stderr, formatStop(*report.Stop))
 		return exitFailed
 	case report.Counts.Rejected > 0:
-		return exitRejected
+		return exitPartial
 	default:
 		return 0
 	}

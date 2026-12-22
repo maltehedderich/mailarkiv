@@ -1,8 +1,10 @@
 // Command sizing measures how large an archive search supports. seed fills a
 // data directory with synthetic mail through the archive's own import, and
 // measure runs MailArkiv's processing, indexing, and search on it with the
-// shipped search program, then appends the results to a Markdown file.
-// `mise run sizing` runs both, outside the default checks.
+// shipped search program. recovery times an integrity check, a backup, and a
+// restore of it. Both append their results to a Markdown file.
+// `mise run sizing` runs the first two and `mise run sizing:recovery` the
+// third, outside the default checks.
 package main
 
 import (
@@ -32,10 +34,13 @@ const (
 	usage = `Usage:
   sizing seed --data-dir DIR --messages N [--seed S]
   sizing measure --data-dir DIR --results FILE
+  sizing recovery --data-dir DIR --results FILE
 
 seed imports N synthetic messages, the fixed search set among them. measure
 processes and indexes them, times searches and a rebuild, and appends the
-results to FILE.
+results to FILE. recovery times an integrity check, a backup to
+DIR-backup.tar, and a restore into DIR-restored, removes both, and appends
+the results to FILE.
 `
 
 	// fixedSetDir holds the messages the automated search tests use, from
@@ -73,14 +78,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = seedArchive(context.Background(), seedOptions{
 			dataDir: *dataDir, messages: *messages, seed: *seed, out: stdout, logger: logger,
 		})
-	case "measure":
+	case "measure", "recovery":
 		flags := newFlags(stderr)
 		dataDir := flags.String("data-dir", "", "")
 		results := flags.String("results", "", "")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *dataDir == "" || *results == "" {
 			return badArgs(stderr)
 		}
-		err = measure(context.Background(), measureOptions{
+		run := measure
+		if args[0] == "recovery" {
+			run = measureRecovery
+		}
+		err = run(context.Background(), measureOptions{
 			dataDir: *dataDir, results: *results, out: stdout, logger: logger,
 		})
 	case "parse-worker":

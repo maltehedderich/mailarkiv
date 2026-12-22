@@ -15,6 +15,9 @@ import (
 const (
 	exitFailed  = 1
 	exitBadArgs = 2
+	// exitPartial is a command that finished but left something out: an
+	// import that rejected entries, or a backup that omitted originals.
+	exitPartial = 3
 
 	usage = `Usage:
   mailarkiv serve --data-dir DIR [--listen ADDR] [--key-file PATH]
@@ -23,16 +26,26 @@ const (
   mailarkiv key create --data-dir DIR PATH
   mailarkiv key create --stdout
   mailarkiv import --data-dir DIR --source LABEL FILE
+  mailarkiv backup --data-dir DIR --output PATH
+  mailarkiv backup --data-dir DIR --stdout
+  mailarkiv restore --data-dir DIR --input FILE
+  mailarkiv restore --data-dir DIR --stdin
 
 Options:
   --data-dir DIR   Directory that holds the archive. Required.
   --listen ADDR    Address to listen on. Default: ` + defaultListen + `
   --key-file PATH  Key file for stored IMAP passwords (or MAILARKIV_KEY_FILE). Required for collection.
-  --stdout         Write a new key to standard output instead of a file.
+  --stdout         Write a new key, or a backup, to standard output instead of a file.
   --source LABEL   Label for an import's history entries, such as the archiver's name.
+  --output PATH    File to write a backup to. It must not exist.
+  --input FILE     Backup file to restore.
+  --stdin          Read a backup from standard input.
 
 The account commands ask for the password. Without a terminal, they read one
 line from stdin. The password is never an argument.
+
+restore fills a new or empty data directory. A backup holds no IMAP password
+key: keep the key file apart, and pass it to serve after a restore.
 `
 )
 
@@ -55,6 +68,10 @@ func run(args []string) int {
 		return key(args[1:])
 	case "import":
 		return importArchive(args[1:])
+	case "backup":
+		return backupArchive(args[1:])
+	case "restore":
+		return restoreArchive(args[1:])
 	case "parse-worker":
 		// Internal, so the usage text doesn't name it. The server starts it
 		// with pipes; someone typing it at a terminal gets the usage text.

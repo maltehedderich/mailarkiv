@@ -809,3 +809,43 @@ test("a message deleted elsewhere can't be confirmed again", async ({
     sheet.getByRole("button", { name: "Close", exact: true }),
   ).toBeFocused();
 });
+
+test("deleting a message whose original is missing leaves no failure on Status", async ({
+  page,
+}) => {
+  await start();
+  await signIn(page, server);
+  const ids = await importRead(page, server, [
+    { name: "erase.eml", content: ERASE },
+    { name: "keep.eml", content: KEEP },
+  ]);
+  await rm(blobPath(server, ERASE));
+  // Opening the message reads the original and finds it gone.
+  await page.goto(`${server.origin}/?open=${ids.get("erase.eml")}`);
+  const sheet = messageSheet(page);
+  await settledSheet(sheet);
+  const missing = page.getByRole("heading", {
+    name: "Missing original",
+    exact: true,
+  });
+  await page.goto(`${server.origin}/status`);
+  await expect(missing).toBeVisible();
+
+  await page.getByRole("link", { name: /^Message \d+$/ }).click();
+  await settledSheet(sheet);
+  await sheet.getByRole("button", { name: "Delete", exact: true }).click();
+  await confirmation(page)
+    .getByRole("button", { name: "Permanently delete" })
+    .click();
+  await expect(notification(page)).toContainText("Deleted", {
+    timeout: 60_000,
+  });
+
+  await openStatus(page);
+  await expect(missing).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Status", exact: true }),
+  ).toBeVisible();
+});

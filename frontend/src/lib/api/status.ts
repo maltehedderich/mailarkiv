@@ -2,9 +2,9 @@
 
 import * as v from "valibot";
 
-import { getJSON, type ApiResult, type Fetch } from "./http.js";
+import { getJSON, sendJSON, type ApiResult, type Fetch } from "./http.js";
 import { RunningRebuildSchema } from "./search.js";
-import { camel, contentHash, count, time } from "./schema.js";
+import { camel, contentHash, count, parseValue, time } from "./schema.js";
 import { SOURCE_PROBLEM_CATEGORIES } from "./sources.js";
 
 /** Failure categories use the server's names. */
@@ -14,6 +14,7 @@ const FAILURE_CATEGORIES = [
   "catalog_write_failed",
   "stored_original_missing",
   "stored_original_damaged",
+  "catalog_damaged",
   "temp_file_not_removed",
   "message_too_large",
   "message_removed",
@@ -90,8 +91,9 @@ export type FailureDetail = v.InferOutput<typeof FailureDetailSchema>;
 
 /**
  * One event since the server started. The contract leaves out
- * `message_id`, `content_hash`, `source_id`, `source_name`, and `detail`
- * where they don't apply. Times are RFC 3339 in UTC.
+ * `message_id`, `content_hash`, `captured_at`, `size`, `source_id`,
+ * `source_name`, and `detail` where they don't apply. Times are RFC 3339 in
+ * UTC.
  */
 const FailureEventSchema = v.pipe(
   v.object({
@@ -100,6 +102,9 @@ const FailureEventSchema = v.pipe(
     message_id: v.nullish(count, null),
     /** Set when the event names a stored original. */
     content_hash: v.nullish(contentHash, null),
+    /** Set, with `size`, when the original is still missing or damaged. */
+    captured_at: v.nullish(time, null),
+    size: v.nullish(count, null),
     /** The source of a message event. A removed source keeps its name. */
     source_id: v.nullish(count, null),
     source_name: v.nullish(v.string(), null),
@@ -191,10 +196,70 @@ const SearchStatusSchema = v.pipe(
 
 export type SearchStatus = v.InferOutput<typeof SearchStatusSchema>;
 
+const INTEGRITY_STOP_CAUSES = [
+  "permission_denied",
+  "storage_unreadable",
+  "storage_error",
+] as const;
+
+export type IntegrityStopCause = (typeof INTEGRITY_STOP_CAUSES)[number];
+
+/** What is left of the latest finished check's findings. */
+const integrityCounts = v.pipe(
+  v.object({
+    missing_original: count,
+    damaged_original: count,
+    unreferenced_original: count,
+    /** 0 or 1. */
+    catalog_damaged: count,
+  }),
+  v.transform(camel),
+);
+
+export type IntegrityCounts = v.InferOutput<typeof integrityCounts>;
+
+/** Each state with the fields the contract sets in it. */
+const IntegritySchema = v.pipe(
+  v.variant("state", [
+    v.object({ state: v.literal("not_run"), counts: integrityCounts }),
+    v.object({
+      state: v.literal("running"),
+      started_at: time,
+      checked: count,
+      total: count,
+      last_finished_at: v.nullable(time),
+      counts: integrityCounts,
+    }),
+    v.object({
+      state: v.literal("finished"),
+      last_finished_at: time,
+      counts: integrityCounts,
+    }),
+    v.object({
+      state: v.literal("stopped"),
+      last_finished_at: v.nullable(time),
+      stopped_at: time,
+      stop_cause: v.picklist(INTEGRITY_STOP_CAUSES),
+      counts: integrityCounts,
+    }),
+  ]),
+  v.transform(camel),
+);
+
+export type IntegrityCheck = v.InferOutput<typeof IntegritySchema>;
+
 const StatusSchema = v.pipe(
   v.object({
     /** RFC 3339 in UTC. */
     started_at: time,
+    archive: v.object({
+      /** Messages in the archive, without pending deletions. */
+      captured: count,
+      /** Messages search can find, or null while search can't tell. */
+      indexed: v.nullable(count),
+      /** Messages processing couldn't read. */
+      unreadable: count,
+    }),
     /** Messages by how processing went. The first two are left out at 0. */
     processing: v.pipe(
       v.object({
@@ -202,11 +267,11 @@ const StatusSchema = v.pipe(
         cleanup_failures: v.optional(count),
         not_processed: count,
         processed_with_problems: count,
-        unreadable: count,
       }),
       v.transform(camel),
     ),
     search: SearchStatusSchema,
+    integrity: IntegritySchema,
     recovery: v.pipe(
       v.object({
         /** RFC 3339 in UTC. */
@@ -217,7 +282,14 @@ const StatusSchema = v.pipe(
       }),
       v.transform(camel),
     ),
-    /** Stored originals with no catalog entry, in the order recovery found them. */
+    /**
+     * Exact counts. The lists hold at most 100 missing, damaged, and
+     * unreferenced originals together.
+     */
+    unreferenced_total: count,
+    missing_original_total: count,
+    damaged_original_total: count,
+    /** Stored originals with no catalog entry. */
     unreferenced: v.array(
       v.pipe(
         v.object({ content_hash: contentHash, size: count }),
@@ -251,4 +323,25 @@ export async function getStatus(
   fetch: Fetch = globalThis.fetch,
 ): Promise<ApiResult<v.InferOutput<typeof StatusSchema>>> {
   return getJSON(fetch, "/api/status", StatusSchema);
+}
+
+const IntegrityStartedSchema = v.pipe(
+  v.object({ integrity: IntegritySchema }),
+  v.transform(({ integrity }) => integrity),
+);
+
+/**
+ * Starts an integrity check, or reads the one that already runs. The request
+ * has no body.
+ */
+export async function startIntegrityCheck(
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<IntegrityCheck>> {
+  const reply = await sendJSON(fetch, "POST", "/api/integrity/check");
+  if (reply.kind !== "answer") {
+    return reply.kind === "timed_out" ? { kind: "unavailable" } : reply;
+  }
+  return reply.status === 202 || reply.status === 200
+    ? parseValue(IntegrityStartedSchema, reply.body)
+    : { kind: "unavailable" };
 }

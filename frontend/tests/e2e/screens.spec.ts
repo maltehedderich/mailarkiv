@@ -577,7 +577,7 @@ async function visitEveryScreen(
   await expect(
     page.getByRole("heading", { name: "Status", level: 1 }),
   ).toBeFocused();
-  await expect(page.getByText("Stored original damaged")).toBeVisible();
+  await expect(page.getByText("Damaged original")).toBeVisible();
   await expect(
     page
       .getByRole("region", { name: "Problems" })
@@ -824,7 +824,7 @@ async function visitExportScreens(
   // download names it and offers the other message.
   await rm(blobPath(server, HASH));
   await exportButton.click();
-  await expect(live).toContainText("Stored original missing");
+  await expect(live).toContainText("Missing original");
   await expect(
     exportToast(page).getByRole("button", { name: "Export the other message" }),
   ).toBeVisible();

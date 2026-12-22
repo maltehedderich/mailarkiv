@@ -12,6 +12,11 @@ export interface CategoryWords {
   nextStep: string;
 }
 
+// Missing and damaged originals, whether a download, an export, or a check
+// found them.
+const RESTORE_OR_DELETE =
+  "Import the original again, for example by extracting the file named by the hash from an older backup, or delete the message if it was deleted on purpose, such as during a backup.";
+
 export const CATEGORIES: Record<FailureCategory, CategoryWords> = {
   storage_full: {
     name: "Storage full",
@@ -31,17 +36,20 @@ export const CATEGORIES: Record<FailureCategory, CategoryWords> = {
       "Import the same file again. If this repeats, check the server log.",
   },
   stored_original_missing: {
-    name: "Stored original missing",
-    meaning: "A download or repeat import found no stored file.",
-    nextStep:
-      "Import the same file again, if you still have it, to restore the original.",
+    name: "Missing original",
+    meaning: "The message's stored file is gone.",
+    nextStep: RESTORE_OR_DELETE,
   },
   stored_original_damaged: {
-    name: "Stored original damaged",
+    name: "Damaged original",
     meaning:
       "The stored file can't be read or does not match its content hash.",
-    nextStep:
-      "Import the same file again, if you still have it, to restore the original.",
+    nextStep: RESTORE_OR_DELETE,
+  },
+  catalog_damaged: {
+    name: "Catalog damaged",
+    meaning: "The catalog can't be read in full or contradicts itself.",
+    nextStep: "Stop the server and restore the latest backup.",
   },
   temp_file_not_removed: {
     name: "Temporary file not removed",
@@ -114,7 +122,7 @@ export const UNREFERENCED_MEANING =
 
 /** An unreferenced original is recoverable and isn't a failure. */
 export const UNREFERENCED_NEXT_STEP =
-  "Importing the same file again puts it back in the list, and nothing is deleted.";
+  "None needed. Importing the same file again uses it.";
 
 /** Shown in place of the next step once an import replaced the original. */
 export const RESTORED_NOTE =

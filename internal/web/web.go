@@ -73,6 +73,7 @@ func routes() []route {
 		{method: http.MethodPost, path: "/api/search", access: signedIn, handler: searchMessages},
 		{method: http.MethodPost, path: "/api/search/ids", access: signedIn, handler: selectSearchResults},
 		{method: http.MethodPost, path: "/api/search/rebuild", access: signedIn, handler: startRebuild},
+		{method: http.MethodPost, path: "/api/integrity/check", access: signedIn, handler: startIntegrityCheck},
 		{method: http.MethodGet, path: "/api/messages/{id}/original", access: signedIn, handler: downloadOriginal, noSession: redirectToSignIn},
 		{method: http.MethodGet, path: "/api/messages/{id}/content", access: signedIn, handler: readContent},
 		{method: http.MethodGet, path: "/api/messages/{id}/text", access: signedIn, handler: readText},

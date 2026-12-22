@@ -1,7 +1,8 @@
 //go:build faults
 
-// Package fault marks the points in capture, recovery, download, and processing
-// where tests stop the process, hang it, or inject an operating system error.
+// Package fault marks the points in capture, recovery, download, processing,
+// backup, and restore where tests stop the process, hang it, or inject an
+// operating system error.
 // This file is only in the build that process tests make with -tags faults.
 package fault
 

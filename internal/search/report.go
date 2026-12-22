@@ -20,6 +20,9 @@ type Report struct {
 	// Waiting counts processed messages the searched index hasn't saved:
 	// the active one, or the building one while none is active.
 	Waiting int64
+	// Indexed counts the messages the searched index holds. It is nil unless
+	// search is Available, because otherwise the count can't be trusted.
+	Indexed *int64
 	// Progress is set while a generation builds, for the first build or a
 	// rebuild, also while indexing is paused or stopped.
 	Progress *Progress
@@ -87,6 +90,13 @@ func (m *Module) Report(ctx context.Context) (Report, error) {
 	report.Waiting, err = m.config.Archive.CountAfter(ctx, searched)
 	if err != nil {
 		return Report{}, err
+	}
+	if report.State.Search == SearchAvailable {
+		indexed, err := m.config.Archive.CountIndexedThrough(ctx, searched)
+		if err != nil {
+			return Report{}, err
+		}
+		report.Indexed = &indexed
 	}
 	if builds {
 		total, err := m.config.Archive.CountAfter(ctx, 0)

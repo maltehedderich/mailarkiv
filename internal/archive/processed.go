@@ -92,6 +92,18 @@ WHERE id=? AND processing_state='not_processed'`
 
 const countNotProcessedQuery = "SELECT COUNT(*) FROM message WHERE processing_state='not_processed'"
 
+const countCapturedQuery = "SELECT COUNT(*) FROM message"
+
+// countReachedQuery counts the messages with a processed_seq up to a cursor
+// from the index alone.
+const countReachedQuery = "SELECT COUNT(*) FROM message WHERE processed_seq <= ?"
+
+// countUnreadableReachedQuery counts the messages among them that couldn't be
+// read. Left to itself, SQLite walks message_by_processed_seq and looks up
+// the state of every processed message, so the query names the small index.
+const countUnreadableReachedQuery = "SELECT COUNT(*) FROM message m INDEXED BY message_with_problems WHERE " +
+	withProblems + " AND m.processing_state = 'unreadable' AND m.processed_seq <= ?"
+
 // RecordProcessed stores processing's result for a message that is not
 // processed yet, with the next processed_seq, in one transaction. It reports
 // false and changes nothing when the message already has a result.
@@ -175,9 +187,11 @@ func (a *Archive) CountNotProcessed(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// ProcessingCounts is how many messages wait for processing and how many it
-// found problems in.
+// ProcessingCounts is how many messages the archive holds, how many wait for
+// processing, and how many it found problems in.
 type ProcessingCounts struct {
+	// Captured leaves out messages whose deletion is pending.
+	Captured              int
 	NotProcessed          int
 	ProcessedWithProblems int
 	Unreadable            int
@@ -191,6 +205,9 @@ func (a *Archive) ProcessingCounts(ctx context.Context) (ProcessingCounts, error
 	// Report all counts from one snapshot.
 	err := sqlitedb.InTx(ctx, a.db.Reader, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*),COUNT(retry_at) FROM problem_item WHERE stage <> 'done' AND stage IN ('remove','unlink')").Scan(&counts.PendingDeletions, &counts.CleanupFailures); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, countCapturedQuery).Scan(&counts.Captured); err != nil {
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, countNotProcessedQuery).Scan(&counts.NotProcessed); err != nil {
@@ -450,6 +467,23 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		}
 	}
 	return insertProblems(ctx, tx, messageID, result.Problems)
+}
+
+// CountIndexedThrough counts the messages an index holds once it has reached
+// cursor: the processed ones up to it, without those that couldn't be read.
+func (a *Archive) CountIndexedThrough(ctx context.Context, cursor int64) (int64, error) {
+	var reached, unreadable int64
+	// One read transaction, so both counts come from one snapshot.
+	err := sqlitedb.InTx(ctx, a.db.Reader, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, countReachedQuery, cursor).Scan(&reached); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, countUnreadableReachedQuery, cursor).Scan(&unreadable)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count messages indexed through %d: %w", cursor, err)
+	}
+	return reached - unreadable, nil
 }
 
 func (a *Archive) CountAfter(ctx context.Context, cursor int64) (int64, error) {

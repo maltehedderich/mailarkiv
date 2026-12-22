@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -503,4 +506,139 @@ func TestRecoveryDuringDeletion(t *testing.T) {
 	}
 	next.assertNoFailures(t)
 	next.recovered(t).assertRecovery(t, 0, 0, 0)
+}
+
+func TestCheckNotRestoring(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := CheckNotRestoring(dataDir); err != nil {
+		t.Fatalf("CheckNotRestoring on a plain directory = %v, want nil", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, ".restore-in-progress"), []byte("unfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckNotRestoring(dataDir); !errors.Is(err, ErrRestoreInProgress) {
+		t.Fatalf("CheckNotRestoring with the marker = %v, want ErrRestoreInProgress", err)
+	}
+	if !strings.Contains(ErrRestoreInProgress.Error(), "unfinished restore") {
+		t.Errorf("the error %q doesn't name an unfinished restore", ErrRestoreInProgress)
+	}
+}
+
+// An unfinished restore refuses the start before anything is created in it.
+func TestCheckStorageRefusesAnUnfinishedRestore(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dataDir, ".restore-in-progress"), []byte("unfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckStorage(dataDir); !errors.Is(err, ErrRestoreInProgress) {
+		t.Fatalf("CheckStorage = %v, want ErrRestoreInProgress", err)
+	}
+	for _, name := range []string{"tmp", "blobs"} {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s/ exists after the refusal: %v", name, err)
+		}
+	}
+}
+
+// A backup can run beside a server that starts. Its snapshot and lock stay
+// while its lock is held, and a killed backup's files go at the next start.
+func TestRecoveryKeepsARunningBackupsFiles(t *testing.T) {
+	f := newFixture(t)
+	snapshot := f.seed(t, "tmp/backup-0123456789abcdef.db", []byte("snapshot"))
+	lockPath := f.seed(t, "tmp/backup-0123456789abcdef.lock", nil)
+	lock, err := os.Open(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	running := f.recovered(t)
+
+	for _, path := range []string{snapshot, lockPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("recovery removed a running backup's file: %v", err)
+		}
+	}
+	running.assertRecovery(t, 0, 0, 0)
+	running.assertNoFailures(t)
+
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := running.recovered(t)
+
+	stopped.assertTempEmpty(t)
+	stopped.assertRecovery(t, 2, 0, 0)
+	stopped.assertNoFailures(t)
+}
+
+type writerFunc func(p []byte) (int, error)
+
+func (write writerFunc) Write(p []byte) (int, error) { return write(p) }
+
+// A backup that is just starting may be waiting for the lock on the file that
+// recovery took for a leftover. It has to find that file gone.
+func TestRecoveryHoldsTheLockWhileItRemoves(t *testing.T) {
+	f := newFixture(t)
+	// A directory that isn't empty can't be removed. Recovery logs that
+	// before it goes on, which lets this test look at the lock.
+	f.seed(t, "tmp/backup-0123456789abcdef.db/file", nil)
+	lock, err := os.Open(f.seed(t, "tmp/backup-0123456789abcdef.lock", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	takeLock := func() error { return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) }
+	next := f.restarted(t)
+	var whileRemoving error
+	next.archive.logger = slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		whileRemoving = takeLock()
+		return len(p), nil
+	}), nil))
+
+	if err := next.archive.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	next.assertRecovery(t, 1, 1, 0)
+	if !errors.Is(whileRemoving, syscall.EWOULDBLOCK) {
+		t.Errorf("taking the lock while recovery removes = %v, want EWOULDBLOCK", whileRemoving)
+	}
+	if err := takeLock(); err != nil {
+		t.Errorf("taking the lock after recovery = %v, want nil", err)
+	}
+}
+
+func TestCheckBlobsUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	disk, blobs := filepath.Join(dir, "disk"), filepath.Join(dir, "blobs")
+	if err := errors.Join(os.Mkdir(disk, 0o700), os.Symlink(disk, blobs)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(blobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(disk, "new"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckBlobsUnchanged(blobs, before); err != nil {
+		t.Errorf("a new file in it gives %v, want nil", err)
+	}
+
+	if err := os.Rename(disk, disk+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckBlobsUnchanged(blobs, before); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a gone disk gives %v, want fs.ErrNotExist", err)
+	}
+	if err := os.Mkdir(disk, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckBlobsUnchanged(blobs, before); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("an empty mount point gives %v, want fs.ErrNotExist", err)
+	}
 }

@@ -2,6 +2,8 @@
 
 This page records how large an archive MailArkiv's search supports. The targets come from the Slice 3 spec: at 5,000,000 messages on a host with 4 cores and 8 GiB of memory, the 95th percentile search time stays under 1 s, a full rebuild finishes within 8 hours, and the search process allocates under 1 GiB. The supported size is the largest size tested that met all three.
 
+It also records how long an integrity check, a backup, and a restore take at that size. Each should finish within 4 hours on the same host.
+
 Unlike the [search engine benchmark](https://github.com/maltehedderich/mailarkiv/blob/f61d6a1/docs/research/search-benchmark/README.md) behind [ADR 0007](../../adr/0007-tantivy-search-process.md), this test runs MailArkiv's own code: the archive's import, processing in parse workers, the search module, and the release build of `mailarkiv-search`.
 
 ## Method
@@ -27,6 +29,14 @@ Unlike the [search engine benchmark](https://github.com/maltehedderich/mailarkiv
 A failure event, such as a search process crash or low disk space, stops the run, because its numbers wouldn't describe normal operation.
 
 `measure` appends a dated section below with the host, the versions, and the results.
+
+`mise run sizing:recovery` runs **`bin/sizing recovery`** on the archive that `mise run sizing` left in `.data/sizing`. One process does three steps, one after another, and times each:
+
+1. Check integrity, as the status screen starts it. It checks the catalog, looks for unreferenced originals, and reads every original.
+2. A backup to `.data/sizing-backup.tar`, on the same disk as the archive. The time includes flushing the file, as `mailarkiv backup` does before it reports success.
+3. A restore of that file into `.data/sizing-restored`, on the same disk. The time includes making every file durable.
+
+It reads its own `RssAnon` every 100 ms. The run stops without results if the check finds a problem or the backup omits an original. At the end it removes the backup and the restored copy and appends a dated section below.
 
 ## Runs
 

@@ -1,6 +1,6 @@
 # ADR 0014: Release a container image with calendar versions
 
-**Status:** Adopted, 2026-12-11 (amended 2026-12-13, 2026-12-19)
+**Status:** Adopted, 2026-12-11 (amended 2026-12-13, 2026-12-19, 2026-12-22)
 
 ## Context
 
@@ -28,14 +28,16 @@ MailArkiv had no release packages. Operators built it from source with mise, and
 
 1. `version` works out the next version from the git tags.
 2. `build` calls Docker's reusable workflow `docker/github-builder` `build.yml`, which builds each platform on its own runner in an isolated BuildKit, pushes the image to `ghcr.io/maltehedderich/mailarkiv` under its version only, and signs SLSA provenance and an SBOM.
-3. `test` pulls the pushed image by digest and runs `mise run image:test` on each platform.
-4. `publish` moves `latest` to that digest with `docker buildx imagetools create`, then `gh release create` makes the git tag on the built commit and the GitHub Release.
+3. `test` pulls the pushed image by digest and runs `mise run image:test` on each platform. It then copies both programs out of that image, starts them without a container to check the version and search, and packs them with `deploy/mailarkiv.service` into `mailarkiv-<version>-linux-<arch>.tar.gz`.
+4. `publish` writes a `compose.yaml` that names the release's image instead of `latest`, and stops if `deploy/compose.yaml` no longer has the line it replaces. It moves `latest` to the tested digest with `docker buildx imagetools create`, then `gh release create` makes the git tag on the built commit and the GitHub Release with both archives, the unit, and `compose.yaml`.
+
+**The Linux archives** hold the programs from the tested image, so an install without containers runs the same files. Both are static and need nothing else on the host.
 
 A concurrency group keeps two runs from picking the same version. If `test` fails, the version tag exists in GHCR, but there is no git tag, no release, and `latest` doesn't move. A rerun works out the same version and overwrites that tag.
 
 **The registry** is GHCR, pushed with the workflow's `GITHUB_TOKEN`, so no secret needs managing.
 
-**New dependencies,** all from Docker and pinned: the actions `docker/setup-buildx-action@v4`, `docker/build-push-action@v7`, and `docker/login-action@v4`, the reusable workflow `docker/github-builder@v1`, and the base image `gcr.io/distroless/static-debian13:nonroot`. Dependabot updates the `FROM` base images (`ubuntu:24.04` and distroless) and the GitHub Actions ([ADR 0016](0016-dependency-updates-with-dependabot.md)); the `mise` image enters through `COPY --from=` and stays manual.
+**New dependencies,** all from Docker and pinned: the actions `docker/setup-buildx-action@v4`, `docker/build-push-action@v7`, and `docker/login-action@v4`, the reusable workflow `docker/github-builder@v1`, and the base image `gcr.io/distroless/static-debian13:nonroot`. The archives pass from `test` to `publish` through GitHub's `actions/upload-artifact@v7` and `actions/download-artifact@v8`. Dependabot updates the `FROM` base images (`ubuntu:24.04` and distroless) and the GitHub Actions ([ADR 0016](0016-dependency-updates-with-dependabot.md)); the `mise` image enters through `COPY --from=` and stays manual.
 
 We rejected:
 
@@ -44,6 +46,7 @@ We rejected:
 - **Releasing on every push to `main`:** a release should be a decision. The button on `main` keeps it one click.
 - **github-builder alone:** it can't load an image into the runner's Docker, which the smoke test on pull requests needs. Both paths build the same `Dockerfile`.
 - **Semantic versions:** see Versions above.
+- **Building the programs again for the Linux archives:** it repeats the Go and Rust builds in each release, and the archive could differ from the tested image.
 
 ## Checks on 2026-12-11
 
@@ -55,9 +58,16 @@ We rejected:
 - The operator guide's steps ran as written on the arm64 image: `account create` and `key create` with `docker run`, then its `compose.yaml` with only the image and volume names changed. `GET /` answered 200, `account set-password` through `docker compose exec` worked while the server ran, sign-in with the new password answered 204, and `docker compose stop` ended the server with code 0.
 - On a data volume that held a file and belonged to root, `serve` exited with `startup failed` and cause `lock`, and `account create` refused with "Run this as the user that owns the data directory." An empty volume doesn't show this, because Docker gives it the image's owner at the first mount.
 
+## Checks on 2026-12-22
+
+- The latest releases were `actions/upload-artifact` v7.0.2 and `actions/download-artifact` v8.0.2.
+- The workflow's packaging steps ran on Docker Desktop (arm64) against an image built as `2026.12.99`, with the programs started in a plain `ubuntu:24.04` container as an ordinary user. Search was available within a second, SIGTERM ended the server with code 0, and the packed programs had the same SHA-256 as the image's.
+- The operator guide's install commands ran as written on that archive in a Debian container running systemd, apart from the download. The service started, search was available, `GET /` answered 200, and sign-in answered 204. The amd64 archive and the upload to a release run only in the release workflow.
+- The steps failed as intended with another expected version, without `mailarkiv-search`, and with a `deploy/compose.yaml` that already named a version.
+
 ## Consequences
 
-- Operators can run MailArkiv with Docker alone. Building from source still works as before.
+- Operators can run MailArkiv with Docker alone, or on systemd from the Linux archive without mise, Go, Rust, or `musl-gcc`. Building from source still works as before.
 - Each pull request spends two more runners on the image. With a warm cache, only changed stages rebuild.
 - The first published package on GHCR is private. Its visibility must be set to public once in the package settings.
 - The release's amd64 image is built and tested only in CI. On a Mac, `image:build` and `image:test` cover arm64.

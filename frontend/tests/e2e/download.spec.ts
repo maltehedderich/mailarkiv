@@ -30,7 +30,7 @@ const SECOND: MailFile = {
 const NOT_DOWNLOADED = "This message wasn't downloaded.";
 // Missing and damaged originals share the same recovery step.
 const NEXT_STEP =
-  "Import the same file again, if you still have it, to restore the original.";
+  "Import the original again, for example by extracting the file named by the hash from an older backup, or delete the message if it was deleted on purpose, such as during a backup.";
 const DAMAGED =
   "The stored file can't be read or does not match its content hash.";
 
@@ -108,11 +108,7 @@ test("a deleted file shows a toast and saves nothing", async ({ page }) => {
   await archive(page);
   await rm(blobPath(server, HASH));
 
-  await expectRefused(
-    page,
-    404,
-    "A download or repeat import found no stored file.",
-  );
+  await expectRefused(page, 404, "The message's stored file is gone.");
 });
 
 // A failure doesn't leave on a timer, and trying again replaces it.
@@ -154,9 +150,7 @@ test("a damaged file shows a toast and saves nothing, and the failure stays unti
   await expect(toast).toContainText("Downloading");
   release();
   // A distinct result proves the retry's UI update completed before Dismiss.
-  await expect(toast).toContainText(
-    "A download or repeat import found no stored file.",
-  );
+  await expect(toast).toContainText("The message's stored file is gone.");
   await expect(toast).not.toContainText(DAMAGED);
   await expect(toast).toHaveCount(1);
 

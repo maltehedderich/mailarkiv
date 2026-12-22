@@ -1,13 +1,13 @@
 # Operator guide
 
-This guide is for the person who runs MailArkiv on a server. It covers running the container image or building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
+This guide is for the person who runs MailArkiv on a server. It covers running the container image, installing a release without containers, building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
-MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. SMTP journaling, journal reports, archive-wide integrity verification, and built-in backup are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. It backs the archive up to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request. SMTP journaling and journal reports are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
 - Linux on amd64 or arm64.
-- Docker with Compose, to run the [container image](#run-the-container-image). To [build from source](#build-from-source) instead:
+- Docker with Compose, to run the [container image](#run-the-container-image), or systemd, to [install a release without containers](#install-a-release-without-containers). To [build from source](#build-from-source) instead:
   - `git` and [mise](https://mise.jdx.dev). mise installs Go, Rust, bun, and Node for the build.
   - `musl-gcc`, which builds the search program. On Debian or Ubuntu, run `sudo apt-get install musl-tools`.
 - A local filesystem for the archive that honors flush requests. See [Storage](#storage).
@@ -41,51 +41,53 @@ To store the key in a secret manager, Docker Swarm, Podman, or Kubernetes instea
 docker run --rm ghcr.io/maltehedderich/mailarkiv:2026.12.1 key create --stdout
 ```
 
-Then run the server with Compose. A `compose.yaml`:
-
-```yaml
-services:
-  mailarkiv:
-    image: ghcr.io/maltehedderich/mailarkiv:2026.12.1
-    environment:
-      MAILARKIV_KEY_FILE: /run/secrets/mailarkiv_key
-    ports:
-      - "127.0.0.1:8080:8080"
-    volumes:
-      - mailarkiv-data:/data
-    secrets:
-      - mailarkiv_key
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    restart: unless-stopped
-
-volumes:
-  mailarkiv-data:
-    external: true
-
-secrets:
-  mailarkiv_key:
-    file: /etc/mailarkiv/mailarkiv.key
-```
+Then download the release's `compose.yaml` to a directory of its own on the server. Its `image` line names that release. Replace `VERSION` with the version you run, and start the server from that directory:
 
 ```sh
+curl -fLO https://github.com/maltehedderich/mailarkiv/releases/download/VERSION/compose.yaml
 docker compose up -d
 docker compose logs mailarkiv
 ```
 
-- **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [built from source](#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](#https-and-the-reverse-proxy). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
+Releases up to `2026.12.2` have no `compose.yaml`. For those, copy [`deploy/compose.yaml`](../deploy/compose.yaml) from the repository and replace `latest` in its `image` line with the version.
+
+- **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [without a container](#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](#https-and-the-reverse-proxy). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
 - **The key:** `MAILARKIV_KEY_FILE` names the mounted secret path without replacing the image's default `serve` command. Docker Compose bind-mounts `file:` secrets read-only at `/run/secrets/<name>` and ignores `uid` and `mode` attributes on them, so `/etc/mailarkiv/mailarkiv.key` on the host must belong to user 65532 (mode `0600` or `0400`). Compose `environment:` secrets don't work with `read_only: true`. Back up `/etc/mailarkiv/mailarkiv.key` apart from `/data`.
 - **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to `/data` and needs no capabilities.
+- **Restarting:** Docker starts the server again after a crash, and collection carries on. After `docker compose stop` it stays stopped, also when Docker itself restarts. `docker kill` counts as a stop too. While the server can't start, Docker keeps trying, with waits that double up to a minute, and `docker compose logs mailarkiv` shows a `startup failed` line with its [cause](#startup) for each try.
 - **Accounts:** while the server runs, `docker compose exec mailarkiv mailarkiv account set-password --data-dir /data EMAIL` sets a password, and `account create` works the same way. See [Accounts and passwords](#accounts-and-passwords).
 - **Archive files:** `docker compose exec` also runs [an archive file import](#in-the-container), with the file in a mounted directory.
 - **Directories instead of volumes:** a host directory mounted at `/data` must belong to user 65532: `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/data`. With another owner, `serve` exits with `startup failed`, cause `lock`, and `permission denied` in `error`, because it can't create its lock file. `account create` refuses with "Run this as the user that owns the data directory."
 - **Stopping:** `docker compose stop` sends SIGTERM, and the server stops [as described below](#run-it-as-a-service) within Docker's 10 seconds.
 - **Upgrading:** change the version in `compose.yaml`, then run `docker compose pull` and `docker compose up -d`. A newer version can update the catalog's tables at its first start. An older version then refuses to start on that catalog, with `startup failed` and cause `catalog`, so going back to the old tag doesn't work after such an upgrade.
 
+## Install a release without containers
+
+Each release after `2026.12.2` has a Linux archive for amd64 and one for arm64 on its [release page](https://github.com/maltehedderich/mailarkiv/releases). It holds three files:
+
+- `mailarkiv`, the server, with the web interface inside it.
+- `mailarkiv-search`, the search program, which the server starts and supervises.
+- `mailarkiv.service`, the systemd unit.
+
+Both programs are static and are the same files as in that release's container image. Take `amd64` if `uname -m` prints `x86_64`, and `arm64` if it prints `aarch64`. Replace `VERSION` with the release:
+
+```sh
+curl -fLO https://github.com/maltehedderich/mailarkiv/releases/download/VERSION/mailarkiv-VERSION-linux-amd64.tar.gz
+tar -xzf mailarkiv-VERSION-linux-amd64.tar.gz
+cd mailarkiv-VERSION-linux-amd64
+sudo install -m 0755 mailarkiv mailarkiv-search /usr/local/bin/
+sudo install -m 0644 mailarkiv.service /etc/systemd/system/
+```
+
+Keep both programs in the same directory, because the server looks for `mailarkiv-search` only beside its own executable. Without it, the server still runs: capture, the list, previews, and downloads work, and search shows Unavailable with Search process didn't start.
+
+Then [set up the server](#set-up-the-server).
+
+**Upgrading:** run the same commands with the new version, then `sudo systemctl daemon-reload` and `sudo systemctl restart mailarkiv`. As with the container, an older version can refuse to start on a catalog that a newer one has updated.
+
 ## Build from source
 
-Build from source to run MailArkiv without containers:
+Build from source to run a version that has no Linux archive, or your own changes:
 
 ```sh
 git clone https://github.com/maltehedderich/mailarkiv.git
@@ -96,61 +98,36 @@ mise run setup
 mise run build
 ```
 
-`mise run build` stops with an install hint when `musl-gcc` is missing. It writes two static binaries:
-
-- `bin/mailarkiv`, the server, with the web interface inside it.
-- `bin/mailarkiv-search`, the search program, which the server starts and supervises.
-
-Copy both to the same directory on the server:
+`mise run build` stops with an install hint when `musl-gcc` is missing. It writes the two static programs, `bin/mailarkiv` and `bin/mailarkiv-search`. Install both and the unit:
 
 ```sh
 sudo install -m 0755 bin/mailarkiv bin/mailarkiv-search /usr/local/bin/
+sudo install -m 0644 deploy/mailarkiv.service /etc/systemd/system/
 ```
-
-The server looks for `mailarkiv-search` only beside its own executable. Without it, the server still runs: capture, the list, previews, and downloads work, and search shows Unavailable with Search process didn't start.
 
 ## Set up the server
 
-Run MailArkiv as its own user, which owns the data directory:
+Run MailArkiv as its own user, which owns the data directory and the directory of [the key](#the-key):
 
 ```sh
 sudo useradd --system --home-dir /var/lib/mailarkiv --shell /usr/sbin/nologin mailarkiv
-sudo install -d -o mailarkiv -g mailarkiv -m 0700 /var/lib/mailarkiv
+sudo install -d -o mailarkiv -g mailarkiv -m 0700 /var/lib/mailarkiv /etc/mailarkiv
 ```
 
-Create the first account as that user. The command asks for the password twice:
+As that user, create the first account and the key. The first command asks for the password twice:
 
 ```sh
 sudo -u mailarkiv mailarkiv account create --data-dir /var/lib/mailarkiv admin@example.test
+sudo -u mailarkiv mailarkiv key create --data-dir /var/lib/mailarkiv /etc/mailarkiv/mailarkiv.key
 ```
 
-Then start the server:
-
-```sh
-sudo -u mailarkiv mailarkiv serve --data-dir /var/lib/mailarkiv
-```
-
-It listens on `127.0.0.1:8080`, so nothing outside the server can reach it. Open `http://localhost:8080` on the server, or put a reverse proxy in front. To listen elsewhere, add `--listen ADDR`, such as `--listen 127.0.0.1:9000`.
+Create the key before the service starts: the service names it, and the server doesn't start when the file is missing. If you don't collect over IMAP, skip the key and [take it out of the service](#changing-the-service).
 
 `--data-dir` is required on every command. There's no default, so a wrong working directory can't start a second, empty archive.
 
 ### Run it as a service
 
-A systemd unit at `/etc/systemd/system/mailarkiv.service`:
-
-```ini
-[Unit]
-Description=MailArkiv
-After=network.target
-
-[Service]
-User=mailarkiv
-ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
+The systemd unit, [`mailarkiv.service`](../deploy/mailarkiv.service), was installed with the programs. Start it:
 
 ```sh
 sudo systemctl daemon-reload
@@ -158,7 +135,27 @@ sudo systemctl enable --now mailarkiv
 journalctl -u mailarkiv
 ```
 
+The server listens on `127.0.0.1:8080`, so nothing outside the host can reach it. Open `http://localhost:8080` on the server, or put a reverse proxy in front.
+
+- **Restarting:** systemd starts the server again 5 seconds after a crash or any other exit, and collection carries on. After `sudo systemctl stop mailarkiv` it stays stopped until you start it or the host boots. `sudo systemctl disable mailarkiv` keeps it from starting at boot.
+- **When it can't start:** systemd tries again every 5 seconds and doesn't give up. `journalctl -u mailarkiv` shows a `startup failed` line with its [cause](#startup) for each try. `status=217/USER` there means the `mailarkiv` user is missing, and `status=226/NAMESPACE` that `/var/lib/mailarkiv` is.
+- **What it can write:** the data directory and a private `/tmp`. The rest of the file system is read-only for the server, and home directories are hidden from it.
+
 On SIGTERM or SIGINT, the server gives requests in progress 5 seconds, then exits with code 0. Within the same 5 seconds it stops processing, indexing, the search process, and the parse workers. A batch that the index hadn't saved is sent again after the next start.
+
+### Changing the service
+
+Put changes in a drop-in, which stays when you install a newer unit. `sudo systemctl edit mailarkiv` opens one. To run without a key:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv
+```
+
+The empty `ExecStart=` clears the shipped line. To listen elsewhere, repeat the shipped line with `--listen ADDR` added, such as `--listen 127.0.0.1:9000`. For another data directory, change `--data-dir` and add a `ReadWritePaths=` line with its path.
+
+`sudo systemctl restart mailarkiv` applies the change.
 
 ### Startup
 
@@ -176,12 +173,13 @@ At each start, `serve`:
 
 If a step fails, the server exits with code 1 and logs `startup failed` with a `cause`:
 
-| `cause`   | What failed                                                                             |
-| --------- | --------------------------------------------------------------------------------------- |
-| `storage` | The data directory, `tmp/`, or `blobs/` can't be created, written, or read              |
-| `catalog` | The catalog can't be opened, or a newer version of MailArkiv wrote it                   |
-| `lock`    | Another server holds the lock on this data directory, or the lock file can't be created |
-| `port`    | The listen address is taken or not valid                                                |
+| `cause`   | What failed                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| `storage` | The data directory, `tmp/`, or `blobs/` can't be created, written, or read                              |
+| `catalog` | The catalog can't be opened, or a newer version of MailArkiv wrote it                                   |
+| `lock`    | Another server holds the lock on this data directory, or the lock file can't be created                 |
+| `port`    | The listen address is taken or not valid                                                                |
+| `key`     | The key file can't be used. `reason` says why: `missing`, `unreadable`, `invalid`, or `inside_data_dir` |
 
 Code 2 means the arguments were wrong, and the usage text follows.
 
@@ -209,24 +207,7 @@ Every account sees the whole archive. There are no roles.
 
 ## The key
 
-IMAP collection needs a key file outside the data directory. Create it as the user that runs MailArkiv, in a directory that user owns:
-
-```sh
-sudo install -d -o mailarkiv -g mailarkiv -m 0700 /etc/mailarkiv
-sudo -u mailarkiv mailarkiv key create --data-dir /var/lib/mailarkiv /etc/mailarkiv/mailarkiv.key
-```
-
-Then start the server with the key:
-
-```sh
-sudo -u mailarkiv mailarkiv serve --data-dir /var/lib/mailarkiv --key-file /etc/mailarkiv/mailarkiv.key
-```
-
-In the [systemd unit](#run-it-as-a-service), the line becomes:
-
-```ini
-ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv --key-file /etc/mailarkiv/mailarkiv.key
-```
+IMAP collection needs a key file outside the data directory. MailArkiv encrypts the saved IMAP passwords with it. The setup for [the container](#run-the-container-image) and for [a host](#set-up-the-server) creates the key before the server starts, and the shipped Compose file and systemd unit name it. To add a key to a service that runs without one, run the setup's `key create` step, remove the `ExecStart` lines from your drop-in, and restart the service.
 
 The key command refuses to overwrite an existing file and creates new files with mode 0600. To print a new key to standard output instead of writing a file—for example to paste into a secret store or pipe into a container secret—run `mailarkiv key create --stdout`. Keep the key readable only by the service user, and back it up separately from the archive. Anyone who can read both the key and the archive can read the saved IMAP passwords. Paths inside the data directory, including symbolic links into it, are refused; hard links into it are not detected.
 
@@ -234,7 +215,7 @@ You can also pass the key file path in `MAILARKIV_KEY_FILE` instead of `--key-fi
 
 Open **Sources → Add a source**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
 
-Without `--key-file` or `MAILARKIV_KEY_FILE`, Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
+Without `--key-file` or `MAILARKIV_KEY_FILE`, as after [taking the key out of the service](#changing-the-service), Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
 
 If the key is lost, every source's IMAP password must be saved again. To replace it, stop the server, create a key at a new path outside the data directory, and start with that path. Each source shows **Needs attention** until you save its password again. Archived messages remain available. There is no command to re-encrypt saved passwords under a new key.
 
@@ -409,7 +390,7 @@ An [export](#exports) is a ZIP file, so the command reads it like any other. Eac
 
 - **A plain tar isn't checked.** It has no checksum over its data, so changed bytes inside an entry are stored as they are, and a tar cut exactly between two entries reads as complete. Compare the file against a checksum from the old archiver, or ask it for a tar.gz or ZIP.
 - **Some tars are refused.** An empty tar, which holds nothing but its end marker, and a tar from before POSIX, without `ustar` in its header, are refused as not tar files.
-- **The server's status screen doesn't see the import.** Its failures print in the command's output only. An unreferenced original that the import then uses stays listed until the server's next restart.
+- **The server's status screen doesn't see the import.** Its failures print in the command's output only. An unreferenced, missing, or damaged original that the import then uses or restores stays listed until the next [integrity check](#check-integrity) or restart.
 - **A restored message waits for a restart.** When an import restores a missing or damaged original, the message is processed after the server's next start, not right away.
 - **No other metadata.** Folder layout, file names, `manifest.json`, and anything else an archiver adds aren't read.
 
@@ -533,7 +514,7 @@ Select rows in Messages, in search results, or on Processing problems, then pres
 - The selection belongs to one list or search in one tab, so selections on Messages, search results, and Processing problems stay separate. It lasts across pages, opening a message, other screens, and a reload. Clear, a changed search, selecting in another list, and signing out empty it. Exporting doesn't.
 - The file goes only to the session that started the export, once, and only if the browser asks for it within 60 seconds. MailArkiv writes the file as it sends it and keeps no copy.
 
-Before the download starts, MailArkiv checks that each selected original exists with its recorded size. If any doesn't, nothing downloads. The page names those messages with Stored original missing or Stored original damaged, and offers to export the others. Each failed original also shows on the status screen, as it does for a download.
+Before the download starts, MailArkiv checks that each selected original exists with its recorded size. If any doesn't, nothing downloads. The page names those messages with Missing original or Damaged original, and offers to export the others. Each failed original also shows on the status screen, as it does for a download.
 
 A notification follows the export on every screen, and after a reload, until you dismiss it:
 
@@ -829,7 +810,7 @@ The record is MailArkiv's own history, not tamper-proof storage. Anyone who can 
 
 The index lives in `<data-dir>/index/`, one directory per index. It holds the words of every message's subject, addresses, bodies, and attachment names, so it needs the same protection as the rest of the data directory. The server creates it readable only by its user.
 
-The archive stays the source of truth. Backups can skip `index/`, because the server builds a missing index at start.
+The archive stays the source of truth. [Backups](#backup-and-restore) leave `index/` out, because the server builds a missing index at start.
 
 ### The automatic build
 
@@ -898,7 +879,7 @@ The archive lives in the data directory. Keep the password key outside it:
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `catalog.db`, `catalog.db-wal`, `catalog.db-shm` | The catalog, in SQLite: accounts, sessions, messages, and each message's import history                 |
 | `blobs/ab/cd/<hash>`                             | Each original's exact bytes, named by the SHA-256 of those bytes. `sha256sum` on a file prints its name |
-| `tmp/`                                           | Imports in progress, from the browser and the import command. Recovery removes anything left here       |
+| `tmp/`                                           | Imports in progress, and a running backup's catalog copy. Recovery removes anything left here           |
 | `index/`                                         | The search index. Delete it only with the server stopped. See [The search index](#the-search-index)     |
 | `lock`                                           | Held by the running server                                                                              |
 
@@ -906,22 +887,237 @@ Only the owning user can read the directory and its files.
 
 Keep the whole data directory on one local filesystem that honors flush requests. A network filesystem, a disk cache that drops flushes, or a mount option that skips them can lose a confirmed import in a power loss. Don't mount `tmp/` or `blobs/` separately: a finished import moves its file from `tmp/` into `blobs/`, and that move only works within one filesystem.
 
-MailArkiv has no built-in backup yet. If you copy the data directory yourself, stop the server first and copy the whole directory, so the catalog and the originals match. You can leave out `index/`: the server builds a new one at start.
+Back the archive up with [`mailarkiv backup`](#backup-and-restore). It runs beside the server and copies the catalog and the originals so they match.
+
+## Backup and restore
+
+`mailarkiv backup` writes the whole archive to one tar file while the server keeps running: every original the catalog lists, checked against its hash, and a copy of the catalog. `mailarkiv restore` unpacks such a file into a new or empty data directory and checks every byte before the directory can be used. [ADR 0018](adr/0018-backup-archive-format.md) describes the format.
+
+A backup leaves out:
+
+- **The search index.** A restored server builds a new one at its start, and search answers once it's built.
+- **Sessions and sign-in lockouts.** Everyone signs in again after a restore.
+- **The IMAP password key.** Back up the key file apart from the archive backups, and keep the two apart: anyone who holds both can read the saved IMAP passwords. Without the key, a restored archive collects nothing until each source's password is saved again.
+
+Backup and restore haven't been timed at 5,000,000 messages yet.
+
+MailArkiv doesn't compress or encrypt backups. Pipe `--stdout` through tools you trust, and encrypt the disks that hold backups if you need that.
+
+### Backing up
+
+Run it as the user that owns the data directory, as for [the account commands](#accounts-and-passwords):
+
+```sh
+sudo -u mailarkiv mailarkiv backup --data-dir /var/lib/mailarkiv --output /srv/backup/mailarkiv-2026-12-21.tar
+```
+
+- **`--output PATH`:** a new file, created with mode 0600. An existing path, even a dangling symbolic link, is refused, and so is a path inside the data directory.
+- **`--stdout`:** writes the backup to standard output, for a pipe. The report goes to standard error.
+
+```sh
+sudo -u mailarkiv mailarkiv backup --data-dir /var/lib/mailarkiv --stdout | zstd > /srv/backup/mailarkiv.tar.zst
+sudo -u mailarkiv mailarkiv backup --data-dir /var/lib/mailarkiv --stdout | age -r age1... > /srv/backup/mailarkiv.tar.age
+sudo -u mailarkiv mailarkiv backup --data-dir /var/lib/mailarkiv --stdout | ssh backup@backuphost 'cat > mailarkiv.tar'
+```
+
+In the container, run it in the server's container with `--stdout`. `-T` keeps Compose from adding a terminal, which would change the bytes:
+
+```sh
+docker compose exec -T mailarkiv mailarkiv backup --data-dir /data --stdout > /srv/backup/mailarkiv.tar
+```
+
+The backup reads a copy of the catalog taken at its start, which it keeps in `tmp/` until it ends. The server keeps importing, collecting, and deleting meanwhile, and what it stores after that start isn't in the backup. Leave room in the data directory for the copy: about the size of `catalog.db`.
+
+### The report
+
+```text
+Messages in catalog: 1200
+Originals backed up: 1198
+Originals omitted:   2
+Bytes written:       9842176 (9.8 MB)
+Time taken:          1.4s
+
+Omitted originals (showing 2 of 2):
+  message 42: deleted during backup
+  message 91: damaged
+```
+
+An original is omitted when it can't be backed up as it was captured:
+
+- **missing:** its file is gone.
+- **damaged:** its bytes no longer match their hash, or it can't be read.
+- **deleted during backup:** someone deleted the message after the backup's start.
+
+If `blobs/` itself is gone, as when its disk drops out, the backup stops instead of omitting every original.
+
+The list shows the first 1,000, then `... and <N> more omitted originals.` A restored archive still lists the message of an omitted original, without the original.
+
+Every 10 seconds, standard error gets a progress line: `So far: 600 of 1200 originals backed up, 0 omitted (4.9 MB).`
+
+### Exit codes
+
+| Code | Meaning                                                                                |
+| ---- | -------------------------------------------------------------------------------------- |
+| 0    | The backup finished, with every original.                                              |
+| 3    | The backup finished and restores, but it omitted originals. Review the list.           |
+| 1    | Refused before writing, or stopped: there's no usable backup. Standard error says why. |
+| 2    | Wrong arguments. Standard error shows the usage.                                       |
+
+A script keeps the file on 0 and 3, and alerts someone on 3. The time in the name gives each run its own file, so a failed run never removes an earlier backup:
+
+```sh
+#!/bin/sh
+out=/srv/backup/mailarkiv-$(date +%F-%H%M%S).tar
+sudo -u mailarkiv mailarkiv backup --data-dir /var/lib/mailarkiv --output "$out"
+case $? in
+  0) ;;
+  3) echo "MailArkiv backup omitted originals; see the report" >&2; exit 3 ;;
+  *) rm -f "$out"; exit 1 ;;
+esac
+```
+
+Run from a systemd timer, exit 3 marks the service failed, which is right if your monitoring watches failed units: someone should read the omitted list. `SuccessExitStatus=3` would hide it.
+
+A backup stopped by a full disk, a closed pipe, Ctrl-C, SIGTERM, or a crash lacks its last entry, and restore refuses it. A finished backup ends with `backup-complete.json`:
+
+```sh
+tar -tf mailarkiv.tar | tail -1
+```
+
+Each original sits at `blobs/ab/cd/<hash>`, so `tar` extracts one without MailArkiv:
+
+```sh
+tar -xf mailarkiv.tar blobs/3a/c4/3ac4574181e9b8c40ad98316a789b9ec793d71ab1dae368f393fa2e325f1c9f8
+```
+
+### Restoring
+
+Restore into a directory that doesn't exist yet, or an empty one, as the user that will run the server. It never replaces an archive: a directory that holds anything is refused.
+
+```sh
+sudo install -d -o mailarkiv -g mailarkiv -m 0700 /var/lib/mailarkiv-restored
+sudo -u mailarkiv mailarkiv restore --data-dir /var/lib/mailarkiv-restored --input /srv/backup/mailarkiv-2026-12-21.tar
+zstd -dc /srv/backup/mailarkiv.tar.zst | sudo -u mailarkiv mailarkiv restore --data-dir /var/lib/mailarkiv-restored --stdin
+```
+
+Into a new container volume, which starts empty and belongs to user 65532. Replace `VERSION` with the release you run. Releases up to `2026.12.2` have no backup or restore command:
+
+```sh
+docker volume create mailarkiv-restored
+docker run --rm -i -v mailarkiv-restored:/data \
+  ghcr.io/maltehedderich/mailarkiv:VERSION restore --data-dir /data --stdin < /srv/backup/mailarkiv.tar
+```
+
+Then start the server on it, with the key. In `compose.yaml`, name the new volume. On a host, move the restored directory to the path the service uses:
+
+```sh
+sudo systemctl stop mailarkiv
+sudo mv /var/lib/mailarkiv /var/lib/mailarkiv-old
+sudo mv /var/lib/mailarkiv-restored /var/lib/mailarkiv
+sudo systemctl start mailarkiv
+```
+
+On a new host there is no old directory to move. Restore's report:
+
+```text
+Messages in catalog: 1200
+Originals restored:  1198
+Originals omitted:   2
+Bytes written:       9812400 (9.8 MB)
+Time taken:          1.8s
+
+This backup omitted 2 originals. Start MailArkiv and run Check integrity on the Status screen to review them.
+```
+
+Restore exits 0 when it finished, 1 when it refused or stopped, and 2 on wrong arguments. It refuses before it creates or changes the directory when the input isn't a MailArkiv backup (a compressed file needs decompressing first) or comes from a newer MailArkiv. A backup that is cut short or changed stops the restore partway.
+
+Restore into the same MailArkiv version as the backup, or a newer one. A backup from a newer version restores, but an older server then refuses to start on it, with `startup failed` and cause `catalog`.
+
+### After a restore
+
+Run [Check integrity](#check-integrity) once the server is up. It lists each message whose original the backup omitted, by ID.
+
+The restored archive holds what the catalog held at the backup's start:
+
+- Messages captured after the backup aren't there. Collection resumes from the backup's position, so mail still in the mailboxes comes back at the next sync. Re-import uploads and archive files from that time.
+- Messages deleted after the backup are back. Delete them again.
+- Passwords are the ones the accounts had at the backup. Passwords set since then don't work.
+- Older backups keep deleted messages until your rotation removes them.
+
+### An unfinished restore
+
+Restore writes `.restore-in-progress` into the directory before anything else and removes it last. If a restore stops for any reason, including a crash or a power loss, the marker stays, and `serve`, `account`, `import`, and `backup` refuse the directory with "That data directory holds an unfinished restore. Remove it and restore again." `serve` logs `startup failed` with cause `storage`.
+
+Don't remove only the marker: the directory may lack originals or the catalog. Remove the directory, or empty the volume, and run the restore again.
+
+### A restore drill
+
+Test your backups now and then by restoring one into a scratch directory and starting a second server on another port, without the key, so it collects nothing:
+
+```sh
+sudo -u mailarkiv mailarkiv restore --data-dir /srv/drill --input /srv/backup/mailarkiv-2026-12-21.tar
+sudo -u mailarkiv mailarkiv serve --data-dir /srv/drill --listen 127.0.0.1:8081
+```
+
+Sign in with an SSH tunnel to port 8081, check the message count and a search, and run [Check integrity](#check-integrity). Then stop the server and remove `/srv/drill`. In containers, restore into a scratch volume and run it with `-p 127.0.0.1:8081:8080` and no key secret.
 
 ## Recovery
 
 At each start, before it accepts imports, the server:
 
-- Removes leftover files in `tmp/` from imports that never finished. An import command running at that moment loses the file of its entry in progress and stops, and running it again stores that entry.
+- Removes leftover files in `tmp/` from imports that never finished. An import command running at that moment loses the file of its entry in progress and stops, and running it again stores that entry. A running backup's catalog copy stays; one a killed backup left goes.
 - Finds unreferenced originals: stored files with no catalog entry, usually left by a crash between storing the file and writing its catalog entry.
 
-Recovery never deletes a stored original. The status screen lists each unreferenced original by hash and size. Importing the same file again puts it back in the list and uses the stored copy.
+Recovery never deletes a stored original. The status screen lists each unreferenced original by hash and size. It needs no action. Importing the same file again uses the stored copy.
 
 Only a [deletion's](#deleting-messages) cleanup removes an original. While that cleanup is pending, recovery doesn't list the original as unreferenced, and the deleted message is never reported as missing or damaged. Recovery resumes unfinished cleanup at each start.
 
+## Check integrity
+
+On the status screen, under **Integrity**, press **Check integrity**. MailArkiv then:
+
+- Checks that the catalog is consistent in itself.
+- Looks for unreferenced originals: files under `blobs/` that no message uses.
+- Reads the original of every message and compares its bytes with its hash.
+
+The check changes nothing. It runs in the background, one at a time, so you can leave the page, and capture, search, and downloads go on. The screen shows how many originals it has checked. It reads every original once, so its duration depends on the archive's size and the disk. It hasn't been timed at 5,000,000 messages yet. Mail that arrives or is deleted during the check causes no findings.
+
+Run it after a [restore](#restoring), after a disk or filesystem problem, and now and then while you still have a good backup.
+
+What it finds joins **Problems** on the status screen:
+
+| Finding               | What it means                                                           | Next step                                                                                              |
+| --------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Missing original      | The message's stored file is gone                                       | Import the original again, or delete the message if it was deleted on purpose, such as during a backup |
+| Damaged original      | The stored file can't be read, or its bytes don't match its hash        | The same as for a missing original                                                                     |
+| Unreferenced original | A stored file that no message uses, usually left by a crash             | None. Importing the same file again uses it                                                            |
+| Catalog damaged       | The catalog can't be read in full, or its entries contradict each other | Stop the server and [restore](#restoring) the latest backup                                            |
+
+A missing or damaged original shows its message's ID, capture date, size, and hash. The ID opens the message, with **Delete** and **History**. To get the original from an older backup, extract the file named by the hash and import it. For the hash `38f912ff…`, the file is under `blobs/38/f9/`:
+
+```sh
+tar -xf /srv/backup/mailarkiv-2026-12-21.tar --wildcards 'blobs/38/f9/38f912ff*'
+```
+
+The results stay until the next check finishes or the server restarts, and the log keeps them. If a damaged catalog keeps a check from reading some originals, the earlier findings about them stay. Deleting the message, or importing its original again in the browser, takes a finding off at once. The screen lists the first 100 findings and counts all of them. The log lists the first 1,000 of each check.
+
+If the check can't read the catalog, `blobs/`, or a directory in it, it stops and says why. Earlier findings then stay:
+
+- `MailArkiv isn't allowed to read all of the stored originals.` Fix the permissions on the storage location.
+- `The folder with the stored originals is missing or isn't a folder.` Check that the storage location is mounted.
+- `Reading the catalog or the stored originals failed.` Check the disk and the server log, then check again.
+
 ## Status screen and log
 
-The status screen shows the latest start, what recovery found, unreferenced originals, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
+The status screen shows the latest start, what recovery and the latest [integrity check](#check-integrity) found, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
+
+It opens with three counts under **Archive**:
+
+- **Captured:** the messages in the archive. A deleted message leaves this count at once, even while its cleanup is pending.
+- **Indexed:** the messages search can find. During a rebuild it counts what the old index holds, because searches still use that one, and during the first build it grows with the index being built. It reads Unknown while search is Unavailable or Needs rebuild.
+- **Couldn't be read:** the messages [processing](#processing) couldn't read. Search never finds them.
+
+Once nothing waits to be processed or indexed, Indexed and Couldn't be read add up to Captured.
 
 Its **Search** section shows:
 
@@ -930,9 +1126,9 @@ Its **Search** section shows:
 - How many messages wait to be indexed, and how many times the search process restarted since the server started.
 - **Rebuild index**, unless search is Unavailable, a rebuild is running, or the first index is still being built.
 
-Its **Processing** section counts messages Not processed yet, Processed with problems, and Couldn't be read. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
+Its **Processing** section counts messages Not processed yet and Processed with problems. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
 
-The problem count adds each failure, unreferenced original, and source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
+The problem count adds each failure, each missing, damaged, or unreferenced original, a damaged catalog, and each source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. A message whose original is missing or damaged counts once, however often that was noticed. Above 999, the count beside Status reads `999+`, and the status screen has the exact totals. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
 
 The log is JSON lines on stderr, one object per event, with `time`, `level`, and `msg`. Failures have `"msg":"failure"` and a `category`:
 
@@ -941,11 +1137,22 @@ The log is JSON lines on stderr, one object per event, with `time`, `level`, and
 | `storage_full`            | Free disk space, then import the file again                                                       |
 | `storage_write_failed`    | Fix the storage location, such as its permissions, then import the file again                     |
 | `catalog_write_failed`    | Import the same file again. If this repeats, check the rest of the log                            |
-| `stored_original_missing` | Import the same file again, if you still have it, to restore the original                         |
-| `stored_original_damaged` | Import the same file again, if you still have it, to restore the original                         |
+| `stored_original_missing` | Import the original again, or delete the message. See [Check integrity](#check-integrity)         |
+| `stored_original_damaged` | Import the original again, or delete the message. See [Check integrity](#check-integrity)         |
 | `temp_file_not_removed`   | Check the permissions on `tmp/`. The file is harmless, and recovery tries again at the next start |
 
 Where they apply, entries carry `message_id` and `content_hash`. Recovery logs `recovery finished` with its counts and `duration_ms`, and one `unreferenced original` line for each.
+
+An integrity check logs:
+
+| `level`       | `msg`                      | Fields                                                                                                                                                    | When                                                                         |
+| ------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| INFO          | `integrity check started`  | `total`                                                                                                                                                   | Someone started a check                                                      |
+| INFO          | `integrity check finished` | `missing_original`, `damaged_original`, `unreferenced_original`, `catalog_damaged`, `duration_ms`, and `omitted_findings` when there were more than 1,000 | It ended, with exact counts                                                  |
+| ERROR or WARN | `integrity finding`        | `category`. For an original also `content_hash` and `size`, and for a message's original `message_id` and `captured_at`                                   | Once for each of the first 1,000 findings. WARN for an unreferenced original |
+| ERROR         | `integrity check stopped`  | `cause`: `permission_denied`, `storage_unreadable`, or `storage_error`                                                                                    | It couldn't read the catalog or the stored originals                         |
+
+A check that a shutdown cuts short logs no end and reports nothing.
 
 Search and index failures have `"msg":"search failure"`, a `category`, and the internal IDs and closed causes in the third column. Each repeat logs its own line.
 
@@ -1025,9 +1232,8 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 
 ## What this version doesn't promise
 
-- **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught when someone downloads it, not prevented.
+- **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught by a download or an [integrity check](#check-integrity), not prevented.
 - **No encryption of archived mail by MailArkiv.** Originals are plain files and the catalog is a plain SQLite database. Only saved IMAP passwords are encrypted with the separate key. Use disk encryption if you need it.
-- **No built-in backup yet.**
 - **No trash, undo, or retention rules.** [Deletion](#deleting-messages) is permanent and only on request: one message from its own view, or a selection on Processing problems. It doesn't erase backups, earlier downloads and exports, source mailboxes, or disk blocks.
 - **No splitting of mbox files.** An mbox file is stored as one message.
 - **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.

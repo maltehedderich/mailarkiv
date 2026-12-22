@@ -1,16 +1,15 @@
 <script lang="ts">
   import { invalidateAll } from "$app/navigation";
-  import { page } from "$app/state";
 
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import FullHash from "#lib/components/FullHash.svelte";
+  import IntegrityStatus from "#lib/components/IntegrityStatus.svelte";
   import RebuildConfirm from "#lib/components/RebuildConfirm.svelte";
   import SearchStatus from "#lib/components/SearchStatus.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatBytes } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
-  import { historyHref } from "#lib/history.js";
   import { problemTone } from "#lib/sources/describe.js";
   import { CATEGORY_WORDS } from "#lib/sources/words.js";
   import {
@@ -20,16 +19,17 @@
     UNREFERENCED_NEXT_STEP,
   } from "#lib/status/categories.js";
   import { detailFacts } from "#lib/status/detail.js";
-  import { groupFailures } from "#lib/status/groups.js";
+  import { groupCount, groupFailures } from "#lib/status/groups.js";
+  import { findingsNote } from "#lib/status/integrity.js";
   import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
 
   let { data }: PageProps = $props();
 
-  // This screen states what the server recorded. Its one action, a rebuild,
-  // changes only the search index, never the archive. It never sums the
-  // facts up as healthy.
+  // This screen states what the server recorded. Its two actions never change
+  // the archive: a rebuild changes only the search index, and an integrity
+  // check only reads. It never sums the facts up as healthy.
 
   const loaded = $derived(
     data.session.kind === "ok" && data.status.kind === "ok",
@@ -67,24 +67,49 @@
     {#if data.session.kind === "ok" && data.status.kind === "ok"}
       {@const {
         startedAt,
+        archive,
         processing,
         search,
+        integrity,
         recovery,
         unreferenced,
+        unreferencedTotal,
         failures,
         sources,
       } = data.status.value}
       {@const groups = groupFailures(failures)}
-      <!-- What the Status item counts comes first, because that count is why
+      {@const leftOut = findingsNote(data.status.value)}
+      <!-- Three counts to compare, and no verdict on them. -->
+      <section aria-labelledby="archive">
+        <h2 id="archive">Archive</h2>
+        <div class="content">
+          <dl class="facts">
+            <div>
+              <dt>Captured</dt>
+              <dd>{formatCount(archive.captured)}</dd>
+            </div>
+            <div>
+              <dt>Indexed</dt>
+              <dd>
+                {archive.indexed === null
+                  ? "Unknown"
+                  : formatCount(archive.indexed)}
+              </dd>
+            </div>
+            <div>
+              <dt>Couldn't be read</dt>
+              <dd>{formatCount(archive.unreadable)}</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <!-- What the Status item counts comes next, because that count is why
            most people open this screen. -->
       <section aria-labelledby="problems">
         <h2 id="problems">Problems</h2>
         <div class="content">
-          {#if groups.length === 0 && unreferenced.length === 0 && sources.length === 0}
-            <p class="value">
-              No failures and no unreferenced originals since the latest start.
-            </p>
-          {:else}
+          {#if groups.length > 0 || unreferencedTotal > 0 || sources.length > 0}
             <ul class="groups">
               <!-- A source's problem lasts until a sync clears it, so these
                    come before what happened since the start. The name links
@@ -120,30 +145,27 @@
               {/each}
               {#each groups as group (group.key)}
                 {@const words = CATEGORIES[group.category]}
+                {@const count = groupCount(group, data.status.value)}
                 <li class="group">
                   <h3 class="state">
                     <span class="dot" class:warn={group.restored}></span>
                     <span class="name">
                       {words.name}{group.restored ? ", restored" : ""}
                     </span>
-                    {#if group.count > 1}
-                      <span class="count">
-                        {formatCount(group.count)} times
-                      </span>
+                    {#if count !== null}
+                      <span class="count">{count}</span>
                     {/if}
                   </h3>
                   <p class="what">{words.meaning}</p>
                   <p class="next">
                     {group.restored ? RESTORED_NOTE : words.nextStep}
                   </p>
-                  <!-- A failure that names a message links to its history,
-                       which has the file name and the full hash. A hash that
-                       names nothing else shows in full. -->
+                  <!-- A failure that names a message links to the message
+                       view, which has Delete and History. The hash names the
+                       original's file, so it shows in full. -->
                   <ol class="events">
                     {#each group.events as event, index (index)}
-                      {@const full =
-                        event.messageId === null && event.contentHash !== null}
-                      <li class:full>
+                      <li class:full={event.contentHash !== null}>
                         <p class="when">
                           <time datetime={event.at}>
                             {formatTime(event.at)}
@@ -171,21 +193,22 @@
                             </span>
                           {/if}
                           {#if event.messageId !== null}
-                            <!-- The short hash has a fixed width, so it goes
-                                 first and the links line up. -->
-                            {#if event.contentHash !== null}
-                              <span class="hash">
-                                <span class="visually-hidden">
-                                  {"Hash "}
-                                </span>{event.contentHash.slice(0, 8)}
-                              </span>
-                            {/if}
-                            <a href={historyHref(page.url, event.messageId)}>
+                            <a href="/?open={event.messageId}">
                               Message {event.messageId}
                             </a>
                           {/if}
+                          {#if event.capturedAt !== null}
+                            <span>
+                              Captured <time datetime={event.capturedAt}>
+                                {formatTime(event.capturedAt)}
+                              </time>
+                            </span>
+                          {/if}
+                          {#if event.size !== null}
+                            <span>{formatBytes(event.size)}</span>
+                          {/if}
                         </p>
-                        {#if full && event.contentHash !== null}
+                        {#if event.contentHash !== null}
                           <FullHash hash={event.contentHash} />
                         {/if}
                       </li>
@@ -193,18 +216,18 @@
                   </ol>
                 </li>
               {/each}
-              {#if unreferenced.length > 0}
+              {#if unreferencedTotal > 0}
                 <li class="group">
                   <h3 class="state">
                     <span class="dot warn"></span>
                     <span class="name">
-                      {unreferenced.length === 1
+                      {unreferencedTotal === 1
                         ? "Unreferenced original"
                         : "Unreferenced originals"}
                     </span>
-                    {#if unreferenced.length > 1}
+                    {#if unreferencedTotal > 1}
                       <span class="count">
-                        {formatCount(unreferenced.length)}
+                        {formatCount(unreferencedTotal)}
                       </span>
                     {/if}
                   </h3>
@@ -221,7 +244,21 @@
                 </li>
               {/if}
             </ul>
+          {:else if leftOut === null}
+            <p class="value">
+              No failures and no unreferenced originals since the latest start.
+            </p>
           {/if}
+          {#if leftOut !== null}
+            <p class="note">{leftOut}</p>
+          {/if}
+        </div>
+      </section>
+
+      <section aria-labelledby="integrity">
+        <h2 id="integrity">Integrity</h2>
+        <div class="content">
+          <IntegrityStatus check={integrity} />
         </div>
       </section>
 
@@ -246,10 +283,6 @@
               <dt>Processed with problems</dt>
               <dd>{formatCount(processing.processedWithProblems)}</dd>
             </div>
-            <div>
-              <dt>Couldn't be read</dt>
-              <dd>{formatCount(processing.unreadable)}</dd>
-            </div>
           </dl>
           {#if processing.pendingDeletions}<p role="status">
               {formatCount(processing.pendingDeletions)} pending deletion{processing.pendingDeletions ===
@@ -262,7 +295,7 @@
                 Check storage permissions. Cleanup retries automatically.{:else}Check
                 search and indexing if progress stops.{/if}
             </p>{/if}
-          {#if processing.processedWithProblems > 0 || processing.unreadable > 0}
+          {#if processing.processedWithProblems > 0 || archive.unreadable > 0}
             <p><a href="/problems">Processing problems</a></p>
           {/if}
         </div>
@@ -328,6 +361,7 @@
   section {
     display: grid;
     grid-template-columns: 200px minmax(0, 1fr);
+    align-items: baseline;
     gap: var(--space-8) var(--space-16);
     padding: var(--space-16) 0;
   }
@@ -479,11 +513,6 @@
     max-width: 100%;
     color: var(--text-1);
     font-weight: var(--weight-medium);
-  }
-
-  .hash {
-    font-family: var(--font-mono);
-    font-variant-ligatures: none;
   }
 
   .when {

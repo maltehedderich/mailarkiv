@@ -162,16 +162,22 @@ func TestHighestProcessedSeqWhenEmpty(t *testing.T) {
 
 // Each recorded result reads the highest processed_seq, so the read must use
 // the index. Reading every row took 2.4 s per message at 5,000,000 messages.
+// The status screen's counts must not look up a row for every message either.
 func TestProcessedSeqQueriesReadTheIndex(t *testing.T) {
 	f := newFixture(t)
 	for _, query := range []struct {
 		name string
 		sql  string
 		args []any
+		// want is part of the plan line that reads the right index.
+		want string
 	}{
-		{"highest processed_seq", highestProcessedSeqQuery, nil},
-		{"mark processed", markProcessedQuery, []any{Processed.name, 0, 1}},
-		{"count not processed", countNotProcessedQuery, nil},
+		{"highest processed_seq", highestProcessedSeqQuery, nil, "INDEX message_by_processed_seq"},
+		{"mark processed", markProcessedQuery, []any{Processed.name, 0, 1}, "SEARCH processing_counter USING INTEGER PRIMARY KEY"},
+		{"count not processed", countNotProcessedQuery, nil, "INDEX message_not_processed"},
+		{"count captured", countCapturedQuery, nil, "COVERING INDEX"},
+		{"count reached", countReachedQuery, []any{1}, "COVERING INDEX message_by_processed_seq"},
+		{"count unreadable reached", countUnreadableReachedQuery, []any{1}, "INDEX message_with_problems"},
 	} {
 		rows, err := f.db.Writer.Query("EXPLAIN QUERY PLAN "+query.sql, query.args...)
 		if err != nil {
@@ -189,19 +195,29 @@ func TestProcessedSeqQueriesReadTheIndex(t *testing.T) {
 		if err := rows.Close(); err != nil {
 			t.Fatal(err)
 		}
-		usesIndex := slices.ContainsFunc(plan, func(line string) bool {
-			switch query.sql {
-			case markProcessedQuery:
-				return strings.Contains(line, "SEARCH processing_counter USING INTEGER PRIMARY KEY")
-			case countNotProcessedQuery:
-				return strings.Contains(line, "INDEX message_not_processed")
-			default:
-				return strings.Contains(line, "INDEX message_by_processed_seq")
-			}
-		})
+		usesIndex := slices.ContainsFunc(plan, func(line string) bool { return strings.Contains(line, query.want) })
 		readsEveryRow := slices.Contains(plan, "SCAN message") || slices.Contains(plan, "SEARCH message")
 		if !usesIndex || readsEveryRow {
-			t.Errorf("%s plans %q, want message_by_processed_seq and no read of every row", query.name, plan)
+			t.Errorf("%s plans %q, want %q and no read of every row", query.name, plan, query.want)
+		}
+	}
+}
+
+// The count is the processed messages up to the cursor without the ones that
+// couldn't be read, which the index holds no document for.
+func TestCountIndexedThrough(t *testing.T) {
+	f := newFixture(t)
+	f.importNew(t, "waiting")
+	read := ProcessingResult{State: Processed, ListDate: testNow, Summary: &Summary{}}
+	for i, result := range []ProcessingResult{
+		unreadableAt(testNow), readSummary(testNow), read, unreadableAt(testNow), read,
+	} {
+		f.record(t, f.importNew(t, fmt.Sprint(i)), result)
+	}
+
+	for cursor, want := range map[int64]int64{0: 0, 1: 0, 2: 1, 3: 2, 4: 2, 5: 3, 99: 3} {
+		if got, err := f.archive.CountIndexedThrough(t.Context(), cursor); err != nil || got != want {
+			t.Errorf("CountIndexedThrough(%d) = %d, %v; want %d", cursor, got, err, want)
 		}
 	}
 }
@@ -516,9 +532,22 @@ func TestProcessingCounts(t *testing.T) {
 	f.record(t, ids[6], readSummary(testNow))
 
 	counts, err := f.archive.ProcessingCounts(context.Background())
-	want := ProcessingCounts{NotProcessed: 2, ProcessedWithProblems: 3, Unreadable: 1}
+	want := ProcessingCounts{Captured: 7, NotProcessed: 2, ProcessedWithProblems: 3, Unreadable: 1}
 	if err != nil || counts != want {
 		t.Errorf("ProcessingCounts = %+v, %v; want %+v", counts, err, want)
+	}
+
+	// A deleted message leaves the count at once, while its cleanup waits.
+	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.archive.DeleteMessage(t.Context(), "delete", 1, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	counts, err = f.archive.ProcessingCounts(t.Context())
+	want = ProcessingCounts{Captured: 6, NotProcessed: 1, ProcessedWithProblems: 3, Unreadable: 1, PendingDeletions: 1}
+	if err != nil || counts != want {
+		t.Errorf("with a deletion pending, ProcessingCounts = %+v, %v; want %+v", counts, err, want)
 	}
 }
 

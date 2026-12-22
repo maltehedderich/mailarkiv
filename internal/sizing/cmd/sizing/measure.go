@@ -51,6 +51,7 @@ const (
 	targetMemory  = 1 << 30
 )
 
+// measureOptions configure measure and measureRecovery.
 type measureOptions struct {
 	dataDir string
 	results string
@@ -230,7 +231,7 @@ func measure(ctx context.Context, o measureOptions) error {
 		return err
 	}
 	result.memoryPeaks = memory.peaks()
-	if err := appendResults(o.results, result); err != nil {
+	if err := appendSection(o.results, measureSection(result)); err != nil {
 		return err
 	}
 	fmt.Fprintf(o.out, "Appended the results to %s\n", o.results)
@@ -663,8 +664,8 @@ func hostDescription() string {
 	return description
 }
 
-// appendResults appends one dated section to the results file.
-func appendResults(path string, f findings) error {
+// measureSection is the dated section a measure run appends.
+func measureSection(f findings) string {
 	var b strings.Builder
 	w := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 
@@ -724,7 +725,11 @@ func appendResults(path string, f findings) error {
 	w("| 95th percentile under 1 s | %s | %s |\n", formatMillis(worstP95), yesNo(worstP95 < targetP95))
 	w("| Full rebuild within 8 hours | %s | %s |\n", formatDuration(f.rebuild), yesNo(f.rebuild <= targetRebuild))
 	w("| Under 1 GiB allocated by search | %s | %s |\n", formatBytes(peak), yesNo(peak < targetMemory))
+	return b.String()
+}
 
+// appendSection appends one run's section to the results file.
+func appendSection(path, section string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -732,7 +737,7 @@ func appendResults(path string, f findings) error {
 	if err != nil {
 		return err
 	}
-	_, writeErr := file.WriteString(b.String())
+	_, writeErr := file.WriteString(section)
 	return errors.Join(writeErr, file.Close())
 }
 

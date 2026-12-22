@@ -110,6 +110,7 @@ func (a *Archive) start(ctx context.Context, id string, account int64, action Ac
 	}
 	if err == nil {
 		if action == Delete {
+			a.status.ResolveDeletedMessages(ids)
 			_ = fault.At("delete-after-commit")
 			signal(a.deleting)
 		} else {
