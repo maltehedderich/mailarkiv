@@ -5,6 +5,8 @@ import type {
   MessageProblem,
   Processing,
   ProblemKind,
+  RecipientType,
+  RedirectionKind,
 } from "#lib/api.js";
 import { CATEGORIES } from "#lib/status/categories.js";
 
@@ -62,6 +64,30 @@ export function archiveTimeReason(
       return "The Date header is more than 24 hours after MailArkiv first archived the message, so this is the archive time.";
   }
 }
+
+/** The envelope of the journal report a message came in. */
+export const ENVELOPE = {
+  /** Says why the message has an envelope, and what the original is. */
+  what: "This message came in a journal report. Download original saves the report.",
+  // Not "SMTP sender": a report can give the From header's address here.
+  sender: "Envelope sender",
+  noSender: "(no sender)",
+  onBehalfOf: "On behalf of",
+  recipients: "Envelope recipients",
+};
+
+export const RECIPIENT_TYPES: Record<RecipientType, string> = {
+  to: "To",
+  cc: "Cc",
+  bcc: "Bcc",
+  recipient: "Type unknown",
+};
+
+/** Between a recipient and the address the sender wrote. */
+export const REDIRECTIONS: Record<RedirectionKind, string> = {
+  expanded: "expanded from",
+  forwarded: "forwarded from",
+};
 
 /**
  * The note under an attachment's name. Embedded images are listed in their

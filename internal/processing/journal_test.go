@@ -196,8 +196,26 @@ func TestReadersFollowTheResult(t *testing.T) {
 	if taken := f.runOnce(f.processor); taken != 1 {
 		t.Fatalf("reading again took %d messages, want 1", taken)
 	}
+	// Only the envelope sets it apart from the same message on its own.
 	want := f.shown(alone)
 	want.Summary.Unwrapped = true
+	want.Parsed.Envelope = &Envelope{
+		Sender: typed("buero@example.test"), OnBehalfOf: typed("leitung@example.test"),
+		Recipients: []EnvelopeRecipient{
+			{Type: "to", Address: "nora@example.test"},
+			{Type: "to", Address: "tom@example.test", Redirection: &Redirection{Kind: "expanded", Address: "vertrieb@example.test"}},
+			{Type: "cc", Address: "paul@example.test", Redirection: &Redirection{Kind: "forwarded", Address: "empfang@example.test"}},
+			{Type: "bcc", Address: "revision@example.test"},
+			{Type: "recipient", Address: "lager@example.test"},
+		},
+	}
+	want.Indexed.From = append(want.Indexed.From, Address{Address: "buero@example.test"}, Address{Address: "leitung@example.test"})
+	for _, address := range []string{
+		"nora@example.test", "tom@example.test", "vertrieb@example.test", "paul@example.test",
+		"empfang@example.test", "revision@example.test", "lager@example.test",
+	} {
+		want.Indexed.Recipients = append(want.Indexed.Recipients, Address{Address: address})
+	}
 	if want.HTML == "" || want.Attachments["3"] == "" {
 		t.Fatalf("the journaled message alone shows as %+v, want an HTML body and an attachment at 3", want)
 	}

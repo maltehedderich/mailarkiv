@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -339,6 +341,57 @@ func TestReadForIndex(t *testing.T) {
 	if len(content.AttachmentNames) != 1 || content.AttachmentNames[0] != "Vertrag_2026.pdf" || content.Text != nil {
 		t.Errorf("attachment names %q and text %q, want Vertrag_2026.pdf and no text", content.AttachmentNames, content.Text)
 	}
+
+	t.Run("a journal report", func(t *testing.T) {
+		header := []Address{{Name: "Nora Weiss", Address: "nora@example.test"}, {Name: "Paul Winter", Address: "paul@example.test"}}
+		for _, tt := range []struct {
+			name string
+			// replace changes the envelope, old then new.
+			replace          []string
+			from, recipients []Address
+		}{
+			{
+				name: "with every kind of line",
+				from: []Address{{Address: "buero@example.test"}, {Address: "leitung@example.test"}},
+				recipients: []Address{
+					{Address: "nora@example.test"},
+					{Address: "tom@example.test"}, {Address: "vertrieb@example.test"},
+					{Address: "paul@example.test"}, {Address: "empfang@example.test"},
+					{Address: "revision@example.test"},
+					{Address: "lager@example.test"},
+				},
+			},
+			{
+				name: "without a sender, with values that aren't email addresses",
+				replace: []string{
+					"Sender: buero@example.test\nOn-Behalf-Of: leitung@example.test\n", "Sender: <>\n",
+					"Bcc: revision@example.test", "Bcc: [EX:/o=Example, Inc/cn=Recipients/cn=revision]",
+					"Recipient: lager@example.test", "Recipient: Lager Nord <lager@example.test>",
+				},
+				recipients: []Address{
+					{Address: "nora@example.test"},
+					{Address: "tom@example.test"}, {Address: "vertrieb@example.test"},
+					{Address: "paul@example.test"}, {Address: "empfang@example.test"},
+					{Name: "[EX:/o=Example, Inc/cn=Recipients/cn=revision]"},
+					{Name: "Lager Nord <lager@example.test>"},
+				},
+			},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				report := strings.NewReplacer(tt.replace...).Replace(string(journalFixture(t, "exchange.eml")))
+				content, err := f.processor.Read(t.Context(), f.importBytes([]byte(report)).Message.ID, false, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := append([]Address{{Name: "Greta Sommer", Address: "greta@example.test"}}, tt.from...); !slices.Equal(content.From, want) {
+					t.Errorf("From %+v, want %+v", content.From, want)
+				}
+				if want := slices.Concat(header, tt.recipients); !slices.Equal(content.Recipients, want) {
+					t.Errorf("recipients %+v, want %+v", content.Recipients, want)
+				}
+			})
+		}
+	})
 }
 
 func TestMIMEUpgrade(t *testing.T) {

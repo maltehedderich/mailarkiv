@@ -30,6 +30,7 @@ function parsed(change: Partial<ParsedMessage> = {}): ParsedMessage {
     },
     text: { truncated: false },
     attachments: [],
+    journal: null,
     ...change,
   };
 }

@@ -499,6 +499,14 @@ In From and To:
 - A domain, such as `example.com` or `@example.com`, finds every address at that domain. It doesn't find `mail.example.com` or `attacker-example.com`.
 - Anything else matches as words in that field.
 
+For a [journal report](#journal-reports) shown as the message inside it, the envelope's addresses count beside the message's own header:
+
+- **To** and **Words** match every envelope recipient, Bcc included, and the list or mailbox an address was expanded or forwarded from.
+- **From** and **Words** match the envelope sender and the on-behalf-of address.
+- An envelope value that isn't an email address, such as an X.500 name, matches as words.
+
+A report that shows as received has no envelope addresses in From or To. Its envelope is body text, so Words finds it there.
+
 Each message has a list date. It's the date in the Date header, unless that header is missing, can't be read, or is more than 24 hours after MailArkiv first archived the message. Then it's the first archive time, and the row marks it as the archive time. The list and the results are in list date order, newest first. The date range includes its first and last day, in the browser's time zone. Has attachments ignores embedded images such as signature logos.
 
 What search covers:
@@ -537,7 +545,15 @@ The offer comes from scanning `img`, `srcset`, `background`, and CSS `url(` refe
 
 Each attachment shows its name, type, size, and whether its encoding is damaged. **Save** always downloads the decoded bytes. The browser never displays an attachment, even when someone opens its address directly. The saved name drops control characters, bidirectional characters, `/`, and `\`. It's `attachment-<position>` when the part has no name, and an attached message gets `.eml`. A damaged attachment saves the bytes that could be decoded. MailArkiv doesn't read attachment contents.
 
-For a [journal report](#journal-reports) shown as the message inside it, the original to download is the report, byte for byte as it was archived.
+For a [journal report](#journal-reports) shown as the message inside it, the original to download is the report, byte for byte as it was archived. The page says so, and shows the report's envelope below the message's own From, To, Cc, and Bcc:
+
+| Fact                | What it is                                                                                                                                                                                                                                     |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Envelope sender     | The report's `Sender` line, or "(no sender)" when it's empty, as for a system message                                                                                                                                                          |
+| On behalf of        | The report's `On-Behalf-Of` line, when it has an address                                                                                                                                                                                       |
+| Envelope recipients | Every address the message was delivered to, each as To, Cc, Bcc, or Type unknown when the mail server couldn't tell. "expanded from" names the distribution list the sender wrote, and "forwarded from" the mailbox that forwarded the message |
+
+The envelope sender isn't necessarily the SMTP sender. The mail server fills it in, and a real AWS WorkMail report gave the address in the From header there, not the one in Return-Path. Values show as the report gives them, without angle brackets.
 
 ## Exports
 

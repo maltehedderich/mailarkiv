@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/mailparse"
@@ -22,8 +24,11 @@ type Address struct {
 // Content is what the index needs from one original.
 type Content struct {
 	Subject *string
-	From    []Address
-	// Recipients holds To, Cc, and Bcc.
+	// From also holds the sender and the on-behalf-of address of a journal
+	// report's envelope.
+	From []Address
+	// Recipients holds To, Cc, and Bcc, then every address on the envelope's
+	// recipient lines.
 	Recipients      []Address
 	AttachmentNames []string
 	// Text holds the bodies' words, when they were asked for.
@@ -50,6 +55,19 @@ func (p *Processor) Read(ctx context.Context, id int64, withText, unwrap bool) (
 	for _, list := range [][]mailparse.Address{m.To, m.Cc, m.Bcc} {
 		content.Recipients = append(content.Recipients, addresses(list)...)
 	}
+	if envelope := m.Envelope; envelope != nil {
+		for _, sender := range []*string{envelope.Sender, envelope.OnBehalfOf} {
+			if sender != nil {
+				content.From = append(content.From, envelopeAddress(*sender))
+			}
+		}
+		for _, recipient := range envelope.Recipients {
+			content.Recipients = append(content.Recipients, envelopeAddress(recipient.Address))
+			if recipient.Redirection != nil {
+				content.Recipients = append(content.Recipients, envelopeAddress(recipient.Redirection.Address))
+			}
+		}
+	}
 	for _, attachment := range m.Attachments {
 		if attachment.Name != nil {
 			content.AttachmentNames = append(content.AttachmentNames, *attachment.Name)
@@ -64,6 +82,16 @@ func addresses(list []mailparse.Address) []Address {
 		out = append(out, Address{Name: address.Name, Address: address.Address})
 	}
 	return out
+}
+
+// envelopeAddress is an envelope's value for the index. One that isn't an
+// email address, such as an X.500 name, goes in as a name, so its words are
+// found.
+func envelopeAddress(value string) Address {
+	if strings.Contains(value, "@") && !strings.ContainsFunc(value, unicode.IsSpace) {
+		return Address{Address: value}
+	}
+	return Address{Name: value}
 }
 
 // readTrusted parses message id's original for a new result. It opens a
@@ -144,6 +172,34 @@ type Parsed struct {
 	HTML        *HTMLBody
 	Text        *TextBody
 	Attachments []Attachment
+	// Envelope is nil unless this is the message inside a journal report.
+	Envelope *Envelope
+}
+
+// Envelope is what a journal report says about who sent and received the
+// message inside it. Values are as written, and needn't be email addresses.
+type Envelope struct {
+	// Sender and OnBehalfOf are nil when the report gives none.
+	Sender, OnBehalfOf *string
+	// Recipients holds at least one, in the report's order.
+	Recipients []EnvelopeRecipient
+}
+
+// EnvelopeRecipient is one address the message was delivered to.
+type EnvelopeRecipient struct {
+	// Type is to, cc, bcc, or recipient.
+	Type    string
+	Address string
+	// Redirection is nil when the sender wrote Address itself.
+	Redirection *Redirection
+}
+
+// Redirection is the address the sender wrote when the message went to
+// another one.
+type Redirection struct {
+	// Kind is expanded or forwarded.
+	Kind    string
+	Address string
 }
 
 // HTMLBody describes the HTML body.
@@ -233,7 +289,22 @@ func parsed(answer readAnswer) *Parsed {
 			Size: a.Size, Damaged: a.Damaged, Kind: string(a.Kind),
 		})
 	}
+	if m.Envelope != nil {
+		p.Envelope = envelope(*m.Envelope)
+	}
 	return p
+}
+
+func envelope(e mailparse.Envelope) *Envelope {
+	out := &Envelope{Sender: e.Sender, OnBehalfOf: e.OnBehalfOf}
+	for _, r := range e.Recipients {
+		recipient := EnvelopeRecipient{Type: string(r.Type), Address: r.Address}
+		if r.Redirection != nil {
+			recipient.Redirection = &Redirection{Kind: string(r.Redirection.Kind), Address: r.Redirection.Address}
+		}
+		out.Recipients = append(out.Recipients, recipient)
+	}
+	return out
 }
 
 // Text returns message id's plain text body, at most 2,000,000 bytes.

@@ -46,6 +46,7 @@ type contentJSON struct {
 	HTML        *htmlJSON        `json:"html"`
 	Text        *textJSON        `json:"text"`
 	Attachments []attachmentJSON `json:"attachments"`
+	Journal     *journalJSON     `json:"journal"`
 }
 
 // problemJSON's Position is nil for the whole message.
@@ -78,6 +79,25 @@ type attachmentJSON struct {
 	Size         int64   `json:"size"`
 	Damaged      bool    `json:"damaged"`
 	Kind         string  `json:"kind"`
+}
+
+// journalJSON is the envelope of the journal report the message came in. It
+// is nil when the message shown is the stored original itself.
+type journalJSON struct {
+	Sender     *string         `json:"sender"`
+	OnBehalfOf *string         `json:"on_behalf_of"`
+	Recipients []recipientJSON `json:"recipients"`
+}
+
+type recipientJSON struct {
+	Type        string           `json:"type"`
+	Address     string           `json:"address"`
+	Redirection *redirectionJSON `json:"redirection"`
+}
+
+type redirectionJSON struct {
+	Kind    string `json:"kind"`
+	Address string `json:"address"`
 }
 
 func encodeContent(view processing.MessageView) contentJSON {
@@ -124,7 +144,22 @@ func encodeContent(view processing.MessageView) contentJSON {
 			Size: a.Size, Damaged: a.Damaged, Kind: a.Kind,
 		})
 	}
+	if parsed.Envelope != nil {
+		content.Journal = encodeEnvelope(*parsed.Envelope)
+	}
 	return content
+}
+
+func encodeEnvelope(envelope processing.Envelope) *journalJSON {
+	encoded := &journalJSON{Sender: envelope.Sender, OnBehalfOf: envelope.OnBehalfOf, Recipients: []recipientJSON{}}
+	for _, r := range envelope.Recipients {
+		recipient := recipientJSON{Type: r.Type, Address: r.Address}
+		if r.Redirection != nil {
+			recipient.Redirection = &redirectionJSON{Kind: r.Redirection.Kind, Address: r.Redirection.Address}
+		}
+		encoded.Recipients = append(encoded.Recipients, recipient)
+	}
+	return encoded
 }
 
 func encodeAddresses(addresses []processing.Address) []addressJSON {
