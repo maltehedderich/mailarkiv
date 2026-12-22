@@ -1117,6 +1117,14 @@ If the check can't read `blobs/` or a directory in it, it stops and says why. Ea
 
 The status screen shows the latest start, what recovery and the latest [integrity check](#check-integrity) found, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
 
+It opens with three counts under **Archive**:
+
+- **Captured:** the messages in the archive. A deleted message leaves this count at once, even while its cleanup is pending.
+- **Indexed:** the messages search can find. During a rebuild it counts what the old index holds, because searches still use that one, and during the first build it grows with the index being built. It reads Unknown while search is Unavailable or Needs rebuild.
+- **Couldn't be read:** the messages [processing](#processing) couldn't read. Search never finds them.
+
+Once nothing waits to be processed or indexed, Indexed and Couldn't be read add up to Captured.
+
 Its **Search** section shows:
 
 - The search state: Available, Unavailable with the next start time, or Needs rebuild with its cause and since when.
@@ -1124,7 +1132,7 @@ Its **Search** section shows:
 - How many messages wait to be indexed, and how many times the search process restarted since the server started.
 - **Rebuild index**, unless search is Unavailable, a rebuild is running, or the first index is still being built.
 
-Its **Processing** section counts messages Not processed yet, Processed with problems, and Couldn't be read. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
+Its **Processing** section counts messages Not processed yet and Processed with problems. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
 
 The problem count adds each failure, each missing, damaged, or unreferenced original, a damaged catalog, and each source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. A message whose original is missing or damaged counts once, however often that was noticed. Above 999, the count beside Status reads `999+`, and the status screen has the exact totals. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
 

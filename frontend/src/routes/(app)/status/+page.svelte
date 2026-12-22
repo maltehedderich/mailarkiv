@@ -67,6 +67,7 @@
     {#if data.session.kind === "ok" && data.status.kind === "ok"}
       {@const {
         startedAt,
+        archive,
         processing,
         search,
         integrity,
@@ -78,7 +79,32 @@
       } = data.status.value}
       {@const groups = groupFailures(failures)}
       {@const leftOut = findingsNote(data.status.value)}
-      <!-- What the Status item counts comes first, because that count is why
+      <!-- Three counts to compare, and no verdict on them. -->
+      <section aria-labelledby="archive">
+        <h2 id="archive">Archive</h2>
+        <div class="content">
+          <dl class="facts">
+            <div>
+              <dt>Captured</dt>
+              <dd>{formatCount(archive.captured)}</dd>
+            </div>
+            <div>
+              <dt>Indexed</dt>
+              <dd>
+                {archive.indexed === null
+                  ? "Unknown"
+                  : formatCount(archive.indexed)}
+              </dd>
+            </div>
+            <div>
+              <dt>Couldn't be read</dt>
+              <dd>{formatCount(archive.unreadable)}</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <!-- What the Status item counts comes next, because that count is why
            most people open this screen. -->
       <section aria-labelledby="problems">
         <h2 id="problems">Problems</h2>
@@ -257,10 +283,6 @@
               <dt>Processed with problems</dt>
               <dd>{formatCount(processing.processedWithProblems)}</dd>
             </div>
-            <div>
-              <dt>Couldn't be read</dt>
-              <dd>{formatCount(processing.unreadable)}</dd>
-            </div>
           </dl>
           {#if processing.pendingDeletions}<p role="status">
               {formatCount(processing.pendingDeletions)} pending deletion{processing.pendingDeletions ===
@@ -273,7 +295,7 @@
                 Check storage permissions. Cleanup retries automatically.{:else}Check
                 search and indexing if progress stops.{/if}
             </p>{/if}
-          {#if processing.processedWithProblems > 0 || processing.unreadable > 0}
+          {#if processing.processedWithProblems > 0 || archive.unreadable > 0}
             <p><a href="/problems">Processing problems</a></p>
           {/if}
         </div>

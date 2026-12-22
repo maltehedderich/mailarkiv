@@ -25,8 +25,8 @@ import { expectAccessible } from "./support/wcag";
 // Status item counts the problems on every signed-in page, and a restart
 // clears both. It shows the search and indexing states, and starts a rebuild
 // after asking. Check integrity runs in the background, and its findings join
-// the problems until they're settled. problems.spec.ts checks the processing counts, with the list
-// they link to.
+// the problems until they're settled. problems.spec.ts checks the counts of
+// messages with processing problems, with the list they link to.
 
 const CONTENT = Buffer.from(
   "From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Synthetic\r\n\r\nHello.\r\n",
@@ -517,7 +517,7 @@ test("a check that can't start or can't read the originals says why", async ({
   await expect(integrity).toContainText("No problems found");
 });
 
-/** A label and its value in the Search or Processing facts. */
+/** A label and its value in a section's facts. */
 function fact(label: string, value: string): RegExp {
   return new RegExp(`${label}\\s*${value}(?![\\d,])`);
 }
@@ -534,6 +534,28 @@ async function statusWhenIndexed(page: Page) {
     });
   });
 }
+
+test("Status opens with the archive's counts, and Indexed is unknown while search is unavailable", async ({
+  page,
+}) => {
+  await start({ search: "missing" });
+  await signIn(page);
+  for (let n = 1; n <= 2; n++) await importMessage(page, n);
+  await openStatus(page);
+
+  await expect(section(page, "Search")).toContainText(
+    fact("Search", "Unavailable"),
+  );
+  const first = page.getByRole("main").getByRole("region").first();
+  await expect(first).toHaveAccessibleName("Archive");
+  await expect(first).toContainText(fact("Captured", "2"));
+  await expect(first).toContainText(fact("Indexed", "Unknown"));
+  await expect(first).toContainText(fact("Couldn't be read", "0"));
+
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expectAccessible(page, "Status while search is unavailable at 360 px");
+  await expectNoSidewaysScroll(page, "Status while search is unavailable");
+});
 
 test("a killed search process is listed with its time and counted", async ({
   page,
@@ -614,6 +636,8 @@ test("Needs rebuild shows its cause, since when, and Rebuild", async ({
   await signIn(page);
   await importMessage(page, 1);
   await statusWhenIndexed(page);
+  const archive = section(page, "Archive");
+  await expect(archive).toContainText(fact("Indexed", "1"));
   // The active index then fails to open, which marks it damaged.
   await running().restart({ searchFaults: "on-open=fail" });
   await page.goto(`${running().origin}/status`);
@@ -621,6 +645,8 @@ test("Needs rebuild shows its cause, since when, and Rebuild", async ({
   const search = section(page, "Search");
   await expect(search).toContainText(fact("Search", "Needs rebuild"));
   await expect(search).toContainText(fact("Indexing", "Stopped"));
+  await expect(archive).toContainText(fact("Captured", "1"));
+  await expect(archive).toContainText(fact("Indexed", "Unknown"));
   const needsRebuild = (await readStatus(page)).search.needs_rebuild;
   expect(needsRebuild?.cause).toBe("index_damaged");
   const since = search.locator(`time[datetime="${needsRebuild?.since}"]`);

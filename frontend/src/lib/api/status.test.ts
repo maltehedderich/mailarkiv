@@ -126,11 +126,8 @@ const PARSED_RUNNING = {
 describe("getStatus", () => {
   const STATUS = {
     started_at: "2026-11-06T15:00:00.000Z",
-    processing: {
-      not_processed: 1204,
-      processed_with_problems: 3,
-      unreadable: 1,
-    },
+    archive: { captured: 1284, indexed: 1280, unreadable: 1 },
+    processing: { not_processed: 1204, processed_with_problems: 3 },
     search: SEARCH,
     recovery: {
       finished_at: "2026-11-06T15:00:00.410Z",
@@ -172,11 +169,8 @@ describe("getStatus", () => {
       kind: "ok",
       value: {
         startedAt: "2026-11-06T15:00:00.000Z",
-        processing: {
-          notProcessed: 1204,
-          processedWithProblems: 3,
-          unreadable: 1,
-        },
+        archive: { captured: 1284, indexed: 1280, unreadable: 1 },
+        processing: { notProcessed: 1204, processedWithProblems: 3 },
         search: PARSED_SEARCH,
         recovery: {
           finishedAt: "2026-11-06T15:00:00.410Z",
@@ -222,6 +216,17 @@ describe("getStatus", () => {
     });
     expect(calls[0].url).toBe("/api/status");
     expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test("reads an unknown number of indexed messages as null", async () => {
+    const { fetch } = answer(200, {
+      ...STATUS,
+      archive: { ...STATUS.archive, indexed: null },
+    });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.archive.indexed).toBeNull();
   });
 
   test.each<[string, object, object]>([
@@ -710,11 +715,27 @@ describe("getStatus", () => {
       200,
       { ...STATUS, sources: [{ ...PROBLEM_SOURCE, failed_attempts: -1 }] },
     ],
+    ["no archive counts", 200, { ...STATUS, archive: undefined }],
+    [
+      "no number of indexed messages",
+      200,
+      { ...STATUS, archive: { ...STATUS.archive, indexed: undefined } },
+    ],
+    [
+      "a negative number of indexed messages",
+      200,
+      { ...STATUS, archive: { ...STATUS.archive, indexed: -1 } },
+    ],
+    [
+      "a negative number of unreadable messages",
+      200,
+      { ...STATUS, archive: { ...STATUS.archive, unreadable: -1 } },
+    ],
     ["no processing counts", 200, { ...STATUS, processing: undefined }],
     [
       "a negative processing count",
       200,
-      { ...STATUS, processing: { ...STATUS.processing, unreadable: -1 } },
+      { ...STATUS, processing: { ...STATUS.processing, not_processed: -1 } },
     ],
     ["no search object", 200, { ...STATUS, search: undefined }],
     [

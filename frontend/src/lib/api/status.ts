@@ -252,6 +252,14 @@ const StatusSchema = v.pipe(
   v.object({
     /** RFC 3339 in UTC. */
     started_at: time,
+    archive: v.object({
+      /** Messages in the archive, without pending deletions. */
+      captured: count,
+      /** Messages search can find, or null while search can't tell. */
+      indexed: v.nullable(count),
+      /** Messages processing couldn't read. */
+      unreadable: count,
+    }),
     /** Messages by how processing went. The first two are left out at 0. */
     processing: v.pipe(
       v.object({
@@ -259,7 +267,6 @@ const StatusSchema = v.pipe(
         cleanup_failures: v.optional(count),
         not_processed: count,
         processed_with_problems: count,
-        unreadable: count,
       }),
       v.transform(camel),
     ),

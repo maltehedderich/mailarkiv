@@ -69,12 +69,18 @@ func newFailureDetailJSON(d *opstatus.Detail) *failureDetailJSON {
 	}
 }
 
+type archiveJSON struct {
+	Captured int `json:"captured"`
+	// Indexed is null while search is Unavailable or Needs rebuild.
+	Indexed    *int64 `json:"indexed"`
+	Unreadable int    `json:"unreadable"`
+}
+
 type processingJSON struct {
 	CleanupFailures       int `json:"cleanup_failures,omitempty"`
 	PendingDeletions      int `json:"pending_deletions,omitempty"`
 	NotProcessed          int `json:"not_processed"`
 	ProcessedWithProblems int `json:"processed_with_problems"`
-	Unreadable            int `json:"unreadable"`
 }
 
 type searchStatusJSON struct {
@@ -176,8 +182,8 @@ func startIntegrityCheck(s *server, w http.ResponseWriter, r *http.Request) {
 }
 
 // readStatus answers GET /api/status. It reads opstatus, the names of the
-// sources its events point to, the sources with problems, the processing
-// counts, and the search module's report. No route here changes the archive.
+// sources its events point to, the sources with problems, the message counts,
+// and the search module's report. No route here changes the archive.
 func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 	problemSources, err := s.collect.ProblemSources(r.Context())
 	if err != nil {
@@ -261,6 +267,7 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, struct {
 		StartedAt            string              `json:"started_at"`
+		Archive              archiveJSON         `json:"archive"`
 		Processing           processingJSON      `json:"processing"`
 		Search               searchStatusJSON    `json:"search"`
 		Integrity            integrityJSON       `json:"integrity"`
@@ -273,7 +280,8 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		Failures             []failureJSON       `json:"failures"`
 	}{
 		formatTime(snapshot.StartedAt),
-		processingJSON{counts.CleanupFailures, counts.PendingDeletions, counts.NotProcessed, counts.ProcessedWithProblems, counts.Unreadable},
+		archiveJSON{counts.Captured, report.Indexed, counts.Unreadable},
+		processingJSON{counts.CleanupFailures, counts.PendingDeletions, counts.NotProcessed, counts.ProcessedWithProblems},
 		newSearchStatusJSON(report),
 		newIntegrityJSON(snapshot.Integrity),
 		recovery, sources, snapshot.UnreferencedTotal, unreferenced,
