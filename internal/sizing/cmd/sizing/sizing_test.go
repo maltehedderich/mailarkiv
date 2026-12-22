@@ -166,6 +166,93 @@ func TestSeedAndMeasure(t *testing.T) {
 	}
 }
 
+func TestRecovery(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads this process's memory from /proc, which only Linux has")
+	}
+	parent := t.TempDir()
+	dataDir := filepath.Join(parent, "data")
+	results := filepath.Join(t.TempDir(), "README.md")
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"seed", "--data-dir", dataDir, "--messages", "50"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("seed exited %d: %s", code, stderr.String())
+	}
+
+	// A copy that another run left isn't this run's to remove.
+	left := dataDir + "-restored"
+	if err := os.Mkdir(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"recovery", "--data-dir", dataDir, "--results", results}, &stdout, &stderr); code != exitFailed {
+		t.Fatalf("recovery exited %d beside an earlier run's copy, want %d", code, exitFailed)
+	}
+	if err := os.Remove(left); err != nil {
+		t.Fatalf("the refused run removed the earlier copy: %v", err)
+	}
+
+	stderr.Reset()
+	if code := run([]string{"recovery", "--data-dir", dataDir, "--results", results}, &stdout, &stderr); code != 0 {
+		t.Fatalf("recovery exited %d: %s", code, stderr.String())
+	}
+	written, err := os.ReadFile(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := string(written)
+	for _, row := range []string{
+		`## Recovery run of \d{4}-\d\d-\d\d`,
+		`\| Messages \| 50 \|`,
+		`\| Versions \| MailArkiv .+, go1\.[0-9.]+, Tantivy 0\.27\.0 \|`,
+		`\| Backup file size \| [1-9][0-9]* (KiB|MiB) \|`,
+		`\| Restored originals and catalog \| [1-9][0-9]* (KiB|MiB) \|`,
+		`\| Check integrity \| [1-9][0-9]* (KiB|MiB) \|`,
+		`\| Backup \| [1-9][0-9]* (KiB|MiB) \|`,
+		`\| Restore \| [1-9][0-9]* (KiB|MiB) \|`,
+		`\| Check integrity within 4 hours \| [0-9.]+ s \| Yes \|`,
+		`\| Backup within 4 hours \| [0-9.]+ s \| Yes \|`,
+		`\| Restore within 4 hours \| [0-9.]+ s \| Yes \|`,
+	} {
+		if !regexp.MustCompile(row).MatchString(section) {
+			t.Errorf("the results have no row matching %s:\n%s", row, section)
+		}
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "data" {
+		t.Errorf("the run left %v beside the data directory, want only data", entries)
+	}
+}
+
+// A damaged archive's times don't describe a normal run, so none are kept.
+func TestRecoveryRefusesADamagedArchive(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads this process's memory from /proc, which only Linux has")
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	results := filepath.Join(t.TempDir(), "README.md")
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"seed", "--data-dir", dataDir, "--messages", "50"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("seed exited %d: %s", code, stderr.String())
+	}
+	blobs, err := filepath.Glob(filepath.Join(dataDir, "blobs", "*", "*", "*"))
+	if err != nil || len(blobs) == 0 {
+		t.Fatalf("the archive has no originals: %v", err)
+	}
+	if err := os.Remove(blobs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"recovery", "--data-dir", dataDir, "--results", results}, &stdout, &stderr); code != exitFailed {
+		t.Fatalf("recovery exited %d on a damaged archive, want %d", code, exitFailed)
+	}
+	if _, err := os.Stat(results); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused run wrote results: %v", err)
+	}
+}
+
 // assertSeeded checks that the archive holds want messages, every message of
 // the fixed set among them except unreadable-header, which an import refuses
 // and only a collection can store.

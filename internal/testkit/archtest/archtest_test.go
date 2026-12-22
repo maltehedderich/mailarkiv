@@ -109,6 +109,7 @@ var allowedImports = map[string][]string{
 	// because a rebuild names the account that started it.
 	"internal/sizing/cmd/sizing": {
 		"internal/archive",
+		"internal/backup",
 		"internal/identity",
 		"internal/processing",
 		"internal/search",
