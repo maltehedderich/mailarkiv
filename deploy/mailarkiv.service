@@ -1,0 +1,28 @@
+# Install as /etc/systemd/system/mailarkiv.service. The mailarkiv user, the
+# data directory, and the key must exist first: see docs/OPERATIONS.md, "Set up
+# the server". Change settings with `systemctl edit mailarkiv`, so that a new
+# copy of this file doesn't undo them.
+
+[Unit]
+Description=MailArkiv email archive
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=mailarkiv
+Group=mailarkiv
+ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv --key-file /etc/mailarkiv/mailarkiv.key
+Restart=always
+RestartSec=5s
+# The server gives requests 5 seconds to finish, then exits.
+TimeoutStopSec=15s
+
+# The server writes only to its data directory. SQLite needs temporary space.
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mailarkiv
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

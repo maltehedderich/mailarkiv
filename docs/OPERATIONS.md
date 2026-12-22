@@ -41,33 +41,7 @@ To store the key in a secret manager, Docker Swarm, Podman, or Kubernetes instea
 docker run --rm ghcr.io/maltehedderich/mailarkiv:2026.12.1 key create --stdout
 ```
 
-Then run the server with Compose. A `compose.yaml`:
-
-```yaml
-services:
-  mailarkiv:
-    image: ghcr.io/maltehedderich/mailarkiv:2026.12.1
-    environment:
-      MAILARKIV_KEY_FILE: /run/secrets/mailarkiv_key
-    ports:
-      - "127.0.0.1:8080:8080"
-    volumes:
-      - mailarkiv-data:/data
-    secrets:
-      - mailarkiv_key
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    restart: unless-stopped
-
-volumes:
-  mailarkiv-data:
-    external: true
-
-secrets:
-  mailarkiv_key:
-    file: /etc/mailarkiv/mailarkiv.key
-```
+Then copy [`deploy/compose.yaml`](../deploy/compose.yaml) to a directory of its own on the server, and replace `latest` in its `image` line with the version you run. Start the server from that directory:
 
 ```sh
 docker compose up -d
@@ -77,6 +51,7 @@ docker compose logs mailarkiv
 - **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [built from source](#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](#https-and-the-reverse-proxy). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
 - **The key:** `MAILARKIV_KEY_FILE` names the mounted secret path without replacing the image's default `serve` command. Docker Compose bind-mounts `file:` secrets read-only at `/run/secrets/<name>` and ignores `uid` and `mode` attributes on them, so `/etc/mailarkiv/mailarkiv.key` on the host must belong to user 65532 (mode `0600` or `0400`). Compose `environment:` secrets don't work with `read_only: true`. Back up `/etc/mailarkiv/mailarkiv.key` apart from `/data`.
 - **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to `/data` and needs no capabilities.
+- **Restarting:** Docker starts the server again after a crash, and collection carries on. After `docker compose stop` it stays stopped, also when Docker itself restarts. `docker kill` counts as a stop too. While the server can't start, Docker keeps trying, with waits that double up to a minute, and `docker compose logs mailarkiv` shows a `startup failed` line with its [cause](#startup) for each try.
 - **Accounts:** while the server runs, `docker compose exec mailarkiv mailarkiv account set-password --data-dir /data EMAIL` sets a password, and `account create` works the same way. See [Accounts and passwords](#accounts-and-passwords).
 - **Archive files:** `docker compose exec` also runs [an archive file import](#in-the-container), with the file in a mounted directory.
 - **Directories instead of volumes:** a host directory mounted at `/data` must belong to user 65532: `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/data`. With another owner, `serve` exits with `startup failed`, cause `lock`, and `permission denied` in `error`, because it can't create its lock file. `account create` refuses with "Run this as the user that owns the data directory."
@@ -111,54 +86,56 @@ The server looks for `mailarkiv-search` only beside its own executable. Without 
 
 ## Set up the server
 
-Run MailArkiv as its own user, which owns the data directory:
+Run MailArkiv as its own user, which owns the data directory and the directory of [the key](#the-key):
 
 ```sh
 sudo useradd --system --home-dir /var/lib/mailarkiv --shell /usr/sbin/nologin mailarkiv
-sudo install -d -o mailarkiv -g mailarkiv -m 0700 /var/lib/mailarkiv
+sudo install -d -o mailarkiv -g mailarkiv -m 0700 /var/lib/mailarkiv /etc/mailarkiv
 ```
 
-Create the first account as that user. The command asks for the password twice:
+As that user, create the first account and the key. The first command asks for the password twice:
 
 ```sh
 sudo -u mailarkiv mailarkiv account create --data-dir /var/lib/mailarkiv admin@example.test
+sudo -u mailarkiv mailarkiv key create --data-dir /var/lib/mailarkiv /etc/mailarkiv/mailarkiv.key
 ```
 
-Then start the server:
-
-```sh
-sudo -u mailarkiv mailarkiv serve --data-dir /var/lib/mailarkiv
-```
-
-It listens on `127.0.0.1:8080`, so nothing outside the server can reach it. Open `http://localhost:8080` on the server, or put a reverse proxy in front. To listen elsewhere, add `--listen ADDR`, such as `--listen 127.0.0.1:9000`.
+Create the key before the service starts: the service names it, and the server doesn't start when the file is missing. If you don't collect over IMAP, skip the key and [take it out of the service](#changing-the-service).
 
 `--data-dir` is required on every command. There's no default, so a wrong working directory can't start a second, empty archive.
 
 ### Run it as a service
 
-A systemd unit at `/etc/systemd/system/mailarkiv.service`:
-
-```ini
-[Unit]
-Description=MailArkiv
-After=network.target
-
-[Service]
-User=mailarkiv
-ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
+Install the systemd unit [`deploy/mailarkiv.service`](../deploy/mailarkiv.service) from your checkout and start it:
 
 ```sh
+sudo install -m 0644 deploy/mailarkiv.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now mailarkiv
 journalctl -u mailarkiv
 ```
 
+The server listens on `127.0.0.1:8080`, so nothing outside the host can reach it. Open `http://localhost:8080` on the server, or put a reverse proxy in front.
+
+- **Restarting:** systemd starts the server again 5 seconds after a crash or any other exit, and collection carries on. After `sudo systemctl stop mailarkiv` it stays stopped until you start it or the host boots. `sudo systemctl disable mailarkiv` keeps it from starting at boot.
+- **When it can't start:** systemd tries again every 5 seconds and doesn't give up. `journalctl -u mailarkiv` shows a `startup failed` line with its [cause](#startup) for each try. `status=217/USER` there means the `mailarkiv` user is missing, and `status=226/NAMESPACE` that `/var/lib/mailarkiv` is.
+- **What it can write:** the data directory and a private `/tmp`. The rest of the file system is read-only for the server, and home directories are hidden from it.
+
 On SIGTERM or SIGINT, the server gives requests in progress 5 seconds, then exits with code 0. Within the same 5 seconds it stops processing, indexing, the search process, and the parse workers. A batch that the index hadn't saved is sent again after the next start.
+
+### Changing the service
+
+Put changes in a drop-in, which stays when you install a newer unit. `sudo systemctl edit mailarkiv` opens one. To run without a key:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv
+```
+
+The empty `ExecStart=` clears the shipped line. To listen elsewhere, repeat the shipped line with `--listen ADDR` added, such as `--listen 127.0.0.1:9000`. For another data directory, change `--data-dir` and add a `ReadWritePaths=` line with its path.
+
+`sudo systemctl restart mailarkiv` applies the change.
 
 ### Startup
 
@@ -176,12 +153,13 @@ At each start, `serve`:
 
 If a step fails, the server exits with code 1 and logs `startup failed` with a `cause`:
 
-| `cause`   | What failed                                                                             |
-| --------- | --------------------------------------------------------------------------------------- |
-| `storage` | The data directory, `tmp/`, or `blobs/` can't be created, written, or read              |
-| `catalog` | The catalog can't be opened, or a newer version of MailArkiv wrote it                   |
-| `lock`    | Another server holds the lock on this data directory, or the lock file can't be created |
-| `port`    | The listen address is taken or not valid                                                |
+| `cause`   | What failed                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| `storage` | The data directory, `tmp/`, or `blobs/` can't be created, written, or read                              |
+| `catalog` | The catalog can't be opened, or a newer version of MailArkiv wrote it                                   |
+| `lock`    | Another server holds the lock on this data directory, or the lock file can't be created                 |
+| `port`    | The listen address is taken or not valid                                                                |
+| `key`     | The key file can't be used. `reason` says why: `missing`, `unreadable`, `invalid`, or `inside_data_dir` |
 
 Code 2 means the arguments were wrong, and the usage text follows.
 
@@ -209,24 +187,7 @@ Every account sees the whole archive. There are no roles.
 
 ## The key
 
-IMAP collection needs a key file outside the data directory. Create it as the user that runs MailArkiv, in a directory that user owns:
-
-```sh
-sudo install -d -o mailarkiv -g mailarkiv -m 0700 /etc/mailarkiv
-sudo -u mailarkiv mailarkiv key create --data-dir /var/lib/mailarkiv /etc/mailarkiv/mailarkiv.key
-```
-
-Then start the server with the key:
-
-```sh
-sudo -u mailarkiv mailarkiv serve --data-dir /var/lib/mailarkiv --key-file /etc/mailarkiv/mailarkiv.key
-```
-
-In the [systemd unit](#run-it-as-a-service), the line becomes:
-
-```ini
-ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv --key-file /etc/mailarkiv/mailarkiv.key
-```
+IMAP collection needs a key file outside the data directory. MailArkiv encrypts the saved IMAP passwords with it. The setup for [the container](#run-the-container-image) and for [a host](#set-up-the-server) creates the key before the server starts, and the shipped Compose file and systemd unit name it. To add a key to a service that runs without one, run the setup's `key create` step, remove the `ExecStart` lines from your drop-in, and restart the service.
 
 The key command refuses to overwrite an existing file and creates new files with mode 0600. To print a new key to standard output instead of writing a file—for example to paste into a secret store or pipe into a container secret—run `mailarkiv key create --stdout`. Keep the key readable only by the service user, and back it up separately from the archive. Anyone who can read both the key and the archive can read the saved IMAP passwords. Paths inside the data directory, including symbolic links into it, are refused; hard links into it are not detected.
 
@@ -234,7 +195,7 @@ You can also pass the key file path in `MAILARKIV_KEY_FILE` instead of `--key-fi
 
 Open **Sources → Add a source**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
 
-Without `--key-file` or `MAILARKIV_KEY_FILE`, Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
+Without `--key-file` or `MAILARKIV_KEY_FILE`, as after [taking the key out of the service](#changing-the-service), Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
 
 If the key is lost, every source's IMAP password must be saved again. To replace it, stop the server, create a key at a new path outside the data directory, and start with that path. Each source shows **Needs attention** until you save its password again. Archived messages remain available. There is no command to re-encrypt saved passwords under a new key.
 
@@ -1023,7 +984,16 @@ docker run --rm -i -v mailarkiv-restored:/data \
   ghcr.io/maltehedderich/mailarkiv:2026.12.1 restore --data-dir /data --stdin < /srv/backup/mailarkiv.tar
 ```
 
-Then point `serve` or `compose.yaml` at the restored directory or volume, with the key. The report:
+Then start the server on it, with the key. In `compose.yaml`, name the new volume. On a host, move the restored directory to the path the service uses:
+
+```sh
+sudo systemctl stop mailarkiv
+sudo mv /var/lib/mailarkiv /var/lib/mailarkiv-old
+sudo mv /var/lib/mailarkiv-restored /var/lib/mailarkiv
+sudo systemctl start mailarkiv
+```
+
+On a new host there is no old directory to move. Restore's report:
 
 ```text
 Messages in catalog: 1200

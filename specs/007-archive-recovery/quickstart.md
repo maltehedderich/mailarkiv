@@ -75,7 +75,7 @@ This guide lists runnable validation scenarios that verify all five user stories
 
 - **Compose**:
   1. Start MailArkiv with `deploy/compose.yaml` and a configured test IMAP source.
-  2. Kill the container's server process from outside (`docker kill -s SIGKILL <container>`).
+  2. Kill the container's server process from the host: `sudo kill -9 $(docker inspect -f '{{.State.Pid}}' <container>)`. Don't use `docker kill`: Docker counts it as an operator's stop and doesn't restart the container.
   3. Deliver a new message to the IMAP mailbox.
   4. **Expect**: Container restarts automatically and answers HTTP within 30 seconds; new message is archived within 6 minutes.
   5. Run `docker compose -f deploy/compose.yaml stop` → **Expect** container stays stopped.
