@@ -199,14 +199,14 @@
 
 **Purpose**: Accessibility of the new screens, the documents that describe the whole feature, and the manual scenarios
 
-- [ ] T058 [P] Add the page of an unwrapped report with more than six recipients to `visitEveryScreen` in `frontend/tests/e2e/screens.spec.ts`, folded and unfolded, so axe and the width check run at 1280 and 360 px in both themes. Unfold it by keyboard
-- [ ] T059 [P] In `frontend/tests/e2e/sources-screens.spec.ts`, check the box in the add form and the edit form by keyboard before the existing axe and width checks
-- [ ] T060 [P] Update `README.md` (move journal reports out of Planned features) and `docs/OPERATIONS.md`: drop journal reports from "not built yet" in the opening, and correct the lines on attached messages and general reprocessing in "What this version doesn't promise"
-- [ ] T061 [P] Read `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` against what was built, and correct any difference
-- [ ] T062 Run [quickstart.md](quickstart.md) scenarios 1 to 5 on a fresh build, scenario 4 with a data directory from release 2026.12.2, and record the results in the pull request
-- [ ] T063 Run scenario 6 of [quickstart.md](quickstart.md#6-scale) and record its three measurements with the host in the pull request. If saving a marked source takes more than about 2 seconds, look again at the queue statement in `internal/archive/trust.go`
+- [X] T058 [P] Add the page of an unwrapped report with more than six recipients to `visitEveryScreen` in `frontend/tests/e2e/screens.spec.ts`, folded and unfolded, so axe and the width check run at 1280 and 360 px in both themes. Unfold it by keyboard
+- [X] T059 [P] In `frontend/tests/e2e/sources-screens.spec.ts`, check the box in the add form and the edit form by keyboard before the existing axe and width checks
+- [X] T060 [P] Update `README.md` (move journal reports out of Planned features) and `docs/OPERATIONS.md`: drop journal reports from "not built yet" in the opening, and correct the lines on attached messages and general reprocessing in "What this version doesn't promise"
+- [X] T061 [P] Read `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` against what was built, and correct any difference
+- [X] T062 Run [quickstart.md](quickstart.md) scenarios 1 to 5 on a fresh build, scenario 4 with a data directory from release 2026.12.2, and record the results in the pull request
+- [X] T063 Run scenario 6 of [quickstart.md](quickstart.md#6-scale) and record its three measurements with the host in the pull request. If saving a marked source takes more than about 2 seconds, look again at the queue statement in `internal/archive/trust.go`
 - [ ] T064 Owner only: run scenario 7 of [quickstart.md](quickstart.md#7-the-real-workmail-report) with the real WorkMail report, and record only that it passed or the kind of difference
-- [ ] T065 Run `mise run check` from `mise.toml` on the finished branch. On macOS, list the Linux-only tests as not run until CI passes on amd64 and arm64
+- [X] T065 Run `mise run check` from `mise.toml` on the finished branch. On macOS, list the Linux-only tests as not run until CI passes on amd64 and arm64
 
 ---
 

@@ -79,6 +79,51 @@ const REPORT = Buffer.from(
     "",
   ].join("\r\n"),
 );
+/** In the journaled message's body alone, so it finds that message alone. */
+const JOURNAL_WORD = "kranbahn";
+/** An X.500 name, which has no @ and no place to break a line. */
+const X500_NAME = `/o=Beispiel/ou=Exchange/cn=Recipients/cn=${"0123456789abcdef".repeat(4)}`;
+/**
+ * A journal report with nine envelope recipients, so the list folds. The
+ * folded part holds a redirection between two long values, the widest line.
+ */
+const JOURNAL_REPORT = Buffer.from(
+  [
+    "From: journaling@example.test",
+    "To: archiv@example.test",
+    "Subject: Journalbericht",
+    "X-MS-Journal-Report:",
+    "MIME-Version: 1.0",
+    'Content-Type: multipart/mixed; boundary="report"',
+    "",
+    "--report",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Sender: buero@example.test",
+    "On-Behalf-Of: leitung@example.test",
+    "To: nora@example.test",
+    "To: tom@example.test, Expanded: vertrieb@example.test",
+    "Cc: paul@example.test, Forwarded: empfang@example.test",
+    "Bcc: revision@example.test",
+    "Recipient: lager@example.test",
+    "To: eva@example.test",
+    "To: jan@example.test",
+    "Bcc: ida@example.test",
+    `Recipient: ${X500_NAME}, Expanded: ${"verteiler-".repeat(6)}alle@example.test`,
+    "--report",
+    "Content-Type: message/rfc822",
+    "",
+    "From: Greta Sommer <greta@example.test>",
+    "To: Nora Weiss <nora@example.test>",
+    "Subject: Angebot Werkhalle",
+    "Date: Tue, 10 Nov 2026 16:42:00 +0000",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Die Kranbahn ist im Preis enthalten.",
+    "--report--",
+    "",
+  ].join("\r\n"),
+);
 /** Its unknown character set puts it on the problem list. */
 const UNKNOWN_CHARSET = Buffer.from(
   "Subject: Zeichensatz\r\nMIME-Version: 1.0\r\n" +
@@ -401,7 +446,8 @@ test("selection and export work by keyboard", async ({ page }) => {
  * the list with an import result, the import box with a choice and with a
  * refusal, the message sheet, the history, the history of an archive import,
  * search results, a result in the sheet with its preview, image notice, and
- * attachments, the problem list, status with a failure and an unreferenced
+ * attachments, a journal report's message with its envelope recipients folded
+ * and unfolded, the problem list, status with a failure and an unreferenced
  * original, the failed-download toast, and the failed-load state.
  */
 async function visitEveryScreen(
@@ -496,6 +542,7 @@ async function visitEveryScreen(
 
   await importQuietly(page, "unknown-charset.eml", UNKNOWN_CHARSET);
   await importQuietly(page, "report.eml", REPORT);
+  await importQuietly(page, "journal-report.eml", JOURNAL_REPORT);
   await waitUntilSearchable(page, REPORT_WORD);
   await words(page).fill(REPORT_WORD);
   await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -518,6 +565,28 @@ async function visitEveryScreen(
   await closeSheet(page).click();
   await expect(sheet).toBeHidden();
   await expect(results(page).getByRole("listitem")).toHaveCount(1);
+
+  await words(page).fill(JOURNAL_WORD);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const journaled = results(page).getByRole("link", {
+    name: "Open Angebot Werkhalle",
+  });
+  await expect(journaled).toBeVisible();
+  await openMessage(page, journaled);
+  await expect(sheet).toContainText("This message came in a journal report.");
+  const recipients = sheet.getByRole("definition").getByRole("listitem");
+  await expect(recipients).toHaveCount(5);
+  await check("a journal report's message with its recipients folded");
+  const unfold = sheet.getByRole("button", { name: "Show 4 more" });
+  await tabTo(page, unfold);
+  await expectFocusShown(page, "Show 4 more");
+  await page.keyboard.press("Enter");
+  await expect(recipients).toHaveCount(9);
+  await expect(recipients.last()).toContainText(X500_NAME);
+  await expect(sheet.getByRole("button", { name: "Show fewer" })).toBeFocused();
+  await check("a journal report's message with its recipients unfolded");
+  await closeSheet(page).click();
+  await expect(sheet).toBeHidden();
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(results(page)).toHaveCount(0);
 

@@ -2,7 +2,7 @@
 
 This guide is for the person who runs MailArkiv on a server. It covers running the container image or building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
-MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. SMTP journaling, journal reports, archive-wide integrity verification, and built-in backup are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. It shows a trusted [journal report](#journal-reports) as the message inside it. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers, and journal reports with synthetic ones in [Microsoft's format](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d), not with real ones from Exchange. SMTP journaling, archive-wide integrity verification, and built-in backup are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
@@ -1105,8 +1105,8 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 - **No splitting of mbox files.** An mbox file is stored as one message.
 - **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
 - **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.
-- **No search of attachment contents** or of attached messages' contents.
-- **No general reprocessing.** The one-time MIME check applies only to messages selected during the version 5 catalog upgrade.
+- **No search of attachment contents** or of attached messages' contents, except the message inside a trusted [journal report](#journal-reports).
+- **No way to read the whole archive again.** MailArkiv reads a message again only [after an upgrade](#reading-messages-again-after-an-upgrade) that affects it, when it [becomes trusted or stops being trusted](#journal-reports), or when you [retry it](#retry-processing-or-permanently-delete-messages) on Processing problems.
 - **No signed exports.** An export's manifest can't prove that nobody changed the file after it left MailArkiv. See [What an export guarantees](#what-an-export-guarantees).
 - **No check of who sent a message.** Rows show the From address, and it can be forged as easily as the name. MailArkiv doesn't read SPF, DKIM, or DMARC results.
 

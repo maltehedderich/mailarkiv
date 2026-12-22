@@ -4,7 +4,7 @@ A self-hosted email archive for Linux, designed to help you keep, find, and expo
 
 MailArkiv is for individuals, small businesses, and IT teams who want a searchable archive with little infrastructure to maintain.
 
-> **Status:** MailArkiv signs in local administrators, imports `.eml` files in the browser or a tar, tar.gz, or ZIP archive of them on the server, collects mail from IMAP mailboxes, lists messages by sender, subject, and date, searches them by words, sender, recipient, subject, attachment name, and date, reads each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, saves attachments, downloads exact originals, exports up to 10,000 selected messages as one ZIP file with `SHA256SUMS` and a manifest, permanently deletes individual messages, and retries or deletes selected messages on Processing problems. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Releases ship as a [container image](docs/OPERATIONS.md#run-the-container-image), and you can also build from source.
+> **Status:** MailArkiv signs in local administrators, imports `.eml` files in the browser or a tar, tar.gz, or ZIP archive of them on the server, collects mail from IMAP mailboxes, lists messages by sender, subject, and date, searches them by words, sender, recipient, subject, attachment name, and date, reads each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, saves attachments, downloads exact originals, exports up to 10,000 selected messages as one ZIP file with `SHA256SUMS` and a manifest, permanently deletes individual messages, and retries or deletes selected messages on Processing problems. A journal report from Exchange Server, Exchange Online, or AWS WorkMail shows as the message inside it, with its envelope recipients, Bcc included, when you import it or collect it from a mailbox you marked for journal reports. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers, and journal reports with synthetic ones, not with real ones from Exchange. Releases ship as a [container image](docs/OPERATIONS.md#run-the-container-image), and you can also build from source.
 
 To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a source**.
 
@@ -32,7 +32,6 @@ creating or replacing `.data/ca.pem`.
 These features remain for the first release:
 
 - Receive archive copies from a mail server through SMTP journaling.
-- Show journal reports from Exchange Server, Exchange Online, and AWS WorkMail as the original message they carry, with their envelope recipients, Bcc included.
 - Check stored messages across the archive for corruption.
 - Back up and restore the archive.
 

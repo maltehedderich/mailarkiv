@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { EMAIL, PASSWORD, signIn } from "./support/app";
+import { EMAIL, PASSWORD, signIn, tabTo } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
 import {
@@ -35,11 +35,20 @@ test.afterEach(async () => {
   await imap.stop();
 });
 
+/** Checks or unchecks Journal mailbox by keyboard alone. */
+async function toggleJournalMailbox(page: Page, checked: boolean) {
+  const box = page.getByRole("checkbox", { name: "Journal mailbox" });
+  await expect(box).toBeChecked({ checked: !checked });
+  await tabTo(page, box);
+  await page.keyboard.press("Space");
+  await expect(box).toBeChecked({ checked });
+}
+
 /**
  * Opens each sources screen in turn and runs check on each: the empty
  * list, the add form plain, with field problems, and with a failed check,
  * the folder choice, a source, its edit form, its remove confirmation, and
- * the list with the source.
+ * the list with the source. Both forms are checked with Journal mailbox on.
  */
 async function visitSourceScreens(
   page: Page,
@@ -73,6 +82,7 @@ async function visitSourceScreens(
 
   await connect(page, imap);
   await expect(folderChoice(page).getByRole("checkbox")).toHaveCount(2);
+  await toggleJournalMailbox(page, true);
   await check("the folder choice");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(
@@ -80,6 +90,8 @@ async function visitSourceScreens(
   ).toBeVisible();
   await check("the discard confirmation");
   await page.getByRole("button", { name: "Keep editing" }).click();
+  // Saved unmarked, so the edit form has a box to check.
+  await toggleJournalMailbox(page, false);
   await page.getByLabel("Name", { exact: true }).fill("Anna");
 
   await page.getByRole("button", { name: "Save" }).click();
@@ -88,6 +100,7 @@ async function visitSourceScreens(
 
   await page.getByRole("button", { name: "Edit" }).click();
   await expect(page.getByText(REMOVAL_WARNING)).toBeVisible();
+  await toggleJournalMailbox(page, true);
   await check("the edit form");
   await page.getByRole("button", { name: "Cancel" }).click();
 

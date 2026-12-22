@@ -66,7 +66,7 @@ Expected: all four are on Processing problems. The first three show as received 
 3. Expect the report as received, with State Processed.
 4. Edit the source, check Journal mailbox, and save. Expect the journaled message in the list and in search within a few seconds, with no new sync.
 5. Uncheck it and save. Expect the report as received again, and no result in To for the `Bcc` address.
-6. Import the same `exchange.eml` in the browser. Expect the journaled message, though the source isn't marked.
+6. Download the collected report and import that file in the browser. Expect the same row to show the journaled message, though the source isn't marked. `exchange.eml` itself won't do: IMAP sends CRLF line endings, so its bytes are another message.
 
 ## 4. Upgrade from the last release
 
