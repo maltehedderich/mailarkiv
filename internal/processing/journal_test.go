@@ -178,14 +178,7 @@ func TestReadersFollowTheResult(t *testing.T) {
 		t.Fatalf("the collected report shows as %+v, want it as received", received)
 	}
 
-	for _, statement := range []string{
-		"INSERT INTO source_observation (message_id, source_type, observed_at, account_email) VALUES (?, 'manual_import', 1, 'admin@example.test')",
-		"INSERT INTO reread (message_id) VALUES (?)",
-	} {
-		if _, err := f.db.Writer.Exec(statement, report); err != nil {
-			t.Fatal(err)
-		}
-	}
+	f.importLater(report)
 	if trusted, err := f.archive.Trusted(t.Context(), report); err != nil || !trusted {
 		t.Fatalf("after the import, Trusted = %t, %v; want true", trusted, err)
 	}
@@ -222,8 +215,5 @@ func TestReadersFollowTheResult(t *testing.T) {
 	if got := f.shown(report); !reflect.DeepEqual(got, want) {
 		t.Errorf("after it is read again, the report shows as %+v, want %+v", got, want)
 	}
-	updates, err := f.archive.IndexUpdates(t.Context(), 10)
-	if err != nil || len(updates) != 1 || updates[0].Message.ID != report {
-		t.Errorf("index updates %+v, %v; want one for the report", updates, err)
-	}
+	f.assertIndexUpdates(report)
 }

@@ -435,8 +435,6 @@ MailArkiv ignores empty MIME parts with no headers. It also accepts a redundant 
 
 MailArkiv also recognizes a single sender such as `Anna Schmidt <anna@example.test >` with spaces or tabs before the closing `>`. You can search for the full address or its domain in **From**. A missing mailbox name before `@` still raises a warning.
 
-When the catalog upgrades to version 5, MailArkiv queues older messages with potentially affected warnings. After new captures, the server rechecks them in the background. The old result stays visible until the check succeeds. The new one then replaces all of it, and search catches up automatically. You don't need to reimport mail or rebuild search. If an original is unavailable or the worker cannot read it, the old result stays in place. The server retries on restart or when it detects a restored original.
-
 Processing never changes, moves, or deletes an original or a history entry, and it never delays or refuses a capture.
 
 ### Journal reports
@@ -445,7 +443,7 @@ Exchange Server, Exchange Online, and AWS WorkMail send a journal report for eac
 
 This happens only for a message with at least one import in its history, from the browser or from [the import command](#importing-an-archive-file). Anyone can send a made-up report to a mailbox, so a report that was only collected shows as received, with the message inside it as an attachment. Imports are trusted whole: a made-up report in an imported mailbox export shows the message inside it. [ADR 0018](adr/0018-journal-report-trust.md) gives the reasons.
 
-MailArkiv checks this when it processes a message. A report that was processed before, by an earlier version or before its first import, keeps showing as received.
+MailArkiv checks this when it reads a message. Reports imported with an earlier version are [read again](#reading-messages-again-after-an-upgrade) after the upgrade. A report that was collected and processed before its first import keeps showing as received.
 
 Two problems put a trusted report on **Processing problems**:
 
@@ -455,6 +453,21 @@ Two problems put a trusted report on **Processing problems**:
 | Unknown line in the journal envelope | The envelope has a line MailArkiv doesn't know, a second `Sender` or `On-Behalf-Of` line, or a recipient line without an address. The rest of the envelope is read                                                                   | The attached message    |
 
 The limits on parts, nesting depth, and body size [below](#parse-workers) apply to the report and to the attached message separately. The time limit covers both together. Only the first 2,000,000 bytes of the envelope are read. A report attached to a report isn't opened. It shows as the message it is.
+
+### Reading messages again after an upgrade
+
+When a new version reads some mail differently, the server reads the affected messages again from their stored originals. You don't need to import or collect them again, or rebuild search.
+
+| Catalog upgrade | Messages read again                                                                                                                                  |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| To version 7    | Every imported message with an attachment, because it could be a [journal report](#journal-reports)                                                  |
+| To version 5    | Messages with a warning about their structure, about a part's header, or about a sender without an address. MailArkiv no longer raises some of these |
+
+This runs in the background, after new captures and newest message first, and continues after a restart. Until its turn comes, a message keeps its earlier result. The new result then replaces all of it at once, and search follows.
+
+On the status screen, **Waiting to be read again** counts the messages left. They don't add to the problem count. The count can stop above 0. When a stored original is missing or damaged, or a worker stops on the message, the earlier result stays and the message keeps waiting. It's tried again at the next start, and after a browser import restores an original. The log names each such message in a `processing skipped` or `reread skipped` line.
+
+A message with a journal report's header but no attachment at all isn't read again. It already shows as received, but it doesn't appear on **Processing problems** as it would if you imported it now.
 
 ### Retry processing or permanently delete messages
 
@@ -965,7 +978,7 @@ Its **Search** section shows:
 - How many messages wait to be indexed, and how many times the search process restarted since the server started.
 - **Rebuild index**, unless search is Unavailable, a rebuild is running, or the first index is still being built.
 
-Its **Processing** section counts messages Not processed yet, Processed with problems, and Couldn't be read. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
+Its **Processing** section counts messages Not processed yet, Processed with problems, Couldn't be read, and [Waiting to be read again](#reading-messages-again-after-an-upgrade). A message that waits also counts by its earlier result. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
 
 The problem count adds each failure, unreferenced original, and source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
 
@@ -1008,6 +1021,7 @@ Other lines about search and processing:
 | WARN    | `search process output ignored` | `lines`                                   | It wrote other lines to its standard error, which aren't logged         |
 | ERROR   | `processing_worker_stopped`     | `message_id`, `exit`                      | A parse worker died or passed 60 seconds                                |
 | WARN    | `processing skipped`            | `message_id`, `category`                  | A stored original was missing or damaged. Its failure is logged as well |
+| WARN    | `reread skipped`                | `message_id`, `category`                  | A worker stopped on a message read again. Its earlier result stays      |
 
 Neither the log nor the status screen contains subjects, mail addresses, names, message text, attachment or file names, search words or filters, passwords, session tokens, or account addresses. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Sign-in attempts and successful requests aren't logged.
 

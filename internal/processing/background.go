@@ -28,11 +28,11 @@ type Processor struct {
 	pool      *Pool
 	logger    *slog.Logger
 	processed chan struct{}
-	// skipped holds messages with unavailable originals or failed rereads, so each
-	// records its failure event once. A restore in this process clears it,
-	// and so does a restart. A restore by another process sends no signal
-	// here, so its message waits for the restart. Only Run's goroutine
-	// touches it.
+	// skipped holds messages with unavailable originals, and rereads whose
+	// worker stopped, so each records its failure event once. A restore in
+	// this process clears it, and so does a restart. A restore by another
+	// process sends no signal here, so its message waits for the restart.
+	// Only Run's goroutine touches it.
 	skipped map[int64]bool
 }
 
@@ -150,6 +150,14 @@ func (p *Processor) process(ctx context.Context, id int64, reread bool) error {
 	}
 	var result archive.ProcessingResult
 	if stopped, ok := errors.AsType[*WorkerStoppedError](err); ok {
+		// The message has a result, and no answer came to replace it. An
+		// answer always replaces it, even one that the message can't be read:
+		// the parser would give the same one again after every start.
+		if reread {
+			p.skipped[id] = true
+			p.logger.Warn("reread skipped", "message_id", id, "category", "worker")
+			return nil
+		}
 		result = stoppedResult(stopped, firstArchivedAt)
 	} else if err != nil {
 		return err
@@ -157,11 +165,6 @@ func (p *Processor) process(ctx context.Context, id int64, reread bool) error {
 		result = resultOf(answer.Message, firstArchivedAt)
 	}
 	if reread {
-		if result.State == archive.Unreadable {
-			p.skipped[id] = true
-			p.logger.Warn("reread skipped", "message_id", id, "category", "unreadable")
-			return nil
-		}
 		err = p.archive.RecordReread(ctx, id, result)
 	} else {
 		_, err = p.archive.RecordProcessed(ctx, id, result)

@@ -182,7 +182,10 @@ func (a *Archive) CountNotProcessed(ctx context.Context) (int, error) {
 // ProcessingCounts is how many messages wait for processing and how many it
 // found problems in.
 type ProcessingCounts struct {
-	NotProcessed          int
+	NotProcessed int
+	// Rereads counts messages waiting to be read again. Each has a result, so
+	// it can count among the problems too.
+	Rereads               int
 	ProcessedWithProblems int
 	Unreadable            int
 	PendingDeletions      int
@@ -198,6 +201,9 @@ func (a *Archive) ProcessingCounts(ctx context.Context) (ProcessingCounts, error
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, countNotProcessedQuery).Scan(&counts.NotProcessed); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM reread").Scan(&counts.Rereads); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx,

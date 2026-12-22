@@ -50,3 +50,13 @@ INSERT INTO reread (message_id) SELECT message_id FROM mime_recheck WHERE stage 
 INSERT INTO index_update (message_id) SELECT message_id FROM mime_recheck WHERE stage = 'index' ORDER BY message_id;
 
 DROP TABLE mime_recheck;
+
+-- Messages an earlier version stored as received that could be journal
+-- reports. No source is marked as a journal mailbox yet, so only an import
+-- makes one trusted. A report's attached message always sets has_attachments,
+-- so finding them opens no stored file. Some may already wait from above.
+INSERT OR IGNORE INTO reread (message_id)
+SELECT s.message_id FROM message_summary s
+WHERE s.has_attachments = 1 AND EXISTS (
+    SELECT 1 FROM source_observation o
+    WHERE o.message_id = s.message_id AND o.source_type IN ('manual_import', 'archive_import'));

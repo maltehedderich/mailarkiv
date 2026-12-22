@@ -250,6 +250,12 @@
               <dt>Couldn't be read</dt>
               <dd>{formatCount(processing.unreadable)}</dd>
             </div>
+            <!-- Last, because it isn't a fourth state: these messages count
+                 in the rows above too, and keep their results meanwhile. -->
+            <div>
+              <dt>Waiting to be read again</dt>
+              <dd>{formatCount(processing.rereads)}</dd>
+            </div>
           </dl>
           {#if processing.pendingDeletions}<p role="status">
               {formatCount(processing.pendingDeletions)} pending deletion{processing.pendingDeletions ===

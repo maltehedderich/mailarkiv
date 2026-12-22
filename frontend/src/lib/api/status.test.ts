@@ -82,6 +82,7 @@ describe("getStatus", () => {
     started_at: "2026-11-06T15:00:00.000Z",
     processing: {
       not_processed: 1204,
+      rereads: 31,
       processed_with_problems: 3,
       unreadable: 1,
     },
@@ -122,6 +123,7 @@ describe("getStatus", () => {
         startedAt: "2026-11-06T15:00:00.000Z",
         processing: {
           notProcessed: 1204,
+          rereads: 31,
           processedWithProblems: 3,
           unreadable: 1,
         },
@@ -163,6 +165,17 @@ describe("getStatus", () => {
     expect(calls[0].url).toBe("/api/status");
     expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
   });
+
+  test.each([undefined, null, -1, "31"])(
+    "refuses %s as the number of messages waiting to be read again",
+    async (rereads) => {
+      const { fetch } = answer(200, {
+        ...STATUS,
+        processing: { ...STATUS.processing, rereads },
+      });
+      expect((await getStatus(fetch)).kind).not.toBe("ok");
+    },
+  );
 
   test("reads a search that is starting again", async () => {
     const { fetch } = answer(200, {

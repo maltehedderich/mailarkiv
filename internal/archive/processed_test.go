@@ -544,9 +544,12 @@ func TestProcessingCounts(t *testing.T) {
 	f.record(t, ids[3], ProcessingResult{State: Processed, ListDate: testNow, Summary: &Summary{}})
 	f.record(t, ids[5], readSummary(testNow))
 	f.record(t, ids[6], readSummary(testNow))
+	if _, err := f.db.Writer.Exec("INSERT INTO reread (message_id) VALUES (?), (?)", ids[3], ids[5]); err != nil {
+		t.Fatal(err)
+	}
 
 	counts, err := f.archive.ProcessingCounts(context.Background())
-	want := ProcessingCounts{NotProcessed: 2, ProcessedWithProblems: 3, Unreadable: 1}
+	want := ProcessingCounts{NotProcessed: 2, Rereads: 2, ProcessedWithProblems: 3, Unreadable: 1}
 	if err != nil || counts != want {
 		t.Errorf("ProcessingCounts = %+v, %v; want %+v", counts, err, want)
 	}

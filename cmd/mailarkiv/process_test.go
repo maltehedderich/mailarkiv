@@ -871,8 +871,16 @@ type recoveryEntry struct {
 	UnreferencedFound   int    `json:"unreferenced_found"`
 }
 
+type processingEntry struct {
+	NotProcessed          int `json:"not_processed"`
+	Rereads               int `json:"rereads"`
+	ProcessedWithProblems int `json:"processed_with_problems"`
+	Unreadable            int `json:"unreadable"`
+}
+
 type statusAnswer struct {
 	StartedAt    string                `json:"started_at"`
+	Processing   processingEntry       `json:"processing"`
 	Search       searchEntry           `json:"search"`
 	Recovery     recoveryEntry         `json:"recovery"`
 	Sources      []problemSourceAnswer `json:"sources"`

@@ -201,6 +201,8 @@ const StatusSchema = v.pipe(
         pending_deletions: v.optional(count),
         cleanup_failures: v.optional(count),
         not_processed: count,
+        /** Waiting to be read again. Each also counts by its last result. */
+        rereads: count,
         processed_with_problems: count,
         unreadable: count,
       }),

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/search"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
@@ -34,7 +35,7 @@ const idleSearch = `{
 }`
 
 // noProcessing is the processing object with nothing to count.
-const noProcessing = `{"not_processed": 0, "processed_with_problems": 0, "unreadable": 0}`
+const noProcessing = `{"not_processed": 0, "rereads": 0, "processed_with_problems": 0, "unreadable": 0}`
 
 func TestStatus(t *testing.T) {
 	t.Parallel()
@@ -242,13 +243,42 @@ func TestStatus(t *testing.T) {
 		response, body = h.do(t, http.MethodGet, "/api/status", session)
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
 			"started_at": %q,
-			"processing": {"not_processed": 1, "processed_with_problems": 0, "unreadable": 0},
+			"processing": {"not_processed": 1, "rereads": 0, "processed_with_problems": 0, "unreadable": 0},
 			"search": %s,
 			"recovery": %s,
 			"sources": [],
 			"unreferenced": [],
 			"failures": []
 		}`, testTime, idleSearch, recovery))
+		response, body = h.do(t, http.MethodGet, "/api/session", session)
+		assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":1,"expires_in":43200}`)
+	})
+
+	// Messages waiting to be read again keep their results meanwhile, so they
+	// aren't a problem.
+	t.Run("messages waiting to be read again", func(t *testing.T) {
+		h := newHarness(t, routes())
+		h.createAccount(t, account)
+		session := h.signIn(t, account)
+		first := h.importMail(t, session, mail("first"), "first.eml")
+		second := h.importMail(t, session, mail("second"), "second.eml")
+		h.recordProcessed(t, first, archive.ProcessingResult{State: archive.Processed, ListDate: testNow, Summary: &archive.Summary{}})
+		h.recordProcessed(t, second, unreadable())
+		if _, err := h.db.Writer.Exec("INSERT INTO reread (message_id) VALUES (?), (?)", first, second); err != nil {
+			t.Fatal(err)
+		}
+
+		response, body := h.do(t, http.MethodGet, "/api/status", session)
+		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
+			"started_at": %q,
+			"processing": {"not_processed": 0, "rereads": 2, "processed_with_problems": 0, "unreadable": 1},
+			"search": %s,
+			"recovery": null,
+			"sources": [],
+			"unreferenced": [],
+			"failures": []
+		}`, testTime, strings.Replace(idleSearch, `"waiting": 0`, `"waiting": 2`, 1)))
+		// Search, which never started, is the only problem.
 		response, body = h.do(t, http.MethodGet, "/api/session", session)
 		assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":1,"expires_in":43200}`)
 	})
@@ -449,7 +479,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 		report, err := h.search.Report(context.Background())
 		return err == nil && report.Waiting == 0 && report.State.Indexing == search.IndexingUpToDate
 	})
-	assertStatus(t, `{"not_processed": 0, "processed_with_problems": 1, "unreadable": 0}`, `{
+	assertStatus(t, `{"not_processed": 0, "rereads": 0, "processed_with_problems": 1, "unreadable": 0}`, `{
 		"state": "available", "next_start_at": null, "needs_rebuild": null, "restarts": 0,
 		"indexing": {"state": "up_to_date", "waiting": 0, "done": null, "to_do": null, "free_bytes": 41234567890,
 			"pause_below_bytes": 2147483648, "resume_at_bytes": 3221225472},
@@ -464,7 +494,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 	indexing(t, search.IndexingPaused)
 	lowDisk := fmt.Sprintf(`{"at": %q, "category": "low_disk_space", "restored": false, "repeats": 1, "last_at": %[1]q,
 		"detail": {"free_bytes": 1073741824}}`, testTime)
-	assertStatus(t, `{"not_processed": 0, "processed_with_problems": 1, "unreadable": 0}`, `{
+	assertStatus(t, `{"not_processed": 0, "rereads": 0, "processed_with_problems": 1, "unreadable": 0}`, `{
 		"state": "available", "next_start_at": null, "needs_rebuild": null, "restarts": 0,
 		"indexing": {"state": "paused", "waiting": 1, "done": null, "to_do": null, "free_bytes": 1073741824,
 			"pause_below_bytes": 2147483648, "resume_at_bytes": 3221225472},
@@ -488,7 +518,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 	assertJSONResponse(t, response, body, http.StatusAccepted,
 		`{"rebuild":{"id":1,"started_at":`+quote(testTime)+`,"started_by":"admin@example.test"}}`)
 	indexing(t, search.IndexingPaused)
-	assertStatus(t, `{"not_processed": 0, "processed_with_problems": 1, "unreadable": 0}`, fmt.Sprintf(`{
+	assertStatus(t, `{"not_processed": 0, "rereads": 0, "processed_with_problems": 1, "unreadable": 0}`, fmt.Sprintf(`{
 		"state": "available", "next_start_at": null, "needs_rebuild": null, "restarts": 0,
 		"indexing": {"state": "paused", "waiting": 0, "done": 0, "to_do": 4, "free_bytes": 1073741824,
 			"pause_below_bytes": 2147483648, "resume_at_bytes": 3221225472},
