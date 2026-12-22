@@ -461,7 +461,7 @@ func TestRetryRemovesUnreadableDocumentAheadOfCursor(t *testing.T) {
 	}
 	id := f.importBytes(broken)
 	if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{
-		State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{}, Problems: []archive.Problem{{Kind: "invalid_encoding"}},
+		Trusted: true, State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{}, Problems: []archive.Problem{{Kind: "invalid_encoding"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +478,7 @@ func TestRetryRemovesUnreadableDocumentAheadOfCursor(t *testing.T) {
 	if err := f.archive.StartOperation(ctx, "retry", account, archive.Retry, []int64{id}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.archive.RecordRetry(ctx, id, archive.ProcessingResult{State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
+	if err := f.archive.RecordRetry(ctx, id, archive.ProcessingResult{Trusted: true, State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
 		t.Fatal(err)
 	}
 	f.newModule()

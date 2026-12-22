@@ -27,7 +27,7 @@ func TestIndexUpdateReplaced(t *testing.T) {
 		return op.Done == 1
 	}
 	result := func(subject string) ProcessingResult {
-		return ProcessingResult{State: Processed, ListDate: testNow, Summary: &Summary{Subject: text(subject)}}
+		return ProcessingResult{Trusted: true, State: Processed, ListDate: testNow, Summary: &Summary{Subject: text(subject)}}
 	}
 	if err := f.archive.RecordRetry(ctx, message.ID, result("first")); err != nil {
 		t.Fatal(err)

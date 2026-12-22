@@ -999,6 +999,7 @@ func assertJournalUpgrade(t *testing.T, dataDir string, created map[string][]str
 	delete(want, "mime_recheck")
 	want["reread"] = []string{"1", "2", "7", "8", "9"}
 	want["index_update"] = []string{"1|1"}
+	want["journal_source"] = []string{}
 	// Every earlier result describes the message as received.
 	for i := range want["message_summary"] {
 		want["message_summary"][i] += "|0"

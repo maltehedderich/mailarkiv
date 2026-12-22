@@ -108,7 +108,7 @@ func TestRepairedSelection(t *testing.T) {
 	if err := f.archive.StartOperation(ctx, "repair-operation-key", 1, Retry, []int64{repaired.ID}); err != nil {
 		t.Fatal(err)
 	}
-	result := ProcessingResult{State: Processed, ListDate: testNow, Summary: &Summary{Subject: text("repaired")}}
+	result := ProcessingResult{Trusted: true, State: Processed, ListDate: testNow, Summary: &Summary{Subject: text("repaired")}}
 	if err := f.archive.RecordRetry(ctx, repaired.ID, result); err != nil {
 		t.Fatal(err)
 	}

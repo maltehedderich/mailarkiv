@@ -1,15 +1,19 @@
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { importRead, readMail, type MailFile } from "./support/archive";
+import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
+import { connect, expectState, MAILBOX } from "./support/sources";
 import { openMessage } from "./support/view";
 
 // A journal report shows as the message inside it, with the report's envelope
 // beside the message's own header. The envelope is the only record of Bcc.
-// What downloads is still the report.
+// What downloads is still the report. A report collected from a mailbox shows
+// that way only while its source is marked as a journal mailbox.
 
 const REPORTS = new URL(
   "../../../internal/mailparse/testdata/journal/",
@@ -17,20 +21,12 @@ const REPORTS = new URL(
 );
 
 let server: TestServer;
-let reports: MailFile[];
-
-test.beforeEach(async ({ page }) => {
-  reports = [
-    await readMail(REPORTS, "exchange.eml"),
-    await readMail(REPORTS, "workmail.eml"),
-  ];
-  server = await startServer();
-  await server.createAccount(EMAIL, PASSWORD);
-  await signIn(page, server);
-});
+let imap: ImapServer | undefined;
 
 test.afterEach(async () => {
   await server.stop();
+  await imap?.stop();
+  imap = undefined;
 });
 
 /** The value beside a label in the message's facts. */
@@ -57,6 +53,13 @@ async function searchTo(page: Page, address: string) {
 test("an imported journal report shows, is found, and is named for deletion as the message inside it, and downloads as the report", async ({
   page,
 }) => {
+  const reports: MailFile[] = [
+    await readMail(REPORTS, "exchange.eml"),
+    await readMail(REPORTS, "workmail.eml"),
+  ];
+  server = await startServer();
+  await server.createAccount(EMAIL, PASSWORD);
+  await signIn(page, server);
   const ids = await importRead(page, server, reports);
   await page.reload();
   const rows = page.getByRole("list", { name: "Messages" });
@@ -138,5 +141,108 @@ test("an imported journal report shows, is found, and is named for deletion as t
         timeout: 1_000,
       });
     }).toPass({ timeout: 60_000 });
+  });
+});
+
+test("a collected journal report shows as the message inside it only while its source is marked as a journal mailbox", async ({
+  page,
+}) => {
+  imap = await startImap({
+    ...MAILBOX,
+    folders: [{ name: "INBOX", messages: 0 }],
+    messages: [
+      {
+        folder: "INBOX",
+        path: fileURLToPath(new URL("exchange.eml", REPORTS)),
+      },
+    ],
+  });
+  server = await startServer({ collection: { caFile: imap.caFile } });
+  await server.createAccount(EMAIL, PASSWORD);
+  await signIn(page, server);
+
+  const box = page.getByRole("checkbox", { name: "Journal mailbox" });
+  const facts = page.getByRole("region", { name: "Source" });
+  const setting = fact(facts, "Journal mailbox");
+  const lastSync = fact(facts, "Last successful sync");
+
+  await page.goto(`${server.origin}/sources?add`);
+  await connect(page, imap);
+  await expect(box).not.toBeChecked();
+  await expect(box).toHaveAccessibleDescription(
+    "Mark this only if the mailbox receives nothing but journal reports from your own mail server. MailArkiv then shows the message inside each report. In any other mailbox, anyone could send a forged report.",
+  );
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page).toHaveURL(/\/sources\/\d+$/);
+  const source = page.url();
+  // A source also waits before its first sync starts, and the page reloads
+  // only during one, so load it until the sync's result shows.
+  await expect(async () => {
+    await page.goto(source);
+    await expect(lastSync).toContainText("1 new", { timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(setting).toHaveText("No");
+  const synced = await lastSync.innerText();
+
+  /** Waits until the only row, read again in the background, names the mail. */
+  async function expectRow(subject: string, sender: string) {
+    const rows = page.getByRole("list", { name: "Messages" });
+    await expect(async () => {
+      await page.goto(`${server.origin}/`);
+      await expect(rows.getByRole("listitem")).toHaveCount(1, {
+        timeout: 1_000,
+      });
+      await expect(rows).toContainText(subject, { timeout: 1_000 });
+    }).toPass({ timeout: 30_000 });
+    await expect(rows).toContainText(sender);
+  }
+
+  /** Changes the setting on the source's page, which starts no sync. */
+  async function setJournalMailbox(marked: boolean) {
+    await page.goto(source);
+    await page.getByRole("button", { name: "Edit" }).click();
+    await expect(box).toBeChecked({ checked: !marked });
+    await box.setChecked(marked);
+    const saving = page.waitForRequest(
+      (request) => request.method() === "PATCH",
+    );
+    await page.getByRole("button", { name: "Save" }).click();
+    expect((await saving).postDataJSON()).toEqual({ journal_mailbox: marked });
+    await expect(setting).toHaveText(marked ? "Yes" : "No");
+    await expectState(page, "Waiting");
+    await expect(lastSync).toHaveText(synced);
+  }
+
+  await test.step("from an ordinary mailbox, it shows as received", async () => {
+    await expectRow("Journalbericht Exchange", "Journal");
+    const sheet = await openMessage(
+      page,
+      page.getByRole("link", { name: /^Open / }),
+    );
+    await expect(
+      sheet.getByRole("heading", { name: "Journalbericht Exchange" }),
+    ).toBeVisible();
+    await expect(sheet).not.toContainText("came in a journal report");
+    await expect(fact(sheet, "Envelope sender")).toHaveCount(0);
+  });
+
+  await test.step("marked, it shows the message inside it", async () => {
+    await setJournalMailbox(true);
+    await expectRow("Angebot Werkhalle", "Greta Sommer");
+    const sheet = await openMessage(
+      page,
+      page.getByRole("link", { name: /^Open / }),
+    );
+    await expect(
+      sheet.getByRole("heading", { name: "Angebot Werkhalle" }),
+    ).toBeVisible();
+    await expect(fact(sheet, "Envelope sender")).toHaveText(
+      "buero@example.test",
+    );
+  });
+
+  await test.step("unmarked, it shows as received again", async () => {
+    await setJournalMailbox(false);
+    await expectRow("Journalbericht Exchange", "Journal");
   });
 });

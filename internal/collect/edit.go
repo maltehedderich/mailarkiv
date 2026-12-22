@@ -9,17 +9,18 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
-// Edit changes a source's name, port, security, password, and folders
-// together. A new port, security, or password signs in with the new values
-// first, within the check limit, and nothing changes if that fails. Host and
-// user name can't change. It returns an *InvalidFieldsError, ErrNotFound,
-// ErrNoKey, or a *CheckFailedError. It returns the source as its page shows
-// it.
+// Edit changes a source's name, port, security, password, folders, and
+// journal mailbox setting together. A new port, security, or password signs
+// in with the new values first, within the check limit, and nothing changes
+// if that fails. Host and user name can't change. It returns an
+// *InvalidFieldsError, ErrNotFound, ErrNoKey, or a *CheckFailedError. It
+// returns the source as its page shows it.
 //
 // A saved password clears a rejected sign-in and the unreadable mark. It,
 // and an added folder, sync at once unless the source is paused. A sync
 // that is running goes on with the old values, and the next one starts when
-// it ends.
+// it ends. The journal mailbox setting needs no sync: the source's messages
+// are read again from their stored originals.
 func (c *Collector) Edit(ctx context.Context, id int64, in EditInput) (SourceDetail, error) {
 	change, err := parseEdit(in)
 	if err != nil {
@@ -74,6 +75,9 @@ WHERE id = ?`, change.name, box.port, box.security.String(), sealed, sealed, id)
 			if added, err = setFolders(ctx, tx, id, change.folders); err != nil {
 				return err
 			}
+		}
+		if change.journal != nil {
+			return c.deps.Archive.SetJournalSource(ctx, tx, id, *change.journal)
 		}
 		return nil
 	})

@@ -64,6 +64,9 @@ type Problem struct {
 
 // ProcessingResult is what processing found in one message.
 type ProcessingResult struct {
+	// Trusted is what Archive.Trusted said before the message was read. The
+	// result is refused if that has changed since.
+	Trusted  bool
 	State    ProcessingState
 	ListDate time.Time
 	// Summary is nil for an Unreadable message.
@@ -98,7 +101,8 @@ const countNotProcessedQuery = "SELECT COUNT(*) FROM message WHERE processing_st
 
 // RecordProcessed stores processing's result for a message that is not
 // processed yet, with the next processed_seq, in one transaction. It reports
-// false and changes nothing when the message already has a result.
+// false and changes nothing when the message already has a result, or when its
+// trust changed since it was read. It then stays not processed.
 func (a *Archive) RecordProcessed(ctx context.Context, messageID int64, result ProcessingResult) (bool, error) {
 	if result.State == NotProcessed || result.State == (ProcessingState{}) {
 		return false, fmt.Errorf("record message %d: %q isn't a result", messageID, result.State.name)
@@ -108,6 +112,10 @@ func (a *Archive) RecordProcessed(ctx context.Context, messageID int64, result P
 	}
 	changed := false
 	err := sqlitedb.InTx(ctx, a.db.Writer, func(tx *sql.Tx) error {
+		trusted, err := isTrusted(ctx, tx, messageID)
+		if err != nil || trusted != result.Trusted {
+			return err
+		}
 		updated, err := tx.ExecContext(ctx, markProcessedQuery,
 			result.State.name, result.ListDate.UnixMilli(), messageID)
 		if err != nil {
@@ -374,7 +382,8 @@ func signal(c chan struct{}) {
 	}
 }
 
-// CaptureSignal fires after a commit that adds a message.
+// CaptureSignal fires after a commit that adds a message, or that queues one
+// to be read again because its new entry changed its trust.
 func (a *Archive) CaptureSignal() <-chan struct{} { return a.captured }
 
 // RestoreSignal fires after a capture that restores a missing or damaged

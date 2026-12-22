@@ -36,8 +36,10 @@ func readSummary(listDate time.Time) ProcessingResult {
 	}
 }
 
+// record stores a first result, read under the message's current trust.
 func (f *fixture) record(t *testing.T, messageID int64, result ProcessingResult) bool {
 	t.Helper()
+	result.Trusted = f.trusted(t, messageID)
 	changed, err := f.archive.RecordProcessed(context.Background(), messageID, result)
 	if err != nil {
 		t.Fatalf("RecordProcessed(%d): %v", messageID, err)

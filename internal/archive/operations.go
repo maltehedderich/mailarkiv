@@ -293,8 +293,15 @@ func (a *Archive) FailRetry(ctx context.Context, id int64, original bool) error 
 	return err
 }
 
+// RecordRetry replaces a retried message's result and queues its search
+// update. It changes nothing when no retry waits, or when the message's trust
+// changed since it was read. The retry then keeps waiting.
 func (a *Archive) RecordRetry(ctx context.Context, id int64, result ProcessingResult) error {
 	return sqlitedb.InTx(ctx, a.db.Writer, func(tx *sql.Tx) error {
+		trusted, err := isTrusted(ctx, tx, id)
+		if err != nil || trusted != result.Trusted {
+			return err
+		}
 		outcome := "remaining"
 		if result.State == Processed {
 			outcome = "cleared"

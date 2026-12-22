@@ -95,13 +95,16 @@ func envelopeAddress(value string) Address {
 }
 
 // readTrusted parses message id's original for a new result. It opens a
-// journal report only when the message is trusted now.
-func (p *Processor) readTrusted(ctx context.Context, id int64) (readAnswer, time.Time, error) {
+// journal report only when the message is trusted now. It also returns the
+// time of the message's first entry, and that trust, which the result must
+// carry.
+func (p *Processor) readTrusted(ctx context.Context, id int64) (readAnswer, time.Time, bool, error) {
 	trusted, err := p.archive.Trusted(ctx, id)
 	if err != nil {
-		return readAnswer{}, time.Time{}, err
+		return readAnswer{}, time.Time{}, false, err
 	}
-	return p.readOriginal(ctx, id, workerRequest{Op: "read", Unwrap: trusted})
+	answer, firstArchivedAt, err := p.readOriginal(ctx, id, workerRequest{Op: "read", Unwrap: trusted})
+	return answer, firstArchivedAt, trusted, err
 }
 
 // readOriginal opens message id's original and sends it to a worker with

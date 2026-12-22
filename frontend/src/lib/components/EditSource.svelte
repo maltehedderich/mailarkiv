@@ -20,6 +20,7 @@
     currentChoice,
     FIELD_PROBLEMS,
     isValidName,
+    journalMailboxChange,
     listsFoldersOnOpen,
     NO_PASSWORD_MANAGER,
     parsePort,
@@ -33,12 +34,13 @@
   import FolderChoice from "./FolderChoice.svelte";
   import FormField from "./FormField.svelte";
   import FormOutcome from "./FormOutcome.svelte";
+  import JournalMailboxField from "./JournalMailboxField.svelte";
   import RemovalWarning from "./RemovalWarning.svelte";
   import SecurityField from "./SecurityField.svelte";
   import UntrustedText from "./UntrustedText.svelte";
 
-  // Changes a source's name, connection, password, or folders. The server and
-  // user name can't change. Only the fields that differ are sent, and an
+  // Changes a source's name, connection, password, folders, or journal mailbox
+  // setting. The server and user name can't change. Only the fields that differ are sent, and an
   // empty password keeps the stored one. The server's other folders are
   // listed as the form opens, unless signing in could lock the account; then
   // Add folders lists them once the administrator has entered a password.
@@ -62,12 +64,14 @@
     port: source.port,
     security: source.security,
     folders: source.folders.map((folder) => folder.name),
+    journalMailbox: source.journalMailbox,
   }));
 
   let name = $state(before.name);
   let security: Security = $state(before.security);
   let port = $state(String(before.port));
   let password = $state("");
+  let journalMailbox = $state(before.journalMailbox);
   let folders: FolderOption[] = $state(currentChoice(before.folders));
   /** Set once the server's folders are listed. */
   let listed = $state(false);
@@ -211,7 +215,10 @@
       return;
     }
 
-    const change: SourceChange = connectionChange();
+    const change: SourceChange = {
+      ...connectionChange(),
+      ...journalMailboxChange(before.journalMailbox, journalMailbox),
+    };
     if (name !== before.name) change.name = name;
     if (chosen.join("\n") !== before.folders.join("\n")) {
       change.folders = chosen;
@@ -280,6 +287,7 @@
     problem={problem("password")}
     {...NO_PASSWORD_MANAGER}
   />
+  <JournalMailboxField bind:checked={journalMailbox} />
   <div class="folders">
     <FolderChoice bind:options={folders} problem={problem("folders")} />
     {#if opening === "skipped" || opening === "failed"}

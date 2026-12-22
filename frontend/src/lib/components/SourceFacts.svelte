@@ -8,7 +8,8 @@
 
   // The facts the list and a source's page share. The page lists folders in
   // their own section, so it passes none. The list names the mailbox under
-  // the source's name, so it leaves out Server and User name.
+  // the source's name, so it leaves out Server and User name, and with them
+  // Journal mailbox, which only the page needs.
 
   let {
     source,
@@ -21,7 +22,7 @@
     folders?: string[] | null;
     /** Add a row naming the problem counts, if any. */
     problems?: boolean;
-    /** Show the Server and User name rows. */
+    /** Show the Server, User name, and Journal mailbox rows. */
     mailbox?: boolean;
     /** Formats each time. The list drops today's date. */
     format?: (rfc3339: string) => string;
@@ -42,6 +43,10 @@
     <div>
       <dt>User name</dt>
       <dd><UntrustedText value={source.userName} /></dd>
+    </div>
+    <div>
+      <dt>Journal mailbox</dt>
+      <dd>{source.journalMailbox ? "Yes" : "No"}</dd>
     </div>
   {/if}
   {#if folders !== null}

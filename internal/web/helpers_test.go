@@ -181,9 +181,14 @@ func (h *harness) importMail(t *testing.T, session func(*http.Request), content 
 	return messageID(t, body)
 }
 
-// recordProcessed stores a processing result as processing would.
+// recordProcessed stores a processing result as processing would, read under
+// the message's current trust.
 func (h *harness) recordProcessed(t *testing.T, id int64, result archive.ProcessingResult) {
 	t.Helper()
+	var err error
+	if result.Trusted, err = h.archive.Trusted(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
 	if recorded, err := h.archive.RecordProcessed(context.Background(), id, result); err != nil || !recorded {
 		t.Fatalf("record message %d: %t, %v", id, recorded, err)
 	}

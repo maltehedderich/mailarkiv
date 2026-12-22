@@ -407,7 +407,7 @@ func TestMIMEUpgrade(t *testing.T) {
 	sender := f.processing(4)
 	// Recreate the saved results from before the MIME upgrade.
 	if _, err := f.db.Writer.Exec(`
- DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update;
+ DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update; DROP TABLE journal_source;
  ALTER TABLE message_summary DROP COLUMN unwrapped;
  PRAGMA user_version=4;
  UPDATE message SET processing_state='processed_with_problems' WHERE id=1;
@@ -474,7 +474,7 @@ func TestAdminRetry(t *testing.T) {
 	}
 	ids := []int64{first.ID, missing.ID}
 	for _, id := range ids {
-		if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
+		if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{Trusted: true, State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -509,7 +509,7 @@ func TestRetryWorkerFailureKeepsResult(t *testing.T) {
 	}
 	id := f.importFixture("plain-text.eml")
 	subject := "Saved subject"
-	result := archive.ProcessingResult{State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{Subject: &subject}, Problems: []archive.Problem{{Kind: "invalid_encoding"}}}
+	result := archive.ProcessingResult{Trusted: true, State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{Subject: &subject}, Problems: []archive.Problem{{Kind: "invalid_encoding"}}}
 	if _, err := f.archive.RecordProcessed(ctx, id, result); err != nil {
 		t.Fatal(err)
 	}

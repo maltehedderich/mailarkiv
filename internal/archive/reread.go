@@ -28,12 +28,18 @@ func (a *Archive) Rereads(ctx context.Context, limit int, skip map[int64]bool) (
 
 // RecordReread replaces a queued message's result and takes it off the
 // queue. It changes nothing when the message no longer waits, for example
-// because it was deleted or a retry read it first.
+// because it was deleted or a retry read it first. It also changes nothing
+// when the message's trust changed since it was read, and the message keeps
+// waiting.
 func (a *Archive) RecordReread(ctx context.Context, id int64, result ProcessingResult) error {
 	err := sqlitedb.InTx(ctx, a.db.Writer, func(tx *sql.Tx) error {
 		var waiting bool
 		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reread WHERE message_id=?)", id).Scan(&waiting)
 		if err != nil || !waiting {
+			return err
+		}
+		trusted, err := isTrusted(ctx, tx, id)
+		if err != nil || trusted != result.Trusted {
 			return err
 		}
 		changed, err := replaceResult(ctx, tx, id, result)

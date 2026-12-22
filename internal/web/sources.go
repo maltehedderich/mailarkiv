@@ -22,13 +22,14 @@ const signInWriteDeadline = 130 * time.Second
 // sourceRequest holds each field undecoded, so a field of the wrong type
 // breaks only its own rule.
 type sourceRequest struct {
-	Name     json.RawMessage `json:"name"`
-	Host     json.RawMessage `json:"host"`
-	Port     json.RawMessage `json:"port"`
-	Security json.RawMessage `json:"security"`
-	UserName json.RawMessage `json:"user_name"`
-	Password json.RawMessage `json:"password"`
-	Folders  json.RawMessage `json:"folders"`
+	Name           json.RawMessage `json:"name"`
+	Host           json.RawMessage `json:"host"`
+	Port           json.RawMessage `json:"port"`
+	Security       json.RawMessage `json:"security"`
+	UserName       json.RawMessage `json:"user_name"`
+	Password       json.RawMessage `json:"password"`
+	Folders        json.RawMessage `json:"folders"`
+	JournalMailbox json.RawMessage `json:"journal_mailbox"`
 }
 
 // checkRequest is the body of POST /api/sources/check.
@@ -51,17 +52,22 @@ type changeRequest struct {
 // source is saved only if its mailbox accepts the password.
 func addSource(s *server, w http.ResponseWriter, r *http.Request) {
 	request, ok := decodeBody[sourceRequest](w, r, maxSourceBody)
+	if !ok {
+		return
+	}
+	journal, ok := decodeJournalMailbox(w, request.JournalMailbox)
 	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
 	source, err := s.collect.Add(r.Context(), collect.SourceInput{
-		Name:     decodeField[string](request.Name),
-		Host:     decodeField[string](request.Host),
-		Port:     decodeField[int64](request.Port),
-		Security: decodeField[string](request.Security),
-		UserName: decodeField[string](request.UserName),
-		Password: decodeField[string](request.Password),
-		Folders:  decodeField[[]string](request.Folders),
+		Name:           decodeField[string](request.Name),
+		Host:           decodeField[string](request.Host),
+		Port:           decodeField[int64](request.Port),
+		Security:       decodeField[string](request.Security),
+		UserName:       decodeField[string](request.UserName),
+		Password:       decodeField[string](request.Password),
+		Folders:        decodeField[[]string](request.Folders),
+		JournalMailbox: journal != nil && *journal,
 	})
 	if err != nil {
 		s.writeSourceError(w, r, err)
@@ -122,6 +128,10 @@ func editSource(s *server, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request, ok := decodeBody[sourceRequest](w, r, maxSourceBody)
+	if !ok {
+		return
+	}
+	journal, ok := decodeJournalMailbox(w, request.JournalMailbox)
 	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
@@ -134,7 +144,8 @@ func editSource(s *server, w http.ResponseWriter, r *http.Request) {
 			Security: optional[string](request.Security),
 			Password: optionalPassword(request.Password),
 		},
-		Folders: optional[[]string](request.Folders),
+		Folders:        optional[[]string](request.Folders),
+		JournalMailbox: journal,
 	})
 	if err != nil {
 		s.writeSourceError(w, r, err)
@@ -286,6 +297,25 @@ func optionalPassword(raw json.RawMessage) *string {
 	return &password
 }
 
+// decodeJournalMailbox decodes the journal mailbox setting, which is nil when
+// the request leaves it out. false, the zero value, is a real choice, so the
+// input rules can't refuse a value of the wrong type. Anything but true or
+// false therefore answers 400 here, naming only this field.
+func decodeJournalMailbox(w http.ResponseWriter, raw json.RawMessage) (*bool, bool) {
+	var journal bool
+	switch string(raw) {
+	case "":
+		return nil, true
+	case "true":
+		journal = true
+	case "false":
+	default:
+		writeInvalidFields(w, []string{"journal_mailbox"})
+		return nil, false
+	}
+	return &journal, true
+}
+
 func writeInvalidFields(w http.ResponseWriter, fields []string) {
 	writeJSON(w, http.StatusBadRequest, struct {
 		Error  string   `json:"error"`
@@ -376,21 +406,22 @@ func newProblemListJSON(list collect.ProblemList) problemListJSON {
 
 // sourceJSON is a source's list entry.
 type sourceJSON struct {
-	ID          int64            `json:"id"`
-	Name        string           `json:"name"`
-	Host        string           `json:"host"`
-	Port        int              `json:"port"`
-	Security    string           `json:"security"`
-	UserName    string           `json:"user_name"`
-	State       string           `json:"state"`
-	Folders     any              `json:"folders"`
-	Progress    *progressJSON    `json:"progress"`
-	LastSuccess *successJSON     `json:"last_success"`
-	Collected   int              `json:"collected"`
-	NextSyncAt  *string          `json:"next_sync_at"`
-	PausedAt    *string          `json:"paused_at"`
-	Failure     *syncFailureJSON `json:"failure"`
-	Problems    problemsJSON     `json:"problems"`
+	ID             int64            `json:"id"`
+	Name           string           `json:"name"`
+	Host           string           `json:"host"`
+	Port           int              `json:"port"`
+	Security       string           `json:"security"`
+	UserName       string           `json:"user_name"`
+	State          string           `json:"state"`
+	Folders        any              `json:"folders"`
+	JournalMailbox bool             `json:"journal_mailbox"`
+	Progress       *progressJSON    `json:"progress"`
+	LastSuccess    *successJSON     `json:"last_success"`
+	Collected      int              `json:"collected"`
+	NextSyncAt     *string          `json:"next_sync_at"`
+	PausedAt       *string          `json:"paused_at"`
+	Failure        *syncFailureJSON `json:"failure"`
+	Problems       problemsJSON     `json:"problems"`
 }
 
 type sourceDetailJSON struct {
@@ -453,15 +484,16 @@ func newSourceJSON(source collect.Source) sourceJSON {
 		names[i] = folder.Name
 	}
 	entry := sourceJSON{
-		ID:        source.ID,
-		Name:      source.Name,
-		Host:      source.Host,
-		Port:      source.Port,
-		Security:  source.Security.String(),
-		UserName:  source.UserName,
-		State:     source.State.String(),
-		Folders:   names,
-		Collected: source.Collected,
+		ID:             source.ID,
+		Name:           source.Name,
+		Host:           source.Host,
+		Port:           source.Port,
+		Security:       source.Security.String(),
+		UserName:       source.UserName,
+		State:          source.State.String(),
+		Folders:        names,
+		JournalMailbox: source.JournalMailbox,
+		Collected:      source.Collected,
 		Problems: problemsJSON{
 			UnavailableFolders: source.Problems.UnavailableFolders,
 			WaitingForRetry:    source.Problems.WaitingForRetry,

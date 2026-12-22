@@ -95,7 +95,7 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, id := range retries {
-		answer, first, err := p.readTrusted(ctx, id)
+		answer, first, trusted, err := p.readTrusted(ctx, id)
 		if err != nil {
 			if ctx.Err() != nil {
 				return 0, ctx.Err()
@@ -109,7 +109,9 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		if err := p.archive.RecordRetry(ctx, id, resultOf(answer.Message, first)); err != nil {
+		result := resultOf(answer.Message, first)
+		result.Trusted = trusted
+		if err := p.archive.RecordRetry(ctx, id, result); err != nil {
 			return 0, err
 		}
 		delete(p.skipped, id)
@@ -138,7 +140,7 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 }
 
 func (p *Processor) process(ctx context.Context, id int64, reread bool) error {
-	answer, firstArchivedAt, err := p.readTrusted(ctx, id)
+	answer, firstArchivedAt, trusted, err := p.readTrusted(ctx, id)
 	// A message deleted since it was listed has nothing left to process.
 	if errors.Is(err, archive.ErrNotFound) {
 		return nil
@@ -164,6 +166,9 @@ func (p *Processor) process(ctx context.Context, id int64, reread bool) error {
 	} else {
 		result = resultOf(answer.Message, firstArchivedAt)
 	}
+	// A message whose trust changed while it was read stays queued, and the
+	// next pass reads it again.
+	result.Trusted = trusted
 	if reread {
 		err = p.archive.RecordReread(ctx, id, result)
 	} else {

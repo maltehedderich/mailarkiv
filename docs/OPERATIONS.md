@@ -234,6 +234,8 @@ You can also pass the key file path in `MAILARKIV_KEY_FILE` instead of `--key-fi
 
 Open **Sources → Add a source**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
 
+Check **Journal mailbox** only for a mailbox that receives nothing but [journal reports](#journal-reports) from your own mail server. See [Collecting from a journal mailbox](#collecting-from-a-journal-mailbox).
+
 Without `--key-file` or `MAILARKIV_KEY_FILE`, Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
 
 If the key is lost, every source's IMAP password must be saved again. To replace it, stop the server, create a key at a new path outside the data directory, and start with that path. Each source shows **Needs attention** until you save its password again. Archived messages remain available. There is no command to re-encrypt saved passwords under a new key.
@@ -441,9 +443,14 @@ Processing never changes, moves, or deletes an original or a history entry, and 
 
 Exchange Server, Exchange Online, and AWS WorkMail send a journal report for each message they journal: a text that lists the sender and recipients, the envelope, with the message attached. MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
 
-This happens only for a message with at least one import in its history, from the browser or from [the import command](#importing-an-archive-file). Anyone can send a made-up report to a mailbox, so a report that was only collected shows as received, with the message inside it as an attachment. Imports are trusted whole: a made-up report in an imported mailbox export shows the message inside it. [ADR 0018](adr/0018-journal-report-trust.md) gives the reasons.
+This happens only for a message MailArkiv trusts, which has at least one of these in its history:
 
-MailArkiv checks this when it reads a message. Reports imported with an earlier version are [read again](#reading-messages-again-after-an-upgrade) after the upgrade. A report that was collected and processed before its first import keeps showing as received.
+- An import, from the browser or from [the import command](#importing-an-archive-file). You choose what to import, so imports are trusted whole. If someone sent a made-up report to a mailbox and you import an export of that mailbox, MailArkiv shows the message inside the made-up report.
+- A collection from a source marked as a [journal mailbox](#collecting-from-a-journal-mailbox).
+
+Anyone can send a made-up report to an ordinary mailbox, so a report collected only from there shows as received, with the message inside it as an attachment. [ADR 0018](adr/0018-journal-report-trust.md) gives the reasons.
+
+When a processed message becomes trusted, or stops being trusted, MailArkiv reads it again in the background. Reports imported with an earlier version are [read again](#reading-messages-again-after-an-upgrade) after the upgrade.
 
 Two problems put a trusted report on **Processing problems**:
 
@@ -453,6 +460,23 @@ Two problems put a trusted report on **Processing problems**:
 | Unknown line in the journal envelope | The envelope has a line MailArkiv doesn't know, a second `Sender` or `On-Behalf-Of` line, or a recipient line without an address. The rest of the envelope is read                                                                   | The attached message    |
 
 The limits on parts, nesting depth, and body size [below](#parse-workers) apply to the report and to the attached message separately. The time limit covers both together. Only the first 2,000,000 bytes of the envelope are read. A report attached to a report isn't opened. It shows as the message it is.
+
+### Collecting from a journal mailbox
+
+To archive every message as your mail server handles it, have the server send its journal reports to a mailbox of their own. Add that mailbox as a source and check **Journal mailbox**. MailArkiv then shows the message inside each report it collects there.
+
+The setting covers every folder of the source, and MailArkiv can't tell a made-up report from a real one. Anyone who can send to a marked mailbox can put a message in the archive with a sender, date, and recipients they made up. Before you check the box:
+
+- **Use the mailbox for nothing else.** Don't mark a mailbox that people also write to.
+- **Restrict who can send to it.** Let the receiving mail server accept mail for the address only from the system that sends the reports, and refuse everyone else. For a journaling mailbox on Exchange Server, [Microsoft recommends](https://learn.microsoft.com/en-us/exchange/policy-and-compliance/journaling/journaling) accepting messages only from the Microsoft Exchange recipient, which you set in the Exchange Management Shell:
+
+  ```powershell
+  Set-Mailbox "Journaling Mailbox" -AcceptMessagesOnlyFromSendersOrMembers "Microsoft Exchange" -RequireSenderAuthenticationEnabled $true
+  ```
+
+- **Keep the address private.** This doesn't replace the restriction, because an address can leak or be guessed.
+
+You can change the setting later with **Edit** on the source's page. MailArkiv then reads the source's processed messages again from their stored originals, in the background and without a new sync. Until its turn comes, a message keeps its earlier result. **Waiting to be read again** on the status screen counts the messages left. A message that is trusted for another reason, such as an import, isn't affected. Removing the source keeps its setting, so its messages keep showing as they do.
 
 ### Reading messages again after an upgrade
 

@@ -2,11 +2,13 @@ import type {
   NewSourceResult,
   Security,
   ServerFolder,
+  SourceChange,
   SourceField,
   SyncFailure,
 } from "#lib/api.js";
 
-// The add and edit forms' rules for the port and the folder choice.
+// The add and edit forms' rules for the port, the folder choice, and what an
+// edit sends.
 
 export const DEFAULT_PORTS: Record<Security, number> = {
   tls: 993,
@@ -124,6 +126,17 @@ export function listsFoldersOnOpen(failure: SyncFailure | null): boolean {
 
 export function chosenNames(options: FolderOption[]): string[] {
   return options.filter(({ chosen }) => chosen).map(({ name }) => name);
+}
+
+/**
+ * The journal mailbox setting as an edit sends it: only when it differs. An
+ * edit of anything else then can't undo a change made since the form opened.
+ */
+export function journalMailboxChange(
+  before: boolean,
+  now: boolean,
+): Pick<SourceChange, "journalMailbox"> {
+  return now === before ? {} : { journalMailbox: now };
 }
 
 /** The line under a field the server refused, from its input rules. */

@@ -133,7 +133,7 @@ func TestOperationProgress(t *testing.T) {
 			// neither target still appears on Processing problems.
 			done := 0
 			if action == "retry" {
-				result := archive.ProcessingResult{State: archive.Processed, ListDate: testNow, Summary: &archive.Summary{}}
+				result := archive.ProcessingResult{Trusted: true, State: archive.Processed, ListDate: testNow, Summary: &archive.Summary{}}
 				if err := h.archive.RecordRetry(t.Context(), id, result); err != nil {
 					t.Fatal(err)
 				}

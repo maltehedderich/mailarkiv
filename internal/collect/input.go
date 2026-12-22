@@ -18,6 +18,9 @@ type SourceInput struct {
 	UserName string
 	Password string
 	Folders  []string
+	// JournalMailbox says that the mailbox receives nothing but journal
+	// reports from the administrator's own mail server.
+	JournalMailbox bool
 }
 
 // CheckInput is a mailbox to check before it is added. Nothing in it has
@@ -47,7 +50,8 @@ type EditInput struct {
 	Host     *string
 	UserName *string
 	MailboxChange
-	Folders *[]string
+	Folders        *[]string
+	JournalMailbox *bool
 }
 
 // InvalidFieldsError names each field that broke an input rule, in the
@@ -70,6 +74,7 @@ type newSource struct {
 	box     mailbox
 	userKey string
 	folders []string
+	journal bool
 }
 
 // edit is an EditInput that keeps every input rule. Nil keeps the stored
@@ -78,6 +83,7 @@ type edit struct {
 	name    *string
 	change  mailboxChange
 	folders []string
+	journal *bool
 }
 
 // mailboxChange is a MailboxChange that keeps every input rule. password is
@@ -115,7 +121,9 @@ func parseInput(in SourceInput) (newSource, error) {
 	if err := r.err(); err != nil {
 		return newSource{}, err
 	}
-	return newSource{name: name, box: box, userKey: strings.ToLower(box.userName), folders: in.Folders}, nil
+	return newSource{
+		name: name, box: box, userKey: strings.ToLower(box.userName), folders: in.Folders, journal: in.JournalMailbox,
+	}, nil
 }
 
 // parseCheck checks a mailbox's details.
@@ -174,6 +182,7 @@ func parseEdit(in EditInput) (edit, error) {
 		r.check(validFolders(*in.Folders), "folders")
 		out.folders = *in.Folders
 	}
+	out.journal = in.JournalMailbox
 	if err := r.err(); err != nil {
 		return edit{}, err
 	}

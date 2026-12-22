@@ -32,7 +32,11 @@ We rejected:
 
 ## Consequences
 
-Imports work this way first. The journal mailbox setting, and the second check when a result is recorded, come with collection from journal mailboxes. Until then only an import makes a message trusted, and an import can't be taken back, so trust can only be gained while a message is read.
+An import can't be taken back, but a source can be unmarked, so a message can lose trust as well as gain it. Marking or unmarking a source queues its processed messages to be read again, except those another entry already makes trusted. So does a new history entry that makes a processed message trusted.
+
+`archive` can't start that reading when the setting changes, because `collect` commits the transaction. Processing finds the queue at its next poll, within 5 seconds when it is idle.
+
+A marked source is trusted whole, like an import. MailArkiv can't check that only the mail server writes to the mailbox, so the form and the [operator guide](../OPERATIONS.md#collecting-from-a-journal-mailbox) say when to mark one.
 
 Imports are trusted whole. If an imported mailbox export holds a crafted report, MailArkiv shows the message inside it.
 

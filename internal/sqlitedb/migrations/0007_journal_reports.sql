@@ -28,6 +28,13 @@ SELECT message_id, position, declared_type, kind FROM message_problem;
 DROP TABLE message_problem;
 ALTER TABLE message_problem_new RENAME TO message_problem;
 
+-- IMAP sources marked as journal mailboxes, whose reports are trusted. It is
+-- empty at first, so every existing source starts unmarked. A removed source
+-- keeps its row.
+CREATE TABLE journal_source (
+    imap_source_id INTEGER PRIMARY KEY REFERENCES imap_source (id)
+) STRICT;
+
 -- Two queues replace mime_recheck, whose single row per message could hold
 -- only one of the two jobs. A message can now change again while its search
 -- update waits, and neither job is lost.

@@ -1,12 +1,14 @@
 package search
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
@@ -28,8 +30,8 @@ func TestJournalSearch(t *testing.T) {
 	// The journaled To header names only the alias, nora@example.test.
 	imported := f.importBytes([]byte(strings.Replace(string(journalFixture(t, "exchange.eml")),
 		"To: nora@example.test\n", "To: <postfach@example.test>, Forwarded: <nora@example.test>\n", 1)))
-	collected := f.collectBytes([]byte(strings.ReplaceAll(string(journalFixture(t, "workmail.eml")),
-		"@example.test", "@untrusted.test")))
+	collectedReport := []byte(strings.ReplaceAll(string(journalFixture(t, "workmail.eml")), "@example.test", "@untrusted.test"))
+	collected := f.collectBytes(collectedReport)
 	f.runProcessing()
 	f.waitForProcessed(2)
 	f.runSearch()
@@ -69,11 +71,51 @@ func TestJournalSearch(t *testing.T) {
 	expect("the journaling address, in From,", Query{From: "journaling@example.test"})
 
 	// As received, the envelope is body text, which Words finds in any mail.
-	for _, name := range []string{"buero", "leitung", "nora", "tom", "vertrieb", "paul", "empfang", "revision", "lager"} {
-		expect("an untrusted report's "+name+", in From,", Query{From: name + "@untrusted.test"})
-		expect("an untrusted report's "+name+", in To,", Query{To: name + "@untrusted.test"})
+	expectAsReceived := func(when string) {
+		t.Helper()
+		for _, name := range []string{"buero", "leitung", "nora", "tom", "vertrieb", "paul", "empfang", "revision", "lager"} {
+			expect(when+", an untrusted report's "+name+", in From,", Query{From: name + "@untrusted.test"})
+			expect(when+", an untrusted report's "+name+", in To,", Query{To: name + "@untrusted.test"})
+		}
+		expect(when+", an untrusted report's own sender, in From,", Query{From: "journaling@untrusted.test"}, collected)
 	}
-	expect("an untrusted report's own sender, in From,", Query{From: "journaling@untrusted.test"}, collected)
+	expectAsReceived("before its source is marked")
+
+	setJournal := func(journal bool) {
+		t.Helper()
+		if err := sqlitedb.InTx(t.Context(), f.db.Writer, func(tx *sql.Tx) error {
+			return f.archive.SetJournalSource(t.Context(), tx, 1, journal)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bcc := Query{To: "revision@untrusted.test"}
+	waitForBcc := func(what string, want ...int64) {
+		t.Helper()
+		f.waitFor(what, func() bool {
+			got, err := f.matching(bcc, 10)
+			return err == nil && slices.Equal(got.IDs, want)
+		})
+	}
+	setJournal(true)
+	waitForBcc("the marked source's report", collected)
+	expect("a marked source's report, by its envelope sender in From,", Query{From: "buero@untrusted.test"}, collected)
+	expect("a marked source's report, by its own sender in From,", Query{From: "journaling@untrusted.test"})
+	setJournal(false)
+	waitForBcc("the unmarked source's report")
+	expectAsReceived("after its source is unmarked")
+
+	// An import trusts the report whatever its source's setting is.
+	if id := f.importBytes(collectedReport); id != collected {
+		t.Fatalf("the import made message %d, want %d again", id, collected)
+	}
+	waitForBcc("the report that was also imported", collected)
+	setJournal(true)
+	setJournal(false)
+	if waiting, err := f.archive.Rereads(t.Context(), 10, nil); err != nil || len(waiting) != 0 {
+		t.Errorf("messages %v wait to be read again, %v; want none", waiting, err)
+	}
+	expect("an imported report's Bcc address, in To, with its source unmarked,", bcc, collected)
 
 	const key = "journal-deletion-key-0001"
 	if err := f.archive.DeleteMessage(t.Context(), key, account, imported); err != nil {

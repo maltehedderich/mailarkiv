@@ -32,6 +32,7 @@
   import FolderChoice from "./FolderChoice.svelte";
   import FormField from "./FormField.svelte";
   import FormOutcome from "./FormOutcome.svelte";
+  import JournalMailboxField from "./JournalMailboxField.svelte";
   import RemovalWarning from "./RemovalWarning.svelte";
   import SecurityField from "./SecurityField.svelte";
   import Toasts from "./Toasts.svelte";
@@ -59,6 +60,7 @@
   let userName = $state("");
   let password = $state("");
   let name = $state("");
+  let journalMailbox = $state(false);
 
   let step: "connect" | "folders" = $state("connect");
   /** The details Connect signed in with, which Save sends. */
@@ -81,6 +83,7 @@
       name !== "" ||
       security !== "tls" ||
       port !== String(DEFAULT_PORTS.tls) ||
+      journalMailbox ||
       connected !== null,
   );
 
@@ -100,6 +103,7 @@
     userName = "";
     password = "";
     name = "";
+    journalMailbox = false;
     suggestedName = "";
     step = "connect";
     connected = null;
@@ -267,7 +271,12 @@
 
     busy = "save";
     const asked = opening;
-    const result = await addSource({ ...connected, name, folders: chosen });
+    const result = await addSource({
+      ...connected,
+      name,
+      folders: chosen,
+      journalMailbox,
+    });
     if (asked !== opening) return;
     switch (result.kind) {
       case "ok":
@@ -424,6 +433,8 @@
             problem={problem("name")}
             autocomplete="off"
           />
+          <!-- Above the folders, so a long list can't push it out of view. -->
+          <JournalMailboxField bind:checked={journalMailbox} />
           <FolderChoice bind:options={folders} problem={problem("folders")} />
         </form>
       {/if}
