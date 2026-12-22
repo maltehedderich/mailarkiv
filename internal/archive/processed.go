@@ -13,8 +13,8 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
-// ProcessingState is where processing stands with a message. A message
-// can lose its problem mark during the MIME upgrade.
+// ProcessingState is where processing stands with a message. Reading a
+// message again can change it.
 type ProcessingState struct{ name string }
 
 var (
@@ -238,11 +238,15 @@ func (a *Archive) HighestProcessedSeq(ctx context.Context) (int64, error) {
 const summaryColumns = `s.message_id IS NOT NULL, s.sender_name, s.sender_address, s.more_senders,
        s.subject, s.date_header, s.date_reason, s.has_attachments`
 
+// processedColumns are the columns of message m and message_summary s that
+// scanProcessed scans.
+const processedColumns = "m.id, m.processed_seq, m.processing_state, m.first_archived_at, m.list_date, " + summaryColumns
+
 // ProcessedAfter returns up to limit messages whose processed_seq is above
 // cursor, in processed_seq order.
 func (a *Archive) ProcessedAfter(ctx context.Context, cursor int64, limit int) ([]ProcessedMessage, error) {
 	rows, err := a.db.Reader.QueryContext(ctx, `
-SELECT m.id, m.processed_seq, m.processing_state, m.first_archived_at, m.list_date, `+summaryColumns+`
+SELECT `+processedColumns+`
 FROM message m
 LEFT JOIN message_summary s ON s.message_id = m.id
 WHERE m.processed_seq > ?
@@ -251,34 +255,40 @@ LIMIT ?`, cursor, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read messages processed after %d: %w", cursor, err)
 	}
-	return scanProcessed(rows)
-}
-
-func scanProcessed(rows *sql.Rows) ([]ProcessedMessage, error) {
 	defer rows.Close()
 	var messages []ProcessedMessage
 	for rows.Next() {
-		var message ProcessedMessage
-		var err error
-		var state string
-		var firstArchived, listDate int64
-		var summary summaryRow
-		targets := append([]any{&message.ID, &message.Seq, &state, &firstArchived, &listDate}, summary.targets()...)
-		if err := rows.Scan(targets...); err != nil {
+		message, err := scanProcessed(rows)
+		if err != nil {
 			return nil, fmt.Errorf("read processed messages: %w", err)
 		}
-		if message.State, err = parseProcessingState(state); err != nil {
-			return nil, err
-		}
-		message.FirstArchivedAt = time.UnixMilli(firstArchived).UTC()
-		message.ListDate = time.UnixMilli(listDate).UTC()
-		message.Summary = summary.summary()
 		messages = append(messages, message)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read processed messages: %w", err)
 	}
 	return messages, nil
+}
+
+// scanProcessed scans one row of processedColumns, and the columns selected
+// before them into leading.
+func scanProcessed(rows *sql.Rows, leading ...any) (ProcessedMessage, error) {
+	var message ProcessedMessage
+	var state string
+	var firstArchived, listDate int64
+	var summary summaryRow
+	targets := append(leading, &message.ID, &message.Seq, &state, &firstArchived, &listDate)
+	if err := rows.Scan(append(targets, summary.targets()...)...); err != nil {
+		return ProcessedMessage{}, err
+	}
+	var err error
+	if message.State, err = parseProcessingState(state); err != nil {
+		return ProcessedMessage{}, err
+	}
+	message.FirstArchivedAt = time.UnixMilli(firstArchived).UTC()
+	message.ListDate = time.UnixMilli(listDate).UTC()
+	message.Summary = summary.summary()
+	return message, nil
 }
 
 // Rows returns the list rows for ids, in the order given. An ID with no

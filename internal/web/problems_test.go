@@ -137,7 +137,11 @@ func TestOperationProgress(t *testing.T) {
 				if err := h.archive.RecordRetry(t.Context(), id, result); err != nil {
 					t.Fatal(err)
 				}
-				if err := h.archive.FinishMIMEIndexUpdates(t.Context(), []int64{id}); err != nil {
+				updates, err := h.archive.IndexUpdates(t.Context(), 10)
+				if err != nil || len(updates) != 1 || updates[0].Message.ID != id {
+					t.Fatalf("index updates %+v, %v; want one for message %d", updates, err, id)
+				}
+				if err := h.archive.FinishIndexUpdates(t.Context(), []int64{updates[0].ID}); err != nil {
 					t.Fatal(err)
 				}
 				done = 1

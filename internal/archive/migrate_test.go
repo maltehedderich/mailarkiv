@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -843,4 +845,145 @@ func TestMigrateVersion3Catalog(t *testing.T) {
 			t.Errorf("storing again = %#v, want Stored with five entries", again)
 		}
 	})
+}
+
+// buildVersion6Catalog writes a catalog at user_version 6: a version 3
+// catalog, the next three migrations, and rows that only later versions
+// hold. Message 4 couldn't be read, and message 1 also has an archive entry.
+// rechecks names the stage of each message that waits in mime_recheck.
+func buildVersion6Catalog(t *testing.T, dataDir string, messages map[int64]version3Message, entries []version2Entry, rechecks map[int64]string) {
+	t.Helper()
+	buildVersion3Catalog(t, dataDir, messages, entries)
+	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := raw.Exec(query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	for _, file := range []string{"0004_archive_import.sql", "0005_mime_recheck.sql", "0006_problem_operations.sql"} {
+		schema, err := os.ReadFile(filepath.Join("..", "sqlitedb", "migrations", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(schema))
+	}
+	exec("PRAGMA user_version = 6")
+
+	exec(`INSERT INTO source_observation (id, message_id, source_type, observed_at, source_label, archive_name, entry_path)
+		VALUES (8, 1, 'archive_import', 8000, 'MailArchiva', 'export.zip', 'ab/cd/1234.eml')`)
+	exec("UPDATE message SET latest_observation_id = 8 WHERE id = 1")
+	exec(`INSERT INTO message (id, content_hash, size, first_archived_at, list_date, processing_state, processed_seq)
+		VALUES (4, ?, 9, 9000, 9000, 'unreadable', 3)`, strings.Repeat("4", 64))
+	exec(`INSERT INTO source_observation (id, message_id, source_type, observed_at, account_email)
+		VALUES (9, 4, 'manual_import', 9000, 'admin@example.test')`)
+	exec("UPDATE message SET latest_observation_id = 9 WHERE id = 4")
+	exec("INSERT INTO message_problem (message_id, position, kind) VALUES (4, '', 'took_too_long')")
+	exec("UPDATE processing_counter SET last_seq = 3")
+	exec("INSERT INTO account VALUES (1, 'admin@example.test', 'unused', 0)")
+	exec("INSERT INTO problem_operation VALUES ('finished-retry-key-01', 1, 10000, 'retry')")
+	exec("INSERT INTO problem_item (operation_id, message_id, stage, outcome) VALUES ('finished-retry-key-01', 2, 'done', 'remaining')")
+	for id, stage := range rechecks {
+		exec("INSERT INTO mime_recheck (message_id, stage) VALUES (?, ?)", id, stage)
+	}
+}
+
+// tableRows reads every table of a catalog as sorted text rows.
+func tableRows(t *testing.T, db *sql.DB) map[string][]string {
+	t.Helper()
+	found := map[string][]string{}
+	for _, table := range textRows(t, db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'") {
+		found[table] = textRows(t, db, "SELECT * FROM "+table)
+		slices.Sort(found[table])
+	}
+	return found
+}
+
+// textRows returns each row of a query as its values joined by "|".
+func textRows(t *testing.T, db *sql.DB, query string) []string {
+	t.Helper()
+	rows, err := db.Query(query)
+	if err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := []string{}
+	for rows.Next() {
+		values := make([]any, len(columns))
+		targets := make([]any, len(columns))
+		for i := range values {
+			targets[i] = &values[i]
+		}
+		if err := rows.Scan(targets...); err != nil {
+			t.Fatal(err)
+		}
+		texts := make([]string, len(columns))
+		for i, value := range values {
+			texts[i] = fmt.Sprint(value)
+		}
+		found = append(found, strings.Join(texts, "|"))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+// Migration 0007 replaces mime_recheck with two queues. Work left from the
+// version 5 upgrade must go to the right one, and nothing else may change.
+func TestMigrateVersion6Catalog(t *testing.T) {
+	dataDir := t.TempDir()
+	seq := func(n int64) *int64 { return &n }
+	received := int64(500)
+	messages := map[int64]version3Message{
+		1: {body: []byte("Subject: Invoice\r\n\r\nInvoice\r\n"),
+			firstArchived: 1_000, listDate: 10_000, state: "processed", processedSeq: seq(1), subject: "Invoice"},
+		2: {body: []byte("Subject: Notes\r\n\r\nNotes\r\n"),
+			firstArchived: 4_000, listDate: 8_000, state: "processed_with_problems", processedSeq: seq(2), subject: "Notes"},
+		3: {body: []byte("Subject: Report\r\n\r\nReport\r\n"),
+			firstArchived: 2_000, listDate: 2_000, state: "not_processed"},
+	}
+	entries := []version2Entry{
+		{id: 1, messageID: 1, observedAt: 1_000, accountEmail: "admin@example.test", fileName: name("invoice.eml")},
+		{id: 2, messageID: 3, observedAt: 2_000, accountEmail: "admin@example.test"},
+		{id: 3, messageID: 1, observedAt: 3_000, sourceID: 1, folderID: 1, receivedAt: &received},
+		{id: 4, messageID: 2, observedAt: 4_000, sourceID: 1, folderID: 1},
+	}
+	buildVersion6Catalog(t, dataDir, messages, entries, map[int64]string{1: "index", 2: "parse"})
+	path := filepath.Join(dataDir, "catalog.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tableRows(t, raw)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	delete(want, "mime_recheck")
+	want["reread"] = []string{"2"}
+	want["index_update"] = []string{"1|1"}
+
+	db, err := sqlitedb.Open(path)
+	if err != nil {
+		t.Fatalf("sqlitedb.Open on a version 6 catalog: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	got := tableRows(t, db.Reader)
+	for table := range want {
+		if !slices.Equal(got[table], want[table]) {
+			t.Errorf("%s holds %q, want %q", table, got[table], want[table])
+		}
+		delete(got, table)
+	}
+	if len(got) != 0 {
+		t.Errorf("the catalog has further tables %v", got)
+	}
 }

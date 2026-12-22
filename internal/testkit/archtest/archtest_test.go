@@ -120,7 +120,8 @@ var tableOwners = map[string]string{
 	"imap_message_problem":    "internal/collect",
 	"message_summary":         "internal/archive",
 	"message_problem":         "internal/archive",
-	"mime_recheck":            "internal/archive",
+	"reread":                  "internal/archive",
+	"index_update":            "internal/archive",
 	"processing_counter":      "internal/archive",
 	"problem_operation":       "internal/archive",
 	"problem_item":            "internal/archive",
@@ -292,8 +293,9 @@ func TestCheckerCatchesSeedTestAccount(t *testing.T) {
 	}
 }
 
-// TestTableOwnersCoversMigrations ensures every table created by SQLite
-// migrations (other than temporary *_new rebuild tables) has a declared owner.
+// TestTableOwnersCoversMigrations ensures every table that exists after the
+// SQLite migrations has a declared owner. It follows drops and renames, since
+// some tables are rebuilt or replaced.
 func TestTableOwnersCoversMigrations(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join("..", "..", "sqlitedb", "migrations", "*.sql"))
 	if err != nil {
@@ -302,20 +304,28 @@ func TestTableOwnersCoversMigrations(t *testing.T) {
 	if len(paths) == 0 {
 		t.Fatal("found no migration files")
 	}
-	createTable := regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(\w+)`)
+	change := regexp.MustCompile(`(?i)\b(?:CREATE\s+TABLE\s+(\w+)|DROP\s+TABLE\s+(\w+)|ALTER\s+TABLE\s+(\w+)\s+RENAME\s+TO\s+(\w+))`)
+	createdBy := map[string]string{}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, match := range createTable.FindAllStringSubmatch(string(content), -1) {
-			table := strings.ToLower(match[1])
-			if strings.HasSuffix(table, "_new") {
-				continue
+		for _, match := range change.FindAllStringSubmatch(strings.ToLower(string(content)), -1) {
+			created, dropped, renamed, to := match[1], match[2], match[3], match[4]
+			delete(createdBy, dropped)
+			delete(createdBy, renamed)
+			if table := created + to; table != "" {
+				createdBy[table] = filepath.Base(path)
 			}
-			if _, ok := tableOwners[table]; !ok {
-				t.Errorf("%s creates table %q, which has no entry in tableOwners", filepath.Base(path), table)
-			}
+		}
+	}
+	if len(createdBy) == 0 {
+		t.Fatal("found no table in the migrations")
+	}
+	for table, file := range createdBy {
+		if _, ok := tableOwners[table]; !ok {
+			t.Errorf("%s creates table %q, which has no entry in tableOwners", file, table)
 		}
 	}
 }

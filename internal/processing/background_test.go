@@ -354,7 +354,7 @@ func TestMIMEUpgrade(t *testing.T) {
 	sender := f.processing(4)
 	// Recreate the saved results from before the MIME upgrade.
 	if _, err := f.db.Writer.Exec(`
- DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE mime_recheck;
+ DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update;
  PRAGMA user_version=4;
  UPDATE message SET processing_state='processed_with_problems' WHERE id=1;
  UPDATE message_summary SET has_attachments=1 WHERE message_id=1;
@@ -387,13 +387,13 @@ func TestMIMEUpgrade(t *testing.T) {
 	if f.runOnce(New(a, f.pool, slogDiscard())) != 1 || f.processing(id) != (processingRow{"processed", before.seq}) {
 		t.Fatal("restart did not correct the message in place")
 	}
-	updates, err := a.MIMEIndexUpdates(t.Context(), 10)
-	if err != nil || len(updates) != 2 || updates[0].ID != id || updates[0].Summary.HasAttachments {
+	updates, err := a.IndexUpdates(t.Context(), 10)
+	if err != nil || len(updates) != 2 || updates[0].Message.ID != id || updates[0].Message.Summary.HasAttachments {
 		t.Fatalf("index updates %v, %v", updates, err)
 	}
-	s := updates[1].Summary
-	if updates[1].ID != 4 || s.SenderName == nil || *s.SenderName != "Anna" ||
-		s.SenderAddress == nil || *s.SenderAddress != "anna@example.test" || s.Subject == nil || *s.Subject != "Preserved" {
+	s := updates[1].Message.Summary
+	if updates[1].Message.ID != 4 || s.SenderName == nil || *s.SenderName != "Anna" ||
+		s.SenderAddress == nil || *s.SenderAddress != "anna@example.test" || s.Subject == nil || *s.Subject != "Saved" {
 		t.Fatalf("recovered summary %+v", s)
 	}
 	_, problems, err = a.ReadMessage(t.Context(), 4)
@@ -431,11 +431,14 @@ func TestAdminRetry(t *testing.T) {
 		t.Fatalf("overlap: %v", err)
 	}
 	f.runOnce(f.processor)
-	updates, err := f.archive.MIMEIndexUpdates(ctx, 2)
-	if err != nil || len(updates) != 1 || updates[0].ID != first.ID || updates[0].Seq != 1 || updates[0].Summary == nil || updates[0].State != archive.Processed || updates[0].ListDate.Equal(time.Unix(1, 0)) {
+	updates, err := f.archive.IndexUpdates(ctx, 2)
+	if err != nil || len(updates) != 1 {
 		t.Fatalf("updates %+v %v", updates, err)
 	}
-	if err := f.archive.FinishMIMEIndexUpdates(ctx, []int64{first.ID}); err != nil {
+	if m := updates[0].Message; m.ID != first.ID || m.Seq != 1 || m.Summary == nil || m.State != archive.Processed || m.ListDate.Equal(time.Unix(1, 0)) {
+		t.Fatalf("updated message %+v", m)
+	}
+	if err := f.archive.FinishIndexUpdates(ctx, []int64{updates[0].ID}); err != nil {
 		t.Fatal(err)
 	}
 	op, err := f.archive.Operation(ctx, "retry", 1)
