@@ -937,8 +937,9 @@ func textRows(t *testing.T, db *sql.DB, query string) []string {
 	return found
 }
 
-// Migration 0007 replaces mime_recheck with two queues. Work left from the
-// version 5 upgrade must go to the right one, and nothing else may change.
+// Migration 0007 replaces mime_recheck with two queues and adds a column to
+// message_summary. Work left from the version 5 upgrade must go to the right
+// queue, and nothing else may change.
 func TestMigrateVersion6Catalog(t *testing.T) {
 	dataDir := t.TempDir()
 	seq := func(n int64) *int64 { return &n }
@@ -970,6 +971,10 @@ func TestMigrateVersion6Catalog(t *testing.T) {
 	delete(want, "mime_recheck")
 	want["reread"] = []string{"2"}
 	want["index_update"] = []string{"1|1"}
+	// Every earlier result describes the message as received.
+	for i := range want["message_summary"] {
+		want["message_summary"][i] += "|0"
+	}
 
 	db, err := sqlitedb.Open(path)
 	if err != nil {

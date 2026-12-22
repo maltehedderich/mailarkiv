@@ -196,6 +196,7 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 		{"search", testSearchMarkers},
 		{"export", testExportMarkers},
 		{"archive import", testArchiveImportMarkers},
+		{"journal reports", testJournalMarkers},
 	} {
 		t.Run(group.name, func(t *testing.T) {
 			t.Parallel()
@@ -1216,6 +1217,121 @@ func testArchiveImportMarkers(t *testing.T) {
 			if strings.Contains(strings.ToLower(run.stderr), strings.ToLower(marker)) {
 				t.Errorf("the import's stderr holds %q:\n%s", marker, run.stderr)
 			}
+		}
+	}
+}
+
+// Markers for a journal report's envelope, one in each field and one in a
+// line MailArkiv doesn't know. The attached message is a markerMail.
+const (
+	markerReportFrom        = "reportfrommarkerb8k3"
+	markerEnvelopeSender    = "envsendermarkerc5t7"
+	markerEnvelopeOnBehalf  = "envonbehalfmarkerj2w9"
+	markerEnvelopeSubject   = "envsubjectmarkern6d4"
+	markerEnvelopeMessageID = "envmessageidmarkerv1r8"
+	markerEnvelopeLabel     = "envlabelmarkerg7x2"
+	markerEnvelopeMailbox   = "envmailboxmarkerz3h6"
+	markerEnvelopeTo        = "envtomarkerq9f1"
+	markerEnvelopeExpanded  = "envexpandedmarkerm4y5"
+	markerEnvelopeCc        = "envccmarkerl8s2"
+	markerEnvelopeForwarded = "envforwardedmarkerp3n7"
+	markerEnvelopeBcc       = "envbccmarkerk6v9"
+	markerEnvelopeRecipient = "envrecipientmarkerd1j4"
+	markerEnvelopeUnknown   = "envunknownmarkerw5g8"
+)
+
+var journalMarkers = []string{
+	markerReportFrom, markerEnvelopeSender, markerEnvelopeOnBehalf, markerEnvelopeSubject, markerEnvelopeMessageID,
+	markerEnvelopeLabel, markerEnvelopeMailbox, markerEnvelopeTo, markerEnvelopeExpanded, markerEnvelopeCc,
+	markerEnvelopeForwarded, markerEnvelopeBcc, markerEnvelopeRecipient, markerEnvelopeUnknown,
+}
+
+// markerReport is a journal report with a marker in each envelope field, then
+// extra envelope lines. attached is nil for a report without a message.
+func markerReport(attached []byte, extra ...string) []byte {
+	lines := []string{
+		"From: " + markerReportFrom + "@example.test",
+		"Subject: " + markerSubject,
+		"X-MS-Journal-Report:",
+		"MIME-Version: 1.0",
+		`Content-Type: multipart/mixed; boundary="report"`,
+		"",
+		"--report",
+		"Content-Type: text/plain; charset=utf-8",
+		"",
+		"Sender: " + markerEnvelopeSender + "@example.test",
+		"On-Behalf-Of: " + markerEnvelopeOnBehalf + "@example.test",
+		"Subject: " + markerEnvelopeSubject,
+		"Message-ID: <" + markerEnvelopeMessageID + "@example.test>",
+		"Label: " + markerEnvelopeLabel,
+		"Mailbox: " + markerEnvelopeMailbox + "@example.test",
+		"To: " + markerEnvelopeTo + "@example.test, Expanded: " + markerEnvelopeExpanded + "@example.test",
+		"Cc: " + markerEnvelopeCc + "@example.test, Forwarded: " + markerEnvelopeForwarded + "@example.test",
+		"Bcc: " + markerEnvelopeBcc + "@example.test",
+		"Recipient: " + markerEnvelopeRecipient + "@example.test",
+	}
+	lines = append(lines, extra...)
+	if attached != nil {
+		lines = append(lines, "--report", "Content-Type: message/rfc822", "", string(attached))
+	}
+	return []byte(strings.Join(append(lines, "--report--", ""), "\r\n"))
+}
+
+// Envelopes name people who may appear nowhere else, Bcc recipients among
+// them. Processing and indexing read a good report, a broken one, and one
+// with a line MailArkiv doesn't know, and neither the log nor the status
+// holds any of their values.
+func testJournalMarkers(t *testing.T) {
+	d := newMarkerDir(t)
+	server, token := d.start(t, "")
+	reports := []struct {
+		name     string
+		original []byte
+		want     string
+	}{
+		{"a good report", markerReport(markerMail(1)), "processed"},
+		{"no attached message", markerReport(nil), "processed_with_problems malformed_journal_report"},
+		{"an unknown line", markerReport(markerMail(2), "Unknown-"+markerEnvelopeUnknown+": "+markerEnvelopeUnknown),
+			"processed_with_problems unknown_envelope_line"},
+	}
+	ids := make([]int64, len(reports))
+	for i, report := range reports {
+		ids[i] = server.importMail(token, report.original, markerFileNameFull)
+	}
+	server.waitForAllIndexed(token, markerSubject, len(reports))
+	for i, report := range reports {
+		response, body := server.request(http.MethodGet, fmt.Sprintf("/api/messages/%d/content", ids[i]), "", token)
+		var content struct {
+			Processing string `json:"processing"`
+			Problems   []struct {
+				Kind string `json:"kind"`
+			} `json:"problems"`
+		}
+		if err := json.Unmarshal([]byte(body), &content); err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("the content of %s = %d %s, want 200", report.name, response.StatusCode, body)
+		}
+		got := content.Processing
+		for _, problem := range content.Problems {
+			got += " " + problem.Kind
+		}
+		if got != report.want {
+			t.Errorf("%s is %q, want %q", report.name, got, report.want)
+		}
+	}
+
+	response, statusBody := server.request(http.MethodGet, "/api/status", "", token)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/status = %d %s, want 200", response.StatusCode, statusBody)
+	}
+	stopServer(t, server)
+	log := strings.ToLower(server.stderr())
+	statusBody = strings.ToLower(statusBody)
+	for _, marker := range slices.Concat(markers, journalMarkers) {
+		if strings.Contains(log, marker) {
+			t.Errorf("the log holds %q:\n%s", marker, server.stderr())
+		}
+		if strings.Contains(statusBody, marker) {
+			t.Errorf("the status holds %q: %s", marker, statusBody)
 		}
 	}
 }

@@ -50,12 +50,13 @@ func TestInteractivePoolBusy(t *testing.T) {
 	pool.after = wait.after
 
 	original := plainFixture(t, "plain-text.eml")
+	request := workerRequest{Op: "read", Size: int64(len(original))}
 	hung, stop := context.WithCancel(context.Background())
 	defer stop()
 	results := make(chan error, InteractiveWorkers)
 	for range InteractiveWorkers {
 		go func() {
-			_, err := pool.read(hung, bytes.NewReader(original), int64(len(original)), false)
+			_, err := pool.readFor(hung, request, bytes.NewReader(original))
 			results <- err
 		}()
 	}
@@ -69,7 +70,7 @@ func TestInteractivePoolBusy(t *testing.T) {
 
 	third := make(chan error, 1)
 	go func() {
-		_, err := pool.read(context.Background(), bytes.NewReader(original), int64(len(original)), false)
+		_, err := pool.readFor(context.Background(), request, bytes.NewReader(original))
 		third <- err
 	}()
 	// Only a request that finds no idle worker starts the wait.

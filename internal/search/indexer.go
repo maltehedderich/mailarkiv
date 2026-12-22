@@ -527,10 +527,12 @@ func (m *Module) document(ctx context.Context, message archive.ProcessedMessage)
 		FirstArchivedAt: message.FirstArchivedAt.UnixMilli(),
 	}
 	summary := message.Summary
+	unwrapped := false
 	if summary != nil {
 		d.HasAttachments = summary.HasAttachments
+		unwrapped = summary.Unwrapped
 	}
-	content, err := m.config.Processor.Read(ctx, message.ID, true)
+	content, err := m.config.Processor.Read(ctx, message.ID, true, unwrapped)
 	_, workerStopped := errors.AsType[*processing.WorkerStoppedError](err)
 	switch {
 	case err == nil:

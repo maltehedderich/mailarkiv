@@ -28,7 +28,8 @@ func readThrough(t *testing.T, pool *Pool, original []byte, withText bool) readA
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	answer, err := pool.read(ctx, bytes.NewReader(original), int64(len(original)), withText)
+	request := workerRequest{Op: "read", Size: int64(len(original)), Text: withText}
+	answer, err := pool.readFor(ctx, request, bytes.NewReader(original))
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -68,6 +69,38 @@ func TestWorkerRead(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a journal report", func(t *testing.T) {
+		original := journalFixture(t, "exchange.eml")
+		for _, tt := range []struct {
+			unwrap                bool
+			sender, subject, text string
+			recipients            int
+		}{
+			{false, "journaling@example.test", "Journalbericht Exchange", "Sender: buero@example.test\n", 0},
+			{true, "greta@example.test", "Angebot Werkhalle", "Hallo Nora, die Kranbahn ist im Preis enthalten.", 5},
+		} {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			request := workerRequest{Op: "read", Size: int64(len(original)), Text: true, Unwrap: tt.unwrap}
+			answer, err := pool.readFor(ctx, request, bytes.NewReader(original))
+			if err != nil {
+				t.Fatal(err)
+			}
+			message := answer.Message
+			if message.From[0].Address != tt.sender || *message.Subject != tt.subject ||
+				len(answer.Text) != 1 || !strings.HasPrefix(answer.Text[0], tt.text) {
+				t.Errorf("with unwrap %t, the message is from %+v about %q with the text %q, want %s, %q, and %q",
+					tt.unwrap, message.From, *message.Subject, answer.Text, tt.sender, tt.subject, tt.text)
+			}
+			if (message.Envelope != nil) != tt.unwrap {
+				t.Fatalf("with unwrap %t, the envelope is %+v", tt.unwrap, message.Envelope)
+			}
+			if tt.unwrap && len(message.Envelope.Recipients) != tt.recipients {
+				t.Errorf("the envelope has the recipients %+v, want %d", message.Envelope.Recipients, tt.recipients)
+			}
+		}
+	})
 
 	answer := readThrough(t, pool, plainFixture(t, "html-only.eml"), true)
 	if want := []string{"Der Quartalsbericht liegt bei. Erster Zweiter"}; !reflect.DeepEqual(answer.Text, want) {
@@ -293,6 +326,33 @@ func TestWorkerBodies(t *testing.T) {
 	}
 }
 
+func TestWorkerBodiesOfAReport(t *testing.T) {
+	const page = "--journaled-boundary\nContent-Type: text/html; charset=utf-8\n\n<p>Hallo Nora</p>\n"
+	original := []byte(strings.Replace(string(journalFixture(t, "exchange.eml")),
+		"--journaled-boundary\nContent-Type: application/pdf", page+"--journaled-boundary\nContent-Type: application/pdf", 1))
+	envelope := typed("Sender: buero@example.test\nOn-Behalf-Of: leitung@example.test\nSubject: Angebot Werkhalle\n" +
+		"Message-ID: <journaled@example.test>\nTo: nora@example.test\nTo: tom@example.test, Expanded: vertrieb@example.test\n" +
+		"Cc: paul@example.test, Forwarded: empfang@example.test\nBcc: revision@example.test\nRecipient: lager@example.test")
+	for _, tt := range []struct {
+		op     string
+		unwrap bool
+		want   *string
+	}{
+		{"text", false, envelope},
+		{"html", false, nil},
+		{"text", true, typed("Hallo Nora, die Kranbahn ist im Preis enthalten.")},
+		{"html", true, typed("<html><head></head><body><p>Hallo Nora</p></body></html>")},
+	} {
+		var answer bodyAnswer
+		if err := ReadFrame(runWorkerOnce(t, workerRequest{Op: tt.op, Unwrap: tt.unwrap}, original), &answer); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(answer.Body, tt.want) {
+			t.Errorf("%s with unwrap %t: %s, want %s", tt.op, tt.unwrap, describeText(answer.Body), describeText(tt.want))
+		}
+	}
+}
+
 func describeText(s *string) string {
 	if s == nil {
 		return "nil"
@@ -329,6 +389,26 @@ func TestWorkerAttachment(t *testing.T) {
 		}
 		if got := output.String(); got != content {
 			t.Errorf("after the header %q, want %q", got, content)
+		}
+	})
+
+	t.Run("part 2 of a journal report", func(t *testing.T) {
+		original := journalFixture(t, "exchange.eml")
+		for _, tt := range []struct {
+			unwrap bool
+			want   string
+		}{
+			{false, string(journalFixture(t, "journaled.eml"))},
+			{true, "%PDF-1.4\n% synthetic floor plan for tests\n%%EOF\n"},
+		} {
+			output := runWorkerOnce(t, workerRequest{Op: "attachment", Position: "2", Unwrap: tt.unwrap}, original)
+			var header attachmentAnswer
+			if err := ReadFrame(output, &header); err != nil {
+				t.Fatal(err)
+			}
+			if got := output.String(); !header.Found || header.Size != int64(len(tt.want)) || got != tt.want {
+				t.Errorf("with unwrap %t, header %+v and %q, want %q", tt.unwrap, header, got, tt.want)
+			}
 		}
 	})
 

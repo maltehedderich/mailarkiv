@@ -306,7 +306,7 @@ func TestProcessingSkipsMissingOriginal(t *testing.T) {
 func TestReadForIndex(t *testing.T) {
 	f := newProcessingFixture(t)
 	id := f.importFixture("recipients.eml")
-	content, err := f.processor.Read(context.Background(), id, true)
+	content, err := f.processor.Read(context.Background(), id, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestReadForIndex(t *testing.T) {
 	}
 
 	attachment := f.importFixture("attachment.eml")
-	content, err = f.processor.Read(context.Background(), attachment, false)
+	content, err = f.processor.Read(context.Background(), attachment, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,6 +355,7 @@ func TestMIMEUpgrade(t *testing.T) {
 	// Recreate the saved results from before the MIME upgrade.
 	if _, err := f.db.Writer.Exec(`
  DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update;
+ ALTER TABLE message_summary DROP COLUMN unwrapped;
  PRAGMA user_version=4;
  UPDATE message SET processing_state='processed_with_problems' WHERE id=1;
  UPDATE message_summary SET has_attachments=1 WHERE message_id=1;

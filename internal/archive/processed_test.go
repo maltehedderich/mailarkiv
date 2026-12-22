@@ -382,6 +382,36 @@ func TestSignals(t *testing.T) {
 	}
 }
 
+// The view reads an original as its recorded result does.
+func TestOpenVerifiedGivesUnwrapped(t *testing.T) {
+	f := newFixture(t)
+	unwrapped := readSummary(testNow)
+	unwrapped.Summary.Unwrapped = true
+	for _, tt := range []struct {
+		name   string
+		result *ProcessingResult
+		want   bool
+	}{
+		{"not processed", nil, false},
+		{"unreadable", &ProcessingResult{State: Unreadable, ListDate: testNow}, false},
+		{"as received", new(readSummary(testNow)), false},
+		{"unwrapped", &unwrapped, true},
+	} {
+		id := f.importNew(t, tt.name)
+		if tt.result != nil {
+			f.record(t, id, *tt.result)
+		}
+		original, err := f.archive.OpenVerified(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original.File.Close()
+		if original.Unwrapped != tt.want {
+			t.Errorf("%s: Unwrapped = %t, want %t", tt.name, original.Unwrapped, tt.want)
+		}
+	}
+}
+
 // Processing dates a message from the original it opens.
 func TestOpenVerifiedGivesFirstArchiveTime(t *testing.T) {
 	f := newFixture(t)
@@ -527,9 +557,13 @@ func TestReadMessage(t *testing.T) {
 	waiting, read := f.importNew(t, "a"), f.importNew(t, "b")
 	listDate := time.Date(2026, 11, 2, 8, 14, 55, 0, time.UTC)
 	result := readSummary(listDate)
+	result.Summary.Unwrapped = true
 	// Recorded out of order: part numbers compare as numbers, one part at a
 	// time, and the whole message comes last.
 	result.Problems = []Problem{
+		{Position: "", Kind: "unknown_envelope_line"},
+		{Position: "", Kind: "malformed_journal_report"},
+		{Position: "", Kind: "took_too_long"},
 		{Position: "", Kind: "too_many_parts"},
 		{Position: "10", Kind: "unknown_charset"},
 		{Position: "2.1", Kind: "invalid_encoding"},
@@ -551,6 +585,9 @@ func TestReadMessage(t *testing.T) {
 	if !reflect.DeepEqual(message, rows[0]) {
 		t.Errorf("ReadMessage gave %+v, the list row is %+v", message, rows[0])
 	}
+	if !reflect.DeepEqual(message.Summary, result.Summary) {
+		t.Errorf("the summary is %+v, want %+v as recorded", message.Summary, result.Summary)
+	}
 	// Within a part, kinds go in the order of the wire words' table.
 	want := []Problem{
 		{Position: "1.9", Kind: "invalid_encoding"},
@@ -560,6 +597,9 @@ func TestReadMessage(t *testing.T) {
 		{Position: "2.1", Kind: "invalid_encoding"},
 		{Position: "10", Kind: "unknown_charset"},
 		{Position: "", Kind: "too_many_parts"},
+		{Position: "", Kind: "took_too_long"},
+		{Position: "", Kind: "malformed_journal_report"},
+		{Position: "", Kind: "unknown_envelope_line"},
 	}
 	if !reflect.DeepEqual(problems, want) {
 		t.Errorf("problems %+v, want %+v", problems, want)

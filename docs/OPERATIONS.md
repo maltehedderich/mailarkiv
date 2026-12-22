@@ -439,6 +439,23 @@ When the catalog upgrades to version 5, MailArkiv queues older messages with pot
 
 Processing never changes, moves, or deletes an original or a history entry, and it never delays or refuses a capture.
 
+### Journal reports
+
+Exchange Server, Exchange Online, and AWS WorkMail send a journal report for each message they journal: a text that lists the sender and recipients, the envelope, with the message attached. MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
+
+This happens only for a message with at least one import in its history, from the browser or from [the import command](#importing-an-archive-file). Anyone can send a made-up report to a mailbox, so a report that was only collected shows as received, with the message inside it as an attachment. Imports are trusted whole: a made-up report in an imported mailbox export shows the message inside it. [ADR 0018](adr/0018-journal-report-trust.md) gives the reasons.
+
+MailArkiv checks this when it processes a message. A report that was processed before, by an earlier version or before its first import, keeps showing as received.
+
+Two problems put a trusted report on **Processing problems**:
+
+| Problem                              | Cause                                                                                                                                                                                                                                | What shows              |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| Malformed journal report             | The report has no attached message, more than one, or one that is empty or whose header can't be read. Or it has no envelope text, or one without a `Sender` line or any recipient. Or it passes the limit on parts or nesting depth | The report, as received |
+| Unknown line in the journal envelope | The envelope has a line MailArkiv doesn't know, a second `Sender` or `On-Behalf-Of` line, or a recipient line without an address. The rest of the envelope is read                                                                   | The attached message    |
+
+The limits on parts, nesting depth, and body size [below](#parse-workers) apply to the report and to the attached message separately. The time limit covers both together. Only the first 2,000,000 bytes of the envelope are read. A report attached to a report isn't opened. It shows as the message it is.
+
 ### Retry processing or permanently delete messages
 
 On **Processing problems**, select individual messages, a page, or **Select all** for up to 10,000 messages. **Retry processing** reads the stored originals again. It leaves capture history intact. Messages that clear leave the list and selection. Review the remaining selection before taking another action. If a worker stops or an original is unavailable, the previous result stays. Restore a missing or damaged original before retrying.
@@ -487,7 +504,7 @@ Each message has a list date. It's the date in the Date header, unless that head
 What search covers:
 
 - **Covered:** subject, sender, recipients, the first 2,000,000 bytes of each text and HTML body, and attachment names.
-- **Not covered:** attachment contents and the contents of attached messages. Messages that Couldn't be read match nothing; **Processing problems** lists them.
+- **Not covered:** attachment contents and the contents of attached messages. The one exception is the message in a [journal report](#journal-reports) that MailArkiv shows in the report's place. Messages that Couldn't be read match nothing; **Processing problems** lists them.
 
 Limits:
 
@@ -519,6 +536,8 @@ While the HTML shows, **Why don't links open?** beside the HTML and Plain text s
 The offer comes from scanning `img`, `srcset`, `background`, and CSS `url(` references. A reference the scan misses still can't load, but the message may then show no offer.
 
 Each attachment shows its name, type, size, and whether its encoding is damaged. **Save** always downloads the decoded bytes. The browser never displays an attachment, even when someone opens its address directly. The saved name drops control characters, bidirectional characters, `/`, and `\`. It's `attachment-<position>` when the part has no name, and an attached message gets `.eml`. A damaged attachment saves the bytes that could be decoded. MailArkiv doesn't read attachment contents.
+
+For a [journal report](#journal-reports) shown as the message inside it, the original to download is the report, byte for byte as it was archived.
 
 ## Exports
 
@@ -560,7 +579,7 @@ manifest.json             always last
 ```
 
 - The list's order is newest first by list date, then first archive time, then MailArkiv message ID.
-- `<sha256>` is the original's SHA-256 in lowercase hex, which is also its content hash in MailArkiv. A message appears at most once. Each `.eml` file holds the stored original's bytes, unchanged.
+- `<sha256>` is the original's SHA-256 in lowercase hex, which is also its content hash in MailArkiv. A message appears at most once. Each `.eml` file holds the stored original's bytes, unchanged. For a [journal report](#journal-reports), that is the report, not the message shown in its place.
 - Entries are stored without compression, have ASCII names, and carry no Unix permissions. There are no directory entries. Each entry's modified time is the export's start time in UTC, so some tools show it shifted by your time zone.
 - A file over 4 GiB uses ZIP64. `unzip` and `bsdtar` on Linux open a 4.5 GB export. Windows 11's Extract All and macOS's Archive Utility haven't been tested with one.
 

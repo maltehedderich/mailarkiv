@@ -48,6 +48,10 @@ type Summary struct {
 	// otherwise "missing", "unreadable", or "ahead".
 	DateReason     *string
 	HasAttachments bool
+	// Unwrapped is true when the result describes the message inside a
+	// journal report. Everything that reads the original again must unwrap
+	// it exactly then, so the row, the view, and the index show one message.
+	Unwrapped bool
 }
 
 // Problem is one kind of problem in one part of a message.
@@ -236,7 +240,7 @@ func (a *Archive) HighestProcessedSeq(ctx context.Context) (int64, error) {
 
 // summaryColumns are the columns of message_summary s that summaryRow scans.
 const summaryColumns = `s.message_id IS NOT NULL, s.sender_name, s.sender_address, s.more_senders,
-       s.subject, s.date_header, s.date_reason, s.has_attachments`
+       s.subject, s.date_header, s.date_reason, s.has_attachments, s.unwrapped`
 
 // processedColumns are the columns of message m and message_summary s that
 // scanProcessed scans.
@@ -324,11 +328,12 @@ type summaryRow struct {
 	dateHeader     sql.NullString
 	dateReason     sql.NullString
 	hasAttachments sql.NullBool
+	unwrapped      sql.NullBool
 }
 
 func (r *summaryRow) targets() []any {
 	return []any{&r.present, &r.senderName, &r.senderAddress, &r.moreSenders,
-		&r.subject, &r.dateHeader, &r.dateReason, &r.hasAttachments}
+		&r.subject, &r.dateHeader, &r.dateReason, &r.hasAttachments, &r.unwrapped}
 }
 
 func (r *summaryRow) summary() *Summary {
@@ -343,6 +348,7 @@ func (r *summaryRow) summary() *Summary {
 		DateHeader:     stringOrNil(r.dateHeader),
 		DateReason:     stringOrNil(r.dateReason),
 		HasAttachments: r.hasAttachments.Bool,
+		Unwrapped:      r.unwrapped.Bool,
 	}
 }
 
@@ -420,6 +426,7 @@ func (a *Archive) ReadMessage(ctx context.Context, id int64) (Message, []Problem
 var kindOrder = map[string]int{
 	"unknown_charset": 0, "invalid_encoding": 1, "malformed_header": 2, "malformed_structure": 3,
 	"cut_short": 4, "too_many_parts": 5, "nested_too_deeply": 6, "body_cut": 7, "took_too_long": 8,
+	"malformed_journal_report": 9, "unknown_envelope_line": 10,
 }
 
 // comparePositions orders part numbers as the parts come in the message:
@@ -451,10 +458,10 @@ func insertResult(ctx context.Context, tx *sql.Tx, messageID int64, result Proce
 	if s := result.Summary; s != nil {
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO message_summary
-    (message_id, sender_name, sender_address, more_senders, subject, date_header, date_reason, has_attachments)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    (message_id, sender_name, sender_address, more_senders, subject, date_header, date_reason, has_attachments, unwrapped)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			messageID, nullable(s.SenderName), nullable(s.SenderAddress), s.MoreSenders,
-			nullable(s.Subject), nullable(s.DateHeader), nullable(s.DateReason), s.HasAttachments)
+			nullable(s.Subject), nullable(s.DateHeader), nullable(s.DateReason), s.HasAttachments, s.Unwrapped)
 		if err != nil {
 			return err
 		}

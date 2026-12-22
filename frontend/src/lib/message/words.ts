@@ -20,6 +20,8 @@ export const PROBLEM_NAMES: Record<ProblemKind, string> = {
   nested_too_deeply: "Nested too deeply",
   body_cut: "Body cut at the size limit",
   took_too_long: "Processing took too long",
+  malformed_journal_report: "Malformed journal report",
+  unknown_envelope_line: "Unknown line in the journal envelope",
 };
 
 /** Where a problem is: "Part 2", or "Whole message". */

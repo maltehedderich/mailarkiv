@@ -205,6 +205,8 @@ const PROBLEM_KINDS = [
   "nested_too_deeply",
   "body_cut",
   "took_too_long",
+  "malformed_journal_report",
+  "unknown_envelope_line",
 ] as const;
 
 export type ProblemKind = (typeof PROBLEM_KINDS)[number];

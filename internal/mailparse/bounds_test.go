@@ -12,7 +12,7 @@ func TestParseBounds(t *testing.T) {
 	t.Run("800 levels", func(t *testing.T) {
 		original := nestedMessage(800, "\r\n")
 		start := time.Now()
-		got := Read(original)
+		got := Read(original, false)
 		if elapsed := time.Since(start); elapsed > time.Second {
 			t.Errorf("Read took %s, want at most 1 s", elapsed)
 		}
@@ -23,7 +23,7 @@ func TestParseBounds(t *testing.T) {
 	})
 
 	t.Run("12,000 parts", func(t *testing.T) {
-		got := Read(flatMessage(12_000, flatOptions{eol: "\r\n", quoted: true}))
+		got := Read(flatMessage(12_000, flatOptions{eol: "\r\n", quoted: true}), false)
 		want := []Problem{{Position: "1001", DeclaredType: "text/plain", Kind: TooManyParts}}
 		if got.Unreadable || !reflect.DeepEqual(got.Problems, want) {
 			t.Errorf("unreadable %t with problems %s, want %s", got.Unreadable, describe(got.Problems), describe(want))

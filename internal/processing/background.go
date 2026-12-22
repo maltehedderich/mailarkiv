@@ -95,7 +95,7 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, id := range retries {
-		answer, first, err := p.readOriginal(ctx, id, false)
+		answer, first, err := p.readTrusted(ctx, id)
 		if err != nil {
 			if ctx.Err() != nil {
 				return 0, ctx.Err()
@@ -138,7 +138,7 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 }
 
 func (p *Processor) process(ctx context.Context, id int64, reread bool) error {
-	answer, firstArchivedAt, err := p.readOriginal(ctx, id, false)
+	answer, firstArchivedAt, err := p.readTrusted(ctx, id)
 	// A message deleted since it was listed has nothing left to process.
 	if errors.Is(err, archive.ErrNotFound) {
 		return nil
@@ -231,6 +231,7 @@ func resultOf(m mailparse.Message, firstArchivedAt time.Time) archive.Processing
 			DateHeader:     s.DateHeader,
 			DateReason:     nonEmpty(string(reason)),
 			HasAttachments: s.HasAttachments,
+			Unwrapped:      m.Envelope != nil,
 		},
 		Problems: problems,
 	}

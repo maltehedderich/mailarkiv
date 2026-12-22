@@ -14,7 +14,7 @@ func readFixture(t *testing.T, name string) Message {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Read(original)
+	return Read(original, false)
 }
 
 func text(s string) *string { return &s }
@@ -251,7 +251,7 @@ func TestPartNumbers(t *testing.T) {
 		"--outer--",
 		"",
 	}, "\r\n")
-	got := Read([]byte(nested))
+	got := Read([]byte(nested), false)
 	var positions []string
 	for _, attachment := range got.Attachments {
 		positions = append(positions, attachment.Position)
@@ -392,7 +392,7 @@ func TestSummary(t *testing.T) {
 
 // Imports accept a file that starts with an mbox From line, so Read skips it.
 func TestReadSkipsMboxFromLine(t *testing.T) {
-	got := Read([]byte("From MAILER-DAEMON Mon Nov  2 2026\nFrom: anna@example.test\nSubject: Mbox\n\nBody\n"))
+	got := Read([]byte("From MAILER-DAEMON Mon Nov  2 2026\nFrom: anna@example.test\nSubject: Mbox\n\nBody\n"), false)
 	want := Message{
 		From:    []Address{{Address: "anna@example.test"}},
 		Subject: text("Mbox"),
@@ -454,7 +454,7 @@ func TestEncrypted(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			original := "From: anna@example.test\r\nSubject: Geheim\r\nMIME-Version: 1.0\r\n" + tt.header + "\r\n\r\n" + tt.body
-			if got := Read([]byte(original)).Encrypted; got != tt.want {
+			if got := Read([]byte(original), false).Encrypted; got != tt.want {
 				t.Errorf("Encrypted = %t, want %t", got, tt.want)
 			}
 		})
@@ -501,7 +501,7 @@ func TestSignedAndEncryptedParts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Read([]byte(tt.original)).Attachments
+			got := Read([]byte(tt.original), false).Attachments
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("attachments\n%s\nwant\n%s", describe(got), describe(tt.want))
 			}
@@ -514,7 +514,7 @@ func TestBodyTruncated(t *testing.T) {
 	original := "From: anna@example.test\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n" +
 		"--alt\r\nContent-Type: text/plain\r\n\r\n" + long + "\r\n" +
 		"--alt\r\nContent-Type: text/html\r\n\r\n<p>kurz</p>\r\n--alt--\r\n"
-	got := Read([]byte(original))
+	got := Read([]byte(original), false)
 	if got.Plain == nil || !got.Plain.Truncated || len(got.Plain.Content) != MaxBody {
 		t.Errorf("plain body truncated %v, want true at %d bytes", got.Plain != nil && got.Plain.Truncated, MaxBody)
 	}

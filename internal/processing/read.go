@@ -30,12 +30,14 @@ type Content struct {
 	Text []string
 }
 
-// Read parses message id's original in a background worker. An original
+// Read parses message id's original in a background worker. unwrap is the
+// Unwrapped of the result the caller indexes, so the index holds the message
+// the list shows even when the message's trust has changed since. An original
 // that is missing or damaged gives archive.ErrOriginalMissing or
 // archive.ErrOriginalDamaged, and its failure event is recorded. Workers
 // that stop on it give a *WorkerStoppedError.
-func (p *Processor) Read(ctx context.Context, id int64, withText bool) (Content, error) {
-	answer, _, err := p.readOriginal(ctx, id, withText)
+func (p *Processor) Read(ctx context.Context, id int64, withText, unwrap bool) (Content, error) {
+	answer, _, err := p.readOriginal(ctx, id, workerRequest{Op: "read", Text: withText, Unwrap: unwrap})
 	if err != nil {
 		return Content{}, fmt.Errorf("read message %d: %w", id, err)
 	}
@@ -64,18 +66,30 @@ func addresses(list []mailparse.Address) []Address {
 	return out
 }
 
-// readOriginal opens message id's original and parses it in a worker. It
-// also returns the time of the message's first entry. A worker that dies may
-// have met bad luck rather than the message, so a fresh one tries once more.
-// A worker killed at the limit isn't tried again. Each stop is logged.
-func (p *Processor) readOriginal(ctx context.Context, id int64, withText bool) (readAnswer, time.Time, error) {
+// readTrusted parses message id's original for a new result. It opens a
+// journal report only when the message is trusted now.
+func (p *Processor) readTrusted(ctx context.Context, id int64) (readAnswer, time.Time, error) {
+	trusted, err := p.archive.Trusted(ctx, id)
+	if err != nil {
+		return readAnswer{}, time.Time{}, err
+	}
+	return p.readOriginal(ctx, id, workerRequest{Op: "read", Unwrap: trusted})
+}
+
+// readOriginal opens message id's original and sends it to a worker with
+// request, whose Size it sets. It also returns the time of the message's
+// first entry. A worker that dies may have met bad luck rather than the
+// message, so a fresh one tries once more. A worker killed at the limit isn't
+// tried again. Each stop is logged.
+func (p *Processor) readOriginal(ctx context.Context, id int64, request workerRequest) (readAnswer, time.Time, error) {
 	original, err := p.archive.OpenVerified(ctx, id)
 	if err != nil {
 		return readAnswer{}, time.Time{}, err
 	}
 	defer original.File.Close()
+	request.Size = original.Size
 	for attempt := 1; ; attempt++ {
-		answer, err := p.pool.read(ctx, original.File, original.Size, withText)
+		answer, err := p.pool.readFor(ctx, request, original.File)
 		stopped, ok := errors.AsType[*WorkerStoppedError](err)
 		if !ok {
 			return answer, original.FirstArchivedAt, err
@@ -185,7 +199,8 @@ func (v *Viewer) Content(ctx context.Context, id int64) (MessageView, error) {
 	var answer readAnswer
 	err = v.withOriginal(ctx, id, func(original archive.Original) error {
 		var err error
-		answer, err = v.pool.readFor(ctx, workerRequest{Op: "read", Size: original.Size, View: true}, original.File)
+		request := workerRequest{Op: "read", Size: original.Size, View: true, Unwrap: message.Summary.Unwrapped}
+		answer, err = v.pool.readFor(ctx, request, original.File)
 		return err
 	})
 	if err != nil {
@@ -236,7 +251,8 @@ func (v *Viewer) HTML(ctx context.Context, id int64) (string, error) {
 func (v *Viewer) body(ctx context.Context, id int64, op string) (string, error) {
 	var answer bodyAnswer
 	err := v.withOriginal(ctx, id, func(original archive.Original) error {
-		return v.pool.exchange(ctx, workerRequest{Op: op, Size: original.Size}, original.File, func(reply io.Reader, _ func()) error {
+		request := workerRequest{Op: op, Size: original.Size, Unwrap: original.Unwrapped}
+		return v.pool.exchange(ctx, request, original.File, func(reply io.Reader, _ func()) error {
 			return ReadFrame(reply, &answer)
 		})
 	})
@@ -257,7 +273,7 @@ func (v *Viewer) body(ctx context.Context, id int64, op string) (string, error) 
 func (v *Viewer) Attachment(ctx context.Context, id int64, position string, open func(AttachmentFile) (io.Writer, error)) error {
 	found := false
 	err := v.withOriginal(ctx, id, func(original archive.Original) error {
-		request := workerRequest{Op: "attachment", Size: original.Size, Position: position}
+		request := workerRequest{Op: "attachment", Size: original.Size, Position: position, Unwrap: original.Unwrapped}
 		return v.pool.exchange(ctx, request, original.File, func(reply io.Reader, streaming func()) error {
 			var header attachmentAnswer
 			if err := ReadFrame(reply, &header); err != nil {

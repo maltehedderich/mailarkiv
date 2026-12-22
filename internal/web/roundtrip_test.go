@@ -7,25 +7,51 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
+	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
-// The server must store and return each sample byte for byte, whether or not
+// journalReport names the sample whose result describes the message inside
+// it. What leaves the archive must still be the report.
+const journalReport = "journal report"
+
+// unwrappedReport is processing's result for that sample.
+func unwrappedReport() archive.ProcessingResult {
+	return archive.ProcessingResult{
+		State: archive.Processed, ListDate: testNow, Summary: &archive.Summary{HasAttachments: true, Unwrapped: true},
+	}
+}
+
+// The server must store and return each of these byte for byte, whether or not
 // it is well-formed mail.
-var roundTripSamples = []struct {
+type roundTripSample struct {
 	name    string
 	content []byte
-}{
-	{"valid mail", []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Valid\r\nDate: Fri, 06 Nov 2026 15:00:00 +0000\r\nMessage-ID: <valid@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello.\r\n")},
-	{"broken MIME", []byte("From: sender@example.test\r\nSubject: Broken\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"never-closed\"\r\n\r\n--never-closed\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n!!not base64!!\r\n")},
-	{"non-UTF-8 text", []byte("From: sender@example.test\r\nSubject: Caf\xe9\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\nGr\xfc\xdfe aus K\xf6ln \xff\xfe\r\n")},
-	{"no Message-ID", []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: No ID\r\n\r\nBody.\r\n")},
-	{"mixed line endings", []byte("From: sender@example.test\nSubject: Mixed\r\nX-Odd: one\r\r\n\nline one\rline two\r\nline three\n")},
-	{"NUL bytes", []byte("From: sender@example.test\r\nSubject: NUL\r\n\r\nbefore\x00after\x00\x00end\r\n")},
-	{"no final line break", []byte("From: sender@example.test\r\nSubject: Unfinished\r\n\r\nlast line")},
+}
+
+// roundTripSamples reads the report from a file, so it isn't a variable: this
+// test binary also runs as a search program, in a folder without that file.
+func roundTripSamples(t *testing.T) []roundTripSample {
+	t.Helper()
+	report, err := os.ReadFile(filepath.Join("..", "mailparse", "testdata", "journal", "exchange.eml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []roundTripSample{
+		{"valid mail", []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Valid\r\nDate: Fri, 06 Nov 2026 15:00:00 +0000\r\nMessage-ID: <valid@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello.\r\n")},
+		{"broken MIME", []byte("From: sender@example.test\r\nSubject: Broken\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"never-closed\"\r\n\r\n--never-closed\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n!!not base64!!\r\n")},
+		{"non-UTF-8 text", []byte("From: sender@example.test\r\nSubject: Caf\xe9\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\nGr\xfc\xdfe aus K\xf6ln \xff\xfe\r\n")},
+		{"no Message-ID", []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: No ID\r\n\r\nBody.\r\n")},
+		{"mixed line endings", []byte("From: sender@example.test\nSubject: Mixed\r\nX-Odd: one\r\r\n\nline one\rline two\r\nline three\n")},
+		{"NUL bytes", []byte("From: sender@example.test\r\nSubject: NUL\r\n\r\nbefore\x00after\x00\x00end\r\n")},
+		{"no final line break", []byte("From: sender@example.test\r\nSubject: Unfinished\r\n\r\nlast line")},
+		{journalReport, report},
+	}
 }
 
 type listedPage struct {
@@ -52,11 +78,15 @@ func TestImportedBytesRoundTrip(t *testing.T) {
 	admin := h.signIn(t, "admin@example.test")
 	second := h.signIn(t, "second@example.test")
 
+	samples := roundTripSamples(t)
 	ids := map[string]int64{}
-	for _, sample := range roundTripSamples {
+	for _, sample := range samples {
 		t.Run(sample.name, func(t *testing.T) {
 			stored := importForRoundTrip(t, h, admin, bytes.NewReader(sample.content), int64(len(sample.content)))
 			ids[sample.name] = stored.Message.ID
+			if sample.name == journalReport {
+				h.recordProcessed(t, stored.Message.ID, unwrappedReport())
+			}
 			assertDownload(t, h, admin, stored.Message.ID, testutil.SHA256Hex(sample.content), int64(len(sample.content)))
 		})
 	}
@@ -83,10 +113,10 @@ func TestImportedBytesRoundTrip(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &page); err != nil {
 			t.Fatal(err)
 		}
-		if page.Total != len(roundTripSamples)+1 {
-			t.Fatalf("total = %d, want %d", page.Total, len(roundTripSamples)+1)
+		if page.Total != len(samples)+1 {
+			t.Fatalf("total = %d, want %d", page.Total, len(samples)+1)
 		}
-		valid := roundTripSamples[0]
+		valid := samples[0]
 		listed := false
 		for _, item := range page.Items {
 			listed = listed || (item.ID == ids[valid.name] && item.ContentHash == testutil.SHA256Hex(valid.content))

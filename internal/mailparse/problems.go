@@ -20,6 +20,12 @@ const (
 	NestedTooDeeply    Kind = "nested_too_deeply"
 	BodyCut            Kind = "body_cut"
 	TookTooLong        Kind = "took_too_long"
+	// MalformedJournalReport is a journal report that shows as received,
+	// because the message inside it couldn't be shown.
+	MalformedJournalReport Kind = "malformed_journal_report"
+	// UnknownEnvelopeLine is a journal envelope with a line that gave
+	// nothing, so a recipient may be missing.
+	UnknownEnvelopeLine Kind = "unknown_envelope_line"
 )
 
 // Problem is one kind of problem in one part. It never holds enmime's error

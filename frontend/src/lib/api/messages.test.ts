@@ -1,6 +1,8 @@
 import * as v from "valibot";
 import { describe, expect, test } from "vitest";
 
+import { PROBLEM_NAMES } from "#lib/message/words.js";
+
 import type { Fetch } from "./http";
 import {
   attachmentAddress,
@@ -747,6 +749,21 @@ describe("getMessageContent", () => {
     });
     const result = await getMessageContent("17", fetch);
     expect(result.kind === "ok" && result.value.parsed).toBeNull();
+  });
+
+  test.each([
+    ["malformed_journal_report", "Malformed journal report"],
+    ["unknown_envelope_line", "Unknown line in the journal envelope"],
+  ])("reads and names the problem %s", async (kind, name) => {
+    const { fetch } = answer(200, {
+      ...CONTENT,
+      problems: [{ position: null, declared_type: null, kind }],
+    });
+    const result = await getMessageContent("17", fetch);
+    const problems = result.kind === "ok" ? result.value.problems : [];
+    expect(problems.map((problem) => PROBLEM_NAMES[problem.kind])).toEqual([
+      name,
+    ]);
   });
 
   test("reads a list date that is the archive time, with its reason", async () => {

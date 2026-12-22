@@ -140,7 +140,19 @@ func newTestPoolWith(t *testing.T, size int, command func() *exec.Cmd, logger *s
 
 func plainFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	original, err := os.ReadFile(filepath.Join("..", "mailparse", "testdata", "plain", name))
+	return parserFixture(t, "plain", name)
+}
+
+// journalFixture is one of the parser's journal reports, or journaled.eml,
+// the message inside each good one.
+func journalFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	return parserFixture(t, "journal", name)
+}
+
+func parserFixture(t *testing.T, folder, name string) []byte {
+	t.Helper()
+	original, err := os.ReadFile(filepath.Join("..", "mailparse", "testdata", folder, name))
 	if err != nil {
 		t.Fatal(err)
 	}
