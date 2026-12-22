@@ -107,6 +107,9 @@ func runAccountCommand(args []string, command accountCommand) int {
 	if refusal := ownerRefusal(info); refusal != "" {
 		return refuse(refusal)
 	}
+	if refusal := restoreRefusalFor(*dataDir); refusal != "" {
+		return refuse(refusal)
+	}
 
 	password, err := readPassword()
 	if errors.Is(err, errPasswordsDiffer) {

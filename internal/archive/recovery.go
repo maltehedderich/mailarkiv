@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/maltehedderich/mailarkiv/internal/fault"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
@@ -23,10 +24,14 @@ var ErrCatalogUnusable = errors.New("the catalog can't be read")
 // exists, and a fixed name means a crash can leave at most one per directory.
 const probeName = ".probe"
 
-// CheckStorage creates tmp/ and blobs/ if they're missing and writes and
-// removes a probe file in each, so unusable storage stops the start instead
-// of the first import. The caller holds the data directory's lock.
+// CheckStorage refuses an unfinished restore, creates tmp/ and blobs/ if
+// they're missing, and writes and removes a probe file in each, so unusable
+// storage stops the start instead of the first import. The caller holds the
+// data directory's lock.
 func CheckStorage(dataDir string) error {
+	if err := CheckNotRestoring(dataDir); err != nil {
+		return err
+	}
 	for _, name := range []string{"tmp", "blobs"} {
 		dir := filepath.Join(dataDir, name)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -83,6 +88,9 @@ func (a *Archive) removeTempFiles() (removed, notRemoved int, err error) {
 		return 0, 0, fmt.Errorf("read the temp directory: %w", err)
 	}
 	for _, entry := range entries {
+		if a.backupRunning(entry.Name()) {
+			continue
+		}
 		if err := a.removeTempFile(filepath.Join(a.tmpDir, entry.Name())); err != nil {
 			notRemoved++
 			a.logger.Error("remove a leftover temp file", "error", err.Error())
@@ -92,6 +100,34 @@ func (a *Archive) removeTempFiles() (removed, notRemoved int, err error) {
 		removed++
 	}
 	return removed, notRemoved, nil
+}
+
+// backupTemp matches the files a backup keeps in tmp/ while it runs: its
+// catalog snapshot, the lock beside it, and any copy or journal next to the
+// snapshot, all named backup-<hex>.<suffix>.
+var backupTemp = regexp.MustCompile(`^backup-([0-9a-f]+)\.`)
+
+// backupRunning reports whether name belongs to a backup that still holds
+// LOCK_EX on its lock file, backup-<hex>.lock. A backup can run beside a
+// starting server, and the kernel releases a killed backup's lock, so its
+// files are removed like any other leftover. When the lock can't be checked,
+// the files stay: a temp file left over costs less than a backup cut short.
+func (a *Archive) backupRunning(name string) bool {
+	match := backupTemp.FindStringSubmatch(name)
+	if match == nil {
+		return false
+	}
+	lock, err := os.Open(filepath.Join(a.tmpDir, "backup-"+match[1]+".lock"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	// Opened for reading only, so closing it, which releases a lock taken
+	// here, can't lose anything.
+	defer lock.Close()
+	return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
 }
 
 func (a *Archive) removeTempFile(path string) error {

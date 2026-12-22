@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -503,4 +504,71 @@ func TestRecoveryDuringDeletion(t *testing.T) {
 	}
 	next.assertNoFailures(t)
 	next.recovered(t).assertRecovery(t, 0, 0, 0)
+}
+
+func TestCheckNotRestoring(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := CheckNotRestoring(dataDir); err != nil {
+		t.Fatalf("CheckNotRestoring on a plain directory = %v, want nil", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, ".restore-in-progress"), []byte("unfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckNotRestoring(dataDir); !errors.Is(err, ErrRestoreInProgress) {
+		t.Fatalf("CheckNotRestoring with the marker = %v, want ErrRestoreInProgress", err)
+	}
+	if !strings.Contains(ErrRestoreInProgress.Error(), "unfinished restore") {
+		t.Errorf("the error %q doesn't name an unfinished restore", ErrRestoreInProgress)
+	}
+}
+
+// An unfinished restore refuses the start before anything is created in it.
+func TestCheckStorageRefusesAnUnfinishedRestore(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dataDir, ".restore-in-progress"), []byte("unfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckStorage(dataDir); !errors.Is(err, ErrRestoreInProgress) {
+		t.Fatalf("CheckStorage = %v, want ErrRestoreInProgress", err)
+	}
+	for _, name := range []string{"tmp", "blobs"} {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s/ exists after the refusal: %v", name, err)
+		}
+	}
+}
+
+// A backup can run beside a server that starts. Its snapshot and lock stay
+// while its lock is held, and a killed backup's files go at the next start.
+func TestRecoveryKeepsARunningBackupsFiles(t *testing.T) {
+	f := newFixture(t)
+	snapshot := f.seed(t, "tmp/backup-0123456789abcdef.db", []byte("snapshot"))
+	lockPath := f.seed(t, "tmp/backup-0123456789abcdef.lock", nil)
+	lock, err := os.Open(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	running := f.recovered(t)
+
+	for _, path := range []string{snapshot, lockPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("recovery removed a running backup's file: %v", err)
+		}
+	}
+	running.assertRecovery(t, 0, 0, 0)
+	running.assertNoFailures(t)
+
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := running.recovered(t)
+
+	stopped.assertTempEmpty(t)
+	stopped.assertRecovery(t, 2, 0, 0)
+	stopped.assertNoFailures(t)
 }

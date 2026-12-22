@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,7 +22,7 @@ import (
 )
 
 // traceCall is one traced syscall: its name, the path it acts on, and for a
-// write, the start of the data.
+// write, the start of the data, or for an open, its flags.
 type traceCall struct {
 	line int
 	name string
@@ -33,7 +34,10 @@ var (
 	// "1234 fsync(7</data/tmp/up-1>) = 0", or the same line ending in
 	// "<unfinished ...>" when another thread's call interrupts it. The start
 	// line is enough, because one goroutine makes every call in capture order.
-	fdCall = regexp.MustCompile(`^\d+\s+(fsync|fdatasync|write)\(\d+<([^>]*)>(?:, "((?:[^"\\]|\\.)*)")?`)
+	fdCall = regexp.MustCompile(`^\d+\s+(fsync|fdatasync|syncfs|write)\(\d+<([^>]*)>(?:, "((?:[^"\\]|\\.)*)")?`)
+	// "1234 openat(AT_FDCWD</cwd>, "/path", O_WRONLY|O_CREAT, 0600) = 7</path>"
+	// and "1234 unlinkat(AT_FDCWD</cwd>, "/path", 0) = 0".
+	pathCall = regexp.MustCompile(`^\d+\s+(openat|unlinkat|unlink)\([^"]*"((?:[^"\\]|\\.)*)"(?:, ([A-Z_|]+))?`)
 	// "1234 renameat(AT_FDCWD</cwd>, "/old", AT_FDCWD</cwd>, "/new") = 0"
 	renameCall = regexp.MustCompile(`^\d+\s+(rename|renameat|renameat2)\(`)
 	quoted     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
@@ -43,6 +47,10 @@ func parseTrace(trace string) []traceCall {
 	var calls []traceCall
 	for i, line := range strings.Split(trace, "\n") {
 		if match := fdCall.FindStringSubmatch(line); match != nil {
+			calls = append(calls, traceCall{line: i + 1, name: match[1], path: match[2], data: match[3]})
+			continue
+		}
+		if match := pathCall.FindStringSubmatch(line); match != nil {
 			calls = append(calls, traceCall{line: i + 1, name: match[1], path: match[2], data: match[3]})
 			continue
 		}
@@ -533,4 +541,104 @@ func childProcesses(t *testing.T, pid int) []childProcess {
 // isAlive reports whether pid names a process, a zombie included.
 func isAlive(pid int) bool {
 	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+}
+
+// traceCLI runs the binary under strace with the calls in trace, and returns
+// the calls and what it wrote to stdout, which goes to a file so its writes
+// show in the trace.
+func traceCLI(t *testing.T, root, trace string, stdin []byte, args ...string) ([]traceCall, string) {
+	t.Helper()
+	stracePath, err := exec.LookPath("strace")
+	if err != nil {
+		t.Fatalf("this test needs strace: %v", err)
+	}
+	traceFile := filepath.Join(root, "trace")
+	stdoutPath := filepath.Join(root, "stdout")
+	stdout, err := os.Create(stdoutPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, stracePath, append([]string{"-f", "-y", "-s", "256", "-e", "trace=" + trace, "-o", traceFile, serverBinary}, args...)...)
+	cmd.Stdout = stdout
+	cmd.Stdin = bytes.NewReader(stdin)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("the traced command: %v\n%s", err, stderr.String())
+	}
+	read, err := os.ReadFile(traceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parseTrace(string(read)), stdoutPath
+}
+
+// The report says the backup is done only once the file and its directory
+// entry are on disk.
+func TestBackupSyscallOrder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir, _ := seedArchive(t, 2, "x")
+	outputs := filepath.Join(root, "backups")
+	if err := os.Mkdir(outputs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(outputs, "backup.tar")
+
+	calls, stdoutPath := traceCLI(t, root, "fsync,fdatasync,write", nil, "backup", "--data-dir", dataDir, "--output", output)
+
+	assertTraceOrder(t, calls, []traceStep{
+		{"fsync of the backup file", syncOf(output), true},
+		{"fsync of its directory", syncOf(outputs), true},
+		{"write of the report to stdout", func(c traceCall) bool {
+			return c.name == "write" && c.path == filepath.Join(root, "stdout") && strings.HasPrefix(c.data, "Messages in catalog:")
+		}, true},
+	})
+	if report, err := os.ReadFile(stdoutPath); err != nil || !strings.HasPrefix(string(report), "Messages in catalog: 2\n") {
+		t.Errorf("stdout = %q, %v; want the report", report, err)
+	}
+}
+
+// The marker is on disk before the first original is written, and it goes
+// only once everything restored is on disk.
+func TestRestoreSyscallOrder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir, _ := seedArchive(t, 2, "x")
+	backup, err := os.ReadFile(backupFile(t, dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "restored")
+	marker := filepath.Join(target, ".restore-in-progress")
+
+	calls, _ := traceCLI(t, root, "fsync,fdatasync,syncfs,write,openat,unlinkat,unlink", backup, "restore", "--data-dir", target, "--stdin")
+
+	// Without syncfs, the fallback fsyncs each file, the catalog last but
+	// one, and the target directory last.
+	var flushed traceStep
+	if slices.ContainsFunc(calls, func(c traceCall) bool { return c.name == "syncfs" }) {
+		flushed = traceStep{"syncfs of the target", func(c traceCall) bool { return c.name == "syncfs" && c.path == target }, true}
+	} else {
+		flushed = traceStep{"fsync of each blob directory", syncOf(filepath.Join(target, "blobs")), true}
+	}
+	assertTraceOrder(t, calls, []traceStep{
+		{"write of the marker", func(c traceCall) bool { return c.name == "write" && c.path == marker }, true},
+		{"fsync of the marker", syncOf(marker), true},
+		{"fsync of the target", syncOf(target), true},
+		{"open of the first original", func(c traceCall) bool {
+			return c.name == "openat" && strings.HasPrefix(c.path, filepath.Join(target, "blobs")+"/") && strings.Contains(c.data, "O_CREAT")
+		}, true},
+		{"fsync of the catalog", syncOf(filepath.Join(target, "catalog.db")), true},
+		flushed,
+		{"unlink of the marker", func(c traceCall) bool { return strings.HasPrefix(c.name, "unlink") && c.path == marker }, true},
+		{"fsync of the target", syncOf(target), false},
+	})
 }

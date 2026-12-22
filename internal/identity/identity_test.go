@@ -381,3 +381,29 @@ func TestLookupSessionFailsWhenTheCatalogFails(t *testing.T) {
 		t.Fatalf("LookupSession = %v, want a catalog error that isn't ErrNoSession", err)
 	}
 }
+
+// A backup's catalog copy keeps accounts and drops what lets anyone in
+// without a password, or keeps someone out.
+func TestClearEphemeralKeepsOnlyAccounts(t *testing.T) {
+	f := newFixture(t)
+	f.seedAccount(t, "admin@example.test")
+	f.seedAccount(t, "other@example.test")
+	f.startSession(t, "admin@example.test", goodPassword)
+	f.seedFailures(t, "other@example.test", 3, f.clock.Now())
+	f.seedBlock(t, "other@example.test", f.clock.Now().Add(time.Hour))
+
+	ctx := context.Background()
+	if err := sqlitedb.InTx(ctx, f.db.Writer, func(tx *sql.Tx) error { return ClearEphemeral(ctx, tx) }); err != nil {
+		t.Fatalf("ClearEphemeral: %v", err)
+	}
+
+	for table, want := range map[string]int{"session": 0, "sign_in_failure": 0, "sign_in_block": 0, "account": 2} {
+		var got int
+		if err := f.db.Reader.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s holds %d rows, want %d", table, got, want)
+		}
+	}
+}

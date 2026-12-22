@@ -7,10 +7,13 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 
 	// Registers the "sqlite" driver. ADR 0002 records the choice.
@@ -86,6 +89,94 @@ func open(path string, set fs.FS) (*DB, error) {
 // Close closes both pools.
 func (db *DB) Close() error {
 	return errors.Join(db.Reader.Close(), db.Writer.Close())
+}
+
+// SchemaVersion is the highest catalog version this binary's migrations reach.
+func SchemaVersion() int {
+	files, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		// The pattern is fixed and valid, so only a broken build gets here.
+		panic(fmt.Sprintf("list the embedded migrations: %v", err))
+	}
+	return len(files)
+}
+
+// OpenReadOnly opens an existing catalog for reading and returns its
+// user_version. It never creates the file, sets no journal mode, and runs no
+// migration, so the catalog's bytes stay as they are. The connections can't
+// write.
+func OpenReadOnly(ctx context.Context, path string) (*sql.DB, int, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, 0, fmt.Errorf("find the catalog: %w", err)
+	}
+	// mode=ro opens a missing file with an unclear error, so check first.
+	if _, err := os.Stat(absolute); err != nil {
+		return nil, 0, fmt.Errorf("open the catalog: %w", err)
+	}
+	location := (&url.URL{Scheme: "file", Path: absolute}).String()
+	db, err := sql.Open("sqlite", location+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, 0, fmt.Errorf("open the catalog: %w", err)
+	}
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return nil, 0, errors.Join(fmt.Errorf("read the catalog's version: %w", err), db.Close())
+	}
+	return db, version, nil
+}
+
+// OpenForBackup is OpenReadOnly for a catalog this binary can read: it
+// refuses one that a newer binary migrated, with an error wrapping
+// ErrNewerDatabase.
+//
+// A read-only open of a WAL catalog creates empty -wal and -shm files when
+// they're missing, so the version in the file's header is checked first, and
+// a stopped newer catalog is refused with its directory unchanged. The check
+// after the open catches a newer version still in a running server's WAL.
+func OpenForBackup(ctx context.Context, path string) (*sql.DB, int, error) {
+	stored, err := headerVersion(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	if stored > SchemaVersion() {
+		return nil, 0, newerError(stored)
+	}
+	db, version, err := OpenReadOnly(ctx, path)
+	if err != nil {
+		return nil, 0, err
+	}
+	if version > SchemaVersion() {
+		return nil, 0, errors.Join(newerError(version), db.Close())
+	}
+	return db, version, nil
+}
+
+func newerError(version int) error {
+	return fmt.Errorf("%w: the catalog has version %d, and this binary knows versions up to %d",
+		ErrNewerDatabase, version, SchemaVersion())
+}
+
+// headerVersion reads user_version from the catalog file's header: bytes 60
+// to 63, big-endian, after the 16-byte magic string. It returns 0 for a file
+// that isn't a SQLite database, which the open then refuses.
+func headerVersion(path string) (int, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, fmt.Errorf("open the catalog: %w", err)
+	}
+	// Opened for reading only, so closing it can't lose anything.
+	defer file.Close()
+	header := make([]byte, 100)
+	if _, err := io.ReadFull(file, header); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return 0, nil
+	} else if err != nil {
+		return 0, fmt.Errorf("read the catalog's header: %w", err)
+	}
+	if string(header[:16]) != "SQLite format 3\x00" {
+		return 0, nil
+	}
+	return int(binary.BigEndian.Uint32(header[60:64])), nil
 }
 
 // migrate applies each migration in set that the catalog lacks, one

@@ -205,3 +205,29 @@ func (m *Module) storedCursor(ctx context.Context, id int64) (int64, error) {
 	}
 	return cursor, nil
 }
+
+// ClearIndexState deletes every generation, rebuild, and Needs rebuild mark in
+// tx. A backup's copy of the catalog runs it, because the backup holds no
+// index: the restored server builds a new one from the start. Generations go
+// first, because they refer to rebuilds. A catalog from before search had
+// these tables has nothing to clear.
+func ClearIndexState(ctx context.Context, tx *sql.Tx) error {
+	for _, clear := range []struct{ table, statement string }{
+		{"search_generation", "DELETE FROM search_generation"},
+		{"search_rebuild", "DELETE FROM search_rebuild"},
+		{"search_needs_rebuild", "DELETE FROM search_needs_rebuild"},
+	} {
+		var exists bool
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)", clear.table).Scan(&exists)
+		if err != nil {
+			return fmt.Errorf("look for %s: %w", clear.table, err)
+		}
+		if !exists {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, clear.statement); err != nil {
+			return fmt.Errorf("%s: %w", clear.statement, err)
+		}
+	}
+	return nil
+}

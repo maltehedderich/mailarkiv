@@ -1,10 +1,13 @@
 package sqlitedb
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -991,4 +994,145 @@ func TestSearchNeedsRebuildRules(t *testing.T) {
 	}
 	mustInsert(t, db, "search_needs_rebuild", needs)
 	refused(t, db, "search_needs_rebuild", needs, "UNIQUE constraint")
+}
+
+func TestSchemaVersionIsTheHighestMigration(t *testing.T) {
+	if got, want := SchemaVersion(), migrationCount(t); got != want {
+		t.Errorf("SchemaVersion() = %d, want %d, the number of migration files", got, want)
+	}
+}
+
+// catalogFiles names every file in dir with its size and modification time.
+func catalogFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = fmt.Sprintf("%d bytes, modified %s", info.Size(), info.ModTime())
+	}
+	return files
+}
+
+// closedCatalog creates a catalog with one account at path, migrated to
+// version, and closes it.
+func closedCatalog(t *testing.T, path string, version int) {
+	t.Helper()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustInsert(t, db, "account", row{"email": "a@example.test", "password_hash": "x", "created_at": 1})
+	if version != migrationCount(t) {
+		if _, err := db.Writer.Exec(fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A backup reads the catalog of a stopped server without changing a byte of
+// it: no journal mode switch and no migration. Like any SQLite reader of a
+// WAL catalog, it may add empty -wal and -shm files.
+func TestOpenForBackupLeavesTheCatalogUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "catalog.db")
+	closedCatalog(t, path, migrationCount(t))
+	before := catalogFiles(t, dir)["catalog.db"]
+	header, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	db, version, err := OpenForBackup(context.Background(), path)
+	if err != nil {
+		t.Fatalf("OpenForBackup: %v", err)
+	}
+	if version != migrationCount(t) {
+		t.Errorf("version = %d, want %d", version, migrationCount(t))
+	}
+	var accounts int
+	if err := db.QueryRow("SELECT COUNT(*) FROM account").Scan(&accounts); err != nil || accounts != 1 {
+		t.Errorf("the account count = %d, %v; want 1", accounts, err)
+	}
+	if _, err := db.Exec("DELETE FROM account"); err == nil {
+		t.Error("the backup's connection accepted a write")
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if after := catalogFiles(t, dir)["catalog.db"]; after != before {
+		t.Errorf("the catalog is %s after the backup's open, want %s", after, before)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bytes 18 and 19 hold the journal mode: 2 is WAL. Bytes 60 to 63 hold
+	// user_version.
+	if !bytes.Equal(after[:100], header[:100]) || after[18] != 2 {
+		t.Errorf("the catalog's header changed or isn't WAL: % x", after[:100])
+	}
+}
+
+func TestOpenForBackupRefusesAMissingCatalog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	if db, _, err := OpenForBackup(context.Background(), path); err == nil {
+		db.Close()
+		t.Fatal("OpenForBackup opened a missing catalog")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("OpenForBackup created the missing catalog: %v", err)
+	}
+}
+
+func TestOpenForBackupRefusesANewerCatalog(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "catalog.db")
+	newer := SchemaVersion() + 1
+	closedCatalog(t, path, newer)
+	before := catalogFiles(t, dir)
+
+	if db, _, err := OpenForBackup(context.Background(), path); !errors.Is(err, ErrNewerDatabase) {
+		if err == nil {
+			db.Close()
+		}
+		t.Fatalf("OpenForBackup = %v, want ErrNewerDatabase", err)
+	}
+	if after := catalogFiles(t, dir); !maps.Equal(after, before) {
+		t.Errorf("the directory holds %v after the refusal, want %v", after, before)
+	}
+	if version := readDirectly(t, path, "PRAGMA user_version"); version != newer {
+		t.Errorf("user_version = %d after the refusal, want %d", version, newer)
+	}
+}
+
+// Restore reads the count from a catalog of any version, because the server
+// decides at its start whether it can use it.
+func TestOpenReadOnlyReadsANewerCatalog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	newer := SchemaVersion() + 1
+	closedCatalog(t, path, newer)
+
+	db, version, err := OpenReadOnly(context.Background(), path)
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	defer db.Close()
+	if version != newer {
+		t.Errorf("version = %d, want %d", version, newer)
+	}
+	var accounts int
+	if err := db.QueryRow("SELECT COUNT(*) FROM account").Scan(&accounts); err != nil || accounts != 1 {
+		t.Errorf("the account count = %d, %v; want 1", accounts, err)
+	}
 }
