@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -71,13 +70,13 @@ func restoreArchive(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// The first signal stops the restore between entries. Without the
-	// handler, a second one ends the process the default way.
+	// The first signal stops the restore, even while it waits for input.
+	// Without the handler, a second one ends the process the default way.
 	context.AfterFunc(ctx, stop)
 
 	result, err := backup.Restore(ctx, backup.RestoreOptions{
 		DataDir: *dataDir,
-		Input:   bufio.NewReaderSize(input, 1<<20),
+		Input:   input,
 		Now:     time.Now,
 		Progress: func(progress backup.RestoreProgress) {
 			fmt.Fprintf(os.Stderr, "So far: %d originals restored (%s).\n", progress.OriginalsRestored, humanBytes(progress.BytesWritten))

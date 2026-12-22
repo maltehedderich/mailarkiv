@@ -230,6 +230,7 @@ func TestBackupRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := filepath.Join(outputs, "backup.tar")
+	tooLong := "/" + strings.Repeat("x", 300)
 
 	for _, tt := range []struct {
 		name    string
@@ -252,6 +253,8 @@ func TestBackupRefusals(t *testing.T) {
 		{"a symlink", dataDir, symlink, wantOutputExists},
 		{"a dangling symlink", dataDir, dangling, wantOutputExists},
 		{"a newer catalog", newer, fresh, wantNewerCatalog},
+		{"a data directory that can't be read", tooLong, fresh, "The backup stopped: read the data directory: stat " + tooLong + ": file name too long.\n"},
+		{"an output path that can't be read", dataDir, tooLong, "The backup stopped: resolve the path: lstat " + tooLong + ": file name too long.\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			backupTo(t, tt.dataDir, tt.output).assertEnded(t, 1, "", tt.want)
@@ -365,7 +368,8 @@ func TestBackupOmitsAMissingOriginal(t *testing.T) {
 
 func TestBackupListsAThousandOmittedOriginals(t *testing.T) {
 	dataDir, _ := seedArchive(t, 1001, "x")
-	if err := os.RemoveAll(filepath.Join(dataDir, "blobs")); err != nil {
+	blobs := filepath.Join(dataDir, "blobs")
+	if err := errors.Join(os.RemoveAll(blobs), os.Mkdir(blobs, 0o700)); err != nil {
 		t.Fatal(err)
 	}
 

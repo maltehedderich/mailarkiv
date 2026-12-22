@@ -102,6 +102,7 @@ const (
 	// one is checked, then copied while it's checked again.
 	smallOriginal = 256 << 10
 	outputBuffer  = 256 << 10
+	inputBuffer   = 1 << 20
 )
 
 // CheckDataDir refuses a data directory that a backup can't read: one that
@@ -172,7 +173,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	run := &backupRun{opts: opts, dataDir: dataDir, snap: snap, created: opts.Now(), lastProgress: started}
+	run := &backupRun{opts: opts, blobsDir: filepath.Join(dataDir, "blobs"), snap: snap, created: opts.Now(), lastProgress: started}
 	result, err := run.write(ctx)
 	if closeErr := snap.close(); err == nil && closeErr != nil {
 		err = fmt.Errorf("remove the catalog copy: %w", closeErr)
@@ -185,8 +186,10 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 }
 
 type backupRun struct {
-	opts    Options
-	dataDir string
+	opts     Options
+	blobsDir string
+	// blobs is blobsDir as the backup found it.
+	blobs   fs.FileInfo
 	snap    *snapshot
 	created time.Time
 
@@ -205,6 +208,12 @@ func (r *backupRun) write(ctx context.Context) (Result, error) {
 	if err := r.snap.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM message").Scan(&r.result.MessagesInCatalog); err != nil {
 		return Result{}, fmt.Errorf("count the catalog's messages: %w", err)
 	}
+	blobs, err := os.Stat(r.blobsDir)
+	// Without messages, nothing reads blobs/, and it may not exist.
+	if err != nil && r.result.MessagesInCatalog > 0 {
+		return Result{}, fmt.Errorf("read the blob directory: %w", err)
+	}
+	r.blobs = blobs
 	output, err := r.opts.Open()
 	if err != nil {
 		return Result{}, err
@@ -212,7 +221,7 @@ func (r *backupRun) write(ctx context.Context) (Result, error) {
 	if err := fault.At("backup-after-snapshot"); err != nil {
 		return Result{}, err
 	}
-	r.out = &countingWriter{w: newStoppableWriter(ctx, output)}
+	r.out = &countingWriter{w: stoppableWriter{ctx, output}}
 	buffered := bufio.NewWriterSize(r.out, outputBuffer)
 	r.tar = tar.NewWriter(buffered)
 	r.digest = newOriginalsDigest()
@@ -324,17 +333,20 @@ func (r *backupRun) reportProgress() {
 	})
 }
 
-// writeOriginal writes one original, or records why it's left out. Only a
-// failure to write the backup is returned.
+// writeOriginal writes one original, or records why it's left out. It returns
+// an error only when the backup can't be written or blobs/ is gone.
 func (r *backupRun) writeOriginal(ctx context.Context, id int64, contentHash string, size int64) error {
 	if !validHash.MatchString(contentHash) {
 		r.omit(id, contentHash, OmittedDamaged)
 		return nil
 	}
-	path := filepath.Join(r.dataDir, "blobs", contentHash[0:2], contentHash[2:4], contentHash)
+	path := filepath.Join(r.blobsDir, contentHash[0:2], contentHash[2:4], contentHash)
 	// O_NONBLOCK keeps a FIFO in its place from blocking the open.
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
+		if err := archive.CheckBlobsUnchanged(r.blobsDir, r.blobs); err != nil {
+			return err
+		}
 		r.omit(id, contentHash, r.missingReason(ctx, id))
 		return nil
 	}
@@ -426,12 +438,9 @@ func (r *backupRun) omit(id int64, contentHash string, reason OmittedReason) {
 }
 
 // missingReason tells a message deleted since the snapshot from one whose
-// original was already gone. Without a live catalog, or when it can't be
-// read, the original counts as missing.
+// original was already gone. When the live catalog can't be read, the original
+// counts as missing.
 func (r *backupRun) missingReason(ctx context.Context, id int64) OmittedReason {
-	if r.snap.live == nil {
-		return OmittedMissing
-	}
 	var exists bool
 	err := r.snap.live.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM message WHERE id = ?)", id).Scan(&exists)
 	if err == nil && !exists {
@@ -483,47 +492,4 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
-}
-
-// stoppableWriter returns from a write when ctx ends, even if the write
-// itself blocks, as on a pipe nobody reads. Then the backup can remove its
-// temp files and stop. The blocked write finishes or fails in the
-// background, and nothing is written after it.
-type stoppableWriter struct {
-	ctx     context.Context
-	w       io.Writer
-	results chan writeResult
-	stopped error
-}
-
-type writeResult struct {
-	n   int
-	err error
-}
-
-func newStoppableWriter(ctx context.Context, w io.Writer) *stoppableWriter {
-	return &stoppableWriter{ctx: ctx, w: w, results: make(chan writeResult, 1)}
-}
-
-func (s *stoppableWriter) Write(p []byte) (int, error) {
-	if s.stopped != nil {
-		return 0, s.stopped
-	}
-	if err := s.ctx.Err(); err != nil {
-		s.stopped = err
-		return 0, err
-	}
-	// Nothing is written after a failed write, so the bytes in p stay as they
-	// are while a write left running in the background uses them.
-	go func() {
-		n, err := s.w.Write(p)
-		s.results <- writeResult{n, err}
-	}()
-	select {
-	case result := <-s.results:
-		return result.n, result.err
-	case <-s.ctx.Done():
-		s.stopped = s.ctx.Err()
-		return 0, s.stopped
-	}
 }

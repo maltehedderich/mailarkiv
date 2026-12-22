@@ -44,11 +44,11 @@ func backupArchive(args []string) int {
 		return badArgs()
 	}
 	if err := backup.CheckDataDir(*dataDir); err != nil {
-		return refuse(backupRefusal(err))
+		return refuse(backupFailure(err, *toStdout))
 	}
 	if outputSet {
 		if err := backup.CheckOutput(*dataDir, *output); err != nil {
-			return refuse(backupRefusal(err))
+			return refuse(backupFailure(err, *toStdout))
 		}
 	}
 
@@ -92,10 +92,7 @@ func backupArchive(args []string) int {
 		file.Close()
 	}
 	if err != nil {
-		if refusal := backupRefusal(err); refusal != "" {
-			return refuse(refusal)
-		}
-		return refuse(fmt.Sprintf("The backup stopped: %s.", stopReason(err, *toStdout)))
+		return refuse(backupFailure(err, *toStdout))
 	}
 
 	writeBackupReport(report, result)
@@ -130,9 +127,9 @@ func finishOutput(file *os.File) error {
 	return errors.Join(err, dir.Close())
 }
 
-// backupRefusal is the message for an error that refused the backup before it
-// wrote anything, or "".
-func backupRefusal(err error) string {
+// backupFailure is the message for an error that refused or stopped the
+// backup.
+func backupFailure(err error, toStdout bool) string {
 	switch {
 	case errors.Is(err, backup.ErrNoArchive):
 		return msgNoArchive
@@ -149,7 +146,7 @@ func backupRefusal(err error) string {
 	case errors.Is(err, sqlitedb.ErrNewerDatabase):
 		return msgNewerCatalog
 	}
-	return ""
+	return fmt.Sprintf("The backup stopped: %s.", stopReason(err, toStdout))
 }
 
 // stopReason says why a backup or restore stopped, for the stop line.

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -31,8 +30,7 @@ import (
 type snapshot struct {
 	path    string
 	version int
-	// live answers whether a message still exists. It's nil when the
-	// catalog was copied because no server had it open.
+	// live answers whether a message still exists.
 	live  *sql.DB
 	db    *sql.DB
 	lock  *os.File
@@ -44,21 +42,13 @@ type snapshot struct {
 var tempDirSetting sync.Mutex
 
 // takeSnapshot copies the catalog at catalogPath into tmpDir and strips it.
-// It refuses a catalog that a newer binary migrated before it creates
-// anything, unless that catalog has to be copied first.
+// It refuses a catalog that a newer binary migrated before it writes to
+// tmpDir.
 func takeSnapshot(ctx context.Context, catalogPath, tmpDir string) (_ *snapshot, err error) {
-	// Opening a WAL catalog whose -shm file is gone, as after a crash, would
-	// create one in the data directory, so a copy is opened instead. Without
-	// -shm, no server has the catalog open.
-	copyFirst := exists(catalogPath+"-wal") && !exists(catalogPath+"-shm")
-	var live *sql.DB
-	if !copyFirst {
-		live, _, err = sqlitedb.OpenForBackup(ctx, catalogPath)
-		if err != nil {
-			return nil, err
-		}
+	live, _, err := sqlitedb.OpenForBackup(ctx, catalogPath)
+	if err != nil {
+		return nil, err
 	}
-
 	s := &snapshot{live: live}
 	defer func() {
 		if err != nil {
@@ -73,37 +63,15 @@ func takeSnapshot(ctx context.Context, catalogPath, tmpDir string) (_ *snapshot,
 		return nil, err
 	}
 
-	source := live
-	if copyFirst {
-		copied := prefix + ".copy.db"
-		s.files = append(s.files, copied, copied+"-wal", copied+"-shm")
-		if err := copyFile(catalogPath, copied); err != nil {
-			return nil, err
-		}
-		if err := copyFile(catalogPath+"-wal", copied+"-wal"); err != nil {
-			return nil, err
-		}
-		source, _, err = sqlitedb.OpenForBackup(ctx, copied)
-		if err != nil {
-			return nil, err
-		}
-		defer source.Close()
-	}
-
 	s.path = prefix + ".db"
-	s.files = append(s.files, s.path, s.path+"-journal")
-	if err := vacuumInto(ctx, source, s.path, tmpDir); err != nil {
+	s.files = []string{s.path, s.path + "-journal"}
+	if err := vacuumInto(ctx, live, s.path, tmpDir); err != nil {
 		return nil, err
 	}
 	if err := s.strip(ctx); err != nil {
 		return nil, err
 	}
 	return s, nil
-}
-
-func exists(path string) bool {
-	_, err := os.Lstat(path)
-	return err == nil
 }
 
 // takeLock creates and locks tmp/backup-<hex>.lock and returns the path
@@ -133,24 +101,6 @@ func (s *snapshot) takeLock(tmpDir string) (string, error) {
 		return "", errors.New("a starting server removed the backup's temp files: run the backup again")
 	}
 	return prefix, nil
-}
-
-func copyFile(from, to string) error {
-	source, err := os.Open(from)
-	if err != nil {
-		return fmt.Errorf("copy the catalog: %w", err)
-	}
-	// Opened for reading only, so closing it can't lose anything.
-	defer source.Close()
-	target, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("copy the catalog: %w", err)
-	}
-	_, err = io.Copy(target, source)
-	if err := errors.Join(err, target.Close()); err != nil {
-		return fmt.Errorf("copy the catalog: %w", err)
-	}
-	return nil
 }
 
 // vacuumInto writes a consistent copy of source to path in one read
@@ -219,10 +169,7 @@ func (s *snapshot) closeCopy() error {
 
 // close removes the snapshot's files, the lock last.
 func (s *snapshot) close() error {
-	errs := []error{s.closeCopy()}
-	if s.live != nil {
-		errs = append(errs, s.live.Close())
-	}
+	errs := []error{s.closeCopy(), s.live.Close()}
 	for _, path := range s.files {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)

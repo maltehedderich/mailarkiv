@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -154,6 +155,27 @@ func TestRestoreIntoAnEmptyDirectory(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o700 {
 		t.Errorf("the directory has mode %s, want 0700", info.Mode())
+	}
+}
+
+// A trailing slash changes neither where the target's parent is nor whether
+// the target is a symbolic link.
+func TestRestoreTargetWithATrailingSlash(t *testing.T) {
+	_, backup := sampleBackup(t)
+	fresh := target(t) + "/"
+	if _, err := CheckRestoreTarget(fresh); err != nil {
+		t.Errorf("CheckRestoreTarget = %v for a new directory", err)
+	}
+	if _, err := restoreInto(context.Background(), fresh, backup); err != nil {
+		t.Errorf("Restore = %v for a new directory", err)
+	}
+
+	link := target(t)
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restoreInto(context.Background(), link+"/", backup); !errors.Is(err, ErrTargetSymlink) {
+		t.Errorf("Restore = %v for a symbolic link, want ErrTargetSymlink", err)
 	}
 }
 
@@ -402,6 +424,7 @@ func damageCases(t *testing.T, backup []byte) map[string][]byte {
 		"cut inside the completion's padding": backup[:completionEnd+1],
 		"a changed byte in a blob":            rebuilt(changed(2, flip(entries[2].body))),
 		"a changed byte in the catalog":       rebuilt(changed(4, flip(entries[4].body))),
+		"a catalog that isn't one, resealed":  rebuilt(reseal(t, changed(4, append([]byte("x"), entries[4].body[1:]...)))),
 		"a changed header":                    rebuilt(changed(0, header)),
 		"a dropped blob":                      rebuilt(without(2)),
 		"a dropped blob, resealed":            rebuilt(reseal(t, without(2))),
@@ -457,24 +480,75 @@ func TestRestoreRefusesADamagedBackup(t *testing.T) {
 	}
 }
 
-func TestRestoreCancelled(t *testing.T) {
+// An input that fails or stalls says nothing about the backup, so restore
+// ends with the input's error or the cancellation. It has created the
+// directory and its marker only if it got past the header.
+func TestRestoreWhenItsInputStops(t *testing.T) {
+	_, backup := sampleBackup(t)
+	for _, tt := range []struct {
+		name    string
+		offset  int
+		started bool
+	}{
+		{"in the header", 100, false},
+		// The header and its block take the first 1,024 bytes.
+		{"in an original", 1024 + 512 + 10, true},
+	} {
+		assertStops := func(t *testing.T, ctx context.Context, rest readerFunc, want error) {
+			t.Helper()
+			dir := target(t)
+			input := io.MultiReader(bytes.NewReader(backup[:tt.offset]), rest)
+
+			_, err := Restore(ctx, RestoreOptions{DataDir: dir, Input: input, Now: time.Now, Progress: func(RestoreProgress) {}})
+
+			if !errors.Is(err, want) {
+				t.Errorf("Restore = %v, want %v", err, want)
+			}
+			for _, path := range []string{dir, filepath.Join(dir, archive.RestoreInProgressFile)} {
+				if _, err := os.Stat(path); (err == nil) != tt.started {
+					t.Errorf("%s: %v; want it there: %t", filepath.Base(path), err, tt.started)
+				}
+			}
+		}
+		t.Run("fails "+tt.name, func(t *testing.T) {
+			assertStops(t, context.Background(), func([]byte) (int, error) { return 0, syscall.EIO }, syscall.EIO)
+		})
+		t.Run("stalls "+tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			release := make(chan struct{})
+			defer close(release)
+			assertStops(t, ctx, func(p []byte) (int, error) {
+				cancel()
+				// The race detector reports a restore that still uses p.
+				clear(p)
+				select {
+				case <-release:
+				case <-time.After(10 * time.Second):
+				}
+				return 0, io.EOF
+			}, context.Canceled)
+		})
+	}
+}
+
+// A restored catalog that can't be opened is damage only if SQLite says so.
+func TestRestoreWhenItsCatalogIsGone(t *testing.T) {
 	_, backup := sampleBackup(t)
 	dir := target(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// The header and its block take the first 1,024 bytes.
-	input := io.MultiReader(bytes.NewReader(backup[:2048]), readerFunc(func([]byte) (int, error) {
-		cancel()
+	// Restore asks for the tar's last two blocks once the catalog is written.
+	end := len(backup) - 1024
+	input := io.MultiReader(bytes.NewReader(backup[:end]), readerFunc(func([]byte) (int, error) {
+		if err := os.Remove(filepath.Join(dir, "catalog.db")); err != nil {
+			t.Error(err)
+		}
 		return 0, io.EOF
-	}), bytes.NewReader(backup[2048:]))
+	}), bytes.NewReader(backup[end:]))
 
-	_, err := Restore(ctx, RestoreOptions{DataDir: dir, Input: input, Now: time.Now, Progress: func(RestoreProgress) {}})
+	_, err := Restore(context.Background(), RestoreOptions{DataDir: dir, Input: input, Now: time.Now, Progress: func(RestoreProgress) {}})
 
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("Restore = %v, want context.Canceled", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, archive.RestoreInProgressFile)); err != nil {
-		t.Errorf("the marker is gone after a cancelled restore: %v", err)
+	if errors.Is(err, ErrDamaged) || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Restore = %v, want fs.ErrNotExist and not ErrDamaged", err)
 	}
 }
 

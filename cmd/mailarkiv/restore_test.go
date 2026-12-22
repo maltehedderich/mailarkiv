@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -219,6 +222,58 @@ func assertRestored(t *testing.T, target string) {
 	}
 	if _, err := os.Stat(filepath.Join(target, "catalog.db")); err != nil {
 		t.Errorf("no catalog: %v", err)
+	}
+}
+
+// A signal stops a restore even while it waits for more input, as from a
+// pipe whose writer hangs.
+func TestRestoreInterrupted(t *testing.T) {
+	dataDir, contents := seedArchive(t, 1, "x")
+	backup, err := os.ReadFile(backupFile(t, dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(signal.String(), func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "restored")
+			ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, serverBinary, "restore", "--data-dir", target, "--stdin")
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+
+			// The backup's header takes the first 1,024 bytes and the original's
+			// tar header 512, so this ends in the original. Once its file is
+			// there, restore can only wait for the rest.
+			if _, err := stdin.Write(backup[:1024+512+10]); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				if _, err := os.Stat(blobPath(target, testutil.SHA256Hex(contents[0]))); err == nil {
+					break
+				}
+				if ctx.Err() != nil {
+					t.Fatalf("the restore didn't reach the original within %s", processTimeout)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if err := cmd.Process.Signal(signal); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := errors.AsType[*exec.ExitError](cmd.Wait()); !ok || ctx.Err() != nil {
+				t.Fatalf("the interrupted restore didn't exit by itself within %s", processTimeout)
+			}
+
+			result := cliResult{code: cmd.ProcessState.ExitCode(), stdout: stdout.String(), stderr: stderr.String()}
+			result.assertEnded(t, 1, "", "The restore stopped: it was interrupted.\n"+wantRestoreAgain)
+		})
 	}
 }
 

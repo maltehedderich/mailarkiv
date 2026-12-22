@@ -948,6 +948,8 @@ An original is omitted when it can't be backed up as it was captured:
 - **damaged:** its bytes no longer match their hash, or it can't be read.
 - **deleted during backup:** someone deleted the message after the backup's start.
 
+If `blobs/` itself is gone, as when its disk drops out, the backup stops instead of omitting every original.
+
 The list shows the first 1,000, then `... and <N> more omitted originals.` A restored archive still lists the message of an omitted original, without the original.
 
 Every 10 seconds, standard error gets a progress line: `So far: 600 of 1200 originals backed up, 0 omitted (4.9 MB).`
@@ -961,11 +963,11 @@ Every 10 seconds, standard error gets a progress line: `So far: 600 of 1200 orig
 | 1    | Refused before writing, or stopped: there's no usable backup. Standard error says why. |
 | 2    | Wrong arguments. Standard error shows the usage.                                       |
 
-A script keeps the file on 0 and 3, and alerts someone on 3:
+A script keeps the file on 0 and 3, and alerts someone on 3. The time in the name gives each run its own file, so a failed run never removes an earlier backup:
 
 ```sh
 #!/bin/sh
-out=/srv/backup/mailarkiv-$(date +%F).tar
+out=/srv/backup/mailarkiv-$(date +%F-%H%M%S).tar
 sudo -u mailarkiv mailarkiv backup --data-dir /var/lib/mailarkiv --output "$out"
 case $? in
   0) ;;

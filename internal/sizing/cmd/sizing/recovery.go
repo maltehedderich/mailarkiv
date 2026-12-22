@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -225,7 +224,7 @@ func restoreBackup(ctx context.Context, path, dir string, out io.Writer) (backup
 	printer := newProgressPrinter(out)
 	return backup.Restore(ctx, backup.RestoreOptions{
 		DataDir: dir,
-		Input:   bufio.NewReaderSize(file, 1<<20),
+		Input:   file,
 		Now:     time.Now,
 		Progress: func(progress backup.RestoreProgress) {
 			printer.printf("Restored %d originals", progress.OriginalsRestored)

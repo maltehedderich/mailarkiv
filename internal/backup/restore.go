@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -66,6 +67,7 @@ type RestoreResult struct {
 // holds anything, or a path whose parent is missing. It changes nothing and
 // reports whether the target exists.
 func CheckRestoreTarget(dir string) (bool, error) {
+	dir = filepath.Clean(dir)
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		parent, err := os.Stat(filepath.Dir(dir))
@@ -116,13 +118,14 @@ func CheckRestoreTarget(dir string) (bool, error) {
 // refuses the directory.
 func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 	started := opts.Now()
+	opts.DataDir = filepath.Clean(opts.DataDir)
 	exists, err := CheckRestoreTarget(opts.DataDir)
 	if err != nil {
 		return RestoreResult{}, err
 	}
-	stream := &tarStream{r: opts.Input}
+	stream := &tarStream{r: bufio.NewReaderSize(stoppableReader{ctx, opts.Input}, inputBuffer)}
 	reader := tar.NewReader(stream)
-	headerJSON, err := readHeader(reader)
+	headerJSON, err := readHeader(stream, reader)
 	if err != nil {
 		return RestoreResult{}, err
 	}
@@ -154,14 +157,14 @@ func Restore(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 
 // readHeader reads the first entry, which must be backup-header.json in a
 // format this binary reads, and returns its bytes.
-func readHeader(reader *tar.Reader) ([]byte, error) {
+func readHeader(stream *tarStream, reader *tar.Reader) ([]byte, error) {
 	entry, err := reader.Next()
 	if err != nil || entry.Typeflag != tar.TypeReg || entry.Name != headerName || entry.Size > maxRecordSize {
-		return nil, ErrNotBackup
+		return nil, stream.errorOr(ErrNotBackup)
 	}
 	raw, err := io.ReadAll(reader)
 	if err != nil {
-		return nil, ErrNotBackup
+		return nil, stream.errorOr(ErrNotBackup)
 	}
 	if _, err := decodeHeader(raw); err != nil {
 		return nil, err
@@ -246,7 +249,7 @@ func (r *restoreRun) unpack(ctx context.Context) (completion, error) {
 			break
 		}
 		if err != nil {
-			return completion{}, r.readError(err)
+			return completion{}, r.readError()
 		}
 		if current == sealedPhase {
 			return completion{}, damaged("an entry follows the completion record")
@@ -292,7 +295,7 @@ func (r *restoreRun) unpack(ctx context.Context) (completion, error) {
 			}
 			raw, err := io.ReadAll(r.reader)
 			if err != nil {
-				return completion{}, r.readError(err)
+				return completion{}, r.readError()
 			}
 			if sealed, err = decodeCompletion(raw); err != nil {
 				return completion{}, err
@@ -314,11 +317,8 @@ func (r *restoreRun) unpack(ctx context.Context) (completion, error) {
 
 // readError keeps an error reading the input and calls anything else, such
 // as a cut entry or a broken tar header, damage.
-func (r *restoreRun) readError(err error) error {
-	if r.stream.err != nil {
-		return fmt.Errorf("read the backup: %w", r.stream.err)
-	}
-	return damaged("its tar structure is broken")
+func (r *restoreRun) readError() error {
+	return r.stream.errorOr(damaged("its tar structure is broken"))
 }
 
 func (r *restoreRun) reportProgress() {
@@ -388,7 +388,7 @@ func (r *restoreRun) writeFile(path string, sync bool) (string, int64, error) {
 	closeErr := file.Close()
 	if err != nil {
 		if r.stream.err != nil || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, tar.ErrHeader) {
-			return "", 0, r.readError(err)
+			return "", 0, r.readError()
 		}
 		return "", 0, fmt.Errorf("write a restored file: %w", withoutPath(err))
 	}
@@ -416,21 +416,27 @@ func (r *restoreRun) verify(ctx context.Context, headerJSON []byte, sealed compl
 	}
 	db, _, err := sqlitedb.OpenReadOnly(ctx, filepath.Join(r.dir, catalogName))
 	if err != nil {
-		return damaged("the catalog can't be opened")
+		return catalogError(err)
 	}
 	// Reading only, so closing it can't lose anything.
 	defer db.Close()
 	var messages int64
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM message").Scan(&messages); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return damaged("the catalog can't be read")
+		return catalogError(err)
 	}
 	if messages != sealed.MessagesInCatalog {
 		return damaged("the catalog doesn't hold the messages the completion record counts")
 	}
 	return ctx.Err()
+}
+
+// catalogError keeps an error reading the restored catalog, such as a
+// cancellation, and calls it damage only when SQLite found the file broken.
+func catalogError(err error) error {
+	if sqlitedb.IsDamaged(err) {
+		return damaged("the catalog can't be read")
+	}
+	return fmt.Errorf("read the restored catalog: %w", err)
 }
 
 // finish makes everything durable, then removes the marker and makes that
@@ -484,6 +490,14 @@ func (s *tarStream) Read(p []byte) (int, error) {
 		s.err = err
 	}
 	return n, err
+}
+
+// errorOr returns the input's own error, or otherwise if it had none.
+func (s *tarStream) errorOr(otherwise error) error {
+	if s.err != nil {
+		return fmt.Errorf("read the backup: %w", s.err)
+	}
+	return otherwise
 }
 
 // cutInBlock reports whether the stream ended partway through a tar block.

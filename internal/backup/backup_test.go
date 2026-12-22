@@ -458,6 +458,58 @@ func TestBackupOmitsOriginalsItCantInclude(t *testing.T) {
 	}
 }
 
+// When the storage behind blobs/ goes away, every original looks missing. A
+// backup that omitted them all would still look finished, so it stops.
+func TestBackupStopsWithoutItsStorage(t *testing.T) {
+	remove := func(blobs string) error { return os.Rename(blobs, blobs+"-gone") }
+	unmount := func(blobs string) error { return errors.Join(remove(blobs), os.Mkdir(blobs, 0o700)) }
+	nothing := func(string) error { return nil }
+	for _, tt := range []struct {
+		name          string
+		before, after func(blobs string) error
+	}{
+		{"gone before the first original", remove, nothing},
+		{"gone during the backup", nothing, remove},
+		{"unmounted during the backup", nothing, unmount},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.store(t, mail(1))
+			blobs := filepath.Join(f.dataDir, "blobs")
+			if err := tt.before(blobs); err != nil {
+				t.Fatal(err)
+			}
+
+			var out bytes.Buffer
+			result, err := Run(context.Background(), Options{
+				DataDir: f.dataDir, Now: time.Now, Progress: func(Progress) {},
+				Open: func() (io.Writer, error) { return &out, tt.after(blobs) },
+			})
+
+			if !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("Run = %+v, %v; want fs.ErrNotExist", result, err)
+			}
+			if bytes.Contains(out.Bytes(), []byte("backup-complete.json")) {
+				t.Error("the backup holds a completion record")
+			}
+		})
+	}
+}
+
+// An archive that never stored a message may have no blobs/.
+func TestBackupOfAnEmptyArchive(t *testing.T) {
+	f := newFixture(t)
+	if err := os.RemoveAll(filepath.Join(f.dataDir, "blobs")); err != nil {
+		t.Fatal(err)
+	}
+
+	backup, _ := backupOf(t, f.dataDir)
+
+	if got := entryNames(readEntries(t, backup)); !slices.Equal(got, []string{"backup-header.json", "catalog.db", "backup-complete.json"}) {
+		t.Errorf("entries = %v, want no original", got)
+	}
+}
+
 // fileState names every file and directory under dir with its size and
 // modification time.
 func fileState(t *testing.T, dir string) map[string]string {
@@ -574,8 +626,8 @@ func copyTree(t *testing.T, from, to string, skip ...string) {
 }
 
 // A server that died with its catalog's newest commits still in the WAL, and
-// whose -shm file is gone, is backed up with those commits, and the live
-// files stay as they are: a read-only open would add a -shm file.
+// whose -shm file is gone, is backed up with those commits. The live files
+// stay as they are, except that SQLite creates the -shm file for its locks.
 func TestBackupOfACatalogWithOnlyItsWAL(t *testing.T) {
 	f := newFixture(t)
 	f.exec(t, "PRAGMA wal_autocheckpoint = 0")
@@ -587,8 +639,14 @@ func TestBackupOfACatalogWithOnlyItsWAL(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(stopped, "catalog.db-wal")); err != nil || info.Size() == 0 {
 		t.Fatalf("the copy's WAL is %v, %v; want the commits in it", info, err)
 	}
-	before := fileState(t, stopped)
-	delete(before, "tmp")
+	liveFiles := func() map[string]string {
+		state := fileState(t, stopped)
+		for _, name := range []string{".", "tmp", "catalog.db-shm"} {
+			delete(state, name)
+		}
+		return state
+	}
+	before := liveFiles()
 
 	backup, result := backupOf(t, stopped)
 
@@ -598,9 +656,7 @@ func TestBackupOfACatalogWithOnlyItsWAL(t *testing.T) {
 	if got := rows(t, archivedCatalog(t, readEntries(t, backup)), "message"); len(got) != 2 {
 		t.Errorf("the copy lists %d messages, want 2", len(got))
 	}
-	after := fileState(t, stopped)
-	delete(after, "tmp")
-	if !maps.Equal(after, before) {
+	if after := liveFiles(); !maps.Equal(after, before) {
 		t.Errorf("the live files changed:\nbefore %v\nafter  %v", before, after)
 	}
 }
