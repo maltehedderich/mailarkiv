@@ -1,0 +1,20 @@
+From: Greta Sommer <greta@example.test>
+To: Nora Weiss <nora@example.test>
+Cc: Paul Winter <paul@example.test>
+Subject: Angebot Werkhalle
+Date: Tue, 10 Nov 2026 16:42:00 +0000
+Message-ID: <journaled@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="journaled-boundary"
+
+--journaled-boundary
+Content-Type: text/plain; charset=utf-8
+
+Hallo Nora, die Kranbahn ist im Preis enthalten.
+--journaled-boundary
+Content-Type: application/pdf; name="Grundriss.pdf"
+Content-Disposition: attachment; filename="Grundriss.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSBzeW50aGV0aWMgZmxvb3IgcGxhbiBmb3IgdGVzdHMKJSVFT0YK
+--journaled-boundary--

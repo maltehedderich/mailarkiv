@@ -27,7 +27,7 @@
 
 **Purpose**: The synthetic reports that every story and the quickstart use
 
-- [ ] T001 Create the seven fixtures of [quickstart.md](quickstart.md#setup-for-the-manual-scenarios) in `internal/mailparse/testdata/journal/`, with LF line endings like `internal/mailparse/testdata/plain/`:
+- [X] T001 Create the seven fixtures of [quickstart.md](quickstart.md#setup-for-the-manual-scenarios) in `internal/mailparse/testdata/journal/`, with LF line endings like `internal/mailparse/testdata/plain/`:
   - `journaled.eml`: From, To, Cc, Subject, and Date headers, a Message-ID that starts with `<journaled@`, a text body with a word found nowhere else, and one named attachment.
   - `exchange.eml`: an empty `X-MS-Journal-Report:` header, `multipart/mixed`, the envelope as `text/plain`, and `journaled.eml` byte for byte as a 7bit `message/rfc822` part, so quickstart scenario 6 can replace `<journaled@` in it. The report's own From is a journaling address found nowhere else, and its Date and Subject differ from the journaled message's. The envelope has `Sender` (an address other than the journaled From), `On-Behalf-Of`, `Subject`, `Message-ID`, and one recipient line each for plain `To`, `To … Expanded:`, `Cc … Forwarded:`, `Bcc`, and `Recipient`.
   - `workmail.eml`: the same with `X-WM-Journal-Report` and the same envelope recipients.
