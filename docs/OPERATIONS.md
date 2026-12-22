@@ -1,13 +1,13 @@
 # Operator guide
 
-This guide is for the person who runs MailArkiv on a server. It covers running the container image or building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
+This guide is for the person who runs MailArkiv on a server. It covers running the container image, installing a release without containers, building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
 MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. It backs the archive up to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request. SMTP journaling and journal reports are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
 - Linux on amd64 or arm64.
-- Docker with Compose, to run the [container image](#run-the-container-image). To [build from source](#build-from-source) instead:
+- Docker with Compose, to run the [container image](#run-the-container-image), or systemd, to [install a release without containers](#install-a-release-without-containers). To [build from source](#build-from-source) instead:
   - `git` and [mise](https://mise.jdx.dev). mise installs Go, Rust, bun, and Node for the build.
   - `musl-gcc`, which builds the search program. On Debian or Ubuntu, run `sudo apt-get install musl-tools`.
 - A local filesystem for the archive that honors flush requests. See [Storage](#storage).
@@ -41,14 +41,17 @@ To store the key in a secret manager, Docker Swarm, Podman, or Kubernetes instea
 docker run --rm ghcr.io/maltehedderich/mailarkiv:2026.12.1 key create --stdout
 ```
 
-Then copy [`deploy/compose.yaml`](../deploy/compose.yaml) to a directory of its own on the server, and replace `latest` in its `image` line with the version you run. Start the server from that directory:
+Then download the release's `compose.yaml` to a directory of its own on the server. Its `image` line names that release. Replace `VERSION` with the version you run, and start the server from that directory:
 
 ```sh
+curl -fLO https://github.com/maltehedderich/mailarkiv/releases/download/VERSION/compose.yaml
 docker compose up -d
 docker compose logs mailarkiv
 ```
 
-- **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [built from source](#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](#https-and-the-reverse-proxy). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
+Releases up to `2026.12.2` have no `compose.yaml`. For those, copy [`deploy/compose.yaml`](../deploy/compose.yaml) from the repository and replace `latest` in its `image` line with the version.
+
+- **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [without a container](#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](#https-and-the-reverse-proxy). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
 - **The key:** `MAILARKIV_KEY_FILE` names the mounted secret path without replacing the image's default `serve` command. Docker Compose bind-mounts `file:` secrets read-only at `/run/secrets/<name>` and ignores `uid` and `mode` attributes on them, so `/etc/mailarkiv/mailarkiv.key` on the host must belong to user 65532 (mode `0600` or `0400`). Compose `environment:` secrets don't work with `read_only: true`. Back up `/etc/mailarkiv/mailarkiv.key` apart from `/data`.
 - **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to `/data` and needs no capabilities.
 - **Restarting:** Docker starts the server again after a crash, and collection carries on. After `docker compose stop` it stays stopped, also when Docker itself restarts. `docker kill` counts as a stop too. While the server can't start, Docker keeps trying, with waits that double up to a minute, and `docker compose logs mailarkiv` shows a `startup failed` line with its [cause](#startup) for each try.
@@ -58,9 +61,33 @@ docker compose logs mailarkiv
 - **Stopping:** `docker compose stop` sends SIGTERM, and the server stops [as described below](#run-it-as-a-service) within Docker's 10 seconds.
 - **Upgrading:** change the version in `compose.yaml`, then run `docker compose pull` and `docker compose up -d`. A newer version can update the catalog's tables at its first start. An older version then refuses to start on that catalog, with `startup failed` and cause `catalog`, so going back to the old tag doesn't work after such an upgrade.
 
+## Install a release without containers
+
+Each release after `2026.12.2` has a Linux archive for amd64 and one for arm64 on its [release page](https://github.com/maltehedderich/mailarkiv/releases). It holds three files:
+
+- `mailarkiv`, the server, with the web interface inside it.
+- `mailarkiv-search`, the search program, which the server starts and supervises.
+- `mailarkiv.service`, the systemd unit.
+
+Both programs are static and are the same files as in that release's container image. Take `amd64` if `uname -m` prints `x86_64`, and `arm64` if it prints `aarch64`. Replace `VERSION` with the release:
+
+```sh
+curl -fLO https://github.com/maltehedderich/mailarkiv/releases/download/VERSION/mailarkiv-VERSION-linux-amd64.tar.gz
+tar -xzf mailarkiv-VERSION-linux-amd64.tar.gz
+cd mailarkiv-VERSION-linux-amd64
+sudo install -m 0755 mailarkiv mailarkiv-search /usr/local/bin/
+sudo install -m 0644 mailarkiv.service /etc/systemd/system/
+```
+
+Keep both programs in the same directory, because the server looks for `mailarkiv-search` only beside its own executable. Without it, the server still runs: capture, the list, previews, and downloads work, and search shows Unavailable with Search process didn't start.
+
+Then [set up the server](#set-up-the-server).
+
+**Upgrading:** run the same commands with the new version, then `sudo systemctl daemon-reload` and `sudo systemctl restart mailarkiv`. As with the container, an older version can refuse to start on a catalog that a newer one has updated.
+
 ## Build from source
 
-Build from source to run MailArkiv without containers:
+Build from source to run a version that has no Linux archive, or your own changes:
 
 ```sh
 git clone https://github.com/maltehedderich/mailarkiv.git
@@ -71,18 +98,12 @@ mise run setup
 mise run build
 ```
 
-`mise run build` stops with an install hint when `musl-gcc` is missing. It writes two static binaries:
-
-- `bin/mailarkiv`, the server, with the web interface inside it.
-- `bin/mailarkiv-search`, the search program, which the server starts and supervises.
-
-Copy both to the same directory on the server:
+`mise run build` stops with an install hint when `musl-gcc` is missing. It writes the two static programs, `bin/mailarkiv` and `bin/mailarkiv-search`. Install both and the unit:
 
 ```sh
 sudo install -m 0755 bin/mailarkiv bin/mailarkiv-search /usr/local/bin/
+sudo install -m 0644 deploy/mailarkiv.service /etc/systemd/system/
 ```
-
-The server looks for `mailarkiv-search` only beside its own executable. Without it, the server still runs: capture, the list, previews, and downloads work, and search shows Unavailable with Search process didn't start.
 
 ## Set up the server
 
@@ -106,10 +127,9 @@ Create the key before the service starts: the service names it, and the server d
 
 ### Run it as a service
 
-Install the systemd unit [`deploy/mailarkiv.service`](../deploy/mailarkiv.service) from your checkout and start it:
+The systemd unit, [`mailarkiv.service`](../deploy/mailarkiv.service), was installed with the programs. Start it:
 
 ```sh
-sudo install -m 0644 deploy/mailarkiv.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now mailarkiv
 journalctl -u mailarkiv
