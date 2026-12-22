@@ -810,7 +810,7 @@ The record is MailArkiv's own history, not tamper-proof storage. Anyone who can 
 
 The index lives in `<data-dir>/index/`, one directory per index. It holds the words of every message's subject, addresses, bodies, and attachment names, so it needs the same protection as the rest of the data directory. The server creates it readable only by its user.
 
-The archive stays the source of truth. Backups can skip `index/`, because the server builds a missing index at start.
+The archive stays the source of truth. [Backups](#backup-and-restore) leave `index/` out, because the server builds a missing index at start.
 
 ### The automatic build
 
@@ -898,6 +898,8 @@ A backup leaves out:
 - **The search index.** A restored server builds a new one at its start, and search answers once it's built.
 - **Sessions and sign-in lockouts.** Everyone signs in again after a restore.
 - **The IMAP password key.** Back up the key file apart from the archive backups, and keep the two apart: anyone who holds both can read the saved IMAP passwords. Without the key, a restored archive collects nothing until each source's password is saved again.
+
+Backup and restore haven't been timed at 5,000,000 messages yet.
 
 MailArkiv doesn't compress or encrypt backups. Pipe `--stdout` through tools you trust, and encrypt the disks that hold backups if you need that.
 
@@ -996,12 +998,12 @@ sudo -u mailarkiv mailarkiv restore --data-dir /var/lib/mailarkiv-restored --inp
 zstd -dc /srv/backup/mailarkiv.tar.zst | sudo -u mailarkiv mailarkiv restore --data-dir /var/lib/mailarkiv-restored --stdin
 ```
 
-Into a new container volume, which starts empty and belongs to user 65532:
+Into a new container volume, which starts empty and belongs to user 65532. Replace `VERSION` with the release you run. Releases up to `2026.12.2` have no backup or restore command:
 
 ```sh
 docker volume create mailarkiv-restored
 docker run --rm -i -v mailarkiv-restored:/data \
-  ghcr.io/maltehedderich/mailarkiv:2026.12.1 restore --data-dir /data --stdin < /srv/backup/mailarkiv.tar
+  ghcr.io/maltehedderich/mailarkiv:VERSION restore --data-dir /data --stdin < /srv/backup/mailarkiv.tar
 ```
 
 Then start the server on it, with the key. In `compose.yaml`, name the new volume. On a host, move the restored directory to the path the service uses:

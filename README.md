@@ -4,13 +4,13 @@ A self-hosted email archive for Linux, designed to help you keep, find, and expo
 
 MailArkiv is for individuals, small businesses, and IT teams who want a searchable archive with little infrastructure to maintain.
 
-> **Status:** MailArkiv signs in local administrators, imports `.eml` files in the browser or a tar, tar.gz, or ZIP archive of them on the server, collects mail from IMAP mailboxes, lists messages by sender, subject, and date, searches them by words, sender, recipient, subject, attachment name, and date, reads each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, saves attachments, downloads exact originals, exports up to 10,000 selected messages as one ZIP file with `SHA256SUMS` and a manifest, permanently deletes individual messages, and retries or deletes selected messages on Processing problems. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Releases ship as a [container image](docs/OPERATIONS.md#run-the-container-image) and as [Linux archives](docs/OPERATIONS.md#install-a-release-without-containers), and you can also build from source.
+> **Status:** MailArkiv signs in local administrators, imports `.eml` files in the browser or a tar, tar.gz, or ZIP archive of them on the server, collects mail from IMAP mailboxes, lists messages by sender, subject, and date, searches them by words, sender, recipient, subject, attachment name, and date, reads each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, saves attachments, downloads exact originals, exports up to 10,000 selected messages as one ZIP file with `SHA256SUMS` and a manifest, permanently deletes individual messages, and retries or deletes selected messages on Processing problems. `mailarkiv backup` writes the whole archive to one tar file while the server runs, and `mailarkiv restore` checks such a file and unpacks it into a new data directory. **Check integrity** on the status screen reads every stored original and lists the missing and damaged ones. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. Releases ship as a [container image](docs/OPERATIONS.md#run-the-container-image) and as [Linux archives](docs/OPERATIONS.md#install-a-release-without-containers), and you can also build from source.
 
 To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a source**.
 
 ## Start here
 
-- To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, and what this version doesn't promise.
+- To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, [backup and restore](docs/OPERATIONS.md#backup-and-restore), the [integrity check](docs/OPERATIONS.md#check-integrity), and what this version doesn't promise.
 - To work on it, install [mise](https://mise.jdx.dev), and on Linux `musl-tools`, `unzip`, `libarchive-tools`, and `strace`, then run `mise trust`, `mise install`, `mise run setup`, `mise run e2e:setup`, `mise run hooks:setup`, and `mise run check`. [AGENTS.md](AGENTS.md) lists every check.
 - Read the [product scope](docs/PRODUCT.md) for user journeys, first-release requirements, and candidates for later releases.
 - Read the [architecture principles](docs/ARCHITECTURE.md) for the design, storage model, and reliability rules.
@@ -33,8 +33,6 @@ These features remain for the first release:
 
 - Receive archive copies from a mail server through SMTP journaling.
 - Show journal reports from Exchange Server, Exchange Online, and AWS WorkMail as the original message they carry, with their envelope recipients, Bcc included.
-- Check stored messages across the archive for corruption.
-- Back up and restore the archive.
 
 ## Deployment
 
