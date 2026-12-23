@@ -23,7 +23,7 @@ Read [the design guide](frontend/DESIGN.md) before you build or change a screen.
 
 To run a single test without its task:
 
-- Go tests start the search program from `bin/`, and `cmd/mailarkiv` embeds `frontend/build/`. Git ignores both, so run `mise run build` and `mise run search:build:faults` first, and again after changing Rust code.
+- Go tests start the search program from `bin/`, and `internal/cli` embeds `frontend/build/`. Git ignores both, so run `mise run build` and `mise run search:build:faults` first, and again after changing Rust code.
 - Frontend tests expect `TZ=Europe/Berlin`.
 
 Tests that need Linux sit in `_linux_test.go` files or skip on other systems ([ADR 0010](docs/adr/0010-platforms.md)). On macOS, report them as not run until CI passes.
