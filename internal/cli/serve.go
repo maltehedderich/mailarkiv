@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -83,7 +83,7 @@ func serve(args []string) int {
 	// Nothing logs sign-in attempts or successful requests.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 
-	// The umask set in main makes this 0700 too. MkdirAll leaves an existing
+	// The umask set in Main makes this 0700 too. MkdirAll leaves an existing
 	// directory as it is.
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		return startupFailed(logger, causeStorage, err)

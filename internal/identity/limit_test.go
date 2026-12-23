@@ -39,7 +39,7 @@ func (f *fixture) fail(t *testing.T, address string, n int) {
 // seedFailures stores n failures for the address, as if they had happened at
 // the given time. A real failure costs a full Argon2id hash, so these tests set
 // up counts and times here. TestSignInLimitAnswersAlike in internal/web and
-// TestAccountSetPassword in cmd/mailarkiv make ten real failures end to end.
+// TestAccountSetPassword in internal/cli make ten real failures end to end.
 func (f *fixture) seedFailures(t *testing.T, address string, n int, at time.Time) {
 	t.Helper()
 	for range n {

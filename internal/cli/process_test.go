@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -87,7 +87,7 @@ func buildAndRun(m *testing.M) int {
 				failures[i] = fmt.Errorf("create the binary directory: %w", err)
 				return
 			}
-			args := append(append([]string{"build"}, build.tags...), "-o", build.output, ".")
+			args := append(append([]string{"build"}, build.tags...), "-o", build.output, "../../cmd/mailarkiv")
 			cmd := exec.Command("go", args...)
 			// The same settings as `mise run server:build`, so tests run what ships.
 			cmd.Env = append(os.Environ(), "CGO_ENABLED=0")

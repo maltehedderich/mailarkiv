@@ -23,7 +23,8 @@ const modulePath = "github.com/maltehedderich/mailarkiv"
 // allowedImports declares each module's dependencies. A module that isn't
 // listed fails the check, so a new one needs a decision before it can land.
 var allowedImports = map[string][]string{
-	"cmd/mailarkiv": {
+	"cmd/mailarkiv": {"internal/cli"},
+	"internal/cli": {
 		"frontend",
 		"internal/archive",
 		"internal/backup",
@@ -352,7 +353,7 @@ func TestCheckerCatchesAWriteToEachTable(t *testing.T) {
 	for table, owner := range tableOwners {
 		for _, statement := range statements {
 			sql := fmt.Sprintf(statement, table)
-			for _, module := range append([]string{"internal/web", "cmd/mailarkiv", "internal/sqlitedb", "internal/export", "internal/backup"}, otherOwners(owner)...) {
+			for _, module := range append([]string{"internal/web", "internal/cli", "internal/sqlitedb", "internal/export", "internal/backup"}, otherOwners(owner)...) {
 				t.Run(module+" "+sql, func(t *testing.T) {
 					problems := checkFile(module, parseSource(t, usingSQL(sql)))
 					if len(problems) != 1 {
@@ -407,7 +408,7 @@ func TestOnlyTheirCommandsMayImportTheDoubles(t *testing.T) {
 // what ships.
 func TestOnlyTheWebAndTheServerMayImportExport(t *testing.T) {
 	for module, allowed := range allowedImports {
-		if slices.Contains(allowed, "internal/export") && module != "internal/web" && module != "cmd/mailarkiv" {
+		if slices.Contains(allowed, "internal/export") && module != "internal/web" && module != "internal/cli" {
 			t.Errorf("%s may import internal/export", module)
 		}
 		if slices.Contains(allowed, "internal/testkit/exporttest") {
@@ -415,8 +416,8 @@ func TestOnlyTheWebAndTheServerMayImportExport(t *testing.T) {
 		}
 	}
 	if !slices.Contains(allowedImports["internal/web"], "internal/export") ||
-		!slices.Contains(allowedImports["cmd/mailarkiv"], "internal/export") {
-		t.Error("internal/web and cmd/mailarkiv must be allowed to import internal/export")
+		!slices.Contains(allowedImports["internal/cli"], "internal/export") {
+		t.Error("internal/web and internal/cli must be allowed to import internal/export")
 	}
 	if allowed, known := allowedImports["internal/testkit/exporttest"]; !known || len(allowed) != 0 {
 		t.Errorf("internal/testkit/exporttest's rule = %v, %t, want no module", allowed, known)
