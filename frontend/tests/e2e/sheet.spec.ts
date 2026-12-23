@@ -599,6 +599,62 @@ test.describe("over the message list", () => {
     await expect(page).toHaveURL(`${server.origin}/`);
   });
 
+  test("a step before the sheet's address lands keeps the list behind the sheet", async ({
+    page,
+  }) => {
+    const ids = await importNumbered(page, server, 3);
+    await page.reload();
+    const list = messages(page);
+    const sheet = messageSheet(page);
+    await expect(list.getByRole("listitem")).toHaveCount(3);
+
+    // The sheet shows the message while its address waits on the session.
+    const session = await hold(page, "**/api/session", { times: 1 });
+    await rowLink(list, "Message 3").click();
+    await expect(sheet).toHaveAccessibleName("Message 3");
+    expect(page.url()).toBe(`${server.origin}/`);
+    await page.keyboard.press("j");
+    await expect(page).toHaveURL(
+      `${server.origin}/?open=${ids.get("Message 2")}`,
+    );
+    session.release();
+    await expect(sheet).toHaveAccessibleName("Message 2");
+
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL(`${server.origin}/`);
+    await expect(rowLink(list, "Message 2")).toBeFocused();
+  });
+
+  test("History before the sheet's address lands keeps the list behind the sheet", async ({
+    page,
+  }) => {
+    const ids = await importNumbered(page, server, 3);
+    await page.reload();
+    const list = messages(page);
+    const sheet = messageSheet(page);
+    const drawer = page.getByRole("dialog", { name: /^History of / });
+    const id = ids.get("Message 3")!;
+    const opened = `${server.origin}/?open=${id}`;
+    await expect(list.getByRole("listitem")).toHaveCount(3);
+
+    const session = await hold(page, "**/api/session", { times: 1 });
+    await rowLink(list, "Message 3").click();
+    await expect(sheet).toHaveAccessibleName("Message 3");
+    expect(page.url()).toBe(`${server.origin}/`);
+    await historyButton(page).click();
+    await expect(drawer).toBeVisible();
+    await expect(page).toHaveURL(`${opened}&message=${id}`);
+    session.release();
+
+    await page.goBack();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(opened);
+    await page.goBack();
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL(`${server.origin}/`);
+  });
+
   test("a session read that fails during a step doesn't stop stepping", async ({
     page,
   }) => {
