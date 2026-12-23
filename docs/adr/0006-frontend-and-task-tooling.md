@@ -1,6 +1,6 @@
 # ADR 0006: Pin the frontend toolchain and run tasks through mise
 
-**Status:** Adopted, 2026-11-06
+**Status:** Adopted, 2026-11-06 (amended 2026-12-23: `deepmerge` exception removed)
 
 ## Context
 
@@ -34,7 +34,7 @@ All of this runs at build or check time. The binary holds only the built output,
 
 ADR 0004 lists the font and icon packages.
 
-**The `deepmerge` exception:** `deepmerge` 4.3.1 stays in the build, with low-severity report GHSA-gcqx-w48m-w2h4, and `mise run audit` ignores that one ID. The report covers `>=4.2.0 <=4.3.1` and lists no patched version, and 4.3.1 is the newest release. `@sveltejs/vite-plugin-svelte` requires `^4.3.1` and calls it only to merge our own Vite plugin options at build time. A search of the build output found no `deepmerge` code. This ADR and the comment on the `audit` task in `mise.toml` record this as an exception to constitution principle IV.
+**The `deepmerge` exception, removed on 2026-12-23:** at adoption, `deepmerge` 4.3.1 stayed in the build with low-severity report GHSA-gcqx-w48m-w2h4, for which no patched version existed, and `mise run audit` ignored that one ID. `@sveltejs/vite-plugin-svelte` used it only to merge our own Vite plugin options at build time, and the build output held no `deepmerge` code. The plugin has since dropped the package, so `audit` ignores nothing, and the exception to constitution principle IV is over.
 
 We rejected:
 
@@ -53,6 +53,4 @@ We rejected:
 
 `audit` isn't in the shared mise task vocabulary yet, so that convention should gain it.
 
-TypeScript stays on 6 until `svelte-check` accepts 7.
-
-Remove the `deepmerge` ignore when a fixed version ships or the plugin drops the package. The final review of Slice 1 checks for both.
+TypeScript can move to 7.1. `svelte-check` accepts it since 4.8.0, but doesn't accept 7.0.

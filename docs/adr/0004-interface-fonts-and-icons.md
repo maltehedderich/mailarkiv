@@ -39,7 +39,7 @@ The bundled Inter has only the `wght` axis and no `cv01` or `ss03` alternates. L
 
 Geist Mono has no Greek, so a Greek character in a mono context falls back to the system mono. Only hashes use it in Slice 1.
 
-The SvelteKit toolchain has the `deepmerge` report above. It runs at build time, but constitution principle IV asks for a version with no known vulnerabilities, so it must be resolved or recorded as an exception when those packages are pinned. [ADR 0006](0006-frontend-and-task-tooling.md) records the exception.
+The SvelteKit toolchain has the `deepmerge` report above. It runs at build time, but constitution principle IV asks for a version with no known vulnerabilities, so it must be resolved or recorded as an exception when those packages are pinned. [ADR 0006](0006-frontend-and-task-tooling.md) recorded the exception until the toolchain dropped `deepmerge`.
 
 SvelteKit 3 has no `svelte.config.js`, so its options go to the `sveltekit()` Vite plugin. It also replaces `$lib` with `#lib`, which needs `"imports": { "#lib": "./src/lib/index.js", "#lib/*": "./src/lib/*" }` in `package.json`. Icon types need `import 'unplugin-icons/types/svelte'` in `src/app.d.ts`.
 
