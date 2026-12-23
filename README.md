@@ -59,4 +59,8 @@ Keep changes focused on the [product scope](docs/PRODUCT.md). For documentation 
 
 ## License
 
-MailArkiv is licensed under the [Elastic License 2.0](LICENSE).
+MailArkiv is licensed under the [Functional Source License 1.1](LICENSE) (FSL-1.1-ALv2). You can use, change, and share it for any purpose except offering it to others in a commercial product or service that competes with MailArkiv. Each version also becomes available under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) two years after it's published.
+
+Operators keep mail for years, so MailArkiv shouldn't depend on one maintainer: if it were ever abandoned, anyone could carry it on once those two years pass, hosted or not. The Elastic License we used before never becomes open source.
+
+Releases up to 2026.12.2 stay under the [Elastic License 2.0](https://github.com/maltehedderich/mailarkiv/blob/2026.12.2/LICENSE).
