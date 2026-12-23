@@ -72,10 +72,10 @@ jobs:
       meta-tags: type=raw,value=${{ needs.version.outputs.version }}
       set-meta-labels: true
       set-meta-annotations: true
-      # GitHub can't name the Elastic License, so these replace its
+      # GitHub can't name the Functional Source License, so these replace its
       # NOASSERTION.
-      meta-labels: org.opencontainers.image.licenses=Elastic-2.0
-      meta-annotations: org.opencontainers.image.licenses=Elastic-2.0
+      meta-labels: org.opencontainers.image.licenses=FSL-1.1-ALv2
+      meta-annotations: org.opencontainers.image.licenses=FSL-1.1-ALv2
     secrets:
       registry-auths: |
         - registry: ghcr.io

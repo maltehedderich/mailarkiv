@@ -57,10 +57,12 @@ COPY --from=search /src/bin/mailarkiv-search /usr/local/bin/mailarkiv-search
 # A new named volume copies this owner and mode, so only the service user can
 # read it. COPY would otherwise make the directory 0755.
 COPY --from=dirs --chown=65532:65532 --chmod=0700 /out/data /data
+# The license covers the versions that include it, so the image carries it.
+COPY LICENSE /usr/share/doc/mailarkiv/LICENSE
 LABEL org.opencontainers.image.title="MailArkiv" \
       org.opencontainers.image.description="A self-hosted email archive with IMAP collection, EML import, full-text search, and export through a web interface." \
       org.opencontainers.image.source="https://github.com/maltehedderich/mailarkiv" \
-      org.opencontainers.image.licenses="Elastic-2.0"
+      org.opencontainers.image.licenses="FSL-1.1-ALv2"
 USER 65532:65532
 VOLUME ["/data"]
 EXPOSE 8080

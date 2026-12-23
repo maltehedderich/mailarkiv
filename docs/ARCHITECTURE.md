@@ -4,7 +4,7 @@ The [engineering constitution](../.specify/memory/constitution.md) governs these
 
 ## Shape of the system
 
-Use a **Go modular monolith** that runs an HTTP API, ingestion connectors, and background jobs. Compile the SvelteKit frontend to static assets and serve it from the same Go application. Start with **SQLite for metadata and job state**, a Tantivy search index in a helper process that the server starts, and raw message files on local persistent storage.
+Use a **Go modular monolith** that runs an HTTP API, ingestion connectors, and background jobs. Compile the SvelteKit frontend to static assets and serve it from the same Go application. Keep metadata and job state in **SQLite**, the search index in a Tantivy helper process that the server starts, and raw message files on local persistent storage.
 
 No required Node.js process at runtime, no required Redis/message broker, and no required external search service. Operators install no search service, because the release includes the helper. Single-node operation is a deliberate v1 constraint.
 
@@ -20,9 +20,7 @@ No required Node.js process at runtime, no required Redis/message broker, and no
 | Retrieval, deletion | Viewing, original-byte export, integrity verification, permanent deletion       |
 | Policy and identity | Authentication, authorization, audit trail                                      |
 
-Introduce these boundaries as the slices need them; the first slice may use a simpler structure. Keep presentation, business operations, and data access distinct within each module.
-
-Each module exposes a declared interface and keeps its implementation private. Access another module's behavior and data through that interface. Every table has exactly one owning module, and only that module writes to it; record ownership when the table is introduced. HTTP, ingestion, CLI, and job adapters reuse the owning module's business operations and authorization rules.
+The constitution's rules for modules apply. `internal/testkit/archtest` checks two of them: which modules each module may import, and that only a table's owning module writes to it. A new module or table needs an entry there. HTTP, ingestion, CLI, and job adapters reuse the owning module's business operations and authorization rules.
 
 ## Non-negotiable data model concepts
 
@@ -36,6 +34,8 @@ Each module exposes a declared interface and keeps its implementation private. A
 A journal report is the raw message. Exchange Server, Exchange Online, and AWS WorkMail send the same envelope format, [MS-XJRNL](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d): a text part listing the envelope sender and recipients, Bcc included, and the journaled message attached unaltered as `message/rfc822`. Processing, not capture, reads both, so a report that fails to parse can't affect the captured bytes. The list, preview, and search show the journaled message when the report's history makes it trusted ([ADR 0019](adr/0019-journal-report-trust.md)), and the report as received otherwise. Download and export return the report.
 
 ## Reliability rules
+
+Prefer observable correctness over ingestion throughput, and a supported recovery path with reproducible tests over a successful demo.
 
 1. **SMTP:** Acknowledge with `250` only after the raw message is durably persisted. Temporary storage failure returns a transient SMTP error so the upstream can retry.
 2. **IMAP:** Persist the message before advancing the durable checkpoint. Reconnects and retries must be idempotent.
@@ -67,11 +67,11 @@ A journal report is the raw message. Exchange Server, Exchange Online, and AWS W
 - Deleting a document hides it from search after the next commit, but its text stays in segment files until a merge rewrites them. Normal index maintenance handles merging. Deletion does not force a full merge. A full merge at 5 million messages took 8 minutes and wrote 5.4 GiB.
 - Index message text, sender, recipients, date, subject, and attachment filenames. Do not extract attachment contents.
 - Analyze text with lowercasing only, without stemming or stop words, and query with prefix matching. Mail mixes languages, and a wrong choice costs one rebuild.
-- Run a sizing test on synthetic mail at the target in the [product scope](PRODUCT.md), with our own code and the helper's pipes. Record query time, rebuild time, peak memory, and index size, and publish the supported size from the result. Proposed targets for a host with 4 cores and 8 GiB of memory are p95 under 1 second for newest-first searches, prefix terms included, a full rebuild within one night, and under 1 GiB allocated by search.
+- Keep search within these targets at 5,000,000 messages on a host with 4 cores and 8 GiB of memory: a 95th percentile under 1 second for newest-first searches, prefix terms included, a full rebuild within 8 hours, and under 1 GiB allocated by search. [The sizing test](research/search-sizing/README.md) met all three on 2026-11-26, with 461 ms across all searches with prefix words. A 2-character prefix alone took 2.1 s. `mise run sizing` repeats the test.
 
 ## Technology direction
 
-| Area            | Starting choice                                                                                            | Revisit when                                                |
+| Area            | Choice                                                                                                     | Revisit when                                                |
 | --------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | HTTP/API        | Go `net/http`                                                                                              | Routing or client-contract needs justify additional tooling |
 | UI              | SvelteKit + TypeScript, static output                                                                      | Dedicated SSR service only with a proven need               |
@@ -81,8 +81,6 @@ A journal report is the raw message. Exchange Server, Exchange Online, and AWS W
 | Email protocols | `go-smtp`, `go-imap/v2`, `enmime/v2`                                                                       | A current source requires another protocol or provider      |
 
 The [architecture decision records](adr/) explain why each dependency was adopted. Current pinned versions live in `go.mod`, `mailarkiv-search/Cargo.toml`, `frontend/package.json`, and `mise.lock`; `mise run audit` checks them for known vulnerabilities.
-
-Keep module contracts clear. Generalized interfaces, options, and extension points must serve at least two current callers or variants. A possible future storage backend or provider is not a reason to add one now.
 
 ## Security and privacy from the first slice
 
@@ -98,10 +96,3 @@ Keep module contracts clear. Generalized interfaces, options, and extension poin
 - Limit SMTP acceptance to configured upstreams/authentication, and cap message size/concurrency.
 - Keep secrets and personal data out of the repository, logs, error reports, and analytics. This includes message bodies, subjects, addresses, and attachment filenames containing personal data. Use synthetic mail fixtures and diagnostics that explain failures without copying private content.
 - Disk encryption is the operator's job, and the documentation says so. The app encrypts only IMAP passwords, with a key kept outside the data directory, so a stolen backup alone doesn't expose them. Operators back up that key separately.
-
-## Decision rules
-
-- Prefer the standard library, platform, and existing dependencies. Add a dependency only when it replaces substantial or hard-to-get-right code. Verify the intended package and maintenance status, choose a version with no known vulnerabilities, and pin it.
-- Prefer observable correctness over ingestion throughput claims.
-- Optimize for a supported recovery path and reproducible tests, not just a successful demo.
-- Record lasting choices, such as an adopted dependency, service, or pattern, in a short repository ADR when the decision is made. Proposed choices stay provisional until adopted.

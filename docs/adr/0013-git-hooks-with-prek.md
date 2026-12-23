@@ -31,8 +31,8 @@ The hooks call mise tasks rather than gofmt, prettier, or cargo, because mise ta
 We rejected:
 
 - **pre-commit:** it needs Python and fetches each hook repository over the network.
-- **Installing the hooks in `setup`:** CI and the Linux container run `setup` and have no use for hooks, and a sandboxed agent session that keeps `.git` read-only couldn't finish it.
-- **prek in `lint` or CI:** `lint` never writes files, so the fixers can't join it. A read-only prek step in CI would break `linux:check` from a worktree, because Git can't follow the worktree's `.git` file out of the container's mount, and prek writes to `~/.cache/prek`, which agent sandboxes block. `lint` already enforces gofmt, prettier, and cargo fmt in CI.
+- **Installing the hooks in `setup`:** CI runs `setup` and has no use for hooks, and a sandboxed agent session that keeps `.git` read-only couldn't finish it.
+- **prek in `lint` or CI:** `lint` never writes files, so the fixers can't join it, and prek writes to `~/.cache/prek`, which agent sandboxes block. `lint` already enforces gofmt, prettier, and cargo fmt in CI.
 
 ## Checks on 2026-12-11
 

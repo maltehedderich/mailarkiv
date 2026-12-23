@@ -76,4 +76,4 @@ Slice 3's research corrected two facts and settled what this ADR left open.
 
 **Maintenance risk.** Tantivy's main authors joined Datadog with Quickwit and [say](https://www.paradedb.com/blog/tantivy-interview) they can't spend much time on work outside their product's agenda. [tantivy#2465](https://github.com/quickwit-oss/tantivy/issues/2465) reports dictionary errors above 20 million terms. It has no reproduction, its error text isn't in the 0.26.1 sources, and our 5 million index had about 15 million terms, so we did not test that size.
 
-Revisit this decision if Slice 3's sizing test on our own code misses the targets in `docs/ARCHITECTURE.md`.
+**Sizing.** [The sizing test](../research/search-sizing/README.md) on 2026-11-26 ran Tantivy 0.27.0 with our own code at 5,000,000 messages and met every target. The slowest kind of search, a 2-character prefix, had a 95th percentile of 2.1 s. Revisit this decision if a later run misses the targets in `docs/ARCHITECTURE.md`.

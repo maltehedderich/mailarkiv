@@ -31,7 +31,7 @@ A self-hosted, searchable **archive of email**, not another mail server or a rep
 
 Backup and restore of the archive itself are required for the MVP. Restoring mail into a mailbox is a later candidate.
 
-**Target size:** 5 million messages in one installation, or about 4 years of mail for 50 people at 100 messages per working day. This is our estimate, and a sizing test must confirm it before we document it as supported.
+**Target size:** 5 million messages in one installation, or about 4 years of mail for 50 people at 100 messages per working day. The 4 years are our estimate. The sizing test on 2026-11-26 confirmed the 5 million, so it is the [supported size](OPERATIONS.md#supported-size).
 
 ## Not in the initial release
 

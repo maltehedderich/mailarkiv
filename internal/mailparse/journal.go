@@ -186,7 +186,8 @@ func parseEnvelope(text string) foundEnvelope {
 			}
 		case "subject", "message-id", "label", "mailbox", "sentutc", "sent", "receivedutc", "received":
 			// The journaled message has its own subject and ID, and the
-			// archive doesn't show the rest.
+			// archive doesn't show the rest. Exchange 2007 writes Sent and
+			// Received instead of SentUtc and ReceivedUtc.
 		default:
 			found.unknownLine = true
 		}

@@ -148,9 +148,7 @@ description = "Scan Go, frontend, and Rust dependencies for known vulnerabilitie
 depends = ["frontend:build"]
 run = [
   "govulncheck ./...",
-  # deepmerge only merges trusted Vite options at build time and isn't bundled.
-  # Remove this exception when a fixed version ships or the plugin drops it.
-  "cd frontend && bun audit --ignore=GHSA-gcqx-w48m-w2h4",
+  "cd frontend && bun audit",
   "cd mailarkiv-search && cargo audit",
 ]
 
