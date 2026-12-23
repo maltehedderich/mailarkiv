@@ -116,6 +116,8 @@ const sourceEntries = {
   security: v.picklist(SECURITY),
   user_name: v.string(),
   state: v.picklist(SOURCE_STATES),
+  /** Marked as receiving nothing but journal reports. */
+  journal_mailbox: v.boolean(),
   /** Set while syncing. `archived` counts only stored messages. */
   progress: v.nullable(v.object({ archived: count, found: count })),
   /** Null before the first successful sync. */
@@ -229,7 +231,11 @@ const CHECK_CATEGORIES = [
   "server_error",
 ] as const;
 
-/** The fields a source's requests have, with the server's names. */
+/**
+ * The fields a source's requests have that a form can fill in wrong, with
+ * the server's names. A checkbox can only send a boolean, so
+ * `journal_mailbox` isn't one.
+ */
 const SOURCE_FIELDS = [
   "name",
   "host",
@@ -256,6 +262,7 @@ interface NewSource extends Connection {
   name: string;
   /** In sync order. */
   folders: string[];
+  journalMailbox: boolean;
 }
 
 /** What a check while editing changes. Missing fields use the stored ones. */
@@ -269,6 +276,7 @@ export interface ConnectionChange {
 export interface SourceChange extends ConnectionChange {
   name?: string;
   folders?: string[];
+  journalMailbox?: boolean;
 }
 
 /** Why the server refused to change a source, as it answered. */
@@ -365,6 +373,7 @@ export async function addSource(
       ...connectionJSON(source),
       name: source.name,
       folders: source.folders,
+      journal_mailbox: source.journalMailbox,
     },
     signsIn: true,
   });
@@ -528,10 +537,15 @@ function connectionJSON(connection: Connection) {
 
 /** Only the fields given, so the server keeps the rest. */
 function changeJSON(change: SourceChange) {
-  const { name, port, security, password, folders } = change;
+  const { name, port, security, password, folders, journalMailbox } = change;
   return Object.fromEntries(
-    Object.entries({ name, port, security, password, folders }).filter(
-      ([, value]) => value !== undefined,
-    ),
+    Object.entries({
+      name,
+      port,
+      security,
+      password,
+      folders,
+      journal_mailbox: journalMailbox,
+    }).filter(([, value]) => value !== undefined),
   );
 }

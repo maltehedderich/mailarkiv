@@ -24,6 +24,10 @@ type workerRequest struct {
 	// Op is read, html, text, or attachment.
 	Op   string `json:"op"`
 	Size int64  `json:"size"`
+	// Unwrap asks for the message inside a journal report instead of the
+	// report. The server sets it only for a trusted original, or to read one
+	// as its recorded result did.
+	Unwrap bool `json:"unwrap,omitempty"`
 	// Text asks read for the bodies' words, which only the index needs.
 	Text bool `json:"text,omitempty"`
 	// View asks read for what the message view shows beyond the fields.
@@ -101,18 +105,18 @@ func respond(out io.Writer, request workerRequest, original []byte) error {
 	switch request.Op {
 	case "html":
 		var answer bodyAnswer
-		if _, preview := mailparse.ReadView(original); preview != nil {
+		if _, preview := mailparse.ReadView(original, request.Unwrap); preview != nil {
 			answer.Body = &preview.HTML
 		}
 		return WriteFrame(out, answer)
 	case "text":
 		var answer bodyAnswer
-		if plain := mailparse.Read(original).Plain; plain != nil {
+		if plain := mailparse.Read(original, request.Unwrap).Plain; plain != nil {
 			answer.Body = &plain.Content
 		}
 		return WriteFrame(out, answer)
 	case "attachment":
-		attachment, content, ok := mailparse.AttachmentContent(original, request.Position)
+		attachment, content, ok := mailparse.AttachmentContent(original, request.Position, request.Unwrap)
 		if !ok {
 			return WriteFrame(out, attachmentAnswer{})
 		}
@@ -123,23 +127,23 @@ func respond(out io.Writer, request workerRequest, original []byte) error {
 		_, err := out.Write(content)
 		return err
 	default:
-		return WriteFrame(out, read(original, request.Text, request.View))
+		return WriteFrame(out, read(original, request))
 	}
 }
 
-func read(original []byte, withText, withView bool) readAnswer {
+func read(original []byte, request workerRequest) readAnswer {
 	var message mailparse.Message
 	var preview *mailparse.Preview
-	if withView {
-		message, preview = mailparse.ReadView(original)
+	if request.View {
+		message, preview = mailparse.ReadView(original, request.Unwrap)
 	} else {
-		message = mailparse.Read(original)
+		message = mailparse.Read(original, request.Unwrap)
 	}
 	answer := readAnswer{Message: message}
-	if withText {
+	if request.Text {
 		answer.Text = message.Text()
 	}
-	if withView {
+	if request.View {
 		answer.View = &viewAnswer{}
 		if preview != nil {
 			answer.View.HTML = &HTMLBody{

@@ -36,8 +36,10 @@ func readSummary(listDate time.Time) ProcessingResult {
 	}
 }
 
+// record stores a first result, read under the message's current trust.
 func (f *fixture) record(t *testing.T, messageID int64, result ProcessingResult) bool {
 	t.Helper()
+	result.Trusted = f.trusted(t, messageID)
 	changed, err := f.archive.RecordProcessed(context.Background(), messageID, result)
 	if err != nil {
 		t.Fatalf("RecordProcessed(%d): %v", messageID, err)
@@ -398,6 +400,36 @@ func TestSignals(t *testing.T) {
 	}
 }
 
+// The view reads an original as its recorded result does.
+func TestOpenVerifiedGivesUnwrapped(t *testing.T) {
+	f := newFixture(t)
+	unwrapped := readSummary(testNow)
+	unwrapped.Summary.Unwrapped = true
+	for _, tt := range []struct {
+		name   string
+		result *ProcessingResult
+		want   bool
+	}{
+		{"not processed", nil, false},
+		{"unreadable", &ProcessingResult{State: Unreadable, ListDate: testNow}, false},
+		{"as received", new(readSummary(testNow)), false},
+		{"unwrapped", &unwrapped, true},
+	} {
+		id := f.importNew(t, tt.name)
+		if tt.result != nil {
+			f.record(t, id, *tt.result)
+		}
+		original, err := f.archive.OpenVerified(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original.File.Close()
+		if original.Unwrapped != tt.want {
+			t.Errorf("%s: Unwrapped = %t, want %t", tt.name, original.Unwrapped, tt.want)
+		}
+	}
+}
+
 // Processing dates a message from the original it opens.
 func TestOpenVerifiedGivesFirstArchiveTime(t *testing.T) {
 	f := newFixture(t)
@@ -530,9 +562,12 @@ func TestProcessingCounts(t *testing.T) {
 	f.record(t, ids[3], ProcessingResult{State: Processed, ListDate: testNow, Summary: &Summary{}})
 	f.record(t, ids[5], readSummary(testNow))
 	f.record(t, ids[6], readSummary(testNow))
+	if _, err := f.db.Writer.Exec("INSERT INTO reread (message_id) VALUES (?), (?)", ids[3], ids[5]); err != nil {
+		t.Fatal(err)
+	}
 
 	counts, err := f.archive.ProcessingCounts(context.Background())
-	want := ProcessingCounts{Captured: 7, NotProcessed: 2, ProcessedWithProblems: 3, Unreadable: 1}
+	want := ProcessingCounts{Captured: 7, NotProcessed: 2, Rereads: 2, ProcessedWithProblems: 3, Unreadable: 1}
 	if err != nil || counts != want {
 		t.Errorf("ProcessingCounts = %+v, %v; want %+v", counts, err, want)
 	}
@@ -545,7 +580,7 @@ func TestProcessingCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts, err = f.archive.ProcessingCounts(t.Context())
-	want = ProcessingCounts{Captured: 6, NotProcessed: 1, ProcessedWithProblems: 3, Unreadable: 1, PendingDeletions: 1}
+	want = ProcessingCounts{Captured: 6, NotProcessed: 1, Rereads: 2, ProcessedWithProblems: 3, Unreadable: 1, PendingDeletions: 1}
 	if err != nil || counts != want {
 		t.Errorf("with a deletion pending, ProcessingCounts = %+v, %v; want %+v", counts, err, want)
 	}
@@ -556,9 +591,13 @@ func TestReadMessage(t *testing.T) {
 	waiting, read := f.importNew(t, "a"), f.importNew(t, "b")
 	listDate := time.Date(2026, 11, 2, 8, 14, 55, 0, time.UTC)
 	result := readSummary(listDate)
+	result.Summary.Unwrapped = true
 	// Recorded out of order: part numbers compare as numbers, one part at a
 	// time, and the whole message comes last.
 	result.Problems = []Problem{
+		{Position: "", Kind: "unknown_envelope_line"},
+		{Position: "", Kind: "malformed_journal_report"},
+		{Position: "", Kind: "took_too_long"},
 		{Position: "", Kind: "too_many_parts"},
 		{Position: "10", Kind: "unknown_charset"},
 		{Position: "2.1", Kind: "invalid_encoding"},
@@ -580,6 +619,9 @@ func TestReadMessage(t *testing.T) {
 	if !reflect.DeepEqual(message, rows[0]) {
 		t.Errorf("ReadMessage gave %+v, the list row is %+v", message, rows[0])
 	}
+	if !reflect.DeepEqual(message.Summary, result.Summary) {
+		t.Errorf("the summary is %+v, want %+v as recorded", message.Summary, result.Summary)
+	}
 	// Within a part, kinds go in the order of the wire words' table.
 	want := []Problem{
 		{Position: "1.9", Kind: "invalid_encoding"},
@@ -589,6 +631,9 @@ func TestReadMessage(t *testing.T) {
 		{Position: "2.1", Kind: "invalid_encoding"},
 		{Position: "10", Kind: "unknown_charset"},
 		{Position: "", Kind: "too_many_parts"},
+		{Position: "", Kind: "took_too_long"},
+		{Position: "", Kind: "malformed_journal_report"},
+		{Position: "", Kind: "unknown_envelope_line"},
 	}
 	if !reflect.DeepEqual(problems, want) {
 		t.Errorf("problems %+v, want %+v", problems, want)

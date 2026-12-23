@@ -1,6 +1,8 @@
 import * as v from "valibot";
 import { describe, expect, test } from "vitest";
 
+import { PROBLEM_NAMES } from "#lib/message/words.js";
+
 import type { Fetch } from "./http";
 import {
   attachmentAddress,
@@ -661,6 +663,7 @@ describe("getMessageContent", () => {
         kind: "message",
       },
     ],
+    journal: null,
   };
 
   test("reads the contract's answer", async () => {
@@ -722,10 +725,56 @@ describe("getMessageContent", () => {
               kind: "message",
             },
           ],
+          journal: null,
         },
       },
     });
     expect(calls[0].url).toBe("/api/messages/17/content");
+  });
+
+  // The contract's envelope, which has no on-behalf-of address.
+  const JOURNAL = {
+    sender: "sender@example.com",
+    on_behalf_of: null,
+    recipients: [
+      {
+        type: "bcc",
+        address: "dl-bcc-member@example.com",
+        redirection: { kind: "expanded", address: "dl-bcc@example.com" },
+      },
+      { type: "recipient", address: "user-unk@example.com", redirection: null },
+    ],
+  };
+
+  test.each([
+    ["the contract's envelope", {}, {}],
+    [
+      "every type, and a message sent on behalf of someone",
+      {
+        on_behalf_of: "boss@example.com",
+        recipients: [
+          { type: "to", address: "to@example.com", redirection: null },
+          {
+            type: "cc",
+            address: "[EX:/o=Example, Inc/cn=member]",
+            redirection: { kind: "forwarded", address: "old@example.com" },
+          },
+          ...JOURNAL.recipients,
+        ],
+      },
+      { onBehalfOf: "boss@example.com" },
+    ],
+    ["an empty sender", { sender: null }, { sender: null }],
+  ])("reads a journal report with %s", async (_name, change, read) => {
+    const journal = { ...JOURNAL, ...change };
+    const { fetch } = answer(200, { ...CONTENT, journal });
+    const result = await getMessageContent("17", fetch);
+    expect(result.kind === "ok" && result.value.parsed?.journal).toEqual({
+      sender: "sender@example.com",
+      onBehalfOf: null,
+      recipients: journal.recipients,
+      ...read,
+    });
   });
 
   test("reads a message processing hasn't read, with no parsed fields", async () => {
@@ -744,9 +793,25 @@ describe("getMessageContent", () => {
       html: null,
       text: null,
       attachments: [],
+      journal: null,
     });
     const result = await getMessageContent("17", fetch);
     expect(result.kind === "ok" && result.value.parsed).toBeNull();
+  });
+
+  test.each([
+    ["malformed_journal_report", "Malformed journal report"],
+    ["unknown_envelope_line", "Unknown line in the journal envelope"],
+  ])("reads and names the problem %s", async (kind, name) => {
+    const { fetch } = answer(200, {
+      ...CONTENT,
+      problems: [{ position: null, declared_type: null, kind }],
+    });
+    const result = await getMessageContent("17", fetch);
+    const problems = result.kind === "ok" ? result.value.problems : [];
+    expect(problems.map((problem) => PROBLEM_NAMES[problem.kind])).toEqual([
+      name,
+    ]);
   });
 
   test("reads a list date that is the archive time, with its reason", async () => {
@@ -775,6 +840,34 @@ describe("getMessageContent", () => {
     [
       "a negative size",
       { attachments: [{ ...CONTENT.attachments[1], size: -1 }] },
+    ],
+    ["a missing journal field", { journal: undefined }],
+    [
+      "an envelope without recipients",
+      { journal: { ...JOURNAL, recipients: [] } },
+    ],
+    [
+      "an unknown recipient type",
+      {
+        journal: {
+          ...JOURNAL,
+          recipients: [{ ...JOURNAL.recipients[1], type: "resent" }],
+        },
+      },
+    ],
+    [
+      "an unknown redirection",
+      {
+        journal: {
+          ...JOURNAL,
+          recipients: [
+            {
+              ...JOURNAL.recipients[0],
+              redirection: { kind: "moved", address: "old@example.com" },
+            },
+          ],
+        },
+      },
     ],
   ])("reads %s as unavailable", async (_name, change) => {
     const { fetch } = answer(200, { ...CONTENT, ...change });

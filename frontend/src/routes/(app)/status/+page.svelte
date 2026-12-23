@@ -283,6 +283,12 @@
               <dt>Processed with problems</dt>
               <dd>{formatCount(processing.processedWithProblems)}</dd>
             </div>
+            <!-- Last, because it isn't another state: these messages already
+                 have a result, and count by it meanwhile. -->
+            <div>
+              <dt>Waiting to be read again</dt>
+              <dd>{formatCount(processing.rereads)}</dd>
+            </div>
           </dl>
           {#if processing.pendingDeletions}<p role="status">
               {formatCount(processing.pendingDeletions)} pending deletion{processing.pendingDeletions ===

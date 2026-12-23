@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -306,7 +308,7 @@ func TestProcessingSkipsMissingOriginal(t *testing.T) {
 func TestReadForIndex(t *testing.T) {
 	f := newProcessingFixture(t)
 	id := f.importFixture("recipients.eml")
-	content, err := f.processor.Read(context.Background(), id, true)
+	content, err := f.processor.Read(context.Background(), id, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,13 +334,64 @@ func TestReadForIndex(t *testing.T) {
 	}
 
 	attachment := f.importFixture("attachment.eml")
-	content, err = f.processor.Read(context.Background(), attachment, false)
+	content, err = f.processor.Read(context.Background(), attachment, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(content.AttachmentNames) != 1 || content.AttachmentNames[0] != "Vertrag_2026.pdf" || content.Text != nil {
 		t.Errorf("attachment names %q and text %q, want Vertrag_2026.pdf and no text", content.AttachmentNames, content.Text)
 	}
+
+	t.Run("a journal report", func(t *testing.T) {
+		header := []Address{{Name: "Nora Weiss", Address: "nora@example.test"}, {Name: "Paul Winter", Address: "paul@example.test"}}
+		for _, tt := range []struct {
+			name string
+			// replace changes the envelope, old then new.
+			replace          []string
+			from, recipients []Address
+		}{
+			{
+				name: "with every kind of line",
+				from: []Address{{Address: "buero@example.test"}, {Address: "leitung@example.test"}},
+				recipients: []Address{
+					{Address: "nora@example.test"},
+					{Address: "tom@example.test"}, {Address: "vertrieb@example.test"},
+					{Address: "paul@example.test"}, {Address: "empfang@example.test"},
+					{Address: "revision@example.test"},
+					{Address: "lager@example.test"},
+				},
+			},
+			{
+				name: "without a sender, with values that aren't email addresses",
+				replace: []string{
+					"Sender: buero@example.test\nOn-Behalf-Of: leitung@example.test\n", "Sender: <>\n",
+					"Bcc: revision@example.test", "Bcc: [EX:/o=Example, Inc/cn=Recipients/cn=revision]",
+					"Recipient: lager@example.test", "Recipient: Lager Nord <lager@example.test>",
+				},
+				recipients: []Address{
+					{Address: "nora@example.test"},
+					{Address: "tom@example.test"}, {Address: "vertrieb@example.test"},
+					{Address: "paul@example.test"}, {Address: "empfang@example.test"},
+					{Name: "[EX:/o=Example, Inc/cn=Recipients/cn=revision]"},
+					{Name: "Lager Nord <lager@example.test>"},
+				},
+			},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				report := strings.NewReplacer(tt.replace...).Replace(string(journalFixture(t, "exchange.eml")))
+				content, err := f.processor.Read(t.Context(), f.importBytes([]byte(report)).Message.ID, false, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := append([]Address{{Name: "Greta Sommer", Address: "greta@example.test"}}, tt.from...); !slices.Equal(content.From, want) {
+					t.Errorf("From %+v, want %+v", content.From, want)
+				}
+				if want := slices.Concat(header, tt.recipients); !slices.Equal(content.Recipients, want) {
+					t.Errorf("recipients %+v, want %+v", content.Recipients, want)
+				}
+			})
+		}
+	})
 }
 
 func TestMIMEUpgrade(t *testing.T) {
@@ -354,7 +407,8 @@ func TestMIMEUpgrade(t *testing.T) {
 	sender := f.processing(4)
 	// Recreate the saved results from before the MIME upgrade.
 	if _, err := f.db.Writer.Exec(`
- DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE mime_recheck;
+ DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update; DROP TABLE journal_source;
+ ALTER TABLE message_summary DROP COLUMN unwrapped;
  PRAGMA user_version=4;
  UPDATE message SET processing_state='processed_with_problems' WHERE id=1;
  UPDATE message_summary SET has_attachments=1 WHERE message_id=1;
@@ -387,13 +441,13 @@ func TestMIMEUpgrade(t *testing.T) {
 	if f.runOnce(New(a, f.pool, slogDiscard())) != 1 || f.processing(id) != (processingRow{"processed", before.seq}) {
 		t.Fatal("restart did not correct the message in place")
 	}
-	updates, err := a.MIMEIndexUpdates(t.Context(), 10)
-	if err != nil || len(updates) != 2 || updates[0].ID != id || updates[0].Summary.HasAttachments {
+	updates, err := a.IndexUpdates(t.Context(), 10)
+	if err != nil || len(updates) != 2 || updates[0].Message.ID != id || updates[0].Message.Summary.HasAttachments {
 		t.Fatalf("index updates %v, %v", updates, err)
 	}
-	s := updates[1].Summary
-	if updates[1].ID != 4 || s.SenderName == nil || *s.SenderName != "Anna" ||
-		s.SenderAddress == nil || *s.SenderAddress != "anna@example.test" || s.Subject == nil || *s.Subject != "Preserved" {
+	s := updates[1].Message.Summary
+	if updates[1].Message.ID != 4 || s.SenderName == nil || *s.SenderName != "Anna" ||
+		s.SenderAddress == nil || *s.SenderAddress != "anna@example.test" || s.Subject == nil || *s.Subject != "Saved" {
 		t.Fatalf("recovered summary %+v", s)
 	}
 	_, problems, err = a.ReadMessage(t.Context(), 4)
@@ -420,7 +474,7 @@ func TestAdminRetry(t *testing.T) {
 	}
 	ids := []int64{first.ID, missing.ID}
 	for _, id := range ids {
-		if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
+		if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{Trusted: true, State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -431,11 +485,14 @@ func TestAdminRetry(t *testing.T) {
 		t.Fatalf("overlap: %v", err)
 	}
 	f.runOnce(f.processor)
-	updates, err := f.archive.MIMEIndexUpdates(ctx, 2)
-	if err != nil || len(updates) != 1 || updates[0].ID != first.ID || updates[0].Seq != 1 || updates[0].Summary == nil || updates[0].State != archive.Processed || updates[0].ListDate.Equal(time.Unix(1, 0)) {
+	updates, err := f.archive.IndexUpdates(ctx, 2)
+	if err != nil || len(updates) != 1 {
 		t.Fatalf("updates %+v %v", updates, err)
 	}
-	if err := f.archive.FinishMIMEIndexUpdates(ctx, []int64{first.ID}); err != nil {
+	if m := updates[0].Message; m.ID != first.ID || m.Seq != 1 || m.Summary == nil || m.State != archive.Processed || m.ListDate.Equal(time.Unix(1, 0)) {
+		t.Fatalf("updated message %+v", m)
+	}
+	if err := f.archive.FinishIndexUpdates(ctx, []int64{updates[0].ID}); err != nil {
 		t.Fatal(err)
 	}
 	op, err := f.archive.Operation(ctx, "retry", 1)
@@ -452,7 +509,7 @@ func TestRetryWorkerFailureKeepsResult(t *testing.T) {
 	}
 	id := f.importFixture("plain-text.eml")
 	subject := "Saved subject"
-	result := archive.ProcessingResult{State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{Subject: &subject}, Problems: []archive.Problem{{Kind: "invalid_encoding"}}}
+	result := archive.ProcessingResult{Trusted: true, State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{Subject: &subject}, Problems: []archive.Problem{{Kind: "invalid_encoding"}}}
 	if _, err := f.archive.RecordProcessed(ctx, id, result); err != nil {
 		t.Fatal(err)
 	}

@@ -13,8 +13,8 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
-// ProcessingState is where processing stands with a message. A message
-// can lose its problem mark during the MIME upgrade.
+// ProcessingState is where processing stands with a message. Reading a
+// message again can change it.
 type ProcessingState struct{ name string }
 
 var (
@@ -48,6 +48,10 @@ type Summary struct {
 	// otherwise "missing", "unreadable", or "ahead".
 	DateReason     *string
 	HasAttachments bool
+	// Unwrapped is true when the result describes the message inside a
+	// journal report. Everything that reads the original again must unwrap
+	// it exactly then, so the row, the view, and the index show one message.
+	Unwrapped bool
 }
 
 // Problem is one kind of problem in one part of a message.
@@ -60,6 +64,9 @@ type Problem struct {
 
 // ProcessingResult is what processing found in one message.
 type ProcessingResult struct {
+	// Trusted is what Archive.Trusted said before the message was read. The
+	// result is refused if that has changed since.
+	Trusted  bool
 	State    ProcessingState
 	ListDate time.Time
 	// Summary is nil for an Unreadable message.
@@ -106,7 +113,8 @@ const countUnreadableReachedQuery = "SELECT COUNT(*) FROM message m INDEXED BY m
 
 // RecordProcessed stores processing's result for a message that is not
 // processed yet, with the next processed_seq, in one transaction. It reports
-// false and changes nothing when the message already has a result.
+// false and changes nothing when the message already has a result, or when its
+// trust changed since it was read. It then stays not processed.
 func (a *Archive) RecordProcessed(ctx context.Context, messageID int64, result ProcessingResult) (bool, error) {
 	if result.State == NotProcessed || result.State == (ProcessingState{}) {
 		return false, fmt.Errorf("record message %d: %q isn't a result", messageID, result.State.name)
@@ -116,6 +124,10 @@ func (a *Archive) RecordProcessed(ctx context.Context, messageID int64, result P
 	}
 	changed := false
 	err := sqlitedb.InTx(ctx, a.db.Writer, func(tx *sql.Tx) error {
+		trusted, err := isTrusted(ctx, tx, messageID)
+		if err != nil || trusted != result.Trusted {
+			return err
+		}
 		updated, err := tx.ExecContext(ctx, markProcessedQuery,
 			result.State.name, result.ListDate.UnixMilli(), messageID)
 		if err != nil {
@@ -191,8 +203,11 @@ func (a *Archive) CountNotProcessed(ctx context.Context) (int, error) {
 // processing, and how many it found problems in.
 type ProcessingCounts struct {
 	// Captured leaves out messages whose deletion is pending.
-	Captured              int
-	NotProcessed          int
+	Captured     int
+	NotProcessed int
+	// Rereads counts messages waiting to be read again. Each has a result, so
+	// it can count among the problems too.
+	Rereads               int
 	ProcessedWithProblems int
 	Unreadable            int
 	PendingDeletions      int
@@ -211,6 +226,9 @@ func (a *Archive) ProcessingCounts(ctx context.Context) (ProcessingCounts, error
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, countNotProcessedQuery).Scan(&counts.NotProcessed); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM reread").Scan(&counts.Rereads); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx,
@@ -253,13 +271,17 @@ func (a *Archive) HighestProcessedSeq(ctx context.Context) (int64, error) {
 
 // summaryColumns are the columns of message_summary s that summaryRow scans.
 const summaryColumns = `s.message_id IS NOT NULL, s.sender_name, s.sender_address, s.more_senders,
-       s.subject, s.date_header, s.date_reason, s.has_attachments`
+       s.subject, s.date_header, s.date_reason, s.has_attachments, s.unwrapped`
+
+// processedColumns are the columns of message m and message_summary s that
+// scanProcessed scans.
+const processedColumns = "m.id, m.processed_seq, m.processing_state, m.first_archived_at, m.list_date, " + summaryColumns
 
 // ProcessedAfter returns up to limit messages whose processed_seq is above
 // cursor, in processed_seq order.
 func (a *Archive) ProcessedAfter(ctx context.Context, cursor int64, limit int) ([]ProcessedMessage, error) {
 	rows, err := a.db.Reader.QueryContext(ctx, `
-SELECT m.id, m.processed_seq, m.processing_state, m.first_archived_at, m.list_date, `+summaryColumns+`
+SELECT `+processedColumns+`
 FROM message m
 LEFT JOIN message_summary s ON s.message_id = m.id
 WHERE m.processed_seq > ?
@@ -268,34 +290,40 @@ LIMIT ?`, cursor, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read messages processed after %d: %w", cursor, err)
 	}
-	return scanProcessed(rows)
-}
-
-func scanProcessed(rows *sql.Rows) ([]ProcessedMessage, error) {
 	defer rows.Close()
 	var messages []ProcessedMessage
 	for rows.Next() {
-		var message ProcessedMessage
-		var err error
-		var state string
-		var firstArchived, listDate int64
-		var summary summaryRow
-		targets := append([]any{&message.ID, &message.Seq, &state, &firstArchived, &listDate}, summary.targets()...)
-		if err := rows.Scan(targets...); err != nil {
+		message, err := scanProcessed(rows)
+		if err != nil {
 			return nil, fmt.Errorf("read processed messages: %w", err)
 		}
-		if message.State, err = parseProcessingState(state); err != nil {
-			return nil, err
-		}
-		message.FirstArchivedAt = time.UnixMilli(firstArchived).UTC()
-		message.ListDate = time.UnixMilli(listDate).UTC()
-		message.Summary = summary.summary()
 		messages = append(messages, message)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read processed messages: %w", err)
 	}
 	return messages, nil
+}
+
+// scanProcessed scans one row of processedColumns, and the columns selected
+// before them into leading.
+func scanProcessed(rows *sql.Rows, leading ...any) (ProcessedMessage, error) {
+	var message ProcessedMessage
+	var state string
+	var firstArchived, listDate int64
+	var summary summaryRow
+	targets := append(leading, &message.ID, &message.Seq, &state, &firstArchived, &listDate)
+	if err := rows.Scan(append(targets, summary.targets()...)...); err != nil {
+		return ProcessedMessage{}, err
+	}
+	var err error
+	if message.State, err = parseProcessingState(state); err != nil {
+		return ProcessedMessage{}, err
+	}
+	message.FirstArchivedAt = time.UnixMilli(firstArchived).UTC()
+	message.ListDate = time.UnixMilli(listDate).UTC()
+	message.Summary = summary.summary()
+	return message, nil
 }
 
 // Rows returns the list rows for ids, in the order given. An ID with no
@@ -331,11 +359,12 @@ type summaryRow struct {
 	dateHeader     sql.NullString
 	dateReason     sql.NullString
 	hasAttachments sql.NullBool
+	unwrapped      sql.NullBool
 }
 
 func (r *summaryRow) targets() []any {
 	return []any{&r.present, &r.senderName, &r.senderAddress, &r.moreSenders,
-		&r.subject, &r.dateHeader, &r.dateReason, &r.hasAttachments}
+		&r.subject, &r.dateHeader, &r.dateReason, &r.hasAttachments, &r.unwrapped}
 }
 
 func (r *summaryRow) summary() *Summary {
@@ -350,6 +379,7 @@ func (r *summaryRow) summary() *Summary {
 		DateHeader:     stringOrNil(r.dateHeader),
 		DateReason:     stringOrNil(r.dateReason),
 		HasAttachments: r.hasAttachments.Bool,
+		Unwrapped:      r.unwrapped.Bool,
 	}
 }
 
@@ -369,7 +399,8 @@ func signal(c chan struct{}) {
 	}
 }
 
-// CaptureSignal fires after a commit that adds a message.
+// CaptureSignal fires after a commit that adds a message, or that queues one
+// to be read again because its new entry changed its trust.
 func (a *Archive) CaptureSignal() <-chan struct{} { return a.captured }
 
 // RestoreSignal fires after a capture that restores a missing or damaged
@@ -427,6 +458,7 @@ func (a *Archive) ReadMessage(ctx context.Context, id int64) (Message, []Problem
 var kindOrder = map[string]int{
 	"unknown_charset": 0, "invalid_encoding": 1, "malformed_header": 2, "malformed_structure": 3,
 	"cut_short": 4, "too_many_parts": 5, "nested_too_deeply": 6, "body_cut": 7, "took_too_long": 8,
+	"malformed_journal_report": 9, "unknown_envelope_line": 10,
 }
 
 // comparePositions orders part numbers as the parts come in the message:
@@ -458,10 +490,10 @@ func insertResult(ctx context.Context, tx *sql.Tx, messageID int64, result Proce
 	if s := result.Summary; s != nil {
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO message_summary
-    (message_id, sender_name, sender_address, more_senders, subject, date_header, date_reason, has_attachments)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    (message_id, sender_name, sender_address, more_senders, subject, date_header, date_reason, has_attachments, unwrapped)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			messageID, nullable(s.SenderName), nullable(s.SenderAddress), s.MoreSenders,
-			nullable(s.Subject), nullable(s.DateHeader), nullable(s.DateReason), s.HasAttachments)
+			nullable(s.Subject), nullable(s.DateHeader), nullable(s.DateReason), s.HasAttachments, s.Unwrapped)
 		if err != nil {
 			return err
 		}

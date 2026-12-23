@@ -24,6 +24,7 @@ const RETRYING = {
   security: "tls",
   user_name: "anna@example.test",
   state: "retrying",
+  journal_mailbox: true,
   folders: ["INBOX", "Gesendete Objekte"],
   progress: null,
   last_success: { at: "2026-11-08T09:10:00.000Z", archived: 12 },
@@ -48,6 +49,7 @@ const RETRYING_PARSED = {
   security: "tls",
   userName: "anna@example.test",
   state: "retrying",
+  journalMailbox: true,
   folders: ["INBOX", "Gesendete Objekte"],
   progress: null,
   lastSuccess: { at: "2026-11-08T09:10:00.000Z", archived: 12 },
@@ -72,6 +74,7 @@ const SYNCING = {
   security: "starttls",
   port: 143,
   state: "syncing",
+  journal_mailbox: false,
   progress: { archived: 120, found: 4000 },
   last_success: null,
   collected: 120,
@@ -99,6 +102,7 @@ describe("listSources", () => {
             security: "starttls",
             port: 143,
             state: "syncing",
+            journalMailbox: false,
             progress: { archived: 120, found: 4000 },
             lastSuccess: null,
             collected: 120,
@@ -234,6 +238,16 @@ describe("listSources", () => {
         ...RETRYING,
         failure: { ...RETRYING.failure, category: "disk_on_fire" },
       }),
+    ],
+    [
+      "no journal mailbox setting",
+      200,
+      list({ ...RETRYING, journal_mailbox: undefined }),
+    ],
+    [
+      "a journal mailbox setting that isn't a boolean",
+      200,
+      list({ ...RETRYING, journal_mailbox: "true" }),
     ],
     ["an unknown security", 200, list({ ...RETRYING, security: "ssl" })],
     ["a port of 0", 200, list({ ...RETRYING, port: 0 })],
@@ -641,11 +655,16 @@ describe("checkNewSource", () => {
 });
 
 describe("addSource", () => {
-  test("posts the details, name, and folders, and reads the new source", async () => {
+  test("posts the details, name, folders, and setting, and reads the new source", async () => {
     const { fetch, calls } = answer(201, RETRYING);
     expect(
       await addSource(
-        { ...DETAILS, name: "Anna", folders: ["INBOX", "Gesendete Objekte"] },
+        {
+          ...DETAILS,
+          name: "Anna",
+          folders: ["INBOX", "Gesendete Objekte"],
+          journalMailbox: true,
+        },
         fetch,
       ),
     ).toEqual({ kind: "ok", value: RETRYING_PARSED });
@@ -655,6 +674,7 @@ describe("addSource", () => {
       ...DETAILS_JSON,
       name: "Anna",
       folders: ["INBOX", "Gesendete Objekte"],
+      journal_mailbox: true,
     });
   });
 
@@ -678,14 +698,22 @@ describe("addSource", () => {
   ])("reads a %d %j", async (status, body, want) => {
     const { fetch } = answer(status, body);
     expect(
-      await addSource({ ...DETAILS, name: "Anna", folders: [] }, fetch),
+      await addSource(
+        { ...DETAILS, name: "Anna", folders: [], journalMailbox: false },
+        fetch,
+      ),
     ).toEqual(want);
   });
 
   test("reads the client's timeout as timed out", async () => {
     expect(
       await addSource(
-        { ...DETAILS, name: "Anna", folders: ["INBOX"] },
+        {
+          ...DETAILS,
+          name: "Anna",
+          folders: ["INBOX"],
+          journalMailbox: false,
+        },
         failing(timeout),
       ),
     ).toEqual({ kind: "timed_out" });
@@ -694,7 +722,10 @@ describe("addSource", () => {
   test("reads a 201 that isn't a source as unavailable", async () => {
     const { fetch } = answer(201, { ...RETRYING, state: "napping" });
     expect(
-      await addSource({ ...DETAILS, name: "Anna", folders: ["INBOX"] }, fetch),
+      await addSource(
+        { ...DETAILS, name: "Anna", folders: ["INBOX"], journalMailbox: false },
+        fetch,
+      ),
     ).toEqual({ kind: "unavailable" });
   });
 });
@@ -715,6 +746,17 @@ describe("editSource", () => {
       folders: ["INBOX"],
     });
   });
+
+  test.each([true, false])(
+    "sends the journal mailbox setting %j when given",
+    async (journalMailbox) => {
+      const { fetch, calls } = answer(200, EMPTY_DETAIL);
+      await editSource("3", { journalMailbox }, fetch);
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+        journal_mailbox: journalMailbox,
+      });
+    },
+  );
 
   test("sends a port, security, and password when given", async () => {
     const { fetch, calls } = answer(200, EMPTY_DETAIL);

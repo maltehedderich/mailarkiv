@@ -314,7 +314,8 @@ func decideOutcome(rowBefore, rowAtCommit bool, blob blobState) (Outcome, opstat
 
 // commit records the capture in one transaction. The message row and its
 // latest_observation_id are set together, so a committed row is never NULL
-// there, and the list's join can't hide it. The bool reports whether the row
+// there, and the list's join can't hide it. A message whose trust the new
+// entry changes is queued to be read again. The bool reports whether the row
 // already existed at commit.
 func (a *Archive) commit(ctx context.Context, contentHash string, size int64,
 	record func(ctx context.Context, tx *sql.Tx, messageID, observedAt int64) error,
@@ -328,7 +329,7 @@ func (a *Archive) commit(ctx context.Context, contentHash string, size int64,
 
 	observedAt := a.now().UnixMilli()
 	var message Message
-	var rowAtCommit bool
+	var rowAtCommit, reread bool
 
 	err := sqlitedb.InTx(ctx, a.db.Writer, func(tx *sql.Tx) error {
 		// A message is dated by its first entry until processing reads it. A
@@ -351,14 +352,38 @@ func (a *Archive) commit(ctx context.Context, contentHash string, size int64,
 			"SELECT id FROM message WHERE content_hash = ?", contentHash).Scan(&id); err != nil {
 			return err
 		}
+		before, err := isTrusted(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		if err := record(ctx, tx, id, observedAt); err != nil {
 			return err
+		}
+		after, err := isTrusted(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if before != after {
+			// A message without a result waits for its first reading anyway.
+			queued, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO reread (message_id)
+				SELECT id FROM message WHERE id = ? AND processing_state <> 'not_processed'`, id)
+			if err != nil {
+				return err
+			}
+			n, err := queued.RowsAffected()
+			if err != nil {
+				return err
+			}
+			reread = n > 0
 		}
 		message, err = readMessage(ctx, tx, id)
 		return err
 	})
 	if err != nil {
 		return Message{}, false, fmt.Errorf("record the message: %w", err)
+	}
+	if reread {
+		signal(a.captured)
 	}
 	return message, rowAtCommit, nil
 }

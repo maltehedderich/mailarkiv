@@ -80,6 +80,7 @@ type processingJSON struct {
 	CleanupFailures       int `json:"cleanup_failures,omitempty"`
 	PendingDeletions      int `json:"pending_deletions,omitempty"`
 	NotProcessed          int `json:"not_processed"`
+	Rereads               int `json:"rereads"`
 	ProcessedWithProblems int `json:"processed_with_problems"`
 }
 
@@ -281,7 +282,11 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 	}{
 		formatTime(snapshot.StartedAt),
 		archiveJSON{counts.Captured, report.Indexed, counts.Unreadable},
-		processingJSON{counts.CleanupFailures, counts.PendingDeletions, counts.NotProcessed, counts.ProcessedWithProblems},
+		processingJSON{
+			CleanupFailures: counts.CleanupFailures, PendingDeletions: counts.PendingDeletions,
+			NotProcessed: counts.NotProcessed, Rereads: counts.Rereads,
+			ProcessedWithProblems: counts.ProcessedWithProblems,
+		},
 		newSearchStatusJSON(report),
 		newIntegrityJSON(snapshot.Integrity),
 		recovery, sources, snapshot.UnreferencedTotal, unreferenced,
@@ -293,7 +298,8 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 // damaged, and unreferenced original once, a damaged catalog, every other
 // failure with its repeats, and the problem sources, plus one while search is
 // Unavailable or Needs rebuild and one while indexing is Paused. Messages with
-// processing problems have their own list and don't count.
+// processing problems have their own list and don't count, and neither do
+// messages waiting to be read again.
 func (s *server) problemCount(ctx context.Context) (int, error) {
 	sources, err := s.collect.ProblemSources(ctx)
 	if err != nil {

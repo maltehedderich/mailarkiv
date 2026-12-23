@@ -36,7 +36,7 @@ func TestReportIndexed(t *testing.T) {
 				if state == archive.NotProcessed {
 					continue
 				}
-				result := archive.ProcessingResult{State: state, ListDate: f.now()}
+				result := archive.ProcessingResult{Trusted: true, State: state, ListDate: f.now()}
 				if state != archive.Unreadable {
 					result.Summary = &archive.Summary{}
 				}

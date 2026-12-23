@@ -261,11 +261,6 @@ func (p *Pool) release(w *worker) {
 	p.idle <- w
 }
 
-// read sends one original of size bytes to a worker and returns its answer.
-func (p *Pool) read(ctx context.Context, original io.Reader, size int64, withText bool) (readAnswer, error) {
-	return p.readFor(ctx, workerRequest{Op: "read", Size: size, Text: withText}, original)
-}
-
 // readFor sends a request whose answer is one frame.
 func (p *Pool) readFor(ctx context.Context, request workerRequest, original io.Reader) (readAnswer, error) {
 	var answer readAnswer

@@ -546,6 +546,33 @@ function fact(label: string, value: string): RegExp {
   return new RegExp(`${label}\\s*${value}(?![\\d,])`);
 }
 
+test("Processing counts the messages waiting to be read again", async ({
+  page,
+}) => {
+  await start();
+  await signIn(page);
+  await openStatus(page);
+  const processing = section(page, "Processing");
+  await expect(processing).toContainText(fact("Waiting to be read again", "0"));
+
+  // A server reads a few messages again too fast to see, so its answer gets
+  // the count of a large archive after an upgrade.
+  await page.route("**/api/status", async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    status.processing.rereads = 81204;
+    await route.fulfill({ response, json: status });
+  });
+  await page.reload();
+  await expect(processing).toContainText(
+    fact("Waiting to be read again", "81,204"),
+  );
+  await expect(statusItem(page, "Status")).toBeVisible();
+
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expectNoSidewaysScroll(page, "Status while messages are read again");
+});
+
 /** Opens Status once every message is indexed. */
 async function statusWhenIndexed(page: Page) {
   const search = section(page, "Search");

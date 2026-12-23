@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -116,10 +117,47 @@ func TestContent(t *testing.T) {
 		archive.Problem{Position: "1", DeclaredType: text("text/plain"), Kind: "unknown_charset"},
 	))
 
+	// The recorded result alone decides whether a report shows the message
+	// inside it, as the first two do, or shows as received.
+	journalFile := func(name string) []byte {
+		t.Helper()
+		content, err := os.ReadFile(filepath.Join("..", "mailparse", "testdata", "journal", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return content
+	}
+	unwrapped := bytes.Replace(journalFile("exchange.eml"),
+		[]byte("Bcc: revision@example.test"), []byte("Bcc: [EX:/o=Example, Inc/cn=revision]"), 1)
+	unwrappedID := h.importMail(t, session, unwrapped, "exchange.eml")
+	h.recordProcessed(t, unwrappedID, processedResult(archive.Processed, testNow, &archive.Summary{HasAttachments: true, Unwrapped: true}))
+	noSender := bytes.Replace(journalFile("exchange.eml"),
+		[]byte("Sender: buero@example.test\nOn-Behalf-Of: leitung@example.test\n"), []byte("Sender: <>\n"), 1)
+	noSenderID := h.importMail(t, session, noSender, "no-sender.eml")
+	h.recordProcessed(t, noSenderID, processedResult(archive.Processed, testNow, &archive.Summary{HasAttachments: true, Unwrapped: true}))
+	received := journalFile("workmail.eml")
+	receivedID := h.importMail(t, session, received, "workmail.eml")
+	h.recordProcessed(t, receivedID, processedResult(archive.Processed, testNow, &archive.Summary{HasAttachments: true}))
+
+	fromReport := func(id int64, content []byte, journal string) string {
+		return fmt.Sprintf(`{"id":%d,"content_hash":%q,"size":%d,"processing":"processed","problems":[],`+
+			`"list_date":%q,"date_reason":null,"date_header":null,"subject":"Angebot Werkhalle",`+
+			`"from":[{"name":"Greta Sommer","address":"greta@example.test"}],`+
+			`"to":[{"name":"Nora Weiss","address":"nora@example.test"}],`+
+			`"cc":[{"name":"Paul Winter","address":"paul@example.test"}],"bcc":[],"encrypted":false,`+
+			`"html":null,"text":{"truncated":false},"attachments":[`+
+			`{"position":"2","name":"Grundriss.pdf","declared_type":"application/pdf","size":48,"damaged":false,"kind":"file"}],`+
+			`"journal":%s}`,
+			id, testutil.SHA256Hex(content), len(content), importedAt, journal)
+	}
+	const redirected = `{"type":"to","address":"nora@example.test","redirection":null},` +
+		`{"type":"to","address":"tom@example.test","redirection":{"kind":"expanded","address":"vertrieb@example.test"}},` +
+		`{"type":"cc","address":"paul@example.test","redirection":{"kind":"forwarded","address":"empfang@example.test"}},`
+
 	notRead := func(id int64, content []byte, state, problems string) string {
 		return fmt.Sprintf(`{"id":%d,"content_hash":%q,"size":%d,"processing":%q,"problems":%s,`+
 			`"list_date":%q,"date_reason":null,"date_header":null,"subject":null,"from":null,"to":null,`+
-			`"cc":null,"bcc":null,"encrypted":null,"html":null,"text":null,"attachments":[]}`,
+			`"cc":null,"bcc":null,"encrypted":null,"html":null,"text":null,"attachments":[],"journal":null}`,
 			id, testutil.SHA256Hex(content), len(content), state, problems, importedAt)
 	}
 	tests := []struct {
@@ -140,7 +178,7 @@ func TestContent(t *testing.T) {
 			`"text":{"truncated":false},"attachments":[`+
 			`{"position":"1.2","name":null,"declared_type":"image/png","size":22,"damaged":false,"kind":"embedded_image"},`+
 			`{"position":"2","name":%q,"declared_type":"application/pdf","size":46,"damaged":false,"kind":"file"},`+
-			`{"position":"3","name":null,"declared_type":"message/rfc822","size":50,"damaged":false,"kind":"message"}]}`,
+			`{"position":"3","name":null,"declared_type":"message/rfc822","size":50,"damaged":false,"kind":"message"}],"journal":null}`,
 			richID, testutil.SHA256Hex(rich), len(rich), longName)},
 		{"processed with problems", brokenID, fmt.Sprintf(`{"id":%d,"content_hash":%q,"size":%d,`+
 			`"processing":"processed_with_problems","problems":[`+
@@ -148,8 +186,24 @@ func TestContent(t *testing.T) {
 			`{"position":null,"declared_type":null,"kind":"malformed_header"}],`+
 			`"list_date":%q,"date_reason":"unreadable","date_header":"sometime","subject":"Kaputt",`+
 			`"from":[{"name":"this is not an address","address":null}],"to":[],"cc":[],"bcc":[],"encrypted":false,`+
-			`"html":null,"text":{"truncated":false},"attachments":[]}`,
+			`"html":null,"text":{"truncated":false},"attachments":[],"journal":null}`,
 			brokenID, testutil.SHA256Hex(broken), len(broken), importedAt)},
+		{"the message inside a journal report", unwrappedID, fromReport(unwrappedID, unwrapped,
+			`{"sender":"buero@example.test","on_behalf_of":"leitung@example.test","recipients":[`+redirected+
+				`{"type":"bcc","address":"[EX:/o=Example, Inc/cn=revision]","redirection":null},`+
+				`{"type":"recipient","address":"lager@example.test","redirection":null}]}`)},
+		{"the message inside a journal report without a sender", noSenderID, fromReport(noSenderID, noSender,
+			`{"sender":null,"on_behalf_of":null,"recipients":[`+redirected+
+				`{"type":"bcc","address":"revision@example.test","redirection":null},`+
+				`{"type":"recipient","address":"lager@example.test","redirection":null}]}`)},
+		{"a journal report as received", receivedID, fmt.Sprintf(`{"id":%d,"content_hash":%q,"size":%d,`+
+			`"processing":"processed","problems":[],"list_date":%q,"date_reason":null,"date_header":null,`+
+			`"subject":"Journalbericht WorkMail","from":[{"name":"Journal","address":"journaling@example.test"}],`+
+			`"to":[{"name":null,"address":"archiv@example.test"}],"cc":[],"bcc":[],"encrypted":false,`+
+			`"html":null,"text":{"truncated":false},"attachments":[`+
+			`{"position":"2","name":null,"declared_type":"message/rfc822","size":%d,"damaged":false,"kind":"message"}],`+
+			`"journal":null}`,
+			receivedID, testutil.SHA256Hex(received), len(received), importedAt, len(journalFile("journaled.eml")))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

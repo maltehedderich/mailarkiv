@@ -317,7 +317,7 @@ func (f *fixture) seedFallbackSender() {
 const correctSummaries = `
 UPDATE message_summary SET has_attachments=0 WHERE message_id=1;
 UPDATE message_summary SET sender_name='Ben', sender_address='ben@sender.test' WHERE message_id=2;
-INSERT INTO mime_recheck VALUES (1,'index'), (2,'index')`
+INSERT INTO index_update (message_id) VALUES (1), (2)`
 
 func (f *fixture) checkSenderFilters(want int) {
 	f.t.Helper()
@@ -329,7 +329,7 @@ func (f *fixture) checkSenderFilters(want int) {
 	}
 }
 
-func TestMIMEIndexUpdate(t *testing.T) {
+func TestIndexUpdate(t *testing.T) {
 	f := newFixture(t, testutil.SearchBinary(t))
 	id := f.importFixture("plain-text.eml")
 	f.seedFallbackSender()
@@ -361,14 +361,14 @@ func TestMIMEIndexUpdate(t *testing.T) {
 		f.waitForIndexing(IndexingUpToDate)
 		check(0)
 		f.checkSenderFilters(1)
-		if pending, err := f.archive.MIMEIndexUpdates(t.Context(), 1); err != nil || len(pending) != 0 {
+		if pending, err := f.archive.IndexUpdates(t.Context(), 1); err != nil || len(pending) != 0 {
 			t.Fatalf("pending updates %v, %v", pending, err)
 		}
 		stop()
 	}
 }
 
-func TestMIMEUpdateDuringRebuild(t *testing.T) {
+func TestIndexUpdateDuringRebuild(t *testing.T) {
 	f := newFixture(t, testutil.SearchBinary(t))
 	account := f.account()
 	id := f.importFixture("plain-text.eml")
@@ -461,7 +461,7 @@ func TestRetryRemovesUnreadableDocumentAheadOfCursor(t *testing.T) {
 	}
 	id := f.importBytes(broken)
 	if _, err := f.archive.RecordProcessed(ctx, id, archive.ProcessingResult{
-		State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{}, Problems: []archive.Problem{{Kind: "invalid_encoding"}},
+		Trusted: true, State: archive.ProcessedWithProblems, ListDate: time.Unix(1, 0), Summary: &archive.Summary{}, Problems: []archive.Problem{{Kind: "invalid_encoding"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +478,7 @@ func TestRetryRemovesUnreadableDocumentAheadOfCursor(t *testing.T) {
 	if err := f.archive.StartOperation(ctx, "retry", account, archive.Retry, []int64{id}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.archive.RecordRetry(ctx, id, archive.ProcessingResult{State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
+	if err := f.archive.RecordRetry(ctx, id, archive.ProcessingResult{Trusted: true, State: archive.Unreadable, ListDate: time.Unix(1, 0), Problems: []archive.Problem{{Kind: "malformed_structure"}}}); err != nil {
 		t.Fatal(err)
 	}
 	f.newModule()

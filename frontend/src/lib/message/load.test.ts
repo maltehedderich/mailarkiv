@@ -88,6 +88,7 @@ const UNREAD = {
   html: null,
   text: null,
   attachments: [],
+  journal: null,
 };
 
 const READ = {

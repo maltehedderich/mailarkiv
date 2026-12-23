@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -513,12 +515,13 @@ func TestMigrateVersion2Catalog(t *testing.T) {
 // that isn't not_processed has a summary with subject, and one processed
 // with problems also has a problem.
 type version3Message struct {
-	body          []byte
-	firstArchived int64
-	listDate      int64
-	state         string
-	processedSeq  *int64
-	subject       string
+	body           []byte
+	firstArchived  int64
+	listDate       int64
+	state          string
+	processedSeq   *int64
+	subject        string
+	hasAttachments bool
 }
 
 // buildVersion3Catalog writes a catalog at user_version 3: the first three
@@ -555,7 +558,7 @@ func buildVersion3Catalog(t *testing.T, dataDir string, messages map[int64]versi
 			VALUES (?, ?, ?, ?, ?, ?, ?)`, id, testutil.SHA256Hex(m.body), len(m.body), m.firstArchived, m.listDate, m.state, m.processedSeq)
 		if m.state != "not_processed" {
 			exec(`INSERT INTO message_summary (message_id, sender_address, more_senders, subject, has_attachments)
-				VALUES (?, 'sender@example.test', 0, ?, 0)`, id, m.subject)
+				VALUES (?, 'sender@example.test', 0, ?, ?)`, id, m.subject, m.hasAttachments)
 		}
 		if m.state == "processed_with_problems" {
 			exec(`INSERT INTO message_problem (message_id, position, kind) VALUES (?, '', 'malformed_header')`, id)
@@ -843,4 +846,197 @@ func TestMigrateVersion3Catalog(t *testing.T) {
 			t.Errorf("storing again = %#v, want Stored with five entries", again)
 		}
 	})
+}
+
+// upgradeCatalog runs the migrations in files on a hand-written catalog, sets
+// user_version, and then runs statements, for rows that only this version
+// holds.
+func upgradeCatalog(t *testing.T, dataDir string, files []string, version int, statements ...string) {
+	t.Helper()
+	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	var queries []string
+	for _, file := range files {
+		schema, err := os.ReadFile(filepath.Join("..", "sqlitedb", "migrations", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		queries = append(queries, string(schema))
+	}
+	queries = append(queries, fmt.Sprintf("PRAGMA user_version = %d", version))
+	for _, query := range append(queries, statements...) {
+		if _, err := raw.Exec(query); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+}
+
+// buildVersion5Catalog writes a catalog at user_version 5, with a message for
+// each reason to read one again after the upgrade and each reason not to.
+func buildVersion5Catalog(t *testing.T, dataDir string) {
+	t.Helper()
+	seq := func(n int64) *int64 { return &n }
+	received := int64(500)
+	messages := map[int64]version3Message{
+		// Has every type of entry. Its search update from an earlier recheck
+		// still waits.
+		1: {body: []byte("Subject: Invoice\r\n\r\nInvoice\r\n"), hasAttachments: true,
+			firstArchived: 1_000, listDate: 10_000, state: "processed", processedSeq: seq(1), subject: "Invoice"},
+		// Only collected, but its earlier recheck still waits.
+		2: {body: []byte("Subject: Notes\r\n\r\nNotes\r\n"), hasAttachments: true,
+			firstArchived: 4_000, listDate: 8_000, state: "processed_with_problems", processedSeq: seq(2), subject: "Notes"},
+		// Not processed yet. Message 4, added below, couldn't be read.
+		3: {body: []byte("Subject: Report\r\n\r\nReport\r\n"),
+			firstArchived: 2_000, listDate: 2_000, state: "not_processed"},
+		// Has no attachment.
+		5: {body: []byte("Subject: Lunch\r\n\r\nLunch\r\n"),
+			firstArchived: 10_000, listDate: 7_000, state: "processed", processedSeq: seq(4), subject: "Lunch"},
+		// Only collected.
+		6: {body: []byte("Subject: Offer\r\n\r\nOffer\r\n"), hasAttachments: true,
+			firstArchived: 11_000, listDate: 6_000, state: "processed", processedSeq: seq(5), subject: "Offer"},
+		// Only imported from an archive file, below.
+		7: {body: []byte("Subject: Plan\r\n\r\nPlan\r\n"), hasAttachments: true,
+			firstArchived: 12_000, listDate: 5_000, state: "processed", processedSeq: seq(6), subject: "Plan"},
+		// Only imported in the browser.
+		8: {body: []byte("Subject: Quote\r\n\r\nQuote\r\n"), hasAttachments: true,
+			firstArchived: 13_000, listDate: 4_000, state: "processed", processedSeq: seq(7), subject: "Quote"},
+		// Imported, and its earlier recheck still waits.
+		9: {body: []byte("Subject: Order\r\n\r\nOrder\r\n"), hasAttachments: true,
+			firstArchived: 15_000, listDate: 3_000, state: "processed_with_problems", processedSeq: seq(8), subject: "Order"},
+	}
+	buildVersion3Catalog(t, dataDir, messages, []version2Entry{
+		{id: 1, messageID: 1, observedAt: 1_000, accountEmail: "admin@example.test", fileName: name("invoice.eml")},
+		{id: 2, messageID: 3, observedAt: 2_000, accountEmail: "admin@example.test"},
+		{id: 3, messageID: 1, observedAt: 3_000, sourceID: 1, folderID: 1, receivedAt: &received},
+		{id: 4, messageID: 2, observedAt: 4_000, sourceID: 1, folderID: 1},
+		{id: 5, messageID: 5, observedAt: 10_000, accountEmail: "admin@example.test"},
+		{id: 6, messageID: 6, observedAt: 11_000, sourceID: 1, folderID: 1},
+		{id: 7, messageID: 8, observedAt: 13_000, accountEmail: "admin@example.test"},
+		{id: 11, messageID: 9, observedAt: 15_000, accountEmail: "admin@example.test"},
+	})
+	upgradeCatalog(t, dataDir, []string{"0004_archive_import.sql", "0005_mime_recheck.sql"}, 5,
+		`INSERT INTO message (id, content_hash, size, first_archived_at, list_date, processing_state, processed_seq)
+			VALUES (4, '`+strings.Repeat("4", 64)+`', 9, 9000, 9000, 'unreadable', 3)`,
+		"INSERT INTO message_problem (message_id, position, kind) VALUES (4, '', 'took_too_long')",
+		`INSERT INTO source_observation (id, message_id, source_type, observed_at, account_email)
+			VALUES (8, 4, 'manual_import', 9000, 'admin@example.test')`,
+		`INSERT INTO source_observation (id, message_id, source_type, observed_at, source_label, archive_name, entry_path)
+			VALUES (9, 1, 'archive_import', 14000, 'MailArchiva', 'export.zip', 'ab/cd/1234.eml'),
+			       (10, 7, 'archive_import', 12000, 'MailArchiva', 'export.zip', 'ab/cd/5678.eml')`,
+		"UPDATE message SET latest_observation_id = 8 WHERE id = 4",
+		"UPDATE message SET latest_observation_id = 9 WHERE id = 1",
+		"UPDATE message SET latest_observation_id = 10 WHERE id = 7",
+		"INSERT INTO account VALUES (1, 'admin@example.test', 'unused', 0)",
+		"INSERT INTO mime_recheck (message_id, stage) VALUES (1, 'index'), (2, 'parse'), (9, 'parse')",
+	)
+}
+
+// tableRows reads every table of a catalog as sorted text rows.
+func tableRows(t *testing.T, db *sql.DB) map[string][]string {
+	t.Helper()
+	found := map[string][]string{}
+	for _, table := range textRows(t, db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'") {
+		found[table] = textRows(t, db, "SELECT * FROM "+table)
+		slices.Sort(found[table])
+	}
+	return found
+}
+
+// textRows returns each row of a query as its values joined by "|".
+func textRows(t *testing.T, db *sql.DB, query string) []string {
+	t.Helper()
+	rows, err := db.Query(query)
+	if err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := []string{}
+	for rows.Next() {
+		values := make([]any, len(columns))
+		targets := make([]any, len(columns))
+		for i := range values {
+			targets[i] = &values[i]
+		}
+		if err := rows.Scan(targets...); err != nil {
+			t.Fatal(err)
+		}
+		texts := make([]string, len(columns))
+		for i, value := range values {
+			texts[i] = fmt.Sprint(value)
+		}
+		found = append(found, strings.Join(texts, "|"))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+// assertJournalUpgrade opens the catalog buildVersion5Catalog wrote, or a
+// later version of it. Imported messages with an attachment must wait to be
+// read again, each once, beside the work an earlier upgrade left. created
+// holds the rows of tables that migrations before 0007 still have to create.
+// Nothing else may change.
+func assertJournalUpgrade(t *testing.T, dataDir string, created map[string][]string) {
+	t.Helper()
+	path := filepath.Join(dataDir, "catalog.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tableRows(t, raw)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(want, created)
+	delete(want, "mime_recheck")
+	want["reread"] = []string{"1", "2", "7", "8", "9"}
+	want["index_update"] = []string{"1|1"}
+	want["journal_source"] = []string{}
+	// Every earlier result describes the message as received.
+	for i := range want["message_summary"] {
+		want["message_summary"][i] += "|0"
+	}
+
+	db, err := sqlitedb.Open(path)
+	if err != nil {
+		t.Fatalf("sqlitedb.Open on an earlier catalog: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	got := tableRows(t, db.Reader)
+	for table := range want {
+		if !slices.Equal(got[table], want[table]) {
+			t.Errorf("%s holds %q, want %q", table, got[table], want[table])
+		}
+		delete(got, table)
+	}
+	if len(got) != 0 {
+		t.Errorf("the catalog has further tables %v", got)
+	}
+}
+
+// Release 2026.12.2 has a version 5 catalog.
+func TestMigrateVersion5Catalog(t *testing.T) {
+	dataDir := t.TempDir()
+	buildVersion5Catalog(t, dataDir)
+	assertJournalUpgrade(t, dataDir, map[string][]string{
+		"processing_counter": {"1|8"}, "problem_operation": {}, "problem_item": {},
+	})
+}
+
+func TestMigrateVersion6Catalog(t *testing.T) {
+	dataDir := t.TempDir()
+	buildVersion5Catalog(t, dataDir)
+	upgradeCatalog(t, dataDir, []string{"0006_problem_operations.sql"}, 6,
+		"INSERT INTO problem_operation VALUES ('finished-retry-key-01', 1, 10000, 'retry')",
+		"INSERT INTO problem_item (operation_id, message_id, stage, outcome) VALUES ('finished-retry-key-01', 2, 'done', 'remaining')",
+	)
+	assertJournalUpgrade(t, dataDir, nil)
 }

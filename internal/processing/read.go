@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/mailparse"
@@ -22,20 +24,25 @@ type Address struct {
 // Content is what the index needs from one original.
 type Content struct {
 	Subject *string
-	From    []Address
-	// Recipients holds To, Cc, and Bcc.
+	// From also holds the sender and the on-behalf-of address of a journal
+	// report's envelope.
+	From []Address
+	// Recipients holds To, Cc, and Bcc, then every address on the envelope's
+	// recipient lines.
 	Recipients      []Address
 	AttachmentNames []string
 	// Text holds the bodies' words, when they were asked for.
 	Text []string
 }
 
-// Read parses message id's original in a background worker. An original
+// Read parses message id's original in a background worker. unwrap is the
+// Unwrapped of the result the caller indexes, so the index holds the message
+// the list shows even when the message's trust has changed since. An original
 // that is missing or damaged gives archive.ErrOriginalMissing or
 // archive.ErrOriginalDamaged, and its failure event is recorded. Workers
 // that stop on it give a *WorkerStoppedError.
-func (p *Processor) Read(ctx context.Context, id int64, withText bool) (Content, error) {
-	answer, _, err := p.readOriginal(ctx, id, withText)
+func (p *Processor) Read(ctx context.Context, id int64, withText, unwrap bool) (Content, error) {
+	answer, _, err := p.readOriginal(ctx, id, workerRequest{Op: "read", Text: withText, Unwrap: unwrap})
 	if err != nil {
 		return Content{}, fmt.Errorf("read message %d: %w", id, err)
 	}
@@ -47,6 +54,19 @@ func (p *Processor) Read(ctx context.Context, id int64, withText bool) (Content,
 	}
 	for _, list := range [][]mailparse.Address{m.To, m.Cc, m.Bcc} {
 		content.Recipients = append(content.Recipients, addresses(list)...)
+	}
+	if envelope := m.Envelope; envelope != nil {
+		for _, sender := range []*string{envelope.Sender, envelope.OnBehalfOf} {
+			if sender != nil {
+				content.From = append(content.From, envelopeAddress(*sender))
+			}
+		}
+		for _, recipient := range envelope.Recipients {
+			content.Recipients = append(content.Recipients, envelopeAddress(recipient.Address))
+			if recipient.Redirection != nil {
+				content.Recipients = append(content.Recipients, envelopeAddress(recipient.Redirection.Address))
+			}
+		}
 	}
 	for _, attachment := range m.Attachments {
 		if attachment.Name != nil {
@@ -64,18 +84,43 @@ func addresses(list []mailparse.Address) []Address {
 	return out
 }
 
-// readOriginal opens message id's original and parses it in a worker. It
-// also returns the time of the message's first entry. A worker that dies may
-// have met bad luck rather than the message, so a fresh one tries once more.
-// A worker killed at the limit isn't tried again. Each stop is logged.
-func (p *Processor) readOriginal(ctx context.Context, id int64, withText bool) (readAnswer, time.Time, error) {
+// envelopeAddress is an envelope's value for the index. One that isn't an
+// email address, such as an X.500 name, goes in as a name, so its words are
+// found.
+func envelopeAddress(value string) Address {
+	if strings.Contains(value, "@") && !strings.ContainsFunc(value, unicode.IsSpace) {
+		return Address{Address: value}
+	}
+	return Address{Name: value}
+}
+
+// readTrusted parses message id's original for a new result. It opens a
+// journal report only when the message is trusted now. It also returns the
+// time of the message's first entry, and that trust, which the result must
+// carry.
+func (p *Processor) readTrusted(ctx context.Context, id int64) (readAnswer, time.Time, bool, error) {
+	trusted, err := p.archive.Trusted(ctx, id)
+	if err != nil {
+		return readAnswer{}, time.Time{}, false, err
+	}
+	answer, firstArchivedAt, err := p.readOriginal(ctx, id, workerRequest{Op: "read", Unwrap: trusted})
+	return answer, firstArchivedAt, trusted, err
+}
+
+// readOriginal opens message id's original and sends it to a worker with
+// request, whose Size it sets. It also returns the time of the message's
+// first entry. A worker that dies may have met bad luck rather than the
+// message, so a fresh one tries once more. A worker killed at the limit isn't
+// tried again. Each stop is logged.
+func (p *Processor) readOriginal(ctx context.Context, id int64, request workerRequest) (readAnswer, time.Time, error) {
 	original, err := p.archive.OpenVerified(ctx, id)
 	if err != nil {
 		return readAnswer{}, time.Time{}, err
 	}
 	defer original.File.Close()
+	request.Size = original.Size
 	for attempt := 1; ; attempt++ {
-		answer, err := p.pool.read(ctx, original.File, original.Size, withText)
+		answer, err := p.pool.readFor(ctx, request, original.File)
 		stopped, ok := errors.AsType[*WorkerStoppedError](err)
 		if !ok {
 			return answer, original.FirstArchivedAt, err
@@ -130,6 +175,34 @@ type Parsed struct {
 	HTML        *HTMLBody
 	Text        *TextBody
 	Attachments []Attachment
+	// Envelope is nil unless this is the message inside a journal report.
+	Envelope *Envelope
+}
+
+// Envelope is what a journal report says about who sent and received the
+// message inside it. Values are as written, and needn't be email addresses.
+type Envelope struct {
+	// Sender and OnBehalfOf are nil when the report gives none.
+	Sender, OnBehalfOf *string
+	// Recipients holds at least one, in the report's order.
+	Recipients []EnvelopeRecipient
+}
+
+// EnvelopeRecipient is one address the message was delivered to.
+type EnvelopeRecipient struct {
+	// Type is to, cc, bcc, or recipient.
+	Type    string
+	Address string
+	// Redirection is nil when the sender wrote Address itself.
+	Redirection *Redirection
+}
+
+// Redirection is the address the sender wrote when the message went to
+// another one.
+type Redirection struct {
+	// Kind is expanded or forwarded.
+	Kind    string
+	Address string
 }
 
 // HTMLBody describes the HTML body.
@@ -185,7 +258,8 @@ func (v *Viewer) Content(ctx context.Context, id int64) (MessageView, error) {
 	var answer readAnswer
 	err = v.withOriginal(ctx, id, func(original archive.Original) error {
 		var err error
-		answer, err = v.pool.readFor(ctx, workerRequest{Op: "read", Size: original.Size, View: true}, original.File)
+		request := workerRequest{Op: "read", Size: original.Size, View: true, Unwrap: message.Summary.Unwrapped}
+		answer, err = v.pool.readFor(ctx, request, original.File)
 		return err
 	})
 	if err != nil {
@@ -218,7 +292,22 @@ func parsed(answer readAnswer) *Parsed {
 			Size: a.Size, Damaged: a.Damaged, Kind: string(a.Kind),
 		})
 	}
+	if m.Envelope != nil {
+		p.Envelope = envelope(*m.Envelope)
+	}
 	return p
+}
+
+func envelope(e mailparse.Envelope) *Envelope {
+	out := &Envelope{Sender: e.Sender, OnBehalfOf: e.OnBehalfOf}
+	for _, r := range e.Recipients {
+		recipient := EnvelopeRecipient{Type: string(r.Type), Address: r.Address}
+		if r.Redirection != nil {
+			recipient.Redirection = &Redirection{Kind: string(r.Redirection.Kind), Address: r.Redirection.Address}
+		}
+		out.Recipients = append(out.Recipients, recipient)
+	}
+	return out
 }
 
 // Text returns message id's plain text body, at most 2,000,000 bytes.
@@ -236,7 +325,8 @@ func (v *Viewer) HTML(ctx context.Context, id int64) (string, error) {
 func (v *Viewer) body(ctx context.Context, id int64, op string) (string, error) {
 	var answer bodyAnswer
 	err := v.withOriginal(ctx, id, func(original archive.Original) error {
-		return v.pool.exchange(ctx, workerRequest{Op: op, Size: original.Size}, original.File, func(reply io.Reader, _ func()) error {
+		request := workerRequest{Op: op, Size: original.Size, Unwrap: original.Unwrapped}
+		return v.pool.exchange(ctx, request, original.File, func(reply io.Reader, _ func()) error {
 			return ReadFrame(reply, &answer)
 		})
 	})
@@ -257,7 +347,7 @@ func (v *Viewer) body(ctx context.Context, id int64, op string) (string, error) 
 func (v *Viewer) Attachment(ctx context.Context, id int64, position string, open func(AttachmentFile) (io.Writer, error)) error {
 	found := false
 	err := v.withOriginal(ctx, id, func(original archive.Original) error {
-		request := workerRequest{Op: "attachment", Size: original.Size, Position: position}
+		request := workerRequest{Op: "attachment", Size: original.Size, Position: position, Unwrap: original.Unwrapped}
 		return v.pool.exchange(ctx, request, original.File, func(reply io.Reader, streaming func()) error {
 			var header attachmentAnswer
 			if err := ReadFrame(reply, &header); err != nil {

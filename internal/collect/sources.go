@@ -38,6 +38,9 @@ type Source struct {
 	State    State
 	// Folders are the chosen folders, in the order the source syncs them.
 	Folders []Folder
+	// JournalMailbox is true when an administrator marked the source as a
+	// mailbox that receives nothing but journal reports.
+	JournalMailbox bool
 	// Progress is set while a sync runs.
 	Progress    *Progress
 	LastSuccess *Success
@@ -161,20 +164,22 @@ func (c *Collector) Add(ctx context.Context, in SourceInput) (Source, error) {
 	// The first sync starts at once, so the answer says so even if the
 	// runner hasn't picked it up yet.
 	return Source{
-		ID:       id,
-		Name:     source.name,
-		Host:     source.box.host,
-		Port:     source.box.port,
-		Security: source.box.security,
-		UserName: source.box.userName,
-		State:    Syncing,
-		Folders:  folders,
-		Progress: &Progress{},
+		ID:             id,
+		Name:           source.name,
+		Host:           source.box.host,
+		Port:           source.box.port,
+		Security:       source.box.security,
+		UserName:       source.box.userName,
+		State:          Syncing,
+		Folders:        folders,
+		Progress:       &Progress{},
+		JournalMailbox: source.journal,
 	}, nil
 }
 
-// save inserts the source with its sealed password and its folders. It
-// returns a *SourceExistsError when an active source has the mailbox.
+// save inserts the source with its sealed password, its folders, and whether
+// it is a journal mailbox. It returns a *SourceExistsError when an active
+// source has the mailbox.
 func (c *Collector) save(ctx context.Context, source newSource) (int64, error) {
 	box := source.box
 	sealed := c.deps.Key.Seal(box.password, box.host, box.userName)
@@ -202,7 +207,7 @@ func (c *Collector) save(ctx context.Context, source newSource) (int64, error) {
 				return err
 			}
 		}
-		return nil
+		return c.deps.Archive.SetJournalSource(ctx, tx, id, source.journal)
 	})
 	if _, ok := errors.AsType[*SourceExistsError](err); ok {
 		return 0, err
@@ -310,12 +315,17 @@ ORDER BY s.name, s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
+	journal, err := c.deps.Archive.JournalSources(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for i := range sources {
 		source := &sources[i]
 		source.Collected = counts[source.ID]
+		source.JournalMailbox = journal[source.ID]
 		if err := c.setState(source, rows[source.ID]); err != nil {
 			return nil, fmt.Errorf("read source %d: %w", source.ID, err)
 		}

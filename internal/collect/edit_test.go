@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
@@ -300,6 +301,79 @@ func TestEditRefusesHostAndUserName(t *testing.T) {
 				t.Errorf("name = %q, want Anna", got)
 			}
 		})
+	}
+}
+
+// A crash or a failed write must never leave a source marked whose messages
+// don't wait to be read again, so an edit saves the setting, the rest of the
+// source, and the queue together or not at all. The setting alone needs no
+// mail server, and a removed source keeps it.
+func TestSourceSettingIsAtomic(t *testing.T) {
+	ctx := t.Context()
+	double := newDouble(t, imaptest.ImplicitTLS)
+	if _, err := double.AddMessage("INBOX", countBody("Report"), testNow); err != nil {
+		t.Fatal(err)
+	}
+	m := newManaged(t, double)
+	id := addSource(t, m.fixture, m.collector, sourceFor(t, double, "tls", "INBOX"))
+	collected, err := m.archive.NotProcessed(ctx, 10, nil)
+	if err != nil || len(collected) != 1 {
+		t.Fatalf("the source collected messages %v, %v; want one", collected, err)
+	}
+	if recorded, err := m.archive.RecordProcessed(ctx, collected[0], archive.ProcessingResult{
+		State: archive.Processed, ListDate: testNow, Summary: &archive.Summary{},
+	}); err != nil || !recorded {
+		t.Fatalf("RecordProcessed = %t, %v", recorded, err)
+	}
+	assertSource := func(what, name string, journal bool, waiting ...int64) {
+		t.Helper()
+		source := m.get(t, m.collector, id)
+		if source.Name != name || source.JournalMailbox != journal {
+			t.Errorf("%s: the source is %q with journal mailbox %t, want %q with %t",
+				what, source.Name, source.JournalMailbox, name, journal)
+		}
+		rereads, err := m.archive.Rereads(ctx, 10, nil)
+		if err != nil || !slices.Equal(rereads, waiting) {
+			t.Errorf("%s: messages %v wait to be read again, %v; want %v", what, rereads, err, waiting)
+		}
+	}
+	assertSource("before the edit", "Anna", false)
+
+	if _, err := m.db.Writer.Exec("CREATE TRIGGER hold BEFORE INSERT ON reread BEGIN SELECT RAISE(ABORT, 'held'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.collector.Edit(ctx, id, EditInput{Name: new("Journal"), JournalMailbox: new(true)}); err == nil {
+		t.Error("Edit succeeded without its queue")
+	}
+	assertSource("after a failed edit", "Anna", false)
+	if _, err := m.db.Writer.Exec("DROP TRIGGER hold"); err != nil {
+		t.Fatal(err)
+	}
+
+	logins, before := double.Logins(), m.get(t, m.collector, id)
+	edited, err := m.collector.Edit(ctx, id, EditInput{JournalMailbox: new(true)})
+	if err != nil {
+		t.Fatalf("Edit: %v", err)
+	}
+	if !edited.JournalMailbox || edited.State != Waiting || !edited.NextSyncAt.Equal(*before.NextSyncAt) {
+		t.Errorf("Edit answered journal mailbox %t, %v until %v, want true, waiting until %v",
+			edited.JournalMailbox, edited.State, edited.NextSyncAt, before.NextSyncAt)
+	}
+	if n := double.Logins() - logins; n != 0 {
+		t.Errorf("%d LOGIN commands for the setting, want 0", n)
+	}
+	assertSource("after the edit", "Anna", true, collected[0])
+
+	if _, err := m.collector.Edit(ctx, id, EditInput{Name: new("Journal")}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	assertSource("after a rename", "Journal", true, collected[0])
+
+	if err := m.collector.Remove(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if journal, err := m.archive.JournalSources(ctx, []int64{id}); err != nil || !journal[id] {
+		t.Errorf("after the removal, JournalSources = %v, %v; want the source still marked", journal, err)
 	}
 }
 

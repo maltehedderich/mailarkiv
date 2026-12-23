@@ -12,15 +12,19 @@
   import { foldAddresses } from "#lib/message/view.js";
   import {
     archiveTimeReason,
+    ENVELOPE,
     PROBLEM_NAMES,
     problemPart,
+    RECIPIENT_TYPES,
+    REDIRECTIONS,
     STATES,
   } from "#lib/message/words.js";
 
   // The message's subject, header fields, date, and state. Every value from
   // the mail shows in full through UntrustedText, so nothing it holds can
   // pass for MailArkiv's own text. A long recipient field folds behind a
-  // button that shows the rest in place.
+  // button that shows the rest in place. A message from a journal report also
+  // shows the report's envelope, the only record of Bcc.
 
   let {
     content,
@@ -35,6 +39,7 @@
   } = $props();
 
   const parsed = $derived(content.parsed);
+  const journal = $derived(parsed?.journal ?? null);
   const archiveTime = $derived(parsed === null || content.dateReason !== null);
   const processing = $derived(STATES[content.processing]);
 
@@ -54,6 +59,20 @@
   /** Recipient fields showing every address. */
   let expanded = $state<Record<string, boolean>>({});
 </script>
+
+{#snippet foldButton(label: string, more: number)}
+  {@const open = expanded[label] === true}
+  {#if more > 0}
+    <button
+      class="button ghost more"
+      type="button"
+      aria-expanded={open}
+      onclick={() => (expanded[label] = !open)}
+    >
+      {open ? "Show fewer" : `Show ${formatCount(more)} more`}
+    </button>
+  {/if}
+{/snippet}
 
 <div class="header">
   <h2 class="subject" id={subjectId} tabindex="-1">
@@ -86,11 +105,14 @@
     {/if}
   </h2>
 
+  {#if journal !== null}<p class="journal">{ENVELOPE.what}</p>{/if}
+
   <Facts fit>
     {#each fields as [label, list] (label)}
-      {@const open = expanded[label] === true}
       {@const fold =
-        label === "From" ? { shown: list, more: 0 } : foldAddresses(list, open)}
+        label === "From"
+          ? { shown: list, more: 0 }
+          : foldAddresses(list, expanded[label] === true)}
       <div>
         <dt>{label}</dt>
         <dd class="list">
@@ -99,19 +121,61 @@
           {:else}
             <span class="missing">(no sender)</span>
           {/each}
-          {#if fold.more > 0}
-            <button
-              class="button ghost more"
-              type="button"
-              aria-expanded={open}
-              onclick={() => (expanded[label] = !open)}
-            >
-              {open ? "Show fewer" : `Show ${formatCount(fold.more)} more`}
-            </button>
-          {/if}
+          {@render foldButton(label, fold.more)}
         </dd>
       </div>
     {/each}
+    {#if journal !== null}
+      {@const fold = foldAddresses(
+        journal.recipients,
+        expanded[ENVELOPE.recipients] === true,
+      )}
+      <div>
+        <dt>{ENVELOPE.sender}</dt>
+        <dd>
+          {#if journal.sender === null}
+            <span class="missing">{ENVELOPE.noSender}</span>
+          {:else}
+            <UntrustedText value={journal.sender} full />
+          {/if}
+        </dd>
+      </div>
+      {#if journal.onBehalfOf !== null}
+        <div>
+          <dt>{ENVELOPE.onBehalfOf}</dt>
+          <dd><UntrustedText value={journal.onBehalfOf} full /></dd>
+        </div>
+      {/if}
+      <div>
+        <dt>{ENVELOPE.recipients}</dt>
+        <dd class="list">
+          <ul class="recipients">
+            {#each fold.shown as recipient, index (index)}
+              <li>
+                <span class="type">{RECIPIENT_TYPES[recipient.type]}</span>
+                <span class="delivery">
+                  <span class="address">
+                    <UntrustedText value={recipient.address} full />
+                  </span>
+                  {#if recipient.redirection !== null}
+                    <span class="type">
+                      {REDIRECTIONS[recipient.redirection.kind]}
+                    </span>
+                    <span class="origin">
+                      <UntrustedText
+                        value={recipient.redirection.address}
+                        full
+                      />
+                    </span>
+                  {/if}
+                </span>
+              </li>
+            {/each}
+          </ul>
+          {@render foldButton(ENVELOPE.recipients, fold.more)}
+        </dd>
+      </div>
+    {/if}
     <div>
       <dt>Date</dt>
       <dd>
@@ -220,9 +284,52 @@
     font-weight: var(--weight-regular);
   }
 
+  .journal {
+    margin: 0;
+    color: var(--text-2);
+  }
+
   .list {
     display: grid;
     gap: var(--space-4);
+  }
+
+  /* Types in a column of their own, so the addresses start on one edge. */
+  .recipients {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-4) var(--space-12);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .recipients li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  .type {
+    color: var(--text-3);
+  }
+
+  .delivery {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-6);
+    min-width: 0;
+  }
+
+  /* An address can hold any words, "expanded from" included, so weight and
+     colour, which it can't fake, mark where each one ends. */
+  .address {
+    color: var(--text-1);
+    font-weight: var(--weight-medium);
+  }
+
+  .origin {
+    color: var(--text-2);
   }
 
   /* Its label starts on the addresses' edge. */

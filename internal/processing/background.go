@@ -22,17 +22,17 @@ const retryWait = time.Second
 // a signal here.
 const pollInterval = 5 * time.Second
 
-// Processor reads new captures first, then checks older MIME warnings.
+// Processor reads new captures first, then messages waiting to be read again.
 type Processor struct {
 	archive   *archive.Archive
 	pool      *Pool
 	logger    *slog.Logger
 	processed chan struct{}
-	// skipped holds messages with unavailable originals or failed rechecks, so each
-	// records its failure event once. A restore in this process clears it,
-	// and so does a restart. A restore by another process sends no signal
-	// here, so its message waits for the restart. Only Run's goroutine
-	// touches it.
+	// skipped holds messages with unavailable originals, and rereads whose
+	// worker stopped, so each records its failure event once. A restore in
+	// this process clears it, and so does a restart. A restore by another
+	// process sends no signal here, so its message waits for the restart.
+	// Only Run's goroutine touches it.
 	skipped map[int64]bool
 }
 
@@ -95,7 +95,7 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, id := range retries {
-		answer, first, err := p.readOriginal(ctx, id, false)
+		answer, first, trusted, err := p.readTrusted(ctx, id)
 		if err != nil {
 			if ctx.Err() != nil {
 				return 0, ctx.Err()
@@ -109,7 +109,9 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		if err := p.archive.RecordRetry(ctx, id, resultOf(answer.Message, first)); err != nil {
+		result := resultOf(answer.Message, first)
+		result.Trusted = trusted
+		if err := p.archive.RecordRetry(ctx, id, result); err != nil {
 			return 0, err
 		}
 		delete(p.skipped, id)
@@ -122,23 +124,23 @@ func (p *Processor) runOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	recheck := len(ids) == 0
-	if recheck {
-		ids, err = p.archive.MIMERechecks(ctx, batchSize, p.skipped)
+	reread := len(ids) == 0
+	if reread {
+		ids, err = p.archive.Rereads(ctx, batchSize, p.skipped)
 		if err != nil {
 			return 0, err
 		}
 	}
 	for _, id := range ids {
-		if err := p.process(ctx, id, recheck); err != nil {
+		if err := p.process(ctx, id, reread); err != nil {
 			return 0, err
 		}
 	}
 	return len(ids) + len(retries) + cleaned, cleanupErr
 }
 
-func (p *Processor) process(ctx context.Context, id int64, recheck bool) error {
-	answer, firstArchivedAt, err := p.readOriginal(ctx, id, false)
+func (p *Processor) process(ctx context.Context, id int64, reread bool) error {
+	answer, firstArchivedAt, trusted, err := p.readTrusted(ctx, id)
 	// A message deleted since it was listed has nothing left to process.
 	if errors.Is(err, archive.ErrNotFound) {
 		return nil
@@ -150,19 +152,25 @@ func (p *Processor) process(ctx context.Context, id int64, recheck bool) error {
 	}
 	var result archive.ProcessingResult
 	if stopped, ok := errors.AsType[*WorkerStoppedError](err); ok {
+		// The message has a result, and no answer came to replace it. An
+		// answer always replaces it, even one that the message can't be read:
+		// the parser would give the same one again after every start.
+		if reread {
+			p.skipped[id] = true
+			p.logger.Warn("reread skipped", "message_id", id, "category", "worker")
+			return nil
+		}
 		result = stoppedResult(stopped, firstArchivedAt)
 	} else if err != nil {
 		return err
 	} else {
 		result = resultOf(answer.Message, firstArchivedAt)
 	}
-	if recheck {
-		if result.State == archive.Unreadable {
-			p.skipped[id] = true
-			p.logger.Warn("MIME recheck skipped", "message_id", id, "category", "unreadable")
-			return nil
-		}
-		err = p.archive.RecordMIMERecheck(ctx, id, result.Problems, *result.Summary)
+	// A message whose trust changed while it was read stays queued, and the
+	// next pass reads it again.
+	result.Trusted = trusted
+	if reread {
+		err = p.archive.RecordReread(ctx, id, result)
 	} else {
 		_, err = p.archive.RecordProcessed(ctx, id, result)
 	}
@@ -231,6 +239,7 @@ func resultOf(m mailparse.Message, firstArchivedAt time.Time) archive.Processing
 			DateHeader:     s.DateHeader,
 			DateReason:     nonEmpty(string(reason)),
 			HasAttachments: s.HasAttachments,
+			Unwrapped:      m.Envelope != nil,
 		},
 		Problems: problems,
 	}

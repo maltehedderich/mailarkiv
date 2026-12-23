@@ -42,6 +42,9 @@ type Original struct {
 	// FirstArchivedAt is the time of the message's first entry, which
 	// processing's list date rule needs.
 	FirstArchivedAt time.Time
+	// Unwrapped is the recorded result's Summary.Unwrapped, and false for a
+	// message without a summary. The bytes are the report either way.
+	Unwrapped bool
 }
 
 // OpenVerified opens a message's stored original, hashes all of it, and
@@ -52,8 +55,11 @@ type Original struct {
 func (a *Archive) OpenVerified(ctx context.Context, id int64) (Original, error) {
 	var contentHash string
 	var size, firstArchived int64
-	err := a.db.Reader.QueryRowContext(ctx, "SELECT content_hash, size, first_archived_at FROM message WHERE id = ?", id).
-		Scan(&contentHash, &size, &firstArchived)
+	var unwrapped bool
+	err := a.db.Reader.QueryRowContext(ctx, `
+SELECT m.content_hash, m.size, m.first_archived_at, COALESCE(s.unwrapped, 0)
+FROM message m LEFT JOIN message_summary s ON s.message_id = m.id
+WHERE m.id = ?`, id).Scan(&contentHash, &size, &firstArchived, &unwrapped)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Original{}, ErrNotFound
 	}
@@ -67,7 +73,7 @@ func (a *Archive) OpenVerified(ctx context.Context, id int64) (Original, error) 
 	case err == nil:
 		return Original{
 			File: file, MessageID: id, ContentHash: contentHash, Size: checked.size, CRC32: checked.crc32,
-			FirstArchivedAt: capturedAt,
+			FirstArchivedAt: capturedAt, Unwrapped: unwrapped,
 		}, nil
 	case errors.Is(err, fs.ErrNotExist):
 		a.recordFailedRead(opstatus.StoredOriginalMissing, id, contentHash, size, capturedAt)

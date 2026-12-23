@@ -106,15 +106,17 @@ func enmimeErrorNames(t *testing.T) []string {
 
 func TestKindWords(t *testing.T) {
 	words := map[Kind]string{
-		UnknownCharset:     "unknown_charset",
-		InvalidEncoding:    "invalid_encoding",
-		MalformedHeader:    "malformed_header",
-		MalformedStructure: "malformed_structure",
-		CutShort:           "cut_short",
-		TooManyParts:       "too_many_parts",
-		NestedTooDeeply:    "nested_too_deeply",
-		BodyCut:            "body_cut",
-		TookTooLong:        "took_too_long",
+		UnknownCharset:         "unknown_charset",
+		InvalidEncoding:        "invalid_encoding",
+		MalformedHeader:        "malformed_header",
+		MalformedStructure:     "malformed_structure",
+		CutShort:               "cut_short",
+		TooManyParts:           "too_many_parts",
+		NestedTooDeeply:        "nested_too_deeply",
+		BodyCut:                "body_cut",
+		TookTooLong:            "took_too_long",
+		MalformedJournalReport: "malformed_journal_report",
+		UnknownEnvelopeLine:    "unknown_envelope_line",
 	}
 	for kind, want := range words {
 		if string(kind) != want {
@@ -142,7 +144,8 @@ func TestProblems(t *testing.T) {
 			"!!!!@@@@ not base64 ####",
 			"--b--",
 			"",
-		))
+		), false)
+
 		// enmime reports several Malformed Base64 errors for this part. One
 		// problem per kind and part remains, without enmime's detail text.
 		want := []Problem{{Position: "2", DeclaredType: "application/pdf", Kind: InvalidEncoding}}
@@ -155,7 +158,7 @@ func TestProblems(t *testing.T) {
 	})
 
 	t.Run("a header enmime can't read", func(t *testing.T) {
-		got := Read(crlf("This line is not a header", "From: anna@example.test", "", "Body"))
+		got := Read(crlf("This line is not a header", "From: anna@example.test", "", "Body"), false)
 		want := Message{Unreadable: true, Problems: []Problem{{Position: "", Kind: MalformedHeader}}}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("Read gave %s, want %s", describe(got), describe(want))
@@ -163,7 +166,7 @@ func TestProblems(t *testing.T) {
 	})
 
 	t.Run("From isn't an address list", func(t *testing.T) {
-		got := Read(crlf("From: =?UTF-8?Q?J=C3=BCrgen_vom_Empfang?=", "Subject: Hallo", "", "Body"))
+		got := Read(crlf("From: =?UTF-8?Q?J=C3=BCrgen_vom_Empfang?=", "Subject: Hallo", "", "Body"), false)
 		if got.From != nil || got.FromText == nil || *got.FromText != "Jürgen vom Empfang" {
 			t.Errorf("From %s and FromText %s, want no addresses and the decoded text",
 				describe(got.From), describe(got.FromText))
@@ -179,7 +182,7 @@ func TestProblems(t *testing.T) {
 	})
 
 	t.Run("an unknown character set", func(t *testing.T) {
-		got := Read(crlf("From: anna@example.test", "Content-Type: text/plain; charset=x-unknown", "", "K\xf6ln"))
+		got := Read(crlf("From: anna@example.test", "Content-Type: text/plain; charset=x-unknown", "", "K\xf6ln"), false)
 		if got.Plain == nil || got.Plain.Content != "K�ln" {
 			t.Errorf("plain body %s, want a replacement character", describe(got.Plain))
 		}
@@ -199,7 +202,8 @@ func TestProblems(t *testing.T) {
 			"Content-Type: text/plain",
 			"",
 			"Never closed",
-		))
+		), false)
+
 		want := []Problem{{Position: "", DeclaredType: "multipart/mixed", Kind: CutShort}}
 		if !reflect.DeepEqual(got.Problems, want) {
 			t.Errorf("problems %s, want %s", describe(got.Problems), describe(want))
@@ -222,7 +226,8 @@ func TestProblems(t *testing.T) {
 			"Text",
 			"--b--",
 			"",
-		))
+		), false)
+
 		want := []Problem{{Position: "1", DeclaredType: "multipart/mixed", Kind: MalformedStructure}}
 		if !reflect.DeepEqual(got.Problems, want) {
 			t.Errorf("problems %s, want %s", describe(got.Problems), describe(want))
@@ -239,7 +244,8 @@ func TestProblems(t *testing.T) {
 			"No header",
 			"--b--",
 			"",
-		))
+		), false)
+
 		want := []Problem{{Position: "1", Kind: MalformedHeader}}
 		if !reflect.DeepEqual(got.Problems, want) {
 			t.Errorf("problems %s, want %s", describe(got.Problems), describe(want))
@@ -249,7 +255,7 @@ func TestProblems(t *testing.T) {
 	t.Run("a body over the size limit", func(t *testing.T) {
 		// 1,999,998 bytes, then a 3-byte character that ends at 2,000,001.
 		body := strings.Repeat("a", 1_999_998) + "€"
-		got := Read(crlf("From: anna@example.test", "Content-Type: text/plain; charset=utf-8", "", body))
+		got := Read(crlf("From: anna@example.test", "Content-Type: text/plain; charset=utf-8", "", body), false)
 		if got.Plain == nil {
 			t.Fatal("no plain body")
 		}
@@ -264,7 +270,7 @@ func TestProblems(t *testing.T) {
 
 	t.Run("a body at the size limit", func(t *testing.T) {
 		body := strings.Repeat("a", 1_999_997) + "€"
-		got := Read(crlf("From: anna@example.test", "Content-Type: text/plain; charset=utf-8", "", body))
+		got := Read(crlf("From: anna@example.test", "Content-Type: text/plain; charset=utf-8", "", body), false)
 		if got.Plain == nil || len(got.Plain.Content) != 2_000_000 || got.Problems != nil {
 			t.Errorf("a body of exactly 2,000,000 bytes changed, with problems %s", describe(got.Problems))
 		}
@@ -277,7 +283,7 @@ func TestFromDomainWhitespace(t *testing.T) {
 		"Anna Schmidt <anna@example.test >",
 		"=?UTF-8?Q?Anna_Schmidt?= <anna@example.test \t >",
 	} {
-		got := Read(crlf("From: "+from, "", "Body"))
+		got := Read(crlf("From: "+from, "", "Body"), false)
 		want := []Address{{Name: "Anna Schmidt", Address: "anna@example.test"}}
 		if !reflect.DeepEqual(got.From, want) || got.FromText != nil || len(got.Problems) != 0 {
 			t.Errorf("%q gave %s", from, describe(got))
@@ -294,13 +300,13 @@ func TestFromDomainWhitespace(t *testing.T) {
 		`"Bob <bob@example.test>" <anna@example.test >`,
 		`"bob@example.test" <@example.test >`,
 	} {
-		got := Read(crlf("From: "+from, "", "Body"))
+		got := Read(crlf("From: "+from, "", "Body"), false)
 		if got.From != nil || got.FromText == nil || !reflect.DeepEqual(got.Problems, []Problem{{Kind: MalformedHeader}}) {
 			t.Errorf("%q gave %s", from, describe(got))
 		}
 	}
 	const to = "Anna <anna@example.test >"
-	if got := Read(crlf("To: "+to, "", "Body")); !reflect.DeepEqual(got.To, []Address{{Name: to}}) {
+	if got := Read(crlf("To: "+to, "", "Body"), false); !reflect.DeepEqual(got.To, []Address{{Name: to}}) {
 		t.Errorf("recipients %s", describe(got.To))
 	}
 }

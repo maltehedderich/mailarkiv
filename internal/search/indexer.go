@@ -208,7 +208,7 @@ func (m *Module) indexUntilFailure(ctx context.Context, s *session, wait *backof
 				wait.reset()
 				continue
 			}
-			updates, err := m.config.Archive.MIMEIndexUpdates(ctx, m.batchMessages)
+			updates, err := m.config.Archive.IndexUpdates(ctx, m.batchMessages)
 			if err != nil {
 				return err
 			}
@@ -416,16 +416,24 @@ func (m *Module) nextBatch(ctx context.Context, sent int64) (*batch, error) {
 
 // A crash can leave committed documents beyond the saved cursor. Remove
 // unreadable IDs even there, since normal indexing skips them on replay.
-func (m *Module) refreshDocuments(ctx context.Context, s *session, feeds []*feed, updates []archive.ProcessedMessage) error {
-	slices.SortFunc(updates, func(a, b archive.ProcessedMessage) int { return cmp.Compare(a.Seq, b.Seq) })
-	b, err := m.encodeBatch(ctx, updates)
+func (m *Module) refreshDocuments(ctx context.Context, s *session, feeds []*feed, updates []archive.IndexUpdate) error {
+	slices.SortFunc(updates, func(a, b archive.IndexUpdate) int { return cmp.Compare(a.Message.Seq, b.Message.Seq) })
+	var messages []archive.ProcessedMessage
+	var updateIDs []int64
+	for _, update := range updates {
+		messages = append(messages, update.Message)
+		updateIDs = append(updateIDs, update.ID)
+	}
+	b, err := m.encodeBatch(ctx, messages)
 	if err != nil {
 		return err
 	}
+	// The batch bounds can leave the last messages for the next batch.
+	messages, updateIDs = messages[:len(b.messages)], updateIDs[:len(b.messages)]
 	for _, f := range feeds {
 		correction := batch{commit: true}
 		readable := 0
-		for _, message := range updates[:len(b.messages)] {
+		for _, message := range messages {
 			if message.State == archive.Unreadable {
 				correction.remove = append(correction.remove, message.ID)
 			} else if message.Seq <= f.sent {
@@ -448,7 +456,7 @@ func (m *Module) refreshDocuments(ctx context.Context, s *session, feeds []*feed
 		}
 		m.maybeMaintain(ctx, s, f)
 	}
-	return m.config.Archive.FinishMIMEIndexUpdates(ctx, b.messages)
+	return m.config.Archive.FinishIndexUpdates(ctx, updateIDs)
 }
 
 func (m *Module) encodeBatch(ctx context.Context, processed []archive.ProcessedMessage) (*batch, error) {
@@ -519,10 +527,12 @@ func (m *Module) document(ctx context.Context, message archive.ProcessedMessage)
 		FirstArchivedAt: message.FirstArchivedAt.UnixMilli(),
 	}
 	summary := message.Summary
+	unwrapped := false
 	if summary != nil {
 		d.HasAttachments = summary.HasAttachments
+		unwrapped = summary.Unwrapped
 	}
-	content, err := m.config.Processor.Read(ctx, message.ID, true)
+	content, err := m.config.Processor.Read(ctx, message.ID, true, unwrapped)
 	_, workerStopped := errors.AsType[*processing.WorkerStoppedError](err)
 	switch {
 	case err == nil:

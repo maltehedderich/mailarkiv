@@ -12,6 +12,7 @@ import {
   DEFAULT_PORTS,
   firstChoice,
   isValidName,
+  journalMailboxChange,
   listsFoldersOnOpen,
   parsePort,
   portAfterSwitch,
@@ -179,6 +180,17 @@ describe("chosenNames", () => {
         { name: "Archiv", messages: 1, chosen: true },
       ]),
     ).toEqual(["INBOX", "Archiv"]);
+  });
+});
+
+describe("journalMailboxChange", () => {
+  test.each([
+    [false, true, { journalMailbox: true }],
+    [true, false, { journalMailbox: false }],
+    [false, false, {}],
+    [true, true, {}],
+  ])("from %j to %j sends %j", (before, now, want) => {
+    expect(journalMailboxChange(before, now)).toEqual(want);
   });
 });
 

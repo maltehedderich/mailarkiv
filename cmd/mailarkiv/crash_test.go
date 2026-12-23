@@ -987,6 +987,132 @@ func TestIndexCrashMatrix(t *testing.T) {
 	}
 }
 
+// changeCatalog runs statements on the catalog, while no server runs.
+func changeCatalog(t *testing.T, dataDir string, statements ...string) {
+	t.Helper()
+	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, statement := range statements {
+		if _, err := db.Writer.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+}
+
+// rereadProgress returns the messages whose result is a journaled message's
+// and those waiting to be read again, while no server runs.
+func rereadProgress(t *testing.T, dataDir string) (done, waiting []int64) {
+	t.Helper()
+	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for query, into := range map[string]*[]int64{
+		"SELECT message_id FROM message_summary WHERE unwrapped = 1 ORDER BY message_id": &done,
+		"SELECT message_id FROM reread ORDER BY message_id":                              &waiting,
+	} {
+		rows, err := db.Reader.Query(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			*into = append(*into, id)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return done, waiting
+}
+
+// After an upgrade, imported reports wait to be read again. A crash right
+// after the first one is recorded loses none of the others and doesn't queue
+// the first again. The next start finishes them, in the list and in search.
+func TestRereadCrash(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	report, err := os.ReadFile(filepath.Join("..", "..", "internal", "mailparse", "testdata", "journal", "exchange.eml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reports [][]byte
+	for n := range 3 {
+		reports = append(reports, bytes.Replace(report, []byte("<report-exchange@"), fmt.Appendf(nil, "<report-%d@", n), 1))
+	}
+	ids := captureUnprocessed(t, dataDir, reports...)
+	processWithoutIndexing(t, dataDir)
+
+	// What an earlier version stored and indexed: the reports as received.
+	changeCatalog(t, dataDir,
+		fmt.Sprintf("UPDATE message SET list_date = %d", time.Date(2026, 11, 11, 8, 5, 0, 0, time.UTC).UnixMilli()),
+		`UPDATE message_summary SET sender_name = 'Journal', sender_address = 'journaling@example.test',
+			subject = 'Journalbericht Exchange', date_header = 'Wed, 11 Nov 2026 08:05:00 +0000', unwrapped = 0`)
+	earlier := startServer(t, dataDir)
+	token := signInOverHTTP(t, earlier.baseURL, adminAddress)
+	earlier.waitForAllIndexed(token, "Journalbericht", len(ids))
+	earlier.waitForAllIndexed(token, "Kranbahn", 0)
+	stopServer(t, earlier)
+	changeCatalog(t, dataDir, "INSERT INTO reread (message_id) SELECT id FROM message")
+
+	runFaultsUntilKilled(t, dataDir, "after-processing-commit=kill")
+
+	// Newest first, so the last import is done.
+	done, waiting := rereadProgress(t, dataDir)
+	if !slices.Equal(done, ids[2:]) || !slices.Equal(waiting, ids[:2]) {
+		t.Fatalf("after the crash %v are read again and %v wait, want %v and %v", done, waiting, ids[2:], ids[:2])
+	}
+
+	server := restart(t, dataDir)
+	token = signInOverHTTP(t, server.baseURL, adminAddress)
+	deadline := time.Now().Add(processTimeout)
+	for last := len(waiting); ; {
+		status := server.status(token)
+		assertNoProblems(t, status)
+		left := status.Processing.Rereads
+		if left > last {
+			t.Fatalf("Status counts %d messages to read again after it counted %d", left, last)
+		}
+		if left == 0 {
+			break
+		}
+		last = left
+		if time.Now().After(deadline) {
+			t.Fatalf("%d messages still wait to be read again after %s", left, processTimeout)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, total := server.messages(token); total != len(ids) {
+		t.Errorf("the list holds %d messages, want %d", total, len(ids))
+	}
+	for _, id := range ids {
+		response, body := server.request(http.MethodGet, fmt.Sprintf("/api/messages/%d/content", id), "", token)
+		var content struct {
+			Processing string          `json:"processing"`
+			Subject    string          `json:"subject"`
+			Journal    json.RawMessage `json:"journal"`
+		}
+		if err := json.Unmarshal([]byte(body), &content); err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("the content of message %d = %d %s, want 200", id, response.StatusCode, body)
+		}
+		if content.Processing != "processed" || content.Subject != "Angebot Werkhalle" || string(content.Journal) == "null" {
+			t.Errorf("message %d shows as %s, want its journaled message", id, body)
+		}
+	}
+	server.waitForAllIndexed(token, "Kranbahn", len(ids))
+	server.waitForAllIndexed(token, "Journalbericht", 0)
+	stopServer(t, server)
+}
+
 // deletionItem is a deletion's durable record: its stage, its outcome, and
 // whether it still holds the original's hash.
 type deletionItem struct {

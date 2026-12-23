@@ -2,7 +2,7 @@
 
 This guide is for the person who runs MailArkiv on a server. It covers running the container image, installing a release without containers, building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
 
-MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers. It backs the archive up to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request. SMTP journaling and journal reports are not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. It shows a trusted [journal report](#journal-reports) as the message inside it. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers, and journal reports with synthetic ones in [Microsoft's format](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d), not with real ones from Exchange. It backs the archive up to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request. SMTP journaling is not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
 
 ## What you need
 
@@ -215,6 +215,8 @@ You can also pass the key file path in `MAILARKIV_KEY_FILE` instead of `--key-fi
 
 Open **Sources → Add a source**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
 
+Check **Journal mailbox** only for a mailbox that receives nothing but [journal reports](#journal-reports) from your own mail server. See [Collecting from a journal mailbox](#collecting-from-a-journal-mailbox).
+
 Without `--key-file` or `MAILARKIV_KEY_FILE`, as after [taking the key out of the service](#changing-the-service), Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
 
 If the key is lost, every source's IMAP password must be saved again. To replace it, stop the server, create a key at a new path outside the data directory, and start with that path. Each source shows **Needs attention** until you save its password again. Archived messages remain available. There is no command to re-encrypt saved passwords under a new key.
@@ -416,9 +418,61 @@ MailArkiv ignores empty MIME parts with no headers. It also accepts a redundant 
 
 MailArkiv also recognizes a single sender such as `Anna Schmidt <anna@example.test >` with spaces or tabs before the closing `>`. You can search for the full address or its domain in **From**. A missing mailbox name before `@` still raises a warning.
 
-When the catalog upgrades to version 5, MailArkiv queues older messages with potentially affected warnings. After new captures, the server rechecks them in the background. Old warnings stay visible until the check succeeds. If MailArkiv recovers a sender address or the attachment mark changes, search catches up automatically. You don't need to reimport mail or rebuild search. If an original is unavailable or the worker cannot read it, the old result stays in place. The server retries on restart or when it detects a restored original.
-
 Processing never changes, moves, or deletes an original or a history entry, and it never delays or refuses a capture.
+
+### Journal reports
+
+Exchange Server, Exchange Online, and AWS WorkMail send a journal report for each message they journal: a text that lists the sender and recipients, the envelope, with the message attached. MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
+
+This happens only for a message MailArkiv trusts, which has at least one of these in its history:
+
+- An import, from the browser or from [the import command](#importing-an-archive-file). You choose what to import, so imports are trusted whole. If someone sent a made-up report to a mailbox and you import an export of that mailbox, MailArkiv shows the message inside the made-up report.
+- A collection from a source marked as a [journal mailbox](#collecting-from-a-journal-mailbox).
+
+Anyone can send a made-up report to an ordinary mailbox, so a report collected only from there shows as received, with the message inside it as an attachment. [ADR 0019](adr/0019-journal-report-trust.md) gives the reasons.
+
+When a processed message becomes trusted, or stops being trusted, MailArkiv reads it again in the background. Reports imported with an earlier version are [read again](#reading-messages-again-after-an-upgrade) after the upgrade.
+
+Two problems put a trusted report on **Processing problems**:
+
+| Problem                              | Cause                                                                                                                                                                                                                                | What shows              |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| Malformed journal report             | The report has no attached message, more than one, or one that is empty or whose header can't be read. Or it has no envelope text, or one without a `Sender` line or any recipient. Or it passes the limit on parts or nesting depth | The report, as received |
+| Unknown line in the journal envelope | The envelope has a line MailArkiv doesn't know, a second `Sender` or `On-Behalf-Of` line, or a recipient line without an address. The rest of the envelope is read                                                                   | The attached message    |
+
+The limits on parts, nesting depth, and body size [below](#parse-workers) apply to the report and to the attached message separately. The time limit covers both together. Only the first 2,000,000 bytes of the envelope are read. A report attached to a report isn't opened. It shows as the message it is.
+
+### Collecting from a journal mailbox
+
+To archive every message as your mail server handles it, have the server send its journal reports to a mailbox of their own. Add that mailbox as a source and check **Journal mailbox**. MailArkiv then shows the message inside each report it collects there.
+
+The setting covers every folder of the source, and MailArkiv can't tell a made-up report from a real one. Anyone who can send to a marked mailbox can put a message in the archive with a sender, date, and recipients they made up. Before you check the box:
+
+- **Use the mailbox for nothing else.** Don't mark a mailbox that people also write to.
+- **Restrict who can send to it.** Let the receiving mail server accept mail for the address only from the system that sends the reports, and refuse everyone else. For a journaling mailbox on Exchange Server, [Microsoft recommends](https://learn.microsoft.com/en-us/exchange/policy-and-compliance/journaling/journaling) accepting messages only from the Microsoft Exchange recipient, which you set in the Exchange Management Shell:
+
+  ```powershell
+  Set-Mailbox "Journaling Mailbox" -AcceptMessagesOnlyFromSendersOrMembers "Microsoft Exchange" -RequireSenderAuthenticationEnabled $true
+  ```
+
+- **Keep the address private.** This doesn't replace the restriction, because an address can leak or be guessed.
+
+You can change the setting later with **Edit** on the source's page. MailArkiv then reads the source's processed messages again from their stored originals, in the background and without a new sync. Until its turn comes, a message keeps its earlier result. **Waiting to be read again** on the status screen counts the messages left. A message that is trusted for another reason, such as an import, isn't affected. Removing the source keeps its setting, so its messages keep showing as they do.
+
+### Reading messages again after an upgrade
+
+When a new version reads some mail differently, the server reads the affected messages again from their stored originals. You don't need to import or collect them again, or rebuild search.
+
+| Catalog upgrade | Messages read again                                                                                                                                  |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| To version 7    | Every imported message with an attachment, because it could be a [journal report](#journal-reports)                                                  |
+| To version 5    | Messages with a warning about their structure, about a part's header, or about a sender without an address. MailArkiv no longer raises some of these |
+
+This runs in the background, after new captures and newest message first, and continues after a restart. Until its turn comes, a message keeps its earlier result. The new result then replaces all of it at once, and search follows.
+
+On the status screen, **Waiting to be read again** counts the messages left. They don't add to the problem count. The count can stop above 0. When a stored original is missing or damaged, or a worker stops on the message, the earlier result stays and the message keeps waiting. It's tried again at the next start, and after a browser import restores an original. The log names each such message in a `processing skipped` or `reread skipped` line.
+
+A message with a journal report's header but no attachment at all isn't read again. It already shows as received, but it doesn't appear on **Processing problems** as it would if you imported it now.
 
 ### Retry processing or permanently delete messages
 
@@ -463,12 +517,20 @@ In From and To:
 - A domain, such as `example.com` or `@example.com`, finds every address at that domain. It doesn't find `mail.example.com` or `attacker-example.com`.
 - Anything else matches as words in that field.
 
+For a [journal report](#journal-reports) shown as the message inside it, the envelope's addresses count beside the message's own header:
+
+- **To** and **Words** match every envelope recipient, Bcc included, and the list or mailbox an address was expanded or forwarded from.
+- **From** and **Words** match the envelope sender and the on-behalf-of address.
+- An envelope value that isn't an email address, such as an X.500 name, matches as words.
+
+A report that shows as received has no envelope addresses in From or To. Its envelope is body text, so Words finds it there.
+
 Each message has a list date. It's the date in the Date header, unless that header is missing, can't be read, or is more than 24 hours after MailArkiv first archived the message. Then it's the first archive time, and the row marks it as the archive time. The list and the results are in list date order, newest first. The date range includes its first and last day, in the browser's time zone. Has attachments ignores embedded images such as signature logos.
 
 What search covers:
 
 - **Covered:** subject, sender, recipients, the first 2,000,000 bytes of each text and HTML body, and attachment names.
-- **Not covered:** attachment contents and the contents of attached messages. Messages that Couldn't be read match nothing; **Processing problems** lists them.
+- **Not covered:** attachment contents and the contents of attached messages. The one exception is the message in a [journal report](#journal-reports) that MailArkiv shows in the report's place. Messages that Couldn't be read match nothing; **Processing problems** lists them.
 
 Limits:
 
@@ -500,6 +562,16 @@ While the HTML shows, **Why don't links open?** beside the HTML and Plain text s
 The offer comes from scanning `img`, `srcset`, `background`, and CSS `url(` references. A reference the scan misses still can't load, but the message may then show no offer.
 
 Each attachment shows its name, type, size, and whether its encoding is damaged. **Save** always downloads the decoded bytes. The browser never displays an attachment, even when someone opens its address directly. The saved name drops control characters, bidirectional characters, `/`, and `\`. It's `attachment-<position>` when the part has no name, and an attached message gets `.eml`. A damaged attachment saves the bytes that could be decoded. MailArkiv doesn't read attachment contents.
+
+For a [journal report](#journal-reports) shown as the message inside it, the original to download is the report, byte for byte as it was archived. The page says so, and shows the report's envelope below the message's own From, To, Cc, and Bcc:
+
+| Fact                | What it is                                                                                                                                                                                                                                     |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Envelope sender     | The report's `Sender` line, or "(no sender)" when it's empty, as for a system message                                                                                                                                                          |
+| On behalf of        | The report's `On-Behalf-Of` line, when it has an address                                                                                                                                                                                       |
+| Envelope recipients | Every address the message was delivered to, each as To, Cc, Bcc, or Type unknown when the mail server couldn't tell. "expanded from" names the distribution list the sender wrote, and "forwarded from" the mailbox that forwarded the message |
+
+The envelope sender isn't necessarily the SMTP sender. The mail server fills it in, and a real AWS WorkMail report gave the address in the From header there, not the one in Return-Path. Values show as the report gives them, without angle brackets.
 
 ## Exports
 
@@ -541,7 +613,7 @@ manifest.json             always last
 ```
 
 - The list's order is newest first by list date, then first archive time, then MailArkiv message ID.
-- `<sha256>` is the original's SHA-256 in lowercase hex, which is also its content hash in MailArkiv. A message appears at most once. Each `.eml` file holds the stored original's bytes, unchanged.
+- `<sha256>` is the original's SHA-256 in lowercase hex, which is also its content hash in MailArkiv. A message appears at most once. Each `.eml` file holds the stored original's bytes, unchanged. For a [journal report](#journal-reports), that is the report, not the message shown in its place.
 - Entries are stored without compression, have ASCII names, and carry no Unix permissions. There are no directory entries. Each entry's modified time is the export's start time in UTC, so some tools show it shifted by your time zone.
 - A file over 4 GiB uses ZIP64. `unzip` and `bsdtar` on Linux open a 4.5 GB export. Windows 11's Extract All and macOS's Archive Utility haven't been tested with one.
 
@@ -1126,7 +1198,7 @@ Its **Search** section shows:
 - How many messages wait to be indexed, and how many times the search process restarted since the server started.
 - **Rebuild index**, unless search is Unavailable, a rebuild is running, or the first index is still being built.
 
-Its **Processing** section counts messages Not processed yet and Processed with problems. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
+Its **Processing** section counts messages Not processed yet, Processed with problems, and [Waiting to be read again](#reading-messages-again-after-an-upgrade). A message that waits also counts by its earlier result. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
 
 The problem count adds each failure, each missing, damaged, or unreferenced original, a damaged catalog, and each source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. A message whose original is missing or damaged counts once, however often that was noticed. Above 999, the count beside Status reads `999+`, and the status screen has the exact totals. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
 
@@ -1180,6 +1252,7 @@ Other lines about search and processing:
 | WARN    | `search process output ignored` | `lines`                                   | It wrote other lines to its standard error, which aren't logged         |
 | ERROR   | `processing_worker_stopped`     | `message_id`, `exit`                      | A parse worker died or passed 60 seconds                                |
 | WARN    | `processing skipped`            | `message_id`, `category`                  | A stored original was missing or damaged. Its failure is logged as well |
+| WARN    | `reread skipped`                | `message_id`, `category`                  | A worker stopped on a message read again. Its earlier result stays      |
 
 Neither the log nor the status screen contains subjects, mail addresses, names, message text, attachment or file names, search words or filters, passwords, session tokens, or account addresses. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Sign-in attempts and successful requests aren't logged.
 
@@ -1238,8 +1311,8 @@ Safari may refuse the session cookie over plain HTTP on `localhost`. If signing 
 - **No splitting of mbox files.** An mbox file is stored as one message.
 - **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
 - **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.
-- **No search of attachment contents** or of attached messages' contents.
-- **No general reprocessing.** The one-time MIME check applies only to messages selected during the version 5 catalog upgrade.
+- **No search of attachment contents** or of attached messages' contents, except the message inside a trusted [journal report](#journal-reports).
+- **No way to read the whole archive again.** MailArkiv reads a message again only [after an upgrade](#reading-messages-again-after-an-upgrade) that affects it, when it [becomes trusted or stops being trusted](#journal-reports), or when you [retry it](#retry-processing-or-permanently-delete-messages) on Processing problems.
 - **No signed exports.** An export's manifest can't prove that nobody changed the file after it left MailArkiv. See [What an export guarantees](#what-an-export-guarantees).
 - **No check of who sent a message.** Rows show the From address, and it can be forged as easily as the name. MailArkiv doesn't read SPF, DKIM, or DMARC results.
 

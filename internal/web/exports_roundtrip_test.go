@@ -30,19 +30,24 @@ func TestExportRoundTrip(t *testing.T) {
 		admin := h.signIn(t, "admin@example.test")
 		inputs := map[string][]byte{}
 		var ids []int64
-		for _, sample := range roundTripSamples {
-			ids = append(ids, h.importMail(t, admin, sample.content, sample.name+".eml"))
+		for _, sample := range roundTripSamples(t) {
+			id := h.importMail(t, admin, sample.content, sample.name+".eml")
+			if sample.name == journalReport {
+				h.recordProcessed(t, id, unwrappedReport())
+			}
+			ids = append(ids, id)
 			inputs[testutil.SHA256Hex(sample.content)] = sample.content
 		}
 		large := sha256.New()
 		stored := importForRoundTrip(t, h, admin, io.TeeReader(newGenerated(maxImport), large), maxImport)
 		ids = append(ids, stored.Message.ID)
-		// The harness runs no processing, so every message but this one is
-		// Not processed yet. This one couldn't be read.
+		// The harness runs no processing, so every message but the journal
+		// report and this one is Not processed yet. This one couldn't be read.
 		h.recordProcessed(t, ids[0], unreadable())
 		_, list := h.do(t, http.MethodGet, "/api/messages", admin)
-		if strings.Count(list, `"processing":"unreadable"`) != 1 || strings.Count(list, `"processing":"not_processed"`) != len(ids)-1 {
-			t.Fatalf("GET /api/messages = %s, want one message unreadable and the rest not processed", list)
+		if strings.Count(list, `"processing":"unreadable"`) != 1 || strings.Count(list, `"processing":"processed"`) != 1 ||
+			strings.Count(list, `"processing":"not_processed"`) != len(ids)-2 {
+			t.Fatalf("GET /api/messages = %s, want one message unreadable, one processed, and the rest not processed", list)
 		}
 
 		assertExportRoundTrip(t, h, admin, ids, inputs, hex.EncodeToString(large.Sum(nil)))
@@ -51,7 +56,7 @@ func TestExportRoundTrip(t *testing.T) {
 	t.Run("collected", func(t *testing.T) {
 		double := newMailbox(t)
 		inputs := map[string][]byte{}
-		for _, sample := range roundTripSamples {
+		for _, sample := range roundTripSamples(t) {
 			// The in-memory server would rewrite some samples' headers.
 			if _, err := double.AddRawMessage("INBOX", sample.content, testNow); err != nil {
 				t.Fatal(err)

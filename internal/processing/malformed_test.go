@@ -48,11 +48,7 @@ func nestedMessage(levels int) []byte {
 
 func malformedFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	original, err := os.ReadFile(filepath.Join("..", "mailparse", "testdata", "malformed", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return original
+	return parserFixture(t, "malformed", name)
 }
 
 func typed(s string) *string { return &s }

@@ -17,9 +17,10 @@ import (
 // catalogState is what a refused or rolled-back operation must leave as it
 // was: the mail, its history and processing data, and the audit rows.
 type catalogState struct {
-	messages, observations, summaries, problems, rechecks int
-	operations, items                                     int
-	blobs                                                 []string
+	messages, observations, summaries, problems int
+	rereads, indexUpdates                       int
+	operations, items                           int
+	blobs                                       []string
 }
 
 func (f *fixture) catalogState(t *testing.T) catalogState {
@@ -29,7 +30,8 @@ func (f *fixture) catalogState(t *testing.T) catalogState {
 		observations: f.count(t, "SELECT COUNT(*) FROM source_observation"),
 		summaries:    f.count(t, "SELECT COUNT(*) FROM message_summary"),
 		problems:     f.count(t, "SELECT COUNT(*) FROM message_problem"),
-		rechecks:     f.count(t, "SELECT COUNT(*) FROM mime_recheck"),
+		rereads:      f.count(t, "SELECT COUNT(*) FROM reread"),
+		indexUpdates: f.count(t, "SELECT COUNT(*) FROM index_update"),
 		operations:   f.count(t, "SELECT COUNT(*) FROM problem_operation"),
 		items:        f.count(t, "SELECT COUNT(*) FROM problem_item"),
 		blobs:        files(t, filepath.Join(f.dataDir, "blobs")),
@@ -49,6 +51,35 @@ func (f *fixture) withAccounts(t *testing.T) {
 	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0),(2,'other@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// queue puts a message in both work queues.
+func (f *fixture) queue(t *testing.T, id int64) {
+	t.Helper()
+	for _, query := range []string{"INSERT INTO reread (message_id) VALUES (?)", "INSERT INTO index_update (message_id) VALUES (?)"} {
+		if _, err := f.db.Writer.Exec(query, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// updateIDs returns the IDs of the waiting search updates, which must be for
+// the messages in want.
+func (f *fixture) updateIDs(t *testing.T, want ...int64) []int64 {
+	t.Helper()
+	updates, err := f.archive.IndexUpdates(t.Context(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids, messages []int64
+	for _, update := range updates {
+		ids = append(ids, update.ID)
+		messages = append(messages, update.Message.ID)
+	}
+	if !slices.Equal(messages, want) {
+		t.Fatalf("search updates wait for messages %v, want %v", messages, want)
+	}
+	return ids
 }
 
 func (f *fixture) storeMail(t *testing.T, subject string) Message {
@@ -79,11 +110,11 @@ func TestRepairedSelection(t *testing.T) {
 	if err := f.archive.StartOperation(ctx, "repair-operation-key", 1, Retry, []int64{repaired.ID}); err != nil {
 		t.Fatal(err)
 	}
-	result := ProcessingResult{State: Processed, ListDate: testNow, Summary: &Summary{Subject: text("repaired")}}
+	result := ProcessingResult{Trusted: true, State: Processed, ListDate: testNow, Summary: &Summary{Subject: text("repaired")}}
 	if err := f.archive.RecordRetry(ctx, repaired.ID, result); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.archive.FinishMIMEIndexUpdates(ctx, []int64{repaired.ID}); err != nil {
+	if err := f.archive.FinishIndexUpdates(ctx, f.updateIDs(t, repaired.ID)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -142,7 +173,8 @@ func TestRepairedSelection(t *testing.T) {
 }
 
 // The message sheet deletes a message in every processing state, with its
-// history, processing data, and source counts, and leaves cleanup queued.
+// history, processing data, queued work, and source counts, and leaves
+// cleanup queued.
 func TestDeleteMessageInAnyState(t *testing.T) {
 	f := newFixture(t)
 	f.withAccounts(t)
@@ -156,6 +188,9 @@ func TestDeleteMessageInAnyState(t *testing.T) {
 	f.record(t, partly.ID, readSummary(testNow))
 	f.record(t, unreadable.ID, unreadableAt(testNow))
 	f.record(t, control.ID, readSummary(testNow))
+	for _, message := range []Message{processed, partly, unreadable, control} {
+		f.queue(t, message.ID)
+	}
 
 	for _, message := range []Message{waiting, processed, partly, unreadable} {
 		key := fmt.Sprint("sheet-deletion-key-", message.ID)
@@ -178,12 +213,13 @@ func TestDeleteMessageInAnyState(t *testing.T) {
 		observations: f.count(t, "SELECT COUNT(*) FROM source_observation"),
 		summaries:    f.count(t, "SELECT COUNT(*) FROM message_summary"),
 		problems:     f.count(t, "SELECT COUNT(*) FROM message_problem"),
-		rechecks:     f.count(t, "SELECT COUNT(*) FROM mime_recheck"),
+		rereads:      f.count(t, "SELECT COUNT(*) FROM reread"),
+		indexUpdates: f.count(t, "SELECT COUNT(*) FROM index_update"),
 		operations:   f.count(t, "SELECT COUNT(*) FROM problem_operation"),
 		items:        f.count(t, "SELECT COUNT(*) FROM problem_item"),
 	}
-	// The control message keeps its entry, summary and two problems.
-	want := catalogState{messages: 1, observations: 1, summaries: 1, problems: 2, operations: 4, items: 4}
+	// The control message keeps its entry, summary, two problems, and place in both queues.
+	want := catalogState{messages: 1, observations: 1, summaries: 1, problems: 2, rereads: 1, indexUpdates: 1, operations: 4, items: 4}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after the deletions the catalog holds %+v, want %+v", got, want)
 	}
@@ -281,9 +317,7 @@ func TestConcurrentDeletions(t *testing.T) {
 	control := f.collectBytes(t, []byte("Subject: control\r\n\r\nbody of control"), CollectedMeta{SourceID: sourceAnna, FolderID: annaInbox}).(Stored).Message
 	for _, id := range []int64{target.ID, control.ID} {
 		f.record(t, id, readSummary(testNow))
-		if _, err := f.db.Writer.Exec("INSERT INTO mime_recheck (message_id, stage) VALUES (?, 'parse')", id); err != nil {
-			t.Fatal(err)
-		}
+		f.queue(t, id)
 	}
 	history, err := f.archive.History(ctx, target.ID)
 	if err != nil || len(history.Entries) != 4 {
@@ -363,10 +397,10 @@ func TestConcurrentDeletions(t *testing.T) {
 	if counts := f.sourceCounts(t); counts != [2]int{1, 0} {
 		t.Errorf("after the deletion the sources count %v, want [1 0]", counts)
 	}
-	// The control message keeps its entry, summary, two problems and recheck.
+	// The control message keeps its entry, summary, two problems, and place in both queues.
 	got := f.catalogState(t)
 	got.blobs = nil
-	want := catalogState{messages: 1, observations: 1, summaries: 1, problems: 2, rechecks: 1, operations: 1, items: 1}
+	want := catalogState{messages: 1, observations: 1, summaries: 1, problems: 2, rereads: 1, indexUpdates: 1, operations: 1, items: 1}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after the deletion the catalog holds %+v, want %+v", got, want)
 	}

@@ -516,8 +516,8 @@ func TestSchemaTables(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "account collected_message_count imap_folder imap_message_problem imap_source " +
-		"message message_problem message_summary mime_recheck problem_item problem_operation processing_counter search_generation search_needs_rebuild search_rebuild " +
+	want := "account collected_message_count imap_folder imap_message_problem imap_source index_update journal_source " +
+		"message message_problem message_summary problem_item problem_operation processing_counter reread search_generation search_needs_rebuild search_rebuild " +
 		"session sign_in_block sign_in_failure source_observation"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("tables = %v, want %s", got, want)
@@ -929,6 +929,7 @@ func TestMessageSummaryRules(t *testing.T) {
 		row  row
 	}{
 		{"has_attachments 2", summary.with(row{"has_attachments": 2})},
+		{"unwrapped 2", summary.with(row{"unwrapped": 2})},
 		{"date_reason late", summary.with(row{"date_reason": "late"})},
 		{"more_senders -1", summary.with(row{"more_senders": -1})},
 	}
@@ -949,6 +950,18 @@ func TestMessageSummaryRules(t *testing.T) {
 				"date_reason":  reason,
 				"more_senders": i,
 			}))
+		}
+	})
+	t.Run("not unwrapped unless it says so", func(t *testing.T) {
+		mustInsert(t, db, "message_summary", summary.with(row{"message_id": insertMessage(t, db, "received")}))
+		mustInsert(t, db, "message_summary", summary.with(row{"message_id": insertMessage(t, db, "journaled"), "unwrapped": 1}))
+		for hash, want := range map[string]int{"received": 0, "journaled": 1} {
+			var unwrapped int
+			err := db.Reader.QueryRow("SELECT unwrapped FROM message_summary s JOIN message m ON m.id = s.message_id WHERE content_hash = ?", hash).
+				Scan(&unwrapped)
+			if err != nil || unwrapped != want {
+				t.Errorf("%s reads as unwrapped %d, %v; want %d", hash, unwrapped, err, want)
+			}
 		}
 	})
 	mustInsert(t, db, "message_summary", summary.with(row{
@@ -976,6 +989,7 @@ func TestMessageProblemRules(t *testing.T) {
 		for _, kind := range []string{
 			"unknown_charset", "invalid_encoding", "malformed_header", "malformed_structure", "cut_short",
 			"too_many_parts", "nested_too_deeply", "body_cut", "took_too_long",
+			"malformed_journal_report", "unknown_envelope_line",
 		} {
 			mustInsert(t, db, "message_problem", problem.with(row{"position": "", "kind": kind}))
 		}

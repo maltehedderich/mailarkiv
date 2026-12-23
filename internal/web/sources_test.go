@@ -94,7 +94,7 @@ func (h *harness) sourceIDs(t *testing.T) int {
 // syncing or waiting. progress, lastSuccess, and nextSyncAt are JSON.
 func entryJSON(id int64, port int, state, progress, lastSuccess, nextSyncAt string, collected int) string {
 	return fmt.Sprintf(`{"id":%d,"name":"Anna","host":"127.0.0.1","port":%d,"security":"tls","user_name":%q,`+
-		`"state":%q,"folders":["INBOX","Archiv"],"progress":%s,"last_success":%s,"collected":%d,`+
+		`"state":%q,"folders":["INBOX","Archiv"],"journal_mailbox":false,"progress":%s,"last_success":%s,"collected":%d,`+
 		`"next_sync_at":%s,"paused_at":null,"failure":null,`+
 		`"problems":{"unavailable_folders":0,"waiting_for_retry":0,"not_archived":0}}`,
 		id, port, mailboxUser, state, progress, lastSuccess, collected, nextSyncAt)
@@ -749,6 +749,127 @@ func TestEditSourceRoute(t *testing.T) {
 	})
 }
 
+// Contract: journal_mailbox is optional when a source is added or edited. A
+// value other than true or false saves nothing, and the answer names only this
+// field, even when others break their rules too. Every answer with a source
+// holds the setting.
+func TestJournalMailboxField(t *testing.T) {
+	t.Parallel()
+	double := newMailbox(t)
+	if err := double.AddFolder("Archiv"); err != nil {
+		t.Fatal(err)
+	}
+	h, session := started(t, double)
+	const refused = `{"error":"invalid_fields","fields":["journal_mailbox"]}`
+	broken := map[string]any{"null": nil, "a string": "true", "a number": 1}
+	// assertSetting checks the source in an answer, on its page, and in the
+	// list.
+	assertSetting := func(t *testing.T, id int64, answer string, want bool) {
+		t.Helper()
+		_, page := h.do(t, http.MethodGet, "/api/sources/"+strconv.FormatInt(id, 10), session)
+		_, list := h.do(t, http.MethodGet, "/api/sources", session)
+		field := fmt.Sprintf(`"journal_mailbox":%t`, want)
+		for where, body := range map[string]string{"answer": answer, "page": page, "list": list} {
+			if !strings.Contains(body, field) {
+				t.Errorf("the %s is %s, want %s", where, body, field)
+			}
+		}
+	}
+
+	for name, value := range broken {
+		t.Run("add with "+name, func(t *testing.T) {
+			body := sourceBody(t, double)
+			body["journal_mailbox"], body["name"] = value, ""
+			response, answer := h.send(t, http.MethodPost, "/api/sources", bytes.NewReader(encode(t, body)), session)
+			assertJSONResponse(t, response, answer, http.StatusBadRequest, refused)
+			if n := h.sourceIDs(t); n != 0 {
+				t.Errorf("%d sources were saved, want none", n)
+			}
+		})
+	}
+
+	var id int64
+	for _, tt := range []struct {
+		name string
+		set  func(body map[string]any)
+		want bool
+	}{
+		{"true", func(body map[string]any) { body["journal_mailbox"] = true }, true},
+		{"false", func(body map[string]any) { body["journal_mailbox"] = false }, false},
+		{"no field", func(map[string]any) {}, false},
+	} {
+		t.Run("add with "+tt.name, func(t *testing.T) {
+			if id != 0 {
+				response, answer := h.send(t, http.MethodDelete, "/api/sources/"+strconv.FormatInt(id, 10), nil, session)
+				if response.StatusCode != http.StatusNoContent {
+					t.Fatalf("DELETE = %d %s", response.StatusCode, answer)
+				}
+			}
+			body := sourceBody(t, double)
+			tt.set(body)
+			response, answer := h.send(t, http.MethodPost, "/api/sources", bytes.NewReader(encode(t, body)), session)
+			if response.StatusCode != http.StatusCreated {
+				t.Fatalf("POST /api/sources = %d %s, want 201", response.StatusCode, answer)
+			}
+			var created struct {
+				ID int64 `json:"id"`
+			}
+			if err := json.Unmarshal([]byte(answer), &created); err != nil {
+				t.Fatal(err)
+			}
+			id = created.ID
+			assertSetting(t, id, answer, tt.want)
+		})
+	}
+	h.waitUntilWaiting(t, session, id)
+
+	path := "/api/sources/" + strconv.FormatInt(id, 10)
+	logins := double.Logins()
+	for _, tt := range []struct {
+		request string
+		want    bool
+	}{
+		{`{"journal_mailbox":true}`, true},
+		{`{"name":"Journal"}`, true},
+		{`{"journal_mailbox":false}`, false},
+		{`{"name":"Anna"}`, false},
+	} {
+		t.Run("edit with "+tt.request, func(t *testing.T) {
+			response, answer := h.send(t, http.MethodPatch, path, strings.NewReader(tt.request), session)
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("PATCH = %d %s, want 200", response.StatusCode, answer)
+			}
+			assertSetting(t, id, answer, tt.want)
+		})
+	}
+	for name, value := range broken {
+		t.Run("edit with "+name, func(t *testing.T) {
+			response, answer := h.send(t, http.MethodPatch, path,
+				bytes.NewReader(encode(t, map[string]any{"journal_mailbox": value, "name": "Neu", "port": 0})), session)
+			assertJSONResponse(t, response, answer, http.StatusBadRequest, refused)
+			_, answer = h.do(t, http.MethodGet, path, session)
+			if !strings.Contains(answer, `"name":"Anna"`) {
+				t.Errorf("the source is %s, want its name unchanged", answer)
+			}
+			assertSetting(t, id, answer, false)
+		})
+	}
+	if n := double.Logins() - logins; n != 0 {
+		t.Errorf("%d LOGIN commands for the edits, want 0", n)
+	}
+
+	t.Run("the check routes don't take it", func(t *testing.T) {
+		body := sourceBody(t, double)
+		delete(body, "name")
+		delete(body, "folders")
+		body["journal_mailbox"] = true
+		response, answer := h.send(t, http.MethodPost, "/api/sources/check", bytes.NewReader(encode(t, body)), session)
+		assertJSONResponse(t, response, answer, http.StatusBadRequest, `{"error":"invalid_fields","fields":[]}`)
+		response, answer = h.send(t, http.MethodPost, path+"/check", strings.NewReader(`{"journal_mailbox":true}`), session)
+		assertJSONResponse(t, response, answer, http.StatusBadRequest, `{"error":"invalid_fields","fields":[]}`)
+	})
+}
+
 // Contract: pause, resume, and sync answer the source as in the list.
 // Sync is refused while paused or syncing.
 func TestPauseResumeSyncRoutes(t *testing.T) {
@@ -911,7 +1032,7 @@ func TestSourcePageListsProblems(t *testing.T) {
 	}
 	entry := func(folders, extra string) string {
 		return fmt.Sprintf(`{"id":%d,"name":"Anna","host":"imap.example.test","port":993,"security":"tls","user_name":%q,`+
-			`"state":"waiting","folders":%s,"progress":null,"last_success":null,"collected":0,"next_sync_at":null,`+
+			`"state":"waiting","folders":%s,"journal_mailbox":false,"progress":null,"last_success":null,"collected":0,"next_sync_at":null,`+
 			`"paused_at":null,"failure":null,"problems":{"unavailable_folders":1,"waiting_for_retry":1,"not_archived":1}%s}`,
 			id, mailboxUser, folders, extra)
 	}

@@ -205,6 +205,8 @@ const PROBLEM_KINDS = [
   "nested_too_deeply",
   "body_cut",
   "took_too_long",
+  "malformed_journal_report",
+  "unknown_envelope_line",
 ] as const;
 
 export type ProblemKind = (typeof PROBLEM_KINDS)[number];
@@ -256,6 +258,45 @@ const AttachmentSchema = v.pipe(
 
 export type Attachment = v.InferOutput<typeof AttachmentSchema>;
 
+/** An envelope recipient's type. The mail server couldn't tell a `recipient`'s. */
+const RECIPIENT_TYPES = ["to", "cc", "bcc", "recipient"] as const;
+
+export type RecipientType = (typeof RECIPIENT_TYPES)[number];
+
+const REDIRECTION_KINDS = ["expanded", "forwarded"] as const;
+
+export type RedirectionKind = (typeof REDIRECTION_KINDS)[number];
+
+/**
+ * The envelope of the journal report a message came in. Its values are
+ * untrusted text and needn't be email addresses.
+ */
+const JournalSchema = v.pipe(
+  v.object({
+    /** Null when the report gives none, as for a system message. */
+    sender: v.nullable(v.string()),
+    on_behalf_of: v.nullable(v.string()),
+    /** In the envelope's order. */
+    recipients: v.pipe(
+      v.array(
+        v.object({
+          type: v.picklist(RECIPIENT_TYPES),
+          address: v.string(),
+          /** The address the sender wrote, when the message went to another. */
+          redirection: v.nullable(
+            v.object({
+              kind: v.picklist(REDIRECTION_KINDS),
+              address: v.string(),
+            }),
+          ),
+        }),
+      ),
+      v.minLength(1),
+    ),
+  }),
+  v.transform(camel),
+);
+
 /** The view's fields for every message. */
 const contentEntries = {
   id: count,
@@ -292,6 +333,8 @@ const parsedEntries = {
   text: v.nullable(v.object({ truncated: v.boolean() })),
   /** In part order. */
   attachments: v.array(AttachmentSchema),
+  /** Null unless this is the message inside a journal report. */
+  journal: v.nullable(JournalSchema),
 };
 
 /**

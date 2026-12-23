@@ -1,0 +1,48 @@
+From: Journal <journaling@example.test>
+To: archiv@example.test
+Subject: Journalbericht Exchange
+Date: Wed, 11 Nov 2026 08:05:00 +0000
+Message-ID: <report-exchange@example.test>
+X-MS-Journal-Report:
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="report-boundary"
+
+--report-boundary
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Sender: buero@example.test
+On-Behalf-Of: leitung@example.test
+Subject: Angebot Werkhalle
+Message-ID: <journaled@example.test>
+To: nora@example.test
+To: tom@example.test, Expanded: vertrieb@example.test
+Cc: paul@example.test, Forwarded: empfang@example.test
+Bcc: revision@example.test
+Recipient: lager@example.test
+--report-boundary
+Content-Type: message/rfc822
+Content-Transfer-Encoding: 7bit
+
+From: Greta Sommer <greta@example.test>
+To: Nora Weiss <nora@example.test>
+Cc: Paul Winter <paul@example.test>
+Subject: Angebot Werkhalle
+Date: Tue, 10 Nov 2026 16:42:00 +0000
+Message-ID: <journaled@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="journaled-boundary"
+
+--journaled-boundary
+Content-Type: text/plain; charset=utf-8
+
+Hallo Nora, die Kranbahn ist im Preis enthalten.
+--journaled-boundary
+Content-Type: application/pdf; name="Grundriss.pdf"
+Content-Disposition: attachment; filename="Grundriss.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSBzeW50aGV0aWMgZmxvb3IgcGxhbiBmb3IgdGVzdHMKJSVFT0YK
+--journaled-boundary--
+
+--report-boundary--

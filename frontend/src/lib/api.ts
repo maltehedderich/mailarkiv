@@ -37,6 +37,8 @@ export {
   type ParsedMessage,
   type ProblemKind,
   type Processing,
+  type RecipientType,
+  type RedirectionKind,
   type Sender,
 } from "./api/messages.js";
 

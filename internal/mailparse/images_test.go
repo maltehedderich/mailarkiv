@@ -85,7 +85,7 @@ func imageSources(t *testing.T, rendered string) []string {
 
 func readPreview(t *testing.T, original []byte) *Preview {
 	t.Helper()
-	_, preview := ReadView(original)
+	_, preview := ReadView(original, false)
 	if preview == nil {
 		t.Fatal("ReadView gave no preview for a message with an HTML body")
 	}
@@ -202,7 +202,7 @@ func TestEmbeddedImages(t *testing.T) {
 			inlinePart{contentID: "png@example.test", declared: "image/png", content: pngBytes},
 			inlinePart{contentID: "svg@example.test", declared: "image/svg+xml", content: svgBytes},
 		)
-		message, _ := ReadView(original)
+		message, _ := ReadView(original, false)
 		var kinds []AttachmentKind
 		for _, attachment := range message.Attachments {
 			kinds = append(kinds, attachment.Kind)
@@ -213,7 +213,7 @@ func TestEmbeddedImages(t *testing.T) {
 	})
 
 	t.Run("no HTML body", func(t *testing.T) {
-		if _, preview := ReadView([]byte("From: anna@example.test\r\n\r\nNur Text\r\n")); preview != nil {
+		if _, preview := ReadView([]byte("From: anna@example.test\r\n\r\nNur Text\r\n"), false); preview != nil {
 			t.Errorf("preview %+v for a message without HTML", preview)
 		}
 	})

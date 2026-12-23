@@ -166,7 +166,8 @@ func (a *Archive) startIn(ctx context.Context, tx *sql.Tx, id string, account in
 	const selected = " IN (SELECT value FROM json_each(?))"
 	for _, query := range []string{
 		"UPDATE message SET latest_observation_id=NULL WHERE id" + selected,
-		"DELETE FROM mime_recheck WHERE message_id" + selected,
+		"DELETE FROM reread WHERE message_id" + selected,
+		"DELETE FROM index_update WHERE message_id" + selected,
 		"DELETE FROM message_problem WHERE message_id" + selected,
 		"DELETE FROM message_summary WHERE message_id" + selected,
 		`WITH removed AS (
@@ -280,7 +281,7 @@ func (a *Archive) unlink(ctx context.Context, id int64) error {
 
 func (a *Archive) Retries(ctx context.Context, limit int) ([]int64, error) {
 	return a.pendingIDs(ctx, `SELECT message_id FROM problem_item WHERE stage <> 'done' AND stage='parse'
- AND message_id NOT IN (SELECT message_id FROM mime_recheck WHERE stage='index')
+ AND message_id NOT IN (SELECT message_id FROM index_update)
  ORDER BY message_id LIMIT ?`, limit, nil)
 }
 
@@ -293,8 +294,15 @@ func (a *Archive) FailRetry(ctx context.Context, id int64, original bool) error 
 	return err
 }
 
+// RecordRetry replaces a retried message's result and queues its search
+// update. It changes nothing when no retry waits, or when the message's trust
+// changed since it was read. The retry then keeps waiting.
 func (a *Archive) RecordRetry(ctx context.Context, id int64, result ProcessingResult) error {
 	return sqlitedb.InTx(ctx, a.db.Writer, func(tx *sql.Tx) error {
+		trusted, err := isTrusted(ctx, tx, id)
+		if err != nil || trusted != result.Trusted {
+			return err
+		}
 		outcome := "remaining"
 		if result.State == Processed {
 			outcome = "cleared"
@@ -306,15 +314,10 @@ func (a *Archive) RecordRetry(ctx context.Context, id int64, result ProcessingRe
 		if n, err := updated.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE message SET processing_state=?,list_date=? WHERE id=?", result.State.name, result.ListDate.UnixMilli(), id); err != nil {
+		if _, err := replaceResult(ctx, tx, id, result); err != nil {
 			return err
 		}
-		for _, query := range []string{"DELETE FROM message_problem WHERE message_id=?", "DELETE FROM message_summary WHERE message_id=?", "INSERT OR REPLACE INTO mime_recheck VALUES (?,'index')"} {
-			if _, err := tx.ExecContext(ctx, query, id); err != nil {
-				return err
-			}
-		}
-		return insertResult(ctx, tx, id, result)
+		return queueIndexUpdate(ctx, tx, id)
 	})
 }
 
