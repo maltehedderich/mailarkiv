@@ -223,12 +223,34 @@ func (id *Identity) SignIn(ctx context.Context, address, password string) (strin
 	return id.startSession(ctx, accountID, stored, key)
 }
 
+// SignInVerified starts a session for an address the caller has already proved,
+// such as through an identity provider. It checks no password, and a block on
+// password sign-ins doesn't stop it. It never creates an account: an address
+// without one gives ErrNoAccount.
+func (id *Identity) SignInVerified(ctx context.Context, address string) (string, error) {
+	email, err := ParseAddress(address)
+	if err != nil {
+		return "", err
+	}
+	var accountID int64
+	var stored string
+	err = id.db.Reader.QueryRowContext(ctx,
+		"SELECT id, password_hash FROM account WHERE email = ?", email).Scan(&accountID, &stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNoAccount
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the account: %w", err)
+	}
+	return id.startSession(ctx, accountID, stored, addressKey(email))
+}
+
 // startSession stores a new session for the account and deletes the address's
 // failed sign-ins. Only the token's SHA-256 reaches the catalog. Expired
 // sessions go in the same transaction, so the table can't grow without limit.
 //
-// checkedHash is the hash the password matched. If the account's password
-// changed during the check, the session isn't stored and the answer is
+// checkedHash is the hash the sign-in read. If the account's password changed
+// since, the session isn't stored and the answer is
 // ErrInvalidCredentials, because setting a password ends every session.
 func (id *Identity) startSession(ctx context.Context, accountID int64, checkedHash string, key []byte) (string, error) {
 	random := make([]byte, tokenLength)

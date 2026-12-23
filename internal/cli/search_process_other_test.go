@@ -1,6 +1,6 @@
 //go:build !linux
 
-package main
+package cli
 
 // searchProcess skips the test, because the server's children are read from
 // /proc, which only Linux has.

@@ -297,3 +297,40 @@ func TestSessionActive(t *testing.T) {
 		f.assertActive(t, SessionKey{}, false, "for the zero key")
 	})
 }
+
+// A verified address signs in without a password, even while password guesses
+// block it, but only when it has an account.
+func TestSignInVerified(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.seedAccount(t, "admin@example.test")
+	blockEnd := f.clock.Now().Add(15 * time.Minute)
+	f.seedBlock(t, "admin@example.test", blockEnd)
+
+	token, err := f.identity.SignInVerified(context.Background(), "Admin@Example.test")
+	if err != nil {
+		t.Fatalf("SignInVerified = %v", err)
+	}
+	f.assertSession(t, token, "admin@example.test")
+	if err := f.signIn("admin@example.test", goodPassword); !errors.Is(err, ErrSignInBlocked) {
+		t.Errorf("SignIn with a password = %v, want ErrSignInBlocked still", err)
+	}
+	f.clock.Advance(12 * time.Hour)
+	f.assertNoSession(t, token, "at 12 hours")
+
+	before := len(f.sessions(t))
+	for address, want := range map[string]error{
+		"nobody@example.test": ErrNoAccount,
+		"":                    ErrInvalidAddress,
+	} {
+		if token, err := f.identity.SignInVerified(context.Background(), address); !errors.Is(err, want) || token != "" {
+			t.Errorf("SignInVerified(%q) = %q, %v, want %v", address, token, err, want)
+		}
+	}
+	if accounts := f.storedAccounts(t); len(accounts) != 1 {
+		t.Errorf("accounts = %d, want 1: an unknown address must not create one", len(accounts))
+	}
+	if after := len(f.sessions(t)); after != before {
+		t.Errorf("sessions went from %d to %d on refused sign-ins", before, after)
+	}
+}

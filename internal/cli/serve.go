@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -64,9 +64,11 @@ type serveOptions struct {
 	listen string
 	// key is nil when neither --key-file nor MAILARKIV_KEY_FILE is set.
 	key *passwordkey.Key
+	// extend is nil in the public program.
+	extend Extend
 }
 
-func serve(args []string) int {
+func serve(args []string, extend Extend) int {
 	flags := newFlagSet("serve")
 	dataDir := flags.String("data-dir", "", "")
 	listen := flags.String("listen", defaultListen, "")
@@ -83,7 +85,7 @@ func serve(args []string) int {
 	// Nothing logs sign-in attempts or successful requests.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 
-	// The umask set in main makes this 0700 too. MkdirAll leaves an existing
+	// The umask set in Main makes this 0700 too. MkdirAll leaves an existing
 	// directory as it is.
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		return startupFailed(logger, causeStorage, err)
@@ -101,7 +103,7 @@ func serve(args []string) int {
 			keyPath = *keyFile
 		}
 	})
-	options := serveOptions{listen: *listen}
+	options := serveOptions{listen: *listen, extend: extend}
 	if keyPath != "" {
 		loaded, reason, err := loadKey(*dataDir, keyPath)
 		if err != nil {
@@ -239,16 +241,21 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Logger:   logger,
 		Now:      time.Now,
 	})
+	var added []web.PublicRoute
+	if options.extend != nil {
+		added = options.extend(logger, accounts)
+	}
 	return listenAndServe(logger, options.listen, web.New(web.Deps{
-		Files:      files,
-		Logger:     logger,
-		Identity:   accounts,
-		Archive:    originals,
-		Status:     status,
-		Collect:    collector,
-		Search:     searcher,
-		Processing: processing.NewViewer(originals, interactive, logger),
-		Export:     exports,
+		Files:        files,
+		Logger:       logger,
+		Identity:     accounts,
+		Archive:      originals,
+		Status:       status,
+		Collect:      collector,
+		Search:       searcher,
+		Processing:   processing.NewViewer(originals, interactive, logger),
+		Export:       exports,
+		PublicRoutes: added,
 	}), collector, tasks, exports.Stop)
 }
 
