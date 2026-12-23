@@ -290,3 +290,15 @@ func (id *Identity) LookupSession(ctx context.Context, token string) (Session, e
 	session.ExpiresIn = time.UnixMilli(expiresAt).Sub(now)
 	return session, nil
 }
+
+// ClearEphemeral deletes every session and every sign-in failure and block in
+// tx, and keeps the accounts. A backup's copy of the catalog runs it, so a
+// restore lets no one in on an old session and keeps no one out.
+func ClearEphemeral(ctx context.Context, tx *sql.Tx) error {
+	for _, statement := range []string{"DELETE FROM session", "DELETE FROM sign_in_failure", "DELETE FROM sign_in_block"} {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("%s: %w", statement, err)
+		}
+	}
+	return nil
+}

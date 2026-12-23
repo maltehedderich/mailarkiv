@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"testing"
+
+	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 )
 
 type crcSample struct {
@@ -64,4 +66,29 @@ func TestOpenVerifiedGivesCRC32(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A read that finds no original, or a changed one, records the message's
+// capture time and size with it, for the status screen.
+func TestFailedReadsDescribeTheMessage(t *testing.T) {
+	f := newFixture(t)
+	missing, damaged, cut := f.storeMail(t, "missing"), f.storeMail(t, "damaged"), f.storeMail(t, "cut off while sent")
+	f.removeOriginal(t, missing)
+	appendByte(t, f.archive.blobPath(damaged.ContentHash))
+	for _, message := range []Message{missing, damaged} {
+		if _, err := f.archive.OpenVerified(t.Context(), message.ID); err == nil {
+			t.Fatalf("OpenVerified(%d) succeeded", message.ID)
+		}
+	}
+	failures := f.status.Snapshot().Failures
+	assertFinding(t, failures, opstatus.StoredOriginalMissing, missing)
+	assertFinding(t, failures, opstatus.StoredOriginalDamaged, damaged)
+
+	original, err := f.archive.OpenVerified(t.Context(), cut.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original.File.Close()
+	f.archive.RecordDamaged(original)
+	assertFinding(t, f.status.Snapshot().Failures[2:], opstatus.StoredOriginalDamaged, cut)
 }

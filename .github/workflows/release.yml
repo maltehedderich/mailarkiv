@@ -3,7 +3,8 @@ name: Release
 # Publishes the container image under the next calendar version, such as
 # 2026.12.0, from the Actions tab on main. It builds both platforms, tests the
 # pushed image on each, and only then moves latest and creates the git tag and
-# the GitHub Release. See docs/adr/0014-container-image-and-calendar-versions.md.
+# the GitHub Release, which carries the image's programs as a Linux archive per
+# platform. See docs/adr/0014-container-image-and-calendar-versions.md.
 on:
   workflow_dispatch:
 
@@ -103,6 +104,7 @@ jobs:
       MAILARKIV_VERSION: ${{ needs.version.outputs.version }}
       # The smoke test needs only the runner's Docker, bash, and curl.
       MISE_AUTO_INSTALL: "false"
+      PACKAGE: mailarkiv-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -117,6 +119,51 @@ jobs:
           install: false
           cache: false
       - run: mise run image:test "$IMAGE"
+      # Taken out of the tested image, not built again, so the Linux archive
+      # can't differ from it.
+      - name: Take the programs out of the image
+        run: |
+          mkdir "$PACKAGE"
+          container=$(docker create "$IMAGE")
+          docker cp "$container:/usr/local/bin/mailarkiv" "$PACKAGE/"
+          docker cp "$container:/usr/local/bin/mailarkiv-search" "$PACKAGE/"
+          docker rm "$container"
+          chmod 0755 "$PACKAGE/mailarkiv" "$PACKAGE/mailarkiv-search"
+          install -m 0644 deploy/mailarkiv.service "$PACKAGE/"
+      - name: Run the programs without a container
+        run: |
+          log="$RUNNER_TEMP/serve.log"
+          "$PACKAGE/mailarkiv" serve --data-dir "$RUNNER_TEMP/data" --listen 127.0.0.1:0 2>"$log" &
+          server=$!
+          trap 'cat "$log"' EXIT
+          for _ in {1..60}; do
+            if grep -q '"msg":"search state","state":"available"' "$log"; then
+              break
+            fi
+            sleep 1
+          done
+          if ! grep -q '"msg":"search state","state":"available"' "$log"; then
+            echo "::error::Search wasn't available within 60 s."
+            exit 1
+          fi
+          listening=$(grep '"msg":"listening"' "$log" || true)
+          if ! grep -qF "\"version\":\"$MAILARKIV_VERSION\"" <<<"$listening"; then
+            echo "::error::The server doesn't report version $MAILARKIV_VERSION."
+            exit 1
+          fi
+          kill -TERM "$server"
+          wait "$server"
+      # Owned by root, so unpacking as root doesn't hand the programs to
+      # whichever user has the runner's uid.
+      - name: Pack the Linux archive
+        run: tar --create --gzip --owner=0 --group=0 --numeric-owner --file "$PACKAGE.tar.gz" "$PACKAGE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PACKAGE }}
+          path: ${{ env.PACKAGE }}.tar.gz
+          if-no-files-found: error
+          # So that all jobs can be run again.
+          overwrite: true
 
   publish:
     needs: [version, build, test]
@@ -129,6 +176,23 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository }}
       DIGEST: ${{ needs.build.outputs.digest }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mailarkiv-*-linux-*
+          path: assets
+          merge-multiple: true
+      # Before anything is published, so a changed image line in the Compose
+      # file stops the release.
+      - name: Name this release's image in the Compose file
+        run: |
+          sed "s|$IMAGE:latest|$IMAGE:$VERSION|" deploy/compose.yaml >assets/compose.yaml
+          if ! grep -qxF "    image: $IMAGE:$VERSION" assets/compose.yaml || grep -qF ":latest" assets/compose.yaml; then
+            echo "::error::deploy/compose.yaml doesn't name $IMAGE:latest once, as its image."
+            exit 1
+          fi
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -140,4 +204,9 @@ jobs:
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+        run: |
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes \
+            "assets/mailarkiv-$VERSION-linux-amd64.tar.gz" \
+            "assets/mailarkiv-$VERSION-linux-arm64.tar.gz" \
+            deploy/mailarkiv.service \
+            assets/compose.yaml

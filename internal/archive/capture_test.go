@@ -570,3 +570,49 @@ func TestImportSetsTheFirstArchiveTime(t *testing.T) {
 	}
 	f.assertArchiveTimes(t, stored.Message.ID, testNow)
 }
+
+// Importing the bytes of a missing, damaged, or unreferenced original again
+// takes it off the status. An import that finds damage nobody had noticed
+// lists it as restored.
+func TestImportClearsFindings(t *testing.T) {
+	f := newFixture(t)
+	mail := func(subject string) []byte { return []byte("Subject: " + subject + "\r\n\r\nbody") }
+	var messages []Message
+	for _, subject := range []string{"missing", "damaged", "copied back", "unnoticed"} {
+		messages = append(messages, f.importBytes(t, mail(subject), nil).(Stored).Message)
+	}
+	f.removeOriginal(t, messages[0])
+	f.damage(t, messages[1])
+	f.removeOriginal(t, messages[2])
+	f.seed(t, blobPath(testutil.SHA256Hex(mail("unreferenced"))), mail("unreferenced"))
+	assertFinished(t, f.check(t), opstatus.IntegrityCounts{MissingOriginal: 2, DamagedOriginal: 1, UnreferencedOriginal: 1})
+	// The operator put this one back by hand before the import.
+	f.seed(t, blobPath(messages[2].ContentHash), mail("copied back"))
+
+	left := 4
+	for _, tt := range []struct {
+		subject string
+		outcome Outcome
+	}{
+		{"missing", Restored}, {"damaged", Restored}, {"copied back", AlreadyArchived}, {"unreferenced", Archived},
+	} {
+		if stored, ok := f.importBytes(t, mail(tt.subject), nil).(Stored); !ok || stored.Outcome != tt.outcome {
+			t.Errorf("importing the %s original = %+v, want %s", tt.subject, stored, tt.outcome)
+		}
+		left--
+		if got := f.status.ProblemCount(); got != left {
+			t.Errorf("problem count after importing the %s original = %d, want %d", tt.subject, got, left)
+		}
+	}
+	f.assertNoFailures(t)
+	f.assertUnreferenced(t)
+	if counts := f.status.Snapshot().Integrity.Counts; counts != (opstatus.IntegrityCounts{}) {
+		t.Errorf("the check's counts = %+v, want none left", counts)
+	}
+
+	f.removeOriginal(t, messages[3])
+	f.importBytes(t, mail("unnoticed"), nil)
+	if event := f.assertOneFailure(t, opstatus.StoredOriginalMissing); !event.Restored || *event.MessageID != messages[3].ID {
+		t.Errorf("the unnoticed one is listed as %+v, want restored", event)
+	}
+}

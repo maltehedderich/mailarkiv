@@ -1,0 +1,29 @@
+# Create the mailarkiv-data volume, the first account, and the key first: see
+# docs/OPERATIONS.md, "Run the container image".
+
+services:
+  mailarkiv:
+    # Name a release, such as :2026.12.1, so that MailArkiv changes only when
+    # you change it.
+    image: ghcr.io/maltehedderich/mailarkiv:latest
+    environment:
+      MAILARKIV_KEY_FILE: /run/secrets/mailarkiv_key
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - mailarkiv-data:/data
+    secrets:
+      - mailarkiv_key
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  mailarkiv-data:
+    external: true
+
+secrets:
+  mailarkiv_key:
+    # Must be readable by user 65532, which the image runs as.
+    file: /etc/mailarkiv/mailarkiv.key

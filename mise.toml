@@ -228,6 +228,16 @@ run = [
   "bin/sizing measure --data-dir .data/sizing --results docs/research/search-sizing/README.md",
 ]
 
+# Reuses the archive the sizing task seeded, because seeding takes hours.
+[tasks."sizing:recovery"]
+description = "Time an integrity check, a backup, and a restore of the seeded sizing archive, and append the results to the sizing page"
+depends = ["search:build"]
+run = [
+  "test -e .data/sizing/catalog.db || { echo 'Run mise run sizing first, which seeds .data/sizing' >&2; exit 1; }",
+  "go build -o bin/sizing ./internal/sizing/cmd/sizing",
+  "bin/sizing recovery --data-dir .data/sizing --results docs/research/search-sizing/README.md",
+]
+
 [tasks.clean]
 description = "Delete generated files, and never the data in .data/"
 run = "rm -rf bin frontend/build frontend/.svelte-kit mailarkiv-search/target"

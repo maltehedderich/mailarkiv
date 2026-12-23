@@ -1,4 +1,4 @@
-# ADR 0018: Trust a journal report by its message's history
+# ADR 0019: Trust a journal report by its message's history
 
 **Status:** Adopted, 2026-12-22
 

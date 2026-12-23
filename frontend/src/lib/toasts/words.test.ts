@@ -165,7 +165,7 @@ describe("a failed download's toast", () => {
   const NOT_DOWNLOADED = "This message wasn't downloaded.";
   // Missing and damaged originals share the same recovery step.
   const IMPORT_AGAIN =
-    "Import the same file again, if you still have it, to restore the original.";
+    "Import the original again, for example by extracting the file named by the hash from an older backup, or delete the message if it was deleted on purpose, such as during a backup.";
 
   function failed(reason: DownloadFailure) {
     return toastWords({
@@ -179,7 +179,7 @@ describe("a failed download's toast", () => {
   test.each<[DownloadFailure, string, string]>([
     [
       "stored_original_missing",
-      "A download or repeat import found no stored file.",
+      "The message's stored file is gone.",
       IMPORT_AGAIN,
     ],
     [

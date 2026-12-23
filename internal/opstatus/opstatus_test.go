@@ -112,7 +112,19 @@ func TestEntitiesHoldOnlyTheAllowedFields(t *testing.T) {
 		},
 		{
 			reflect.TypeFor[FailureEvent](),
-			[]string{"At", "Category", "ContentHash", "Detail", "LastAt", "MessageID", "Repeats", "Restored", "SourceID"},
+			[]string{"At", "CapturedAt", "Category", "ContentHash", "Detail", "LastAt", "MessageID", "Repeats", "Restored", "Size", "SourceID"},
+		},
+		{
+			reflect.TypeFor[IntegrityCheck](),
+			[]string{"Checked", "Counts", "LastFinishedAt", "StartedAt", "State", "StopCause", "StoppedAt", "Total"},
+		},
+		{
+			reflect.TypeFor[IntegrityCounts](),
+			[]string{"CatalogDamaged", "DamagedOriginal", "MissingOriginal", "UnreferencedOriginal"},
+		},
+		{
+			reflect.TypeFor[IntegrityFinding](),
+			[]string{"CapturedAt", "Category", "ContentHash", "MessageID", "Size"},
 		},
 		{
 			reflect.TypeFor[Detail](),

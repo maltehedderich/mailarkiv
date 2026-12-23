@@ -197,6 +197,8 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 		{"export", testExportMarkers},
 		{"archive import", testArchiveImportMarkers},
 		{"journal reports", testJournalMarkers},
+		{"backup and restore", testBackupRestoreMarkers},
+		{"integrity check", testIntegrityMarkers},
 	} {
 		t.Run(group.name, func(t *testing.T) {
 			t.Parallel()
@@ -1185,8 +1187,8 @@ func testArchiveImportMarkers(t *testing.T) {
 		t.Fatalf("the failing import = %d, want 1 with catalog_write_failed logged:\n%s", failed.code, failed.stderr)
 	}
 	finished := runCLI(t, cliOpts{args: args})
-	if finished.code != exitRejected {
-		t.Fatalf("the import = %d, want %d:\n%s%s", finished.code, exitRejected, finished.stdout, finished.stderr)
+	if finished.code != exitPartial {
+		t.Fatalf("the import = %d, want %d:\n%s%s", finished.code, exitPartial, finished.stdout, finished.stderr)
 	}
 	server.waitForAllIndexed(token, markerSubject, 3)
 
@@ -1332,6 +1334,101 @@ func testJournalMarkers(t *testing.T) {
 		}
 		if strings.Contains(statusBody, marker) {
 			t.Errorf("the status holds %q: %s", marker, statusBody)
+		}
+	}
+}
+
+// Backup and restore name a message only by its ID, even in the list of
+// omitted originals, and never print a path they were given.
+func testBackupRestoreMarkers(t *testing.T) {
+	dataDir := t.TempDir()
+	createMarkerAccount(t, dataDir)
+	tarBuilder := testutil.NewTar(t)
+	var contents [][]byte
+	for n := 1; n <= 3; n++ {
+		contents = append(contents, markerMail(n))
+		tarBuilder.File(fmt.Sprintf("%s/%d.eml", markerEntry, n), markerMail(n))
+	}
+	imported := runCLI(t, cliOpts{args: []string{"import", "--data-dir", dataDir, "--source", markerLabel, writeArchiveFile(t, markerArchive+".tar", tarBuilder.Bytes())}})
+	if imported.code != 0 {
+		t.Fatalf("the import = %d:\n%s", imported.code, imported.stderr)
+	}
+	if err := os.Remove(blobPath(dataDir, testutil.SHA256Hex(contents[0]))); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), markerFileName+".tar")
+
+	toFile := runCLI(t, cliOpts{args: []string{"backup", "--data-dir", dataDir, "--output", output}})
+	toStdout := runCLI(t, cliOpts{args: []string{"backup", "--data-dir", dataDir, "--stdout"}})
+	fromFile := runCLI(t, cliOpts{args: []string{"restore", "--data-dir", filepath.Join(t.TempDir(), markerName), "--input", output}})
+	fromStdin := runCLI(t, cliOpts{args: []string{"restore", "--data-dir", filepath.Join(t.TempDir(), markerName), "--stdin"}, stdin: toStdout.stdout})
+
+	for _, run := range []struct {
+		name   string
+		result cliResult
+		code   int
+	}{{"backup --output", toFile, 3}, {"backup --stdout", toStdout, 3}, {"restore --input", fromFile, 0}, {"restore --stdin", fromStdin, 0}} {
+		if run.result.code != run.code {
+			t.Fatalf("%s = %d, want %d:\n%s", run.name, run.result.code, run.code, run.result.stderr)
+		}
+		printed := run.result.stderr
+		if run.name != "backup --stdout" {
+			printed += run.result.stdout
+		}
+		if !strings.Contains(printed, "Originals omitted:   1") {
+			t.Errorf("%s printed no omitted original:\n%s", run.name, printed)
+		}
+		for _, secret := range slices.Concat(markers, []string{markerLabel, markerArchive, markerEntry, accountPassword, testutil.SHA256Hex(contents[0])}) {
+			if strings.Contains(strings.ToLower(printed), strings.ToLower(secret)) {
+				t.Errorf("%s printed %q:\n%s", run.name, secret, printed)
+			}
+		}
+	}
+}
+
+// The integrity check reads every message, and names only IDs, hashes, sizes,
+// and times: not in the log, and not in the status.
+func testIntegrityMarkers(t *testing.T) {
+	dataDir := t.TempDir()
+	createMarkerAccount(t, dataDir)
+	server := startServer(t, dataDir)
+	token := signInOverHTTP(t, server.baseURL, markerAccount)
+	for n := 1; n <= 3; n++ {
+		server.importMail(token, markerMail(n), markerFileNameFull)
+	}
+	// Processing or indexing would report a broken original, too.
+	server.waitForAllIndexed(token, markerSubject, 3)
+	if err := os.Remove(blobPath(dataDir, testutil.SHA256Hex(markerMail(1)))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blobPath(dataDir, testutil.SHA256Hex(markerMail(2))), markerMail(20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedBlob(t, dataDir, markerMail(4))
+
+	status := server.checkIntegrity(token)
+
+	want := integrityCounts{MissingOriginal: 1, DamagedOriginal: 1, UnreferencedOriginal: 1}
+	if status.Integrity.Counts != want {
+		t.Errorf("the check counts %+v, want %+v", status.Integrity.Counts, want)
+	}
+	server.assertProblemCount(token, status)
+	_, statusBody := server.request(http.MethodGet, "/api/status", "", token)
+	stopServer(t, server)
+	stderr := server.stderr()
+	var logged []any
+	for _, entry := range server.logLines("integrity finding") {
+		logged = append(logged, entry["category"])
+	}
+	if !slices.Equal(logged, []any{"stored_original_missing", "stored_original_damaged", "unreferenced_original"}) {
+		t.Errorf("logged findings = %v, want one of each kind:\n%s", logged, stderr)
+	}
+	for _, secret := range append(slices.Clone(markers), accountPassword, token) {
+		if strings.Contains(strings.ToLower(stderr), strings.ToLower(secret)) {
+			t.Errorf("the log holds %q:\n%s", secret, stderr)
+		}
+		if strings.Contains(strings.ToLower(statusBody), strings.ToLower(secret)) {
+			t.Errorf("the status holds %q: %s", secret, statusBody)
 		}
 	}
 }

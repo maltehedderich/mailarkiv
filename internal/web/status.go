@@ -36,6 +36,8 @@ type failureJSON struct {
 	ContentHash *string            `json:"content_hash,omitempty"`
 	SourceID    *int64             `json:"source_id,omitempty"`
 	SourceName  *string            `json:"source_name,omitempty"`
+	CapturedAt  *string            `json:"captured_at,omitempty"`
+	Size        *int64             `json:"size,omitempty"`
 	Restored    bool               `json:"restored"`
 	Repeats     int                `json:"repeats"`
 	LastAt      string             `json:"last_at"`
@@ -67,13 +69,19 @@ func newFailureDetailJSON(d *opstatus.Detail) *failureDetailJSON {
 	}
 }
 
+type archiveJSON struct {
+	Captured int `json:"captured"`
+	// Indexed is null while search is Unavailable or Needs rebuild.
+	Indexed    *int64 `json:"indexed"`
+	Unreadable int    `json:"unreadable"`
+}
+
 type processingJSON struct {
 	CleanupFailures       int `json:"cleanup_failures,omitempty"`
 	PendingDeletions      int `json:"pending_deletions,omitempty"`
 	NotProcessed          int `json:"not_processed"`
 	Rereads               int `json:"rereads"`
 	ProcessedWithProblems int `json:"processed_with_problems"`
-	Unreadable            int `json:"unreadable"`
 }
 
 type searchStatusJSON struct {
@@ -125,9 +133,58 @@ func newSearchStatusJSON(report search.Report) searchStatusJSON {
 	return status
 }
 
+type integrityJSON struct {
+	State          string              `json:"state"`
+	StartedAt      *string             `json:"started_at"`
+	Checked        *int64              `json:"checked"`
+	Total          *int64              `json:"total"`
+	LastFinishedAt *string             `json:"last_finished_at"`
+	StoppedAt      *string             `json:"stopped_at"`
+	StopCause      *string             `json:"stop_cause"`
+	Counts         integrityCountsJSON `json:"counts"`
+}
+
+type integrityCountsJSON struct {
+	MissingOriginal      int `json:"missing_original"`
+	DamagedOriginal      int `json:"damaged_original"`
+	UnreferencedOriginal int `json:"unreferenced_original"`
+	CatalogDamaged       int `json:"catalog_damaged"`
+}
+
+func newIntegrityJSON(check opstatus.IntegrityCheck) integrityJSON {
+	integrity := integrityJSON{
+		State:          check.State.String(),
+		StartedAt:      optionalTime(check.StartedAt),
+		LastFinishedAt: optionalTime(check.LastFinishedAt),
+		StoppedAt:      optionalTime(check.StoppedAt),
+		Counts:         integrityCountsJSON(check.Counts),
+	}
+	switch check.State {
+	case opstatus.IntegrityRunning:
+		integrity.Checked, integrity.Total = &check.Checked, &check.Total
+	case opstatus.IntegrityStopped:
+		cause := check.StopCause.String()
+		integrity.StopCause = &cause
+	}
+	return integrity
+}
+
+// startIntegrityCheck answers POST /api/integrity/check, which has no body:
+// 202 with the check it started, or 200 with the one that already runs.
+func startIntegrityCheck(s *server, w http.ResponseWriter, r *http.Request) {
+	check, started := s.archive.StartIntegrityCheck(r.Context())
+	status := http.StatusOK
+	if started {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, struct {
+		Integrity integrityJSON `json:"integrity"`
+	}{newIntegrityJSON(check)})
+}
+
 // readStatus answers GET /api/status. It reads opstatus, the names of the
-// sources its events point to, the sources with problems, the processing
-// counts, and the search module's report. No route here changes the archive.
+// sources its events point to, the sources with problems, the message counts,
+// and the search module's report. No route here changes the archive.
 func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 	problemSources, err := s.collect.ProblemSources(r.Context())
 	if err != nil {
@@ -179,6 +236,8 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 			MessageID:   failure.MessageID,
 			ContentHash: failure.ContentHash,
 			SourceID:    failure.SourceID,
+			CapturedAt:  optionalTime(failure.CapturedAt),
+			Size:        failure.Size,
 			Restored:    failure.Restored,
 			Repeats:     failure.Repeats,
 			LastAt:      formatTime(failure.LastAt),
@@ -208,30 +267,39 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, struct {
-		StartedAt    string              `json:"started_at"`
-		Processing   processingJSON      `json:"processing"`
-		Search       searchStatusJSON    `json:"search"`
-		Recovery     *recoveryJSON       `json:"recovery"`
-		Sources      []problemSourceJSON `json:"sources"`
-		Unreferenced []unreferencedJSON  `json:"unreferenced"`
-		Failures     []failureJSON       `json:"failures"`
+		StartedAt            string              `json:"started_at"`
+		Archive              archiveJSON         `json:"archive"`
+		Processing           processingJSON      `json:"processing"`
+		Search               searchStatusJSON    `json:"search"`
+		Integrity            integrityJSON       `json:"integrity"`
+		Recovery             *recoveryJSON       `json:"recovery"`
+		Sources              []problemSourceJSON `json:"sources"`
+		UnreferencedTotal    int                 `json:"unreferenced_total"`
+		Unreferenced         []unreferencedJSON  `json:"unreferenced"`
+		MissingOriginalTotal int                 `json:"missing_original_total"`
+		DamagedOriginalTotal int                 `json:"damaged_original_total"`
+		Failures             []failureJSON       `json:"failures"`
 	}{
 		formatTime(snapshot.StartedAt),
+		archiveJSON{counts.Captured, report.Indexed, counts.Unreadable},
 		processingJSON{
 			CleanupFailures: counts.CleanupFailures, PendingDeletions: counts.PendingDeletions,
 			NotProcessed: counts.NotProcessed, Rereads: counts.Rereads,
-			ProcessedWithProblems: counts.ProcessedWithProblems, Unreadable: counts.Unreadable,
+			ProcessedWithProblems: counts.ProcessedWithProblems,
 		},
 		newSearchStatusJSON(report),
-		recovery, sources, unreferenced, failures,
+		newIntegrityJSON(snapshot.Integrity),
+		recovery, sources, snapshot.UnreferencedTotal, unreferenced,
+		snapshot.MissingOriginalTotal, snapshot.DamagedOriginalTotal, failures,
 	})
 }
 
-// problemCount is the number every signed-in page shows: every failure with
-// its repeats, the unreferenced originals, and the problem sources, plus one
-// while search is Unavailable or Needs rebuild and one while indexing is
-// Paused. Messages with processing problems have their own list and don't
-// count, and neither do messages waiting to be read again.
+// problemCount is the number every signed-in page shows: each missing,
+// damaged, and unreferenced original once, a damaged catalog, every other
+// failure with its repeats, and the problem sources, plus one while search is
+// Unavailable or Needs rebuild and one while indexing is Paused. Messages with
+// processing problems have their own list and don't count, and neither do
+// messages waiting to be read again.
 func (s *server) problemCount(ctx context.Context) (int, error) {
 	sources, err := s.collect.ProblemSources(ctx)
 	if err != nil {

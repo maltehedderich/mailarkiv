@@ -88,6 +88,11 @@ func serve(args []string) int {
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		return startupFailed(logger, causeStorage, err)
 	}
+	// Before anything else touches the directory: an unfinished restore
+	// gets no lock, temp directory, or catalog.
+	if err := archive.CheckNotRestoring(*dataDir); err != nil {
+		return startupFailed(logger, causeStorage, err)
+	}
 
 	// Before the lock, so a bad key fails fast and touches nothing else.
 	keyPath := os.Getenv(keyFileEnv)
@@ -219,7 +224,7 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Logger:    logger,
 		Now:       time.Now,
 	})
-	tasks := []func(context.Context){processor.Run}
+	tasks := []func(context.Context){processor.Run, originals.RunIntegrityChecks}
 	if prepareErr != nil {
 		searcher.PrepareFailed(prepareErr)
 	} else {

@@ -101,7 +101,7 @@
 ### Interface and documents
 
 - [X] T023 [P] [US1] Add both kinds to `PROBLEM_KINDS` in `frontend/src/lib/api/messages.ts`, and "Malformed journal report" and "Unknown line in the journal envelope" to `PROBLEM_NAMES` in `frontend/src/lib/message/words.ts`. Cover both in `frontend/src/lib/api/messages.test.ts`
-- [X] T024 [P] [US1] Write `docs/adr/0018-journal-report-trust.md` in the format of ADR 0016: trust comes from a message's history, is checked when a result is recorded, and isn't stored. `archive` owns the journal mailbox setting, and `collect` changes it through `archive` inside its own transaction. Take the rejected alternatives from [research](research.md#trust)
+- [X] T024 [P] [US1] Write `docs/adr/0019-journal-report-trust.md` in the format of ADR 0016: trust comes from a message's history, is checked when a result is recorded, and isn't stored. `archive` owns the journal mailbox setting, and `collect` changes it through `archive` inside its own transaction. Take the rejected alternatives from [research](research.md#trust)
 - [X] T025 [P] [US1] Update `docs/OPERATIONS.md`. In Processing: how a report is recognized and shown, both problem kinds and their causes, and the separate limits for the report and its journaled message. In Search: attached messages aren't searched, except the one in a trusted report. In Messages and Exports: Download and export return the report
 
 **Checkpoint**: `mise run check` passes, and quickstart scenarios 1 (without the envelope facts and the To searches) and 2 work by hand.
@@ -250,7 +250,7 @@ Phase 2 (T002–T009) ─┴─> Phase 3: US1 ─┬─> Phase 4: US2 ─┬─>
 T021 internal/web/roundtrip_test.go, internal/web/exports_roundtrip_test.go
 T022 cmd/mailarkiv/markers_test.go
 T023 frontend/src/lib/api/messages.ts, frontend/src/lib/message/words.ts
-T024 docs/adr/0018-journal-report-trust.md
+T024 docs/adr/0019-journal-report-trust.md
 T025 docs/OPERATIONS.md
 
 # User Story 2:

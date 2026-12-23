@@ -48,7 +48,7 @@ No open clarifications. [research.md](research.md) has the decisions.
 | IV. Security and privacy | Trust is checked on the server when a result is recorded, and defaults to off. Hostile bytes stay in the worker, under both limits. Logs and Status get IDs and counts. No new dependency |
 | V. Test according to risk | Failures are ranked below, each checked at the lowest layer that catches it. One existing expectation changes because FR-016 changes the behavior ([research](research.md#replacing-the-result)) |
 | VI. Small batches | [Seven steps](#delivery-order), each verifiable. The structural change to the queues comes first, as its own commit |
-| Governance | ADR 0018 records the trust rule and the shared transaction. Every required check is named with its layer |
+| Governance | ADR 0019 records the trust rule and the shared transaction. Every required check is named with its layer |
 
 ## Credible failures
 
@@ -145,7 +145,7 @@ The steps are commits on one branch, merged as one pull request. So migration 00
 | Step | Delivers | Verified by |
 | ---- | -------- | ----------- |
 | 1. Queues | `reread` and `index_update` replace `mime_recheck`. One function replaces a result. No new behavior, except that a recheck now replaces the whole result | Existing tests, row 4's first test |
-| 2. Walking skeleton | An imported report shows its journaled message in the list, page, preview, attachments, and search. Trust from imports, `unwrapped`, the envelope parser, both problem kinds, ADR 0018 | User story 1. FR-001 to FR-008, FR-011, FR-012. SC-001, SC-002, SC-006. Rows 1, 5, 7 to 9, 11, 12 |
+| 2. Walking skeleton | An imported report shows its journaled message in the list, page, preview, attachments, and search. Trust from imports, `unwrapped`, the envelope parser, both problem kinds, ADR 0019 | User story 1. FR-001 to FR-008, FR-011, FR-012. SC-001, SC-002, SC-006. Rows 1, 5, 7 to 9, 11, 12 |
 | 3. Envelope | Envelope facts on the page, and envelope addresses in From, To, and Words | User story 2. FR-009, FR-010, FR-018. SC-003. Rows 7, 11 |
 | 4. Upgrade | The candidates in migration 0007, and the count on Status | User story 4. FR-015 to FR-017. SC-005. Rows 6, 13, 14 |
 | 5. Journal mailboxes | The setting in the API, forms, and source page. Trust changes from sources and captures, and refusing outdated results | User story 3. FR-013, FR-014. SC-004. Rows 1 to 4, 10, 15 |
@@ -156,7 +156,7 @@ The steps are commits on one branch, merged as one pull request. So migration 00
 
 | Document | Change | Step |
 | -------- | ------ | ---- |
-| `docs/adr/0018-journal-report-trust.md` (new) | Trust comes from the history, is checked when a result is recorded, and isn't stored. `archive` owns the source setting and writes it in `collect`'s transaction | 2 |
+| `docs/adr/0019-journal-report-trust.md` (new) | Trust comes from the history, is checked when a result is recorded, and isn't stored. `archive` owns the source setting and writes it in `collect`'s transaction | 2 |
 | `docs/OPERATIONS.md`, Processing | How reports are recognized and shown, both problem kinds and their causes, limits for the report and its journaled message, reading again, what Status counts, and the [gap](#remaining-risks) for earlier marked messages without an attachment. The version 5 paragraph is folded into this | 2, 4 |
 | `docs/OPERATIONS.md`, Search and Messages | Envelope addresses in From, To, and Words. Attached messages are still not searched, except the one in a trusted report. Download and export return the report | 2, 3 |
 | `docs/OPERATIONS.md`, sources | The setting, when to use it, why imports are trusted, and how to restrict who can send to a journal mailbox | 5 |

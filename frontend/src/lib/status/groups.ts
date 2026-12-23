@@ -1,4 +1,5 @@
 import type { FailureCategory, FailureEvent } from "#lib/api.js";
+import { formatCount } from "#lib/format/count.js";
 
 /** Failure events that share a category and whether they were restored. */
 export interface FailureGroup {
@@ -13,6 +14,37 @@ export interface FailureGroup {
   count: number;
   /** The newest failure's time. */
   lastAt: string;
+}
+
+/** The exact counts of messages whose original is missing or damaged. */
+export interface OriginalTotals {
+  missingOriginalTotal: number;
+  damagedOriginalTotal: number;
+}
+
+/**
+ * How much a group stands for, shown beside its name, or null for one. A
+ * missing or damaged original is a state of its message, so it's counted in
+ * messages, including those the list leaves out, and not in times it was
+ * noticed.
+ */
+export function groupCount(
+  group: FailureGroup,
+  totals: OriginalTotals,
+): string | null {
+  if (!group.restored) {
+    switch (group.category) {
+      case "stored_original_missing":
+        return messages(totals.missingOriginalTotal);
+      case "stored_original_damaged":
+        return messages(totals.damagedOriginalTotal);
+    }
+  }
+  return group.count > 1 ? `${formatCount(group.count)} times` : null;
+}
+
+function messages(count: number): string | null {
+  return count > 1 ? `${formatCount(count)} messages` : null;
 }
 
 /**

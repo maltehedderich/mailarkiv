@@ -58,7 +58,7 @@ MS-XJRNL has no localized form ("Versioning and Localization: None"), so the Eng
 
 ### Where the setting lives
 
-**Decision**: `archive` owns a table, `journal_source`, with one row for each marked source. `collect` calls `archive.SetJournalSource(ctx, tx, sourceID, journal)` inside the transaction that adds or edits the source. [ADR 0018](plan.md#changes-to-other-documents) records this and the trust rule.
+**Decision**: `archive` owns a table, `journal_source`, with one row for each marked source. `collect` calls `archive.SetJournalSource(ctx, tx, sourceID, journal)` inside the transaction that adds or edits the source. [ADR 0019](plan.md#changes-to-other-documents) records this and the trust rule.
 
 **Rationale**:
 

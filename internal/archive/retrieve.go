@@ -54,12 +54,12 @@ type Original struct {
 // event, and ErrNotFound doesn't, because nothing is wrong with the archive.
 func (a *Archive) OpenVerified(ctx context.Context, id int64) (Original, error) {
 	var contentHash string
-	var firstArchived int64
+	var size, firstArchived int64
 	var unwrapped bool
 	err := a.db.Reader.QueryRowContext(ctx, `
-SELECT m.content_hash, m.first_archived_at, COALESCE(s.unwrapped, 0)
+SELECT m.content_hash, m.size, m.first_archived_at, COALESCE(s.unwrapped, 0)
 FROM message m LEFT JOIN message_summary s ON s.message_id = m.id
-WHERE m.id = ?`, id).Scan(&contentHash, &firstArchived, &unwrapped)
+WHERE m.id = ?`, id).Scan(&contentHash, &size, &firstArchived, &unwrapped)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Original{}, ErrNotFound
 	}
@@ -67,33 +67,36 @@ WHERE m.id = ?`, id).Scan(&contentHash, &firstArchived, &unwrapped)
 		return Original{}, fmt.Errorf("read the message: %w", err)
 	}
 
+	capturedAt := time.UnixMilli(firstArchived).UTC()
 	file, checked, err := openMatching(a.blobPath(contentHash), contentHash)
 	switch {
 	case err == nil:
 		return Original{
 			File: file, MessageID: id, ContentHash: contentHash, Size: checked.size, CRC32: checked.crc32,
-			FirstArchivedAt: time.UnixMilli(firstArchived).UTC(), Unwrapped: unwrapped,
+			FirstArchivedAt: capturedAt, Unwrapped: unwrapped,
 		}, nil
 	case errors.Is(err, fs.ErrNotExist):
-		a.recordFailedRead(opstatus.StoredOriginalMissing, id, contentHash)
+		a.recordFailedRead(opstatus.StoredOriginalMissing, id, contentHash, size, capturedAt)
 		return Original{}, ErrOriginalMissing
 	default:
 		a.logger.Error("check a stored original", "message_id", id, "error", err.Error())
-		a.recordFailedRead(opstatus.StoredOriginalDamaged, id, contentHash)
+		a.recordFailedRead(opstatus.StoredOriginalDamaged, id, contentHash, size, capturedAt)
 		return Original{}, ErrOriginalDamaged
 	}
 }
 
 // RecordDamaged records that a checked original failed while it was being sent.
 func (a *Archive) RecordDamaged(original Original) {
-	a.recordFailedRead(opstatus.StoredOriginalDamaged, original.MessageID, original.ContentHash)
+	a.recordFailedRead(opstatus.StoredOriginalDamaged, original.MessageID, original.ContentHash, original.Size, original.FirstArchivedAt)
 }
 
-func (a *Archive) recordFailedRead(category opstatus.Category, id int64, contentHash string) {
+func (a *Archive) recordFailedRead(category opstatus.Category, id int64, contentHash string, size int64, capturedAt time.Time) {
 	a.status.RecordFailure(opstatus.FailureEvent{
 		Category:    category,
 		MessageID:   &id,
 		ContentHash: &contentHash,
+		CapturedAt:  &capturedAt,
+		Size:        &size,
 	})
 }
 
