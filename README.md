@@ -42,9 +42,7 @@ The first release does not collect Microsoft 365 mailboxes, restore messages int
 
 ## Contributing
 
-Before proposing or implementing changes, read the [engineering constitution](.specify/memory/constitution.md) and [repository guidelines](AGENTS.md). The constitution is the project's authoritative engineering policy.
-
-Keep changes focused on the [product scope](docs/PRODUCT.md). For documentation changes, check local links and confirm that requirements and expected behavior agree across the affected documents. Use synthetic email examples; keep credentials and personal data out of the repository.
+Read [how to contribute](CONTRIBUTING.md) before you open a pull request. It covers bug reports, which changes to ask about first, and the terms for contributions.
 
 ## License
 
