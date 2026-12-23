@@ -46,6 +46,9 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv(extendedEnv) != "" {
+		Main(extendForTest)
+	}
 	os.Exit(buildAndRun(m))
 }
 

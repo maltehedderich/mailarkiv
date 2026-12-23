@@ -112,6 +112,9 @@ type Deps struct {
 	// Processing reads originals for the message view.
 	Processing *processing.Viewer
 	Export     *export.Module
+	// PublicRoutes are the routes a program built outside this repository
+	// adds. The public program has none.
+	PublicRoutes []PublicRoute
 	// selectLimit, if set, replaces the export's limit as the most messages
 	// Select all takes. Only tests set it.
 	selectLimit int
@@ -132,9 +135,30 @@ type server struct {
 	selectLimit int
 }
 
+// PublicRoute is a GET route that needs no session, for signing someone in
+// without a password. GET passes the cross-origin check, so the handler itself
+// must prove that a request belongs to a sign-in this browser started.
+type PublicRoute struct {
+	// Path starts with /api/, so no response is cached.
+	Path    string
+	Handler http.Handler
+}
+
 // New returns the server's handler.
 func New(deps Deps) http.Handler {
-	return newHandler(deps, routes())
+	return newHandler(deps, append(routes(), added(deps.PublicRoutes)...))
+}
+
+// added returns the table entries for the routes from outside.
+func added(outside []PublicRoute) []route {
+	var table []route
+	for _, r := range outside {
+		table = append(table, route{
+			method: http.MethodGet, path: r.Path, access: public,
+			handler: func(_ *server, w http.ResponseWriter, req *http.Request) { r.Handler.ServeHTTP(w, req) },
+		})
+	}
+	return table
 }
 
 func newHandler(deps Deps, table []route) http.Handler {

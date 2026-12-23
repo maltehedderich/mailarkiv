@@ -4,5 +4,5 @@ package main
 import "github.com/maltehedderich/mailarkiv/internal/cli"
 
 func main() {
-	cli.Main()
+	cli.Main(nil)
 }

@@ -51,20 +51,20 @@ key: keep the key file apart, and pass it to serve after a restore.
 )
 
 // Main runs the command line and exits. A program's main function calls it and
-// does nothing else.
-func Main() {
+// does nothing else. extend is nil when the program adds nothing to serve.
+func Main(extend Extend) {
 	// First, so nothing this process creates is readable by other users.
 	syscall.Umask(0o077)
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(os.Args[1:], extend))
 }
 
-func run(args []string) int {
+func run(args []string, extend Extend) int {
 	if len(args) == 0 {
 		return badArgs()
 	}
 	switch args[0] {
 	case "serve":
-		return serve(args[1:])
+		return serve(args[1:], extend)
 	case "account":
 		return account(args[1:])
 	case "key":

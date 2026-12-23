@@ -56,7 +56,7 @@ func signIn(s *server, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, newSessionCookie(token, sessionMaxAge))
+	SetSessionCookie(w, token)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -75,6 +75,11 @@ func signOut(s *server, w http.ResponseWriter, r *http.Request) {
 	// A negative MaxAge sends Max-Age=0, which removes the cookie at once.
 	http.SetCookie(w, newSessionCookie("", -1))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// SetSessionCookie gives the browser a session that identity started.
+func SetSessionCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, newSessionCookie(token, sessionMaxAge))
 }
 
 func newSessionCookie(value string, maxAge int) *http.Cookie {
