@@ -24,7 +24,7 @@ The file address works once, for the session that started the export, from the s
 | One original or one attachment, at most 150,000,000 bytes, whose failure the page reports in a toast | Through the page, as in Slice 1 |
 | An export | The browser's own download, after the check |
 
-**Plan to converge:** a later structural change moves single downloads onto the export's two requests: a check that answers why the download would fail, then the browser's download. It then removes the in-page buffer. It is separate from Slice 4 because it changes Slice 1 and 3 screens and their tests, and the two requests should first prove themselves in the end-to-end suite.
+**Plan to converge** ([#69](https://github.com/maltehedderich/mailarkiv/issues/69)): a later structural change moves single downloads onto the export's two requests: a check that answers why the download would fail, then the browser's download. It then removes the in-page buffer. It is separate from Slice 4 because it changes Slice 1 and 3 screens and their tests, and the two requests should first prove themselves in the end-to-end suite.
 
 We rejected:
 
