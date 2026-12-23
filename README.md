@@ -4,28 +4,17 @@ A self-hosted email archive for Linux, designed to help you keep, find, and expo
 
 MailArkiv is for individuals, small businesses, and IT teams who want a searchable archive with little infrastructure to maintain.
 
-> **Status:** MailArkiv signs in local administrators, imports `.eml` files in the browser or a tar, tar.gz, or ZIP archive of them on the server, collects mail from IMAP mailboxes, lists messages by sender, subject, and date, searches them by words, sender, recipient, subject, attachment name, and date, reads each one in a preview that runs no script and loads nothing from the internet unless you ask for its images, saves attachments, downloads exact originals, exports up to 10,000 selected messages as one ZIP file with `SHA256SUMS` and a manifest, permanently deletes individual messages, and retries or deletes selected messages on Processing problems. A journal report from Exchange Server, Exchange Online, or AWS WorkMail shows as the message inside it, with its envelope recipients, Bcc included, when you import it or collect it from a mailbox you marked for journal reports. `mailarkiv backup` writes the whole archive to one tar file while the server runs, and `mailarkiv restore` checks such a file and unpacks it into a new data directory. **Check integrity** on the status screen reads every stored original and lists the missing and damaged ones. Search has been measured at 5,000,000 messages. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers, and journal reports with synthetic ones, not with real ones from Exchange. Releases ship as a [container image](docs/OPERATIONS.md#run-the-container-image) and as [Linux archives](docs/OPERATIONS.md#install-a-release-without-containers), and you can also build from source.
+> **Status:** MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, searches and previews it, exports selected messages, and backs up and restores the archive. Search has been measured at 5,000,000 messages, but IMAP collection has been tested only against Dovecot 2.4.2, and journal reports only with synthetic ones, not with real ones from Exchange. The operator guide lists [what this version doesn't promise](docs/OPERATIONS.md#what-this-version-doesnt-promise).
 
 To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a source**.
 
 ## Start here
 
 - To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, [backup and restore](docs/OPERATIONS.md#backup-and-restore), the [integrity check](docs/OPERATIONS.md#check-integrity), and what this version doesn't promise.
-- To work on it, install [mise](https://mise.jdx.dev), and on Linux `musl-tools`, `unzip`, `libarchive-tools`, and `strace`, then run `mise trust`, `mise install`, `mise run setup`, `mise run e2e:setup`, `mise run hooks:setup`, and `mise run check`. [AGENTS.md](AGENTS.md) lists every check.
+- To work on it, follow the [development guide](docs/DEVELOPMENT.md). It covers setup, running MailArkiv locally, and a local IMAP source. [AGENTS.md](AGENTS.md) says which checks a change needs.
 - Read the [product scope](docs/PRODUCT.md) for user journeys, first-release requirements, and candidates for later releases.
 - Read the [architecture principles](docs/ARCHITECTURE.md) for the design, storage model, and reliability rules.
 - Read the [architecture decision records](docs/adr/) for adopted dependencies and their versions.
-
-## Local development
-
-Run `mise run dev:account admin@example.test` once to create a local account, then
-`mise run dev` and open `http://localhost:5173`.
-
-For a local IMAP source with Dovecot 2.4.2, follow the
-[local development guide](docs/DEVELOPMENT.md#local-imap-source-dovecot). When
-`.data/ca.pem` exists, `mise run dev` uses it to verify the mailbox server's
-certificate unless `SSL_CERT_FILE` is already set. Restart `mise run dev` after
-creating or replacing `.data/ca.pem`.
 
 ## Planned features
 

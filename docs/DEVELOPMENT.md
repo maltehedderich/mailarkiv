@@ -12,7 +12,9 @@ mise run e2e:setup
 mise run hooks:setup
 ```
 
-Run `mise run check` to execute every check CI gates on. [AGENTS.md](../AGENTS.md) lists all tasks.
+Run `mise run check` to execute every check CI gates on, except the container image. `mise tasks` lists all tasks, and [AGENTS.md](../AGENTS.md) says which checks a change needs.
+
+MailArkiv runs on Linux and is developed on macOS. Tests that need Linux run only there, so on a Mac they count as not run until CI passes ([ADR 0010](adr/0010-platforms.md)).
 
 ## Run locally
 
@@ -24,6 +26,21 @@ mise run dev
 ```
 
 Open `http://localhost:5173`. Local data lives in `.data/dev`, and `mise run dev` creates `.data/mailarkiv.key` on first run.
+
+## Git hooks
+
+`mise run hooks:setup` installs hooks that format and check staged files before a commit, and run `lint` and `typecheck` before a push ([ADR 0013](adr/0013-git-hooks-with-prek.md)). CI doesn't run them. `git commit --no-verify` skips the commit hooks, and `SKIP=lint git push` skips the push check.
+
+## Tasks outside `check`
+
+| Task | What it does | Needs |
+| ---- | ------------ | ----- |
+| `mise run image:build` | Builds the release image as `mailarkiv:dev` | Docker |
+| `mise run image:test [image]` | Runs that image, or the one given, the way the operator guide does | Docker and curl |
+| `mise run sizing` | [Measures search](research/search-sizing/README.md) with 5,000,000 synthetic messages | A host with 4 cores and 8 GiB of memory, about 80 GB of disk, and most of a day |
+| `mise run sizing:recovery` | Times an integrity check, a backup, and a restore of the archive that `sizing` left | The same host, with about 120 GB free beside that archive |
+
+`MAILARKIV_VERSION` sets the version that `image:build` gives the image and `image:test` expects.
 
 ## Local IMAP source (Dovecot)
 

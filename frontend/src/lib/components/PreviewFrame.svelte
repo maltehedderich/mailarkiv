@@ -12,7 +12,9 @@
 
   // Chromium matches neither :focus nor :focus-within on a frame whose
   // document holds focus. The page loses focus to the frame and gets it back
-  // when focus leaves, so it checks then which element holds focus.
+  // when focus leaves, so it checks then which element holds focus. Focus
+  // stays in the frame when the pointer leaves it, because moving it out would
+  // break copying a selection from the mail.
   function track() {
     setTimeout(() => {
       focused = frame !== undefined && document.activeElement === frame;
@@ -37,9 +39,10 @@
 
 <style>
   /* A sandboxed frame can't report its height or width, so the content
-     scrolls inside it, sideways too where the mail is wider. The message
-     sheet sets --frame-height, so the frame fills the sheet below its
-     toolbar once scrolled to. */
+     scrolls inside it, sideways too where the mail is wider. Scaling it to
+     fit would break mail that is already responsive. The message sheet sets
+     --frame-height, so the frame fills the sheet below its toolbar once
+     scrolled to. */
   iframe {
     display: block;
     width: 100%;
