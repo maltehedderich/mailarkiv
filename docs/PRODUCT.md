@@ -53,7 +53,7 @@ Consider these capabilities when user demand or measured workloads justify them:
 - Recovery: restoring selected mail into a mailbox.
 - Raw-message storage: S3-compatible or object-lock storage.
 - Policy and governance: retention, legal holds, audit export, stronger tamper evidence.
-- Identity and access: delegated users with per-source access, OIDC/SSO (in the [enterprise edition](adr/0021-enterprise-edition-from-a-private-repository.md)), finer-grained permissions, organization isolation.
+- Identity and access: delegated users with per-source access, OIDC/SSO (in the [enterprise edition](adr/0021-sign-in-routes-from-another-program.md)), finer-grained permissions, organization isolation.
 - Scaling: alternative metadata store, separate workers, high availability if workloads warrant it.
 
 Preserve original evidence and source provenance now. These candidates do not justify configuration, plugin frameworks, or interchangeable backends in the current scope. Generalize when at least two current callers or variants need it.
