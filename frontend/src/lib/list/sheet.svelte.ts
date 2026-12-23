@@ -30,6 +30,16 @@ interface Turn extends PageTurn {
 }
 
 /**
+ * Whether the tab is on the sheet's own history entry. The sheet opens before
+ * its address lands, and until then the entry is still the list's: replacing
+ * it would make closing the sheet leave the list. Read from the browser,
+ * because after Forward `page.url` is behind it until the navigation lands.
+ */
+function onSheetEntry(): boolean {
+  return new URL(location.href).searchParams.has("open");
+}
+
+/**
  * The message sheet over a list page: which message is open, where Previous
  * and Next go, and the history entries they make. Opening pushes an entry, a
  * step replaces it, and closing goes back to the list, so Back always closes
@@ -197,7 +207,7 @@ export class ListSheet {
     if (step === null) return;
     if (step.kind === "row") {
       await goto(sheetHref(this.address, String(step.id)), {
-        replace: true,
+        replace: onSheetEntry(),
         reset: false,
       });
       return;
@@ -261,7 +271,7 @@ export class ListSheet {
     const address = this.address;
     if (address.href !== page.url.href) {
       await goto(address.pathname + address.search, {
-        replace: true,
+        replace: onSheetEntry(),
         reset: false,
       });
     }
