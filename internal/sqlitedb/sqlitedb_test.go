@@ -542,7 +542,7 @@ func TestSchemaTables(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "account collected_message_count imap_folder imap_journal_source imap_message_problem imap_source index_update " +
+	want := "account account_link collected_message_count imap_folder imap_journal_source imap_message_problem imap_source index_update " +
 		"message message_problem message_summary problem_item problem_operation processing_counter reread search_generation search_needs_rebuild search_rebuild " +
 		"session sign_in_block sign_in_failure smtp_journal_source smtp_source smtp_source_delivery smtp_source_network source_observation"
 	if strings.Join(got, " ") != want {
@@ -844,6 +844,24 @@ func TestSMTPSourceRowRules(t *testing.T) {
 		}
 		refused(t, db, table, r.with(row{column: 99}), "FOREIGN KEY constraint")
 	}
+}
+
+func TestAccountRowRules(t *testing.T) {
+	db, _ := openCatalog(t)
+	account := row{"email": "anna@example.test", "password_hash": "x", "created_at": 1}
+
+	refused(t, db, "account", account.with(row{"disabled": 2}), "CHECK constraint")
+	anna := mustInsert(t, db, "account", account.with(row{"disabled": 1}))
+	// An account can do without a password.
+	ben := mustInsert(t, db, "account", account.with(row{"email": "ben@example.test", "password_hash": nil}))
+
+	link := row{"account_id": anna, "issuer": "https://login.example.test", "subject": "1"}
+	mustInsert(t, db, "account_link", link)
+	refused(t, db, "account_link", link.with(row{"subject": "2"}), "UNIQUE constraint")
+	refused(t, db, "account_link", link.with(row{"account_id": ben}), "UNIQUE constraint")
+	refused(t, db, "account_link", link.with(row{"account_id": 99, "subject": "3"}), "FOREIGN KEY constraint")
+	// Two providers can give different people the same subject.
+	mustInsert(t, db, "account_link", link.with(row{"account_id": ben, "issuer": "https://other.example.test"}))
 }
 
 func TestSourceRowRules(t *testing.T) {

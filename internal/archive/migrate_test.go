@@ -1006,6 +1006,7 @@ func assertJournalUpgrade(t *testing.T, dataDir string, created map[string][]str
 		want["message_summary"][i] += "|0"
 	}
 	withIntake(want)
+	withProviderSignIn(want)
 	assertUpgraded(t, dataDir, want)
 }
 
@@ -1017,6 +1018,15 @@ func withIntake(want map[string][]string) {
 	}
 	for i := range want["source_observation"] {
 		want["source_observation"][i] += "|<nil>|<nil>"
+	}
+}
+
+// withProviderSignIn adds to want what migration 0009 does to every catalog:
+// no account is disabled, and none has a provider identity.
+func withProviderSignIn(want map[string][]string) {
+	want["account_link"] = []string{}
+	for i := range want["account"] {
+		want["account"][i] += "|0"
 	}
 }
 
@@ -1091,6 +1101,7 @@ func TestMigrateVersion7Catalog(t *testing.T) {
 	want["imap_journal_source"] = want["journal_source"]
 	delete(want, "journal_source")
 	withIntake(want)
+	withProviderSignIn(want)
 
 	assertUpgraded(t, dataDir, want)
 }

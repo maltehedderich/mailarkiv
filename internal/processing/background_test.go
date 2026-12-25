@@ -409,6 +409,7 @@ func TestMIMEUpgrade(t *testing.T) {
 	if _, err := f.db.Writer.Exec(`
  DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update; DROP TABLE imap_journal_source;
  DROP TABLE smtp_source_network; DROP TABLE smtp_journal_source; DROP TABLE smtp_source_delivery; DROP TABLE smtp_source;
+ DROP TABLE account_link; ALTER TABLE account DROP COLUMN disabled;
  ALTER TABLE message_summary DROP COLUMN unwrapped;
  PRAGMA user_version=4;
  UPDATE message SET processing_state='processed_with_problems' WHERE id=1;
@@ -464,7 +465,7 @@ func TestMIMEUpgrade(t *testing.T) {
 func TestAdminRetry(t *testing.T) {
 	f := newProcessingFixture(t)
 	ctx := t.Context()
-	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
 	}
 	first := f.importBytes(plainFixture(t, "plain-text.eml")).Message
@@ -505,7 +506,7 @@ func TestAdminRetry(t *testing.T) {
 func TestRetryWorkerFailureKeepsResult(t *testing.T) {
 	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand("", "die"))
 	ctx := t.Context()
-	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
 	}
 	id := f.importFixture("plain-text.eml")
@@ -537,7 +538,7 @@ func TestDeletionDuringProcessing(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "reading")
 	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand(marker, "pause"))
 	ctx := t.Context()
-	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
 	}
 	waiting := f.importBytes([]byte("Subject: waiting\r\n\r\nbody")).Message

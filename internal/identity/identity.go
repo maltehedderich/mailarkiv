@@ -1,6 +1,6 @@
 // Package identity owns accounts, passwords, and sessions, and the account,
-// session, sign_in_failure, and sign_in_block tables. The web server and the
-// command line both call it, so they share one set of rules.
+// account_link, session, sign_in_failure, and sign_in_block tables. The web
+// server and the command line both call it, so they share one set of rules.
 package identity
 
 import (
