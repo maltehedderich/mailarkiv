@@ -66,9 +66,14 @@ export interface TestServer {
    * data directory, so the origin and the session cookie stay the same.
    * A server started with search faults can get a new fault list, which the
    * next start's first search process gets. `smtp` turns the SMTP port on or
-   * off, which otherwise stays as it was.
+   * off, and `passwords` password sign-in beside a provider. Both otherwise
+   * stay as they were.
    */
-  restart(options?: { searchFaults?: string; smtp?: boolean }): Promise<void>;
+  restart(options?: {
+    searchFaults?: string;
+    smtp?: boolean;
+    passwords?: boolean;
+  }): Promise<void>;
   /** Kills the server's search process with SIGKILL, as a crash would. */
   killSearch(): Promise<void>;
   stop(): Promise<void>;
@@ -156,9 +161,15 @@ export async function startServer(
       runAccountCommand("set-password", dataDir, email, password),
     disableAccount: (email) =>
       runCommand(["account", "disable", "--data-dir", dataDir, email]),
-    restart: async ({ searchFaults, smtp } = {}) => {
+    restart: async ({ searchFaults, smtp, passwords } = {}) => {
       await stopProcess(running.child);
       if (smtp !== undefined) program.smtp = smtp;
+      if (passwords !== undefined) {
+        if (!program.provider) {
+          throw new Error("only a server with a provider can refuse passwords");
+        }
+        program.env.PROVIDERTEST_PASSWORDS = String(passwords);
+      }
       if (searchFaults !== undefined) {
         if (program.env.MAILARKIV_SEARCH_FAULTS === undefined) {
           throw new Error("search faults need a server started with them");

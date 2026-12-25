@@ -176,11 +176,54 @@ test("a browser that drops the session cookie makes one trip and says so", async
 test("without passwords, the sign-in page has only the provider", async ({
   page,
 }) => {
-  await server.stop();
-  server = await startServer({ provider: { passwords: false } });
+  await server.restart({ passwords: false });
   await page.goto(server.origin);
   await expect(providerLink(page)).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await expect(page.getByRole("button")).toHaveCount(0);
   await expectAccessible(page, "sign-in with only a provider");
+
+  await signInThroughProvider(page, server);
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+});
+
+test("with passwords on, a password and the provider both sign in", async ({
+  page,
+}) => {
+  await page.goto(server.origin);
+  await expect(providerLink(page)).toBeVisible();
+  await signIn(page, server);
+  await page.context().clearCookies();
+
+  await page.goto(server.origin);
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await signInThroughProvider(page, server);
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+});
+
+test("a form left open while passwords were turned off says so and goes away", async ({
+  page,
+}) => {
+  const form = page.getByLabel("Email address");
+  await page.goto(`${server.origin}/sign-in?next=%2Fstatus`);
+  await form.fill(EMAIL);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await server.restart({ passwords: false });
+
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toHaveText(
+    /^Password sign-in is off on this server\./,
+  );
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole("button")).toHaveCount(0);
+  // The field that had the focus is gone.
+  await expect(
+    page.getByRole("heading", { name: "Sign in", exact: true }),
+  ).toBeFocused();
+  await expectAccessible(page, "sign-in after passwords were turned off");
+
+  await page.keyboard.press("Tab");
+  await expect(providerLink(page)).toBeFocused();
+  await signInThroughProvider(page, server);
+  await expect(page).toHaveURL(`${server.origin}/status`);
 });
