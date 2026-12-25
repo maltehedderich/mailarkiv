@@ -1,6 +1,6 @@
 # ADR 0003: Choose SMTP, IMAP, and MIME libraries
 
-**Status:** Adopted, 2026-11-06. Amended 2026-12-11: journal reports no longer keep Microsoft 365 out of the first release.
+**Status:** Adopted, 2026-11-06. Amended 2026-12-11: journal reports no longer keep Microsoft 365 out of the first release. Amended 2026-12-25: our own SMTP server replaces `go-smtp`.
 
 ## Context
 
@@ -10,7 +10,7 @@ SMTP, IMAP, and MIME parsing are hard to get right, and all three handle untrust
 
 | Need            | Library                          | Version adopted | Why                                                                                                                                          |
 | --------------- | -------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| SMTP intake     | `github.com/emersion/go-smtp`    | v0.25.1         | Released on 2026-11-05                                                                                                                       |
+| SMTP intake     | None, our own server             | –               | `go-smtp`, our first choice, loses and damages mail ([amendment](#amendment-2026-12-25))                                                     |
 | IMAP collection | `github.com/emersion/go-imap/v2` | v2.0.0-beta.8   | Development happens on v2. The v1 branch last changed in 2023                                                                                |
 | MIME parsing    | `github.com/jhillyerd/enmime/v2` | v2.5.0          | Released on 2026-09-05. It collects part errors in `Envelope.Errors`, which fits our rule that a broken part can't remove a captured message |
 
@@ -48,6 +48,10 @@ Revisit `go-imap` when v2 reaches a stable release, and `enmime` if it stops bei
 ## Amendment, 2026-12-11
 
 The first release will show a journal report as the original message attached to it ([#32](https://github.com/maltehedderich/mailarkiv/issues/32)). Exchange Server, Exchange Online, and AWS WorkMail share the report format, so Microsoft 365 journal reports need only SMTP journal capture. Collecting Microsoft 365 mailboxes still needs OAuth 2.0 for IMAP and stays out of the first release.
+
+## Amendment, 2026-12-25
+
+This ADR first chose `github.com/emersion/go-smtp` v0.25.1 for SMTP intake. v0.26.0 passes on some cut messages as complete and never accepts others, so MailArkiv receives mail with its own server instead ([ADR 0022](0022-own-smtp-receiver.md)). `go-smtp` was never added to `go.mod`.
 
 ## Recoverable MIME parts
 

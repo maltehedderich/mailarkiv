@@ -1,6 +1,6 @@
 # ADR 0020: Receive SMTP journals inside the server
 
-**Status:** Adopted, 2026-12-23
+**Status:** Adopted, 2026-12-23. Amended 2026-12-25: our own SMTP server replaces `go-smtp`.
 
 ## Context
 
@@ -10,7 +10,7 @@ The endpoint's network needs differ from the archive's. The archive listens only
 
 ## Decision
 
-**Intake is a module of the server.** It listens only when the operator sets an SMTP listen address. Without one, the server opens no SMTP port. It uses `go-smtp` ([ADR 0003](0003-mail-libraries.md)) and stores each message through the same capture code as imports and IMAP collection.
+**Intake is a module of the server.** It listens only when the operator sets an SMTP listen address. Without one, the server opens no SMTP port. It receives mail with our own SMTP server ([ADR 0022](0022-own-smtp-receiver.md)) and stores each message through the same capture code as imports and IMAP collection.
 
 **A site that can't expose the archive puts a mail relay in front.** Postfix on a small public host accepts the journal address and forwards over a VPN. SMTP is already the interface between the two, so MailArkiv ships no gateway of its own.
 

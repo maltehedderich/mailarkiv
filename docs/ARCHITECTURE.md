@@ -78,7 +78,7 @@ Prefer observable correctness over ingestion throughput, and a supported recover
 | Metadata/jobs   | SQLite via `modernc.org/sqlite`, with migrations and durable job claims                                    | PostgreSQL if true multi-node operation is needed           |
 | Search          | Tantivy in a supervised Rust helper process                                                                | Tantivy misses measured search, memory, or rebuild targets  |
 | Raw storage     | Local filesystem, SHA-256 content-addressed blobs at `blobs/ab/cd/<hash>`, plain files without compression | Users require object storage or retention guarantees        |
-| Email protocols | `go-smtp`, `go-imap/v2`, `enmime/v2`                                                                       | A current source requires another protocol or provider      |
+| Email protocols | Our own SMTP server ([ADR 0022](adr/0022-own-smtp-receiver.md)), `go-imap/v2`, `enmime/v2`                 | A current source requires another protocol or provider      |
 
 The [architecture decision records](adr/) explain why each dependency was adopted. Current pinned versions live in `go.mod`, `mailarkiv-search/Cargo.toml`, `frontend/package.json`, and `mise.lock`; `mise run audit` checks them for known vulnerabilities.
 

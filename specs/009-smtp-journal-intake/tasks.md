@@ -29,8 +29,8 @@
 
 **Purpose**: Record the one exception to the constitution before any code relies on it
 
-- [ ] T001 Write `docs/adr/0022-own-smtp-receiver.md` in the format of `docs/adr/0019-journal-report-trust.md`: MailArkiv has its own receive-only SMTP server on the standard library. Give the `go-smtp` v0.26.0 faults, the rejected alternatives, and the risk from [research 1](research.md#1-our-own-receive-only-smtp-server-instead-of-go-smtp), and the end-of-message rule from [research 2](research.md#2-reading-a-message-byte-for-byte). The decision's date is 2026-12-25
-- [ ] T002 Change what chose `go-smtp`: the SMTP row and a dated amendment in `docs/adr/0003-mail-libraries.md`, the first paragraph of the decision in `docs/adr/0020-smtp-journal-intake-inside-the-server.md`, and the "Email protocols" row in `docs/ARCHITECTURE.md`. Each links to ADR 0022
+- [X] T001 Write `docs/adr/0022-own-smtp-receiver.md` in the format of `docs/adr/0019-journal-report-trust.md`: MailArkiv has its own receive-only SMTP server on the standard library. Give the `go-smtp` v0.26.0 faults, the rejected alternatives, and the risk from [research 1](research.md#1-our-own-receive-only-smtp-server-instead-of-go-smtp), and the end-of-message rule from [research 2](research.md#2-reading-a-message-byte-for-byte). The decision's date is 2026-12-25
+- [X] T002 Change what chose `go-smtp`: the SMTP row and a dated amendment in `docs/adr/0003-mail-libraries.md`, the first paragraph of the decision in `docs/adr/0020-smtp-journal-intake-inside-the-server.md`, and the "Email protocols" row in `docs/ARCHITECTURE.md`. Each links to ADR 0022
 
 ---
 
