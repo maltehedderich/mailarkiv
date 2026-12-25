@@ -212,13 +212,14 @@ env = { TZ = "Europe/Berlin" }
 run = "bunx vitest run"
 
 [tasks."test:e2e"]
-description = "Run the browser tests against the built binary, the test IMAP server, and the test image host"
+description = "Run the browser tests against the built binary, the test IMAP server, the test image host, and the test identity provider"
 depends = ["build", "search:build:faults"]
 run = [
   "{% if os() == 'linux' %}command -v unzip >/dev/null || { echo 'Install unzip: sudo apt-get install unzip' >&2; exit 1; }{% endif %}",
   "CGO_ENABLED=0 go build -tags faults -o bin/faults/mailarkiv ./cmd/mailarkiv",
   "go build -o bin/imaptestserver ./internal/testkit/imaptest/cmd/imaptestserver",
   "go build -o bin/imagehost ./internal/testkit/imagehost",
+  "go build -o bin/providertest ./internal/testkit/providertest",
   "cd frontend && bunx playwright test",
 ]
 

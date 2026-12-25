@@ -8,6 +8,10 @@ import { fileURLToPath } from "node:url";
 const BINARY = fileURLToPath(
   new URL("../../../../bin/mailarkiv", import.meta.url),
 );
+/** The server with a stand-in identity provider, from internal/testkit. */
+const PROVIDER_BINARY = fileURLToPath(
+  new URL("../../../../bin/providertest", import.meta.url),
+);
 const FAULTS_BINARY = fileURLToPath(
   new URL("../../../../bin/faults/mailarkiv", import.meta.url),
 );
@@ -32,6 +36,11 @@ export interface ServerOptions {
   search?: "missing" | { faults: string };
   /** Opens an SMTP port that the system picks. */
   smtp?: boolean;
+  /**
+   * Connects a stand-in identity provider, with or without password sign-in
+   * beside it. It runs another program, so it can't be combined with `search`.
+   */
+  provider?: { passwords: boolean };
 }
 
 export interface TestServer {
@@ -41,6 +50,11 @@ export interface TestServer {
   dataDir: string;
   /** The SMTP port, which each start picks again, or null without one. */
   smtpPort(): number | null;
+  /**
+   * The stand-in provider's origin, which each start picks again. It's on
+   * 127.0.0.1, so the browser treats it as another site than `origin`.
+   */
+  providerOrigin(): string;
   /** Creates an account through the CLI, as an operator would. */
   createAccount(email: string, password: string): Promise<void>;
   /** Sets a new password through the CLI, which ends the account's sessions. */
@@ -86,7 +100,14 @@ export async function startServer(
     env: {},
     search: true,
     smtp: options.smtp ?? false,
+    provider: false,
   };
+  if (options.provider !== undefined) {
+    program.binary = PROVIDER_BINARY;
+    program.provider = true;
+    program.env.PROVIDERTEST_PUBLIC_URL = origin;
+    program.env.PROVIDERTEST_PASSWORDS = String(options.provider.passwords);
+  }
   let running: Running;
   try {
     if (options.search !== undefined && binDir !== null) {
@@ -95,6 +116,7 @@ export async function startServer(
         env: {},
         search: options.search !== "missing",
         smtp: program.smtp,
+        provider: false,
       };
       await copyFile(
         options.search === "missing" ? BINARY : FAULTS_BINARY,
@@ -120,6 +142,12 @@ export async function startServer(
     origin,
     dataDir,
     smtpPort: () => running.smtpPort,
+    providerOrigin: () => {
+      if (running.providerOrigin === null) {
+        throw new Error("the server was started without a provider");
+      }
+      return running.providerOrigin;
+    },
     createAccount: (email, password) =>
       runAccountCommand("create", dataDir, email, password),
     setPassword: (email, password) =>
@@ -154,12 +182,15 @@ interface Program {
   search: boolean;
   /** Whether it opens an SMTP port. */
   smtp: boolean;
+  /** Whether it serves a stand-in identity provider. */
+  provider: boolean;
 }
 
 /** One run of the server. */
 interface Running {
   child: ChildProcess;
   smtpPort: number | null;
+  providerOrigin: string | null;
 }
 
 /** What the server needs to collect mail. */
@@ -201,6 +232,7 @@ async function launch(
   child.stderr?.on("data", (chunk) => (stderr += chunk));
 
   let smtpPort: number | null = null;
+  let providerOrigin: string | null = null;
   try {
     await waitUntilAnswering(origin, child);
     // Search counts as a problem until its process has started, so the
@@ -222,11 +254,19 @@ async function launch(
       );
       smtpPort = Number(addr.slice(addr.lastIndexOf(":") + 1));
     }
+    if (program.provider) {
+      const { addr = "" } = await waitForLogLine(
+        () => stderr,
+        child,
+        ({ msg }) => msg === "provider listening",
+      );
+      providerOrigin = `http://${addr}`;
+    }
   } catch (error) {
     await stopProcess(child);
     throw new Error(`The server didn't start: ${String(error)}\n${stderr}`);
   }
-  return { child, smtpPort };
+  return { child, smtpPort, providerOrigin };
 }
 
 interface LogEntry {
