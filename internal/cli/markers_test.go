@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"bufio"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
+	"net/smtp"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -197,6 +201,7 @@ func TestNoMarkersInLogOrStatus(t *testing.T) {
 		{"export", testExportMarkers},
 		{"archive import", testArchiveImportMarkers},
 		{"journal reports", testJournalMarkers},
+		{"deliveries", testDeliveryMarkers},
 		{"backup and restore", testBackupRestoreMarkers},
 		{"integrity check", testIntegrityMarkers},
 	} {
@@ -1335,6 +1340,167 @@ func testJournalMarkers(t *testing.T) {
 		if strings.Contains(statusBody, marker) {
 			t.Errorf("the status holds %q: %s", marker, statusBody)
 		}
+	}
+}
+
+// Markers for a delivery's envelope and for a command that can't be read. The
+// message is a markerMail.
+const (
+	markerMailSender       = "mailsendermarkerh5q2@example.test"
+	markerUnknownRecipient = "unknownrecipientmarkerx3f7"
+	markerUnreadable       = "unreadablemarkerj8c4"
+	// markerNetwork is where one source may deliver from. It sends nothing.
+	markerNetwork = "192.0.2.77"
+)
+
+// A source's address works like a password, and an envelope names people. So
+// after deliveries, every kind of refusal, a replaced address, and a storage
+// failure, neither is in the log or the status, and the list of sources and an
+// export hold no source's address.
+func testDeliveryMarkers(t *testing.T) {
+	d := newMarkerDir(t)
+	server, token := d.signIn(t, startServerWith(t, serverOpts{dataDir: d.dataDir, args: []string{"--smtp-listen", "127.0.0.1:0"}}))
+	addr := smtpAddress(t, server, "temporary")
+	source := server.addSMTPSource(token, markerSourceName)
+	elsewhere := server.smtpSource(token, http.MethodPost, "/api/sources/smtp",
+		fmt.Sprintf(`{"name":"Elsewhere","networks":[%q]}`, markerNetwork), http.StatusCreated)
+	deliver := func(addr, key string, message []byte) testutil.SMTPReplies {
+		t.Helper()
+		return testutil.DeliverSMTP(t, addr, markerMailSender, []string{testutil.SMTPAddress(key)}, message)
+	}
+
+	if got := deliver(addr, source.Address, markerMail(1)).Message; got != smtpArchived {
+		t.Fatalf("the delivery got %q, want %q", got, smtpArchived)
+	}
+	replaced := server.smtpSource(token, http.MethodPost, fmt.Sprintf("/api/sources/smtp/%d/replace-address", source.ID), "", http.StatusOK)
+	if got := deliver(addr, replaced.Address, markerMail(2)).Message; got != smtpArchived {
+		t.Fatalf("the delivery to the new address got %q, want %q", got, smtpArchived)
+	}
+
+	deliver(addr, source.Address, markerMail(3))
+	deliver(addr, markerUnknownRecipient, markerMail(3))
+	deliver(addr, elsewhere.Address, markerMail(3))
+	testutil.DeliverSMTPInTheOpen(t, addr, markerMailSender, []string{testutil.SMTPAddress(replaced.Address)}, markerMail(3))
+	refuseCertificate(t, addr)
+	conn := testutil.OpenSMTP(t, addr)
+	conn.Command("MAIL FROM:<" + markerMailSender + "> SIZE=150000001")
+	conn.Command("MAIL FROM " + markerUnreadable + "@example.test")
+	conn.Close()
+	empty := testutil.OpenSMTPDelivery(t, addr, markerMailSender, testutil.SMTPAddress(replaced.Address))
+	if err := empty.Send([]byte(".\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := empty.Reply(); !strings.HasPrefix(reply, "554 ") {
+		t.Errorf("the empty message got %q, %v; want 554", reply, err)
+	}
+	empty.Close()
+	cut := testutil.OpenSMTPDelivery(t, addr, markerMailSender, testutil.SMTPAddress(replaced.Address))
+	if err := cut.Send(markerMail(3)); err != nil {
+		t.Fatal(err)
+	}
+	cut.Close()
+	fillSMTPConnections(t, addr)
+	wantReasons := map[any]int{
+		"unknown_address": 2, "network_not_allowed": 1, "no_encryption": 1, "tls_failed": 1,
+		"too_large": 1, "unreadable_command": 1, "empty": 1, "interrupted": 1, "too_many_connections": 1,
+	}
+	refusals := func() map[any]int {
+		reasons := map[any]int{}
+		for _, line := range server.logLines("delivery refused") {
+			reasons[line["reason"]]++
+		}
+		return reasons
+	}
+	// The server learns by itself that the last connections ended.
+	for deadline := time.Now().Add(processTimeout); !maps.Equal(refusals(), wantReasons); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the log has the refusals %v, want %v", refusals(), wantReasons)
+		}
+	}
+
+	server.waitForAllIndexed(token, markerSubject, 2)
+	listed, _ := server.messages(token)
+	_, address := startExport(t, server, token, []int64{listed[0].ID, listed[1].ID})
+	file := fetchExport(t, server, token, address)
+	for _, message := range exporttest.Check(t, file).Manifest.Messages {
+		if len(message.History) != 1 || message.History[0].EnvelopeSender == nil || *message.History[0].EnvelopeSender != markerMailSender {
+			t.Errorf("the manifest's history is %+v, want one delivery with its envelope sender", message.History)
+		}
+	}
+	_, sources := server.request(http.MethodGet, "/api/sources", "", token)
+	_, statusBody := server.request(http.MethodGet, "/api/status", "", token)
+	stopServer(t, server)
+
+	full, token := d.signIn(t, startServerWith(t, serverOpts{
+		dataDir: d.dataDir, faults: "temp-write=ENOSPC", args: []string{"--smtp-listen", "127.0.0.1:0"},
+	}))
+	if got := deliver(smtpAddress(t, full, "temporary"), replaced.Address, markerMail(3)).Message; !strings.HasPrefix(got, "452 ") {
+		t.Errorf("the delivery to a full disk got %q, want 452", got)
+	}
+	_, fullStatus := full.request(http.MethodGet, "/api/status", "", token)
+	stopServer(t, full)
+	if failed := full.logLines("delivery not stored"); len(failed) != 1 {
+		t.Errorf("the log has %v, want the storage failure once", failed)
+	}
+
+	addresses := []string{source.Address, replaced.Address, elsewhere.Address}
+	places := []struct {
+		name, content string
+		absent        []string
+	}{
+		{"the log", server.stderr() + full.stderr(), slices.Concat(markers, addresses,
+			[]string{markerSourceName, markerMailSender, markerUnknownRecipient, markerUnreadable})},
+		{"the status", statusBody + fullStatus, slices.Concat(markers, addresses,
+			[]string{markerMailSender, markerUnknownRecipient, markerUnreadable})},
+		{"the list of sources", sources, addresses},
+		// An export stores its entries without compression.
+		{"the export", string(file), append(slices.Clone(addresses), markerNetwork, "127.0.0.1")},
+	}
+	for _, place := range places {
+		for _, secret := range place.absent {
+			if strings.Contains(strings.ToLower(place.content), secret) {
+				t.Errorf("%s holds %q:\n%s", place.name, secret, place.content)
+			}
+		}
+	}
+}
+
+// fillSMTPConnections connects until the server refuses one more connection,
+// and closes all of them.
+func fillSMTPConnections(t *testing.T, addr string) {
+	t.Helper()
+	const more = 60 // More than the server serves at once.
+	for range more {
+		conn, err := net.DialTimeout("tcp", addr, processTimeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.SetReadDeadline(time.Now().Add(processTimeout)); err != nil {
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(conn).ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(line, "421 4.3.2 ") {
+			return
+		}
+	}
+	t.Errorf("the server took %d connections at once", more)
+}
+
+// refuseCertificate connects as a mail server that checks certificates and
+// doesn't accept this one.
+func refuseCertificate(t *testing.T, addr string) {
+	t.Helper()
+	client, err := smtp.Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.StartTLS(&tls.Config{ServerName: "archive.example.test"}); err == nil {
+		t.Error("the mail server accepted a certificate that nobody vouches for")
 	}
 }
 

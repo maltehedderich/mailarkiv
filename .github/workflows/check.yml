@@ -99,8 +99,9 @@ jobs:
       - run: mise run ${{ matrix.tasks }}
 
   # Builds the release image for both platforms the release workflow
-  # publishes, and runs it the way the operator guide does, so main stays
-  # releasable. The version is a placeholder the smoke test must find.
+  # publishes, runs it the way the operator guide does, and delivers mail to it
+  # from Postfix, so main stays releasable. The version is a placeholder the
+  # smoke test must find.
   image:
     name: image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -115,7 +116,7 @@ jobs:
             runner: ubuntu-24.04-arm
     env:
       MAILARKIV_VERSION: check-${{ github.sha }}
-      # The smoke test needs only the runner's Docker, bash, and curl.
+      # Both tests need only the runner's Docker, bash, and curl.
       MISE_AUTO_INSTALL: "false"
     steps:
       - uses: actions/checkout@v7
@@ -137,6 +138,7 @@ jobs:
           install: false
           cache: false
       - run: mise run image:test
+      - run: mise run postfix:test
 
   # The main branch ruleset requires a check named check.
   check:

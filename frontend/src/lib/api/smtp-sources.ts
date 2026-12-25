@@ -22,8 +22,6 @@ import {
 /** `off` when the server started without an SMTP listen address. */
 export const intakeState = v.picklist(["listening", "off"]);
 
-export type IntakeState = v.InferOutput<typeof intakeState>;
-
 /** What the list entry and the page share: all but `address`. */
 export const smtpSourceEntries = {
   type: v.literal("smtp"),
