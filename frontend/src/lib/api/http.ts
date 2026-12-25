@@ -4,7 +4,10 @@
 
 import * as v from "valibot";
 
-/** Default timeout for API calls other than uploads, views, and mail sign-ins. */
+/**
+ * Default timeout for API calls other than uploads, views, mail sign-ins, and
+ * edits of a mail server.
+ */
 export const TIMEOUT_MS = 30_000;
 
 /** The server sets this on every answer, so a proxy's answer is told apart. */

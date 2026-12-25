@@ -110,6 +110,13 @@ export async function readSmtpSource(
   return read(await sendJSON(fetch, "GET", sourcePath(id)), 200, ["not_found"]);
 }
 
+/**
+ * How long an edit waits. Changing `journal_reports` queues each of the
+ * source's messages to be read again, and the server takes up to 130 seconds.
+ * Giving up earlier would undo the change.
+ */
+const EDIT_TIMEOUT_MS = 150_000;
+
 /** Changes a source's given fields. The others stay. */
 export async function editSmtpSource(
   id: string,
@@ -118,6 +125,7 @@ export async function editSmtpSource(
 ): Promise<ApiResult<SmtpSourceDetail> | RefusalOf<"invalid_fields">> {
   const reply = await sendJSON(fetch, "PATCH", sourcePath(id), {
     body: inputJSON(change),
+    timeoutMs: EDIT_TIMEOUT_MS,
   });
   return read(reply, 200, ["invalid_fields"]);
 }

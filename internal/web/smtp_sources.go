@@ -4,9 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/intake"
 )
+
+// editSMTPWriteDeadline covers a change of the journal report setting. It
+// queues each of the source's messages to be read again, which can take 2
+// minutes with 5,000,000 of them.
+const editSMTPWriteDeadline = 130 * time.Second
 
 // smtpSourceRequest holds each field undecoded, so a field of the wrong type
 // breaks only its own rule.
@@ -64,7 +70,7 @@ func editSMTPSource(s *server, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reports, ok := decodeJournalSetting(w, "journal_reports", request.JournalReports)
-	if !ok {
+	if !ok || !s.setWriteDeadline(w, r, editSMTPWriteDeadline) {
 		return
 	}
 	source, err := s.intake.Edit(r.Context(), id, intake.EditInput{

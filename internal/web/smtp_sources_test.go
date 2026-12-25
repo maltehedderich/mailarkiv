@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -294,6 +295,43 @@ func TestSMTPSourcesWhileOff(t *testing.T) {
 	response, body = h.do(t, http.MethodDelete, "/api/sources/smtp/4", session)
 	if response.StatusCode != http.StatusNoContent {
 		t.Errorf("DELETE /api/sources/smtp/4 = %d %s, want 204", response.StatusCode, body)
+	}
+}
+
+// deadlineRecorder records the write deadline a handler asks for.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (r *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.deadline = deadline
+	return nil
+}
+
+// Changing the journal report setting queues each of the source's messages.
+// With 5,000,000 of them, the supported size, that can take 2 minutes, and the
+// server's own limit of 30 seconds would cut the answer off.
+func TestEditSMTPSourceHasTimeForALargeSource(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	source := h.addSMTPSource(t, session, smtpSourceBody)
+
+	request := httptest.NewRequest(http.MethodPatch, "/api/sources/smtp/"+strconv.FormatInt(source.ID, 10),
+		strings.NewReader(`{"journal_reports":true}`))
+	request.Header.Set("Content-Type", "application/json")
+	session(request)
+	recorder := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	start := time.Now()
+	h.server.Config.Handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("PATCH = %d %s, want 200", recorder.Code, recorder.Body)
+	}
+	if limit := recorder.deadline.Sub(start); limit < 2*time.Minute {
+		t.Errorf("the answer may take %s, want at least 2 minutes", limit)
 	}
 }
 

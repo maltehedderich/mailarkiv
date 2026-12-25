@@ -662,7 +662,7 @@ The setting covers every folder of the source, and MailArkiv can't tell a made-u
 
 - **Keep the address private.** This doesn't replace the restriction, because an address can leak or be guessed.
 
-For this setting and for **Sends journal reports** alike, you can change your choice later with **Edit** on the source's page. MailArkiv then reads the source's processed messages again from their stored originals, in the background and without a new sync or delivery. Until its turn comes, a message keeps its earlier result. **Waiting to be read again** on the status screen counts the messages left. A message that is trusted for another reason, such as an import, isn't affected. Removing the source keeps its setting, so its messages keep showing as they do.
+For this setting and for **Sends journal reports** alike, you can change your choice later with **Edit** on the source's page. MailArkiv then reads the source's processed messages again from their stored originals, in the background and without a new sync or delivery. With millions of messages, saving the change can take up to 2 minutes, and new mail waits until it's done. Until its turn comes, a message keeps its earlier result. **Waiting to be read again** on the status screen counts the messages left. A message that is trusted for another reason, such as an import, isn't affected. Removing the source keeps its setting, so its messages keep showing as they do.
 
 ### Reading messages again after an upgrade
 

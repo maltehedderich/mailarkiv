@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import {
   addSmtpSource,
@@ -186,6 +186,19 @@ describe("editSmtpSource", () => {
     expect(calls[0].url).toBe("/api/sources/smtp/3");
     expect(calls[0].init?.method).toBe("PATCH");
     expect(JSON.parse(String(calls[0].init?.body))).toEqual(body);
+  });
+
+  // The server may take 130 seconds on a source with millions of messages. The
+  // browser has to wait longer, because giving up undoes the change.
+  test("waits 150 seconds", async () => {
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const { fetch } = answer(200, POSTFIX);
+      await editSmtpSource("3", { journalReports: true }, fetch);
+      expect(spy).toHaveBeenCalledExactlyOnceWith(150_000);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test.each([
