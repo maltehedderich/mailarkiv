@@ -24,6 +24,12 @@ const (
 // answers like wrong credentials, because no address was read to count the
 // failure against.
 func signIn(s *server, w http.ResponseWriter, r *http.Request) {
+	// Before the body is read, so the answer is the same for every address and
+	// password, and no failure is counted.
+	if s.provider != nil && !s.provider.Passwords {
+		writeError(w, http.StatusForbidden, "password_sign_in_off")
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSignInBody))
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")
