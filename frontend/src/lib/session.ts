@@ -6,23 +6,60 @@
 // signed-in page since its last sign-out. A first visit with no session opens
 // sign-in without that message. The server's download redirect always sends
 // ended=1, because it can't know the tab, so the page checks this tab's flag.
+//
+// With automatic redirect on, the sign-in page goes to the identity provider
+// by itself. A provider that remembers the browser sends it straight back
+// signed in, so sign-out has to reach every tab that was open. It leaves a
+// mark in localStorage, which all tabs share.
 
 import type { ApiResult, SessionInfo, SignInState } from "#lib/api.js";
 
 /** Set in sessionStorage while this tab has a signed-in page open. */
 const SIGNED_IN = "mailarkiv:signed-in";
 
+/** Set in localStorage from a sign-out until a session read succeeds. */
+const SIGNED_OUT = "mailarkiv:signed-out";
+
+/** Set in sessionStorage once the sign-in page has loaded itself again. */
+const RELOADED = "mailarkiv:sign-in-reloaded";
+
 /** The signed-in layout calls this after each successful session read. */
 export function markSignedIn(): void {
   try {
     sessionStorage.setItem(SIGNED_IN, "1");
+    localStorage.removeItem(SIGNED_OUT);
   } catch {
     // Storage is blocked. A later sign-in page then won't say the session
     // ended, which is the only cost.
   }
 }
 
-/** Sign-out calls this, so its sign-in page doesn't say the session ended. */
+/**
+ * Sign-out calls this before it ends the session, if a provider may be on
+ * offer. A tab that notices the end at once then finds the mark. The mark may
+ * stay after a sign-out that failed: the next session read clears it.
+ */
+export function markSignedOut(): void {
+  try {
+    localStorage.setItem(SIGNED_OUT, "1");
+  } catch {
+    // Storage is blocked. Another open tab may then sign in again through the
+    // provider.
+  }
+}
+
+function wasSignedOut(): boolean {
+  try {
+    return localStorage.getItem(SIGNED_OUT) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sign-out calls this where no provider is on offer, so its sign-in page
+ * doesn't say the session ended.
+ */
 export function clearSignedIn(): void {
   try {
     sessionStorage.removeItem(SIGNED_IN);
@@ -41,11 +78,16 @@ function wasSignedIn(): boolean {
 
 /**
  * The sign-in page for a signed-in page whose session read answered a marked
- * 401. A first visit to `/` gets exactly `/sign-in`.
+ * 401. A first visit to `/` gets exactly `/sign-in`. After a sign-out in any
+ * tab, a tab that had a signed-in page open gets the signed-out page. A new tab
+ * doesn't, because someone who opens MailArkiv again wants to sign in.
  */
 export function signInPath(current: Pick<URL, "href">): string {
   const params = new URLSearchParams();
-  if (wasSignedIn()) params.set("ended", "1");
+  if (wasSignedIn()) {
+    if (wasSignedOut()) params.set("show", "signed-out");
+    else params.set("ended", "1");
+  }
   // SvelteKit load URLs forbid reading hash. Parse href to preserve the
   // fragment when these client-only pages redirect to sign-in.
   const url = new URL(current.href);
@@ -136,16 +178,22 @@ export function showsSessionEnded(url: {
  */
 export type ProviderProblem = "not_kept" | "refused" | "unfinished";
 
+/** What the sign-in page says about the way here that involved the provider. */
+export type ProviderNotice = "signed_out" | ProviderProblem;
+
 /** What the sign-in page does once it knows the session and what is on offer. */
 export type SignInPlan =
+  /** Opens a page of this app. */
   | { kind: "open"; path: string }
+  /** Loads an address in this page's place: the provider's, or its own again. */
+  | { kind: "leave"; address: string }
   | {
       kind: "show";
       passwords: boolean;
       /** The provider's name, and the address that starts a sign-in there. */
       provider: { name: string; href: string } | null;
       /** Always null without a provider. */
-      problem: ProviderProblem | null;
+      notice: ProviderNotice | null;
     };
 
 /**
@@ -153,25 +201,44 @@ export type SignInPlan =
  * back here, and `show` says how it ended. A good one has `show=returned` and
  * doesn't lead to the page the person wanted: a browser that didn't keep the
  * session would find none there and be sent round again.
+ *
+ * With automatic redirect on, only an address without `show` goes to the
+ * provider, so neither a trip that failed nor a sign-out starts another one.
+ *
+ * It keeps a mark in this tab about the page loading itself again, so call it
+ * once for each answer.
  */
 export function planSignIn(
   url: {
     readonly origin: string;
+    readonly pathname: string;
+    readonly search: string;
     readonly searchParams: Pick<URLSearchParams, "get">;
   },
   state: SignInState,
 ): SignInPlan {
-  // The server still refuses passwords while they're off.
-  if (state.kind === "unavailable") {
-    return { kind: "show", passwords: true, provider: null, problem: null };
+  // Only a whole page can take the proxy's sign-in, which then leads back to
+  // this address.
+  if (state.kind === "redirected" && markReloaded()) {
+    return { kind: "leave", address: url.pathname + url.search };
   }
+  // The server still refuses passwords while they're off.
+  if (state.kind === "redirected" || state.kind === "unavailable") {
+    return { kind: "show", passwords: true, provider: null, notice: null };
+  }
+  clearReloaded();
+
   const next = safeNext(url.searchParams.get("next"), url.origin);
   const show = url.searchParams.get("show");
-  if (show === "returned" && state.kind === "session") {
+  const provider = state.offer?.provider ?? null;
+  const automatic = show === null && provider !== null && provider.automatic;
+  if (state.kind === "session" && (automatic || show === "returned")) {
     return { kind: "open", path: next };
   }
 
-  const provider = state.offer?.provider ?? null;
+  if (automatic) {
+    return { kind: "leave", address: startAddress(provider.startUrl, next) };
+  }
   return {
     kind: "show",
     passwords: state.offer?.passwords ?? true,
@@ -179,12 +246,42 @@ export function planSignIn(
       name: provider.name,
       href: startAddress(provider.startUrl, next),
     },
-    problem: provider && providerProblem(show),
+    notice: provider && providerNotice(show, state.kind),
   };
 }
 
-function providerProblem(show: string | null): ProviderProblem | null {
+/**
+ * Notes that the sign-in page loads itself again. Returns false if it did so
+ * already and has had no usable answer since.
+ */
+function markReloaded(): boolean {
+  try {
+    if (sessionStorage.getItem(RELOADED) === "1") return false;
+    sessionStorage.setItem(RELOADED, "1");
+    return true;
+  } catch {
+    // Storage is blocked, so the page couldn't tell a second time from a
+    // first, and might never stop.
+    return false;
+  }
+}
+
+function clearReloaded(): void {
+  try {
+    sessionStorage.removeItem(RELOADED);
+  } catch {
+    // Storage is blocked, so there is no mark to clear.
+  }
+}
+
+function providerNotice(
+  show: string | null,
+  state: "session" | "no_session",
+): ProviderNotice | null {
   switch (show) {
+    case "signed-out":
+      // Another tab may have signed in since.
+      return state === "no_session" ? "signed_out" : null;
     case "returned":
       return "not_kept";
     case "refused":

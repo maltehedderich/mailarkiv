@@ -11,6 +11,7 @@ import {
   TIMEOUT_MS,
   type Fetch,
 } from "./http";
+import { redirecting } from "./testing";
 
 interface Call {
   url: string;
@@ -165,6 +166,20 @@ describe("request", () => {
     expect(await request(failing(networkError), "GET", "/api/example")).toEqual(
       { kind: "unavailable" },
     );
+  });
+
+  test("reports a redirect only to a caller that asks for it", async () => {
+    const { fetch, calls } = redirecting();
+    expect(
+      await request(fetch, "GET", "/api/example", { redirect: "manual" }),
+    ).toEqual({ kind: "redirected" });
+    expect(await request(fetch, "GET", "/api/example")).toEqual({
+      kind: "unavailable",
+    });
+    expect(calls.map(({ init }) => init?.redirect)).toEqual([
+      "manual",
+      undefined,
+    ]);
   });
 
   test("ignores errors while disposing unused bodies", async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 
 import { getSession, getSignInState, signIn, signOut } from "./session";
-import { answer, failing, networkError, timeout } from "./testing";
+import { answer, failing, networkError, redirecting, timeout } from "./testing";
 
 const START = "https://archive.example.test/api/oidc/start";
 
@@ -92,6 +92,12 @@ describe("getSignInState", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("/api/session");
     expect(calls[0].init?.method).toBe("GET");
+  });
+
+  test("tells a proxy's redirect from a server that can't be reached", async () => {
+    const { fetch, calls } = redirecting();
+    expect(await getSignInState(fetch)).toEqual({ kind: "redirected" });
+    expect(calls).toHaveLength(1);
   });
 
   // The page then shows the password form alone. A malformed offer mustn't

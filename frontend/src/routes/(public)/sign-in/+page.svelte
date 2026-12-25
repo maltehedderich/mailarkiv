@@ -5,7 +5,7 @@
   import { signIn, type SignInResult } from "#lib/api.js";
   import Logo from "#lib/components/Logo.svelte";
   import {
-    type ProviderProblem,
+    type ProviderNotice,
     safeNext,
     showsSessionEnded,
   } from "#lib/session.js";
@@ -14,7 +14,7 @@
   import type { PageProps } from "./$types";
 
   let { data }: PageProps = $props();
-  const { passwords, provider, problem: atProvider } = $derived(data.plan);
+  const { passwords, provider, notice } = $derived(data.plan);
 
   type Problem = Exclude<SignInResult["kind"], "ok">;
 
@@ -30,13 +30,15 @@
 
   // The person proved who they are at the provider, so a refusal says that this
   // part worked. It gives no reason, which only the operator may learn.
-  const AT_PROVIDER: Record<ProviderProblem, (name: string) => string> = {
+  const NOTICES: Record<ProviderNotice, (name: string) => string> = {
     not_kept: (name) =>
       `You signed in at ${name}, but this browser didn't keep the sign-in. Allow cookies for this site, then try again.`,
     refused: (name) =>
       `You signed in at ${name}, but MailArkiv didn't accept it. Ask the operator, who can find the reason in the server log.`,
     unfinished: (name) =>
       `The sign-in at ${name} didn't finish. Try again. If this repeats, check the server log.`,
+    signed_out: (name) =>
+      `You're signed out of MailArkiv. You may still be signed in at ${name}.`,
   };
 
   // The session cookie is Secure, so a browser on plain HTTP drops it without
@@ -97,13 +99,15 @@
       <h1 bind:this={heading} class="visually-hidden" tabindex="-1">Sign in</h1>
     </div>
 
-    {#if ended || atProvider || !secure}
+    {#if ended || notice || !secure}
       <div class="notices">
         {#if ended}
           <p class="notice">Your session ended. Sign in again to continue.</p>
         {/if}
-        {#if atProvider && provider}
-          <p class="notice problem">{AT_PROVIDER[atProvider](provider.name)}</p>
+        {#if notice && provider}
+          <p class="notice" class:problem={notice !== "signed_out"}>
+            {NOTICES[notice](provider.name)}
+          </p>
         {/if}
         {#if !secure}
           <p class="notice problem">

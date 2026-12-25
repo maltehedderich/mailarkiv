@@ -4,6 +4,8 @@ import * as v from "valibot";
 
 import {
   getJSON,
+  readJSON,
+  request,
   requestStatus,
   sendJSON,
   type ApiResult,
@@ -69,6 +71,8 @@ export type SessionInfo = v.InferOutput<typeof SessionSchema>;
 export type SignInState =
   | { kind: "session"; offer: SignInOffer | null }
   | { kind: "no_session"; offer: SignInOffer | null }
+  /** A proxy in front of MailArkiv wants a sign-in of its own first. */
+  | { kind: "redirected" }
   | { kind: "unavailable" };
 
 export type SignInResult =
@@ -96,10 +100,16 @@ export async function getSession(
 export async function getSignInState(
   fetch: Fetch = globalThis.fetch,
 ): Promise<SignInState> {
-  const reply = await sendJSON(fetch, "GET", "/api/session", {
+  // MailArkiv never redirects this address. Followed, the redirect would lead
+  // to the proxy's own site and look like a network error.
+  const answered = await request(fetch, "GET", "/api/session", {
     timeoutMs: OFFER_TIMEOUT_MS,
     authenticated: false,
+    redirect: "manual",
   });
+  if (answered.kind === "redirected") return answered;
+  if (answered.kind !== "response") return { kind: "unavailable" };
+  const reply = await readJSON(answered.response);
   if (reply.kind !== "answer") return { kind: "unavailable" };
   if (reply.status === 200) {
     const session = parseOrNull(SessionSchema, reply.body);

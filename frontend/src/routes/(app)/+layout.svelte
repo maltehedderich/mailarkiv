@@ -21,7 +21,12 @@
   import { formatCount, formatPill } from "#lib/format/count.js";
   import { followOperation, forgetOperation } from "#lib/problems.svelte.js";
   import { selection } from "#lib/selection/selection.svelte.js";
-  import { clearSignedIn, signInPath, watchSession } from "#lib/session.js";
+  import {
+    clearSignedIn,
+    markSignedOut,
+    signInPath,
+    watchSession,
+  } from "#lib/session.js";
 
   import type { LayoutProps } from "./$types";
 
@@ -86,6 +91,13 @@
     signingOut = true;
     // Clear first, so the same line is announced again after a second try.
     signOutFailed = false;
+    // Plain sign-in may lead straight back in through a provider. After a
+    // failed session read nobody knows whether one is on offer. The signed-out
+    // address is right either way, because it looks like plain sign-in where
+    // there is none.
+    const provider =
+      data.session.kind !== "ok" || !!data.session.value.signIn?.provider;
+    if (provider) markSignedOut();
     const result = await signOut();
     signingOut = false;
     if (result.kind === "unavailable") {
@@ -94,14 +106,15 @@
     }
     // A marked 401 means the session had already ended, so the browser is
     // signed out either way. Clearing the flag keeps the session-ended
-    // message off this sign-in page. The push lets Back reach the list, whose
-    // load then opens sign-in again. The selection and the exports empty
+    // message off this sign-in page. With a provider the flag stays, because
+    // the mark needs it. The push lets Back reach the list, whose load then
+    // opens the same sign-in page again. The selection and the exports empty
     // with the session.
-    clearSignedIn();
+    if (!provider) clearSignedIn();
     selection.clear();
     forgetOperation();
     forgetExports();
-    await goto("/sign-in");
+    await goto(provider ? "/sign-in?show=signed-out" : "/sign-in");
   }
 </script>
 
