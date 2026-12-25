@@ -19,10 +19,10 @@ func (f *fixture) trusted(t *testing.T, id int64) bool {
 	return is
 }
 
-func (f *fixture) setJournalSource(t *testing.T, sourceID int64, journal bool) {
+func (f *fixture) setIMAPJournalSource(t *testing.T, sourceID int64, journal bool) {
 	t.Helper()
 	err := sqlitedb.InTx(context.Background(), f.db.Writer, func(tx *sql.Tx) error {
-		return f.archive.SetJournalSource(context.Background(), tx, sourceID, journal)
+		return f.archive.SetIMAPJournalSource(context.Background(), tx, sourceID, journal)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestTrust(t *testing.T) {
 			// Another message's import must not count for this one.
 			f.importNew(t, "another message")
 			for _, source := range tt.journal {
-				f.setJournalSource(t, source, true)
+				f.setIMAPJournalSource(t, source, true)
 			}
 			var id int64
 			for _, add := range tt.entries {
@@ -173,36 +173,36 @@ func TestSetJournalSource(t *testing.T) {
 	})
 	f.assertRereads(t, "before any source is marked")
 
-	f.setJournalSource(t, sourceAnna, false)
+	f.setIMAPJournalSource(t, sourceAnna, false)
 	f.assertRereads(t, "leaving the source unmarked")
-	f.setJournalSource(t, sourceAnna, true)
+	f.setIMAPJournalSource(t, sourceAnna, true)
 	f.assertRereads(t, "marking the source", alone, partly, unreadable, both)
-	f.setJournalSource(t, sourceAnna, true)
+	f.setIMAPJournalSource(t, sourceAnna, true)
 	f.assertRereads(t, "marking it again")
 	if !f.trusted(t, waiting) {
 		t.Error("a message not processed yet isn't trusted after its source was marked")
 	}
 
 	// The message in both sources is trusted through the first one already.
-	f.setJournalSource(t, sourceOffice, true)
+	f.setIMAPJournalSource(t, sourceOffice, true)
 	f.assertRereads(t, "marking the other source", other)
-	journal, err := f.archive.JournalSources(t.Context(), []int64{sourceAnna, sourceOffice, 99})
+	journal, err := f.archive.IMAPJournalSources(t.Context(), []int64{sourceAnna, sourceOffice, 99})
 	if err != nil || fmt.Sprint(journal) != fmt.Sprint(map[int64]bool{sourceAnna: true, sourceOffice: true, 99: false}) {
-		t.Errorf("JournalSources = %v, %v; want both sources and not 99", journal, err)
+		t.Errorf("IMAPJournalSources = %v, %v; want both sources and not 99", journal, err)
 	}
 
 	// The same message stays trusted through the other source.
-	f.setJournalSource(t, sourceAnna, false)
+	f.setIMAPJournalSource(t, sourceAnna, false)
 	f.assertRereads(t, "unmarking the source", alone, partly, unreadable)
-	f.setJournalSource(t, sourceOffice, false)
+	f.setIMAPJournalSource(t, sourceOffice, false)
 	f.assertRereads(t, "unmarking the other source", both, other)
-	if journal, err := f.archive.JournalSources(t.Context(), []int64{sourceAnna}); err != nil || journal[sourceAnna] {
-		t.Errorf("JournalSources = %v, %v; want the source unmarked", journal, err)
+	if journal, err := f.archive.IMAPJournalSources(t.Context(), []int64{sourceAnna}); err != nil || journal[sourceAnna] {
+		t.Errorf("IMAPJournalSources = %v, %v; want the source unmarked", journal, err)
 	}
 
 	// A message that already waits stays there once.
 	f.queue(t, alone)
-	f.setJournalSource(t, sourceAnna, true)
+	f.setIMAPJournalSource(t, sourceAnna, true)
 	f.assertRereads(t, "marking a source with a waiting message", alone, partly, unreadable, both)
 }
 
@@ -231,7 +231,7 @@ func TestCaptureQueuesReread(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.addSources(t)
-			f.setJournalSource(t, sourceAnna, true)
+			f.setIMAPJournalSource(t, sourceAnna, true)
 			var id int64
 			for _, add := range tt.before {
 				id = add(t, f, body)
@@ -275,7 +275,7 @@ func TestRecordRefusesOutdatedTrust(t *testing.T) {
 			f := newFixture(t)
 			f.addSources(t)
 			f.withAccounts(t)
-			f.setJournalSource(t, sourceAnna, readTrusted)
+			f.setIMAPJournalSource(t, sourceAnna, readTrusted)
 			return f, collectedByAnna(t, f, []byte("Subject: Report\r\n\r\nBody\r\n"))
 		}
 		subject := func(t *testing.T, f *fixture, id int64) string {
@@ -293,7 +293,7 @@ func TestRecordRefusesOutdatedTrust(t *testing.T) {
 
 		t.Run(fmt.Sprintf("first processing, read as trusted %t", readTrusted), func(t *testing.T) {
 			f, id := begin(t)
-			f.setJournalSource(t, sourceAnna, !readTrusted)
+			f.setIMAPJournalSource(t, sourceAnna, !readTrusted)
 
 			if recorded, err := f.archive.RecordProcessed(t.Context(), id, outdated); err != nil || recorded {
 				t.Errorf("RecordProcessed = %t, %v; want it refused", recorded, err)
@@ -312,7 +312,7 @@ func TestRecordRefusesOutdatedTrust(t *testing.T) {
 		t.Run(fmt.Sprintf("a reread, read as trusted %t", readTrusted), func(t *testing.T) {
 			f, id := begin(t)
 			f.record(t, id, earlier)
-			f.setJournalSource(t, sourceAnna, !readTrusted)
+			f.setIMAPJournalSource(t, sourceAnna, !readTrusted)
 
 			if err := f.archive.RecordReread(t.Context(), id, outdated); err != nil {
 				t.Fatal(err)
@@ -341,7 +341,7 @@ func TestRecordRefusesOutdatedTrust(t *testing.T) {
 			if err := f.archive.StartOperation(t.Context(), "outdated-retry-key-01", 1, Retry, []int64{id}); err != nil {
 				t.Fatal(err)
 			}
-			f.setJournalSource(t, sourceAnna, !readTrusted)
+			f.setIMAPJournalSource(t, sourceAnna, !readTrusted)
 
 			if err := f.archive.RecordRetry(t.Context(), id, outdated); err != nil {
 				t.Fatal(err)

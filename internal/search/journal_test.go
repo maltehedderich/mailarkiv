@@ -84,7 +84,7 @@ func TestJournalSearch(t *testing.T) {
 	setJournal := func(journal bool) {
 		t.Helper()
 		if err := sqlitedb.InTx(t.Context(), f.db.Writer, func(tx *sql.Tx) error {
-			return f.archive.SetJournalSource(t.Context(), tx, 1, journal)
+			return f.archive.SetIMAPJournalSource(t.Context(), tx, 1, journal)
 		}); err != nil {
 			t.Fatal(err)
 		}

@@ -133,7 +133,7 @@ var tableOwners = map[string]string{
 	"imap_message_problem":    "internal/collect",
 	"message_summary":         "internal/archive",
 	"message_problem":         "internal/archive",
-	"journal_source":          "internal/archive",
+	"imap_journal_source":     "internal/archive",
 	"reread":                  "internal/archive",
 	"index_update":            "internal/archive",
 	"processing_counter":      "internal/archive",

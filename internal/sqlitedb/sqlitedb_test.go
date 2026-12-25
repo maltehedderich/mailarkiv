@@ -516,7 +516,7 @@ func TestSchemaTables(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "account collected_message_count imap_folder imap_message_problem imap_source index_update journal_source " +
+	want := "account collected_message_count imap_folder imap_journal_source imap_message_problem imap_source index_update " +
 		"message message_problem message_summary problem_item problem_operation processing_counter reread search_generation search_needs_rebuild search_rebuild " +
 		"session sign_in_block sign_in_failure source_observation"
 	if strings.Join(got, " ") != want {

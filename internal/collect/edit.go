@@ -77,7 +77,7 @@ WHERE id = ?`, change.name, box.port, box.security.String(), sealed, sealed, id)
 			}
 		}
 		if change.journal != nil {
-			return c.deps.Archive.SetJournalSource(ctx, tx, id, *change.journal)
+			return c.deps.Archive.SetIMAPJournalSource(ctx, tx, id, *change.journal)
 		}
 		return nil
 	})

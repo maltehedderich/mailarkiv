@@ -407,7 +407,7 @@ func TestMIMEUpgrade(t *testing.T) {
 	sender := f.processing(4)
 	// Recreate the saved results from before the MIME upgrade.
 	if _, err := f.db.Writer.Exec(`
- DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update; DROP TABLE journal_source;
+ DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update; DROP TABLE imap_journal_source;
  ALTER TABLE message_summary DROP COLUMN unwrapped;
  PRAGMA user_version=4;
  UPDATE message SET processing_state='processed_with_problems' WHERE id=1;

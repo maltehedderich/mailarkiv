@@ -40,8 +40,8 @@
 
 **⚠️ CRITICAL**: No story can start before this phase is done. It lands as its own commit, such as `refactor(archive): …`, and both tasks only build together.
 
-- [ ] T003 Create `internal/sqlitedb/migrations/0008_smtp_intake.sql` with `ALTER TABLE journal_source RENAME TO imap_journal_source`. In `internal/archive/trust.go`, use the new table name in the `trusted` condition, and rename `SetJournalSource` to `SetIMAPJournalSource` and `JournalSources` to `IMAPJournalSources`. Update the callers in `internal/collect/edit.go` and `internal/collect/sources.go`
-- [ ] T004 Move the tests to the new names: `internal/archive/trust_test.go`, `internal/collect/edit_test.go`, `internal/search/journal_test.go`, the table list of `TestSchemaTables` in `internal/sqlitedb/sqlitedb_test.go`, `assertJournalUpgrade` in `internal/archive/migrate_test.go`, `tableOwners` in `internal/testkit/archtest/archtest_test.go`, and the `DROP TABLE` list of `TestMIMEUpgrade` in `internal/processing/background_test.go`
+- [X] T003 Create `internal/sqlitedb/migrations/0008_smtp_intake.sql` with `ALTER TABLE journal_source RENAME TO imap_journal_source`. In `internal/archive/trust.go`, use the new table name in the `trusted` condition, and rename `SetJournalSource` to `SetIMAPJournalSource` and `JournalSources` to `IMAPJournalSources`. Update the callers in `internal/collect/edit.go` and `internal/collect/sources.go`
+- [X] T004 Move the tests to the new names: `internal/archive/trust_test.go`, `internal/collect/edit_test.go`, `internal/search/journal_test.go`, the table list of `TestSchemaTables` in `internal/sqlitedb/sqlitedb_test.go`, `assertJournalUpgrade` in `internal/archive/migrate_test.go`, `tableOwners` in `internal/testkit/archtest/archtest_test.go`, and the `DROP TABLE` list of `TestMIMEUpgrade` in `internal/processing/background_test.go`
 
 **Checkpoint**: `mise run check` passes. Journal mailboxes work as before, also on a catalog from version 7.
 
