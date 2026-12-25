@@ -40,10 +40,15 @@ func IsDamaged(err error) bool {
 
 // settings apply to every connection. The driver runs each _pragma when it opens
 // a connection, so connections the pool opens later get them too.
+//
+// Sorting and temporary tables stay in memory. SQLite would put large ones in
+// a temporary file, and the container's root file system is read-only, so it
+// finds no place for one there and the statement fails.
 const settings = "_pragma=busy_timeout(5000)" +
 	"&_pragma=journal_mode(WAL)" +
 	"&_pragma=synchronous(FULL)" +
-	"&_pragma=foreign_keys(ON)"
+	"&_pragma=foreign_keys(ON)" +
+	"&_pragma=temp_store(MEMORY)"
 
 // The writer takes its lock at BEGIN, so a transaction that reads before it
 // writes waits for another process instead of failing. The reader can't use
@@ -211,17 +216,6 @@ func migrate(ctx context.Context, writer *sql.DB, set fs.FS) (err error) {
 		return fmt.Errorf("open the catalog: %w", err)
 	}
 	defer func() { err = errors.Join(err, conn.Close()) }()
-
-	// An index on a large table is sorted in a temporary file by default. The
-	// container's root file system is read-only, so SQLite finds no place for
-	// one there, and the upgrade would fail.
-	if _, err := conn.ExecContext(ctx, "PRAGMA temp_store = MEMORY"); err != nil {
-		return fmt.Errorf("prepare the catalog for a migration: %w", err)
-	}
-	defer func() {
-		_, resetErr := conn.ExecContext(ctx, "PRAGMA temp_store = DEFAULT")
-		err = errors.Join(err, resetErr)
-	}()
 
 	for {
 		applied, err := migrateOnce(ctx, conn, set, files)

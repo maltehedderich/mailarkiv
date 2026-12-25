@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -426,20 +427,26 @@ func TestMigrationWithABrokenReferenceRollsBack(t *testing.T) {
 
 // The container's root file system is read-only, so SQLite finds no directory
 // for a temporary file there. An upgrade that needs one, as to sort an index on
-// a large table, would keep the server from starting.
-func TestMigrationSortsInMemory(t *testing.T) {
+// a large table, would keep the server from starting, and a large query would
+// fail on either pool.
+func TestNoConnectionUsesTemporaryFiles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog.db")
 	db, err := open(path, withSecond(t, "CREATE TABLE setting AS SELECT temp_store FROM pragma_temp_store"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	const memory, unchanged = 2, "0"
+	const memory = 2
 	if got := readDirectly(t, path, "SELECT temp_store FROM setting"); got != memory {
 		t.Errorf("temp_store is %d during a migration, want %d", got, memory)
 	}
-	if got := pragma(t, connections(t, db.Writer, 1)[0], "temp_store"); got != unchanged {
-		t.Errorf("temp_store is %s after the migrations, want %s", got, unchanged)
+	conns := map[string][]*sql.Conn{"writer": connections(t, db.Writer, 1), "reader": connections(t, db.Reader, 3)}
+	for pool, held := range conns {
+		for i, conn := range held {
+			if got := pragma(t, conn, "temp_store"); got != strconv.Itoa(memory) {
+				t.Errorf("temp_store is %s on %s connection %d, want %d", got, pool, i, memory)
+			}
+		}
 	}
 }
 
