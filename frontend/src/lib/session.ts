@@ -129,6 +129,13 @@ export function showsSessionEnded(url: {
   return url.searchParams.get("ended") === "1" && wasSignedIn();
 }
 
+/**
+ * How a sign-in at the provider ended without a session here: the browser
+ * didn't keep the session, MailArkiv didn't accept the person, or the sign-in
+ * broke off.
+ */
+export type ProviderProblem = "not_kept" | "refused" | "unfinished";
+
 /** What the sign-in page does once it knows the session and what is on offer. */
 export type SignInPlan =
   | { kind: "open"; path: string }
@@ -137,15 +144,15 @@ export type SignInPlan =
       passwords: boolean;
       /** The provider's name, and the address that starts a sign-in there. */
       provider: { name: string; href: string } | null;
-      /** Whether a sign-in at the provider ended without a session here. */
-      notKept: boolean;
+      /** Always null without a provider. */
+      problem: ProviderProblem | null;
     };
 
 /**
- * Decides what the sign-in page at `url` does. The provider's answer leads the
- * browser here with `show=returned`, not to the page the person wanted: a
- * browser that didn't keep the session would find none there and be sent round
- * again.
+ * Decides what the sign-in page at `url` does. Every trip to the provider leads
+ * back here, and `show` says how it ended. A good one has `show=returned` and
+ * doesn't lead to the page the person wanted: a browser that didn't keep the
+ * session would find none there and be sent round again.
  */
 export function planSignIn(
   url: {
@@ -156,11 +163,13 @@ export function planSignIn(
 ): SignInPlan {
   // The server still refuses passwords while they're off.
   if (state.kind === "unavailable") {
-    return { kind: "show", passwords: true, provider: null, notKept: false };
+    return { kind: "show", passwords: true, provider: null, problem: null };
   }
   const next = safeNext(url.searchParams.get("next"), url.origin);
-  const returned = url.searchParams.get("show") === "returned";
-  if (returned && state.kind === "session") return { kind: "open", path: next };
+  const show = url.searchParams.get("show");
+  if (show === "returned" && state.kind === "session") {
+    return { kind: "open", path: next };
+  }
 
   const provider = state.offer?.provider ?? null;
   return {
@@ -170,8 +179,20 @@ export function planSignIn(
       name: provider.name,
       href: startAddress(provider.startUrl, next),
     },
-    notKept: returned && provider !== null,
+    problem: provider && providerProblem(show),
   };
+}
+
+function providerProblem(show: string | null): ProviderProblem | null {
+  switch (show) {
+    case "returned":
+      return "not_kept";
+    case "refused":
+    case "unfinished":
+      return show;
+    default:
+      return null;
+  }
 }
 
 /** The address that starts a sign-in at the provider and comes back to `next`. */

@@ -5,6 +5,7 @@ import {
   clearSignedIn,
   markSignedIn,
   planSignIn,
+  type ProviderProblem,
   safeNext,
   showsSessionEnded,
   signInPath,
@@ -172,17 +173,18 @@ describe("planSignIn", () => {
   const show = (
     passwords: boolean,
     link: ReturnType<typeof linkTo> | null,
-    notKept = false,
-  ) => ({ kind: "show", passwords, provider: link, notKept });
+    problem: ProviderProblem | null = null,
+  ) => ({ kind: "show", passwords, provider: link, problem });
 
-  // Every address that isn't a return shows the same ways to sign in, also one
-  // whose `show` nobody knows.
+  // Every address without news from the provider shows the same ways to sign in,
+  // also one whose `show` nobody knows.
   test.each([
     "/sign-in",
     "/sign-in?show=password",
     "/sign-in?show=",
     "/sign-in?show=anything",
     "/sign-in?show=Returned",
+    "/sign-in?show=not_kept",
     "/sign-in?ended=1",
   ])("%s shows the ways to sign in that are on", (path) => {
     for (const passwords of [true, false]) {
@@ -220,9 +222,24 @@ describe("planSignIn", () => {
           at("/sign-in?show=returned&next=%2Fstatus"),
           offers({ passwords, provider }),
         ),
-      ).toEqual(show(passwords, linkTo("/status"), true));
+      ).toEqual(show(passwords, linkTo("/status"), "not_kept"));
     }
   });
+
+  // Another tab may have signed in meanwhile. The page still stays, or the
+  // person would never learn what happened to this sign-in.
+  test.each(["refused", "unfinished"] as const)(
+    "a sign-in that was %s says so beside every way to sign in that is on",
+    (outcome) => {
+      const url = at(`/sign-in?show=${outcome}&next=%2Fstatus`);
+      for (const passwords of [true, false]) {
+        const offer = { passwords, provider };
+        const want = show(passwords, linkTo("/status"), outcome);
+        expect(planSignIn(url, offers(offer))).toEqual(want);
+        expect(planSignIn(url, signedIn(offer))).toEqual(want);
+      }
+    },
+  );
 
   test("the link to the provider carries only a page of this site", () => {
     const state = offers({ passwords: true, provider });
@@ -236,16 +253,19 @@ describe("planSignIn", () => {
 
   // Without a provider the page looks as it did before there was one to
   // connect, whatever its address says.
-  test.each(["/sign-in", "/sign-in?show=password", "/sign-in?show=returned"])(
-    "%s shows only the password form without a provider",
-    (path) => {
-      const want = show(true, null);
-      expect(planSignIn(at(path), offers(null))).toEqual(want);
-      expect(
-        planSignIn(at(path), offers({ passwords: true, provider: null })),
-      ).toEqual(want);
-    },
-  );
+  test.each([
+    "/sign-in",
+    "/sign-in?show=password",
+    "/sign-in?show=returned",
+    "/sign-in?show=refused",
+    "/sign-in?show=unfinished",
+  ])("%s shows only the password form without a provider", (path) => {
+    const want = show(true, null);
+    expect(planSignIn(at(path), offers(null))).toEqual(want);
+    expect(
+      planSignIn(at(path), offers({ passwords: true, provider: null })),
+    ).toEqual(want);
+  });
 
   test("a return opens its page even if the provider went away since", () => {
     const want = { kind: "open", path: "/status" };

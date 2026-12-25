@@ -4,12 +4,16 @@
 
   import { signIn, type SignInResult } from "#lib/api.js";
   import Logo from "#lib/components/Logo.svelte";
-  import { safeNext, showsSessionEnded } from "#lib/session.js";
+  import {
+    type ProviderProblem,
+    safeNext,
+    showsSessionEnded,
+  } from "#lib/session.js";
 
   import type { PageProps } from "./$types";
 
   let { data }: PageProps = $props();
-  const { passwords, provider, notKept } = $derived(data.plan);
+  const { passwords, provider, problem: atProvider } = $derived(data.plan);
 
   type Problem = Exclude<SignInResult["kind"], "ok">;
 
@@ -19,6 +23,17 @@
       "Too many failed sign-ins for this address. Try again in 15 minutes, or ask the operator to set a new password.",
     unavailable:
       "Sign-in didn't finish. Try again. If this repeats, check the server log.",
+  };
+
+  // The person proved who they are at the provider, so a refusal says that this
+  // part worked. It gives no reason, which only the operator may learn.
+  const AT_PROVIDER: Record<ProviderProblem, (name: string) => string> = {
+    not_kept: (name) =>
+      `You signed in at ${name}, but this browser didn't keep the sign-in. Allow cookies for this site, then try again.`,
+    refused: (name) =>
+      `You signed in at ${name}, but MailArkiv didn't accept it. Ask the operator, who can find the reason in the server log.`,
+    unfinished: (name) =>
+      `The sign-in at ${name} didn't finish. Try again. If this repeats, check the server log.`,
   };
 
   // The session cookie is Secure, so a browser on plain HTTP drops it without
@@ -72,16 +87,13 @@
       <h1 class="visually-hidden">Sign in</h1>
     </div>
 
-    {#if ended || notKept || !secure}
+    {#if ended || atProvider || !secure}
       <div class="notices">
         {#if ended}
           <p class="notice">Your session ended. Sign in again to continue.</p>
         {/if}
-        {#if notKept && provider}
-          <p class="notice problem">
-            You signed in at {provider.name}, but this browser didn't keep the
-            sign-in. Allow cookies for this site, then try again.
-          </p>
+        {#if atProvider && provider}
+          <p class="notice problem">{AT_PROVIDER[atProvider](provider.name)}</p>
         {/if}
         {#if !secure}
           <p class="notice problem">
