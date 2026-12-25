@@ -22,14 +22,6 @@ func (f *fixture) enable(t *testing.T, address string) {
 	}
 }
 
-// removePassword leaves the account without a password.
-func (f *fixture) removePassword(t *testing.T, email string) {
-	t.Helper()
-	if _, err := f.db.Writer.Exec("UPDATE account SET password_hash = NULL WHERE email = ?", email); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Disabling ends every session of the account and no other, and a second time
 // changes nothing.
 func TestDisableEndsTheAccountsSessions(t *testing.T) {
@@ -63,17 +55,19 @@ func TestDisableEndsTheAccountsSessions(t *testing.T) {
 // blocked after the tenth.
 func TestClosedAccountsAnswerLikeAWrongPassword(t *testing.T) {
 	for _, tt := range []struct {
-		name  string
-		close func(t *testing.T, f *fixture)
+		name   string
+		create func(t *testing.T, f *fixture)
 	}{
-		{"disabled", func(t *testing.T, f *fixture) { f.disable(t, "admin@example.test") }},
-		{"without a password", func(t *testing.T, f *fixture) { f.removePassword(t, "admin@example.test") }},
+		{"disabled", func(t *testing.T, f *fixture) {
+			f.seedAccount(t, "admin@example.test")
+			f.disable(t, "admin@example.test")
+		}},
+		{"without a password", func(t *testing.T, f *fixture) { f.createWithoutPassword(t, "admin@example.test") }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.seedAccount(t, "admin@example.test")
-			tt.close(t, f)
+			tt.create(t, f)
 
 			// The whole text counts, not only the error it wraps.
 			unknown := f.signIn("nobody@example.test", goodPassword)
@@ -108,8 +102,7 @@ func TestRefusedPasswordsCostTheSame(t *testing.T) {
 	f.create(t, "admin@example.test", goodPassword)
 	f.create(t, "disabled@example.test", goodPassword)
 	f.disable(t, "disabled@example.test")
-	f.create(t, "passwordless@example.test", goodPassword)
-	f.removePassword(t, "passwordless@example.test")
+	f.createWithoutPassword(t, "passwordless@example.test")
 
 	for _, tt := range []struct {
 		name     string

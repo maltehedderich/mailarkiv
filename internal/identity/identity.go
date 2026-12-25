@@ -141,7 +141,18 @@ func (id *Identity) CreateAccount(ctx context.Context, address, password string)
 	if err != nil {
 		return err
 	}
-	return id.insertAccount(ctx, email, hash)
+	return id.insertAccount(ctx, email, sql.NullString{String: hash, Valid: true})
+}
+
+// CreateAccountWithoutPassword adds an administrator who can sign in only
+// through a provider until SetPassword gives them a password.
+// Errors: as CreateAccount for the address.
+func (id *Identity) CreateAccountWithoutPassword(ctx context.Context, address string) error {
+	email, err := ParseAddress(address)
+	if err != nil {
+		return err
+	}
+	return id.insertAccount(ctx, email, sql.NullString{})
 }
 
 // SeedTestAccount adds an administrator with a minimal-cost Argon2id hash so
@@ -153,10 +164,11 @@ func (id *Identity) SeedTestAccount(ctx context.Context, address, password strin
 	if err != nil {
 		return err
 	}
-	return id.insertAccount(ctx, email, lowCostHash(password))
+	return id.insertAccount(ctx, email, sql.NullString{String: lowCostHash(password), Valid: true})
 }
 
-func (id *Identity) insertAccount(ctx context.Context, email, hash string) error {
+// insertAccount stores hash as NULL for an account without a password.
+func (id *Identity) insertAccount(ctx context.Context, email string, hash sql.NullString) error {
 	result, err := id.db.Writer.ExecContext(ctx,
 		`INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)
 		 ON CONFLICT (email) DO NOTHING`,

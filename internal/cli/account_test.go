@@ -120,6 +120,51 @@ func TestAccountCreate(t *testing.T) {
 	})
 }
 
+// An account without a password starts an archive like any other, takes no
+// password, and opens to one that is set later.
+func TestAccountCreateWithoutPassword(t *testing.T) {
+	const address = "new@example.test"
+	dataDir := filepath.Join(t.TempDir(), "new", "archive")
+	silent, held, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	defer held.Close()
+
+	// It asks for nothing, so it ends even when stdin stays open and silent.
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, serverBinary, "account", "create", "--no-password", "--data-dir", dataDir, "New@example.test")
+	// A file goes to the process as it is, so nothing here reads from it.
+	cmd.Stdin = silent
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("account create --no-password with a silent stdin: %v\n%s", err, output)
+	}
+	want := "Created the account " + address + " without a password. Until you set one, it can sign in only through a provider.\n"
+	if string(output) != want {
+		t.Errorf("output = %q, want %q", output, want)
+	}
+
+	run := func(stdin string, args ...string) cliResult {
+		t.Helper()
+		return runCLI(t, cliOpts{stdin: stdin, args: append([]string{"account"}, args...)})
+	}
+	run("", "create", "--no-password", "--data-dir", dataDir, address).assertEnded(t, 1, "", msgAccountExists+"\n")
+	run("", "create", "--no-password", "--data-dir", dataDir, "new.example.test").assertEnded(t, 1, "", msgInvalidAddress+"\n")
+
+	server := startServer(t, dataDir)
+	if status, _ := attemptSignIn(server, address, accountPassword); status != http.StatusUnauthorized {
+		t.Errorf("sign in without a password set = %d, want 401", status)
+	}
+	run(accountPassword+"\n", "set-password", "--data-dir", dataDir, address).
+		assertEnded(t, 0, "Set a new password for "+address+".\n", "")
+	if status, token := attemptSignIn(server, address, accountPassword); status != http.StatusNoContent || token == "" {
+		t.Errorf("sign in after set-password = %d, want 204 with a session", status)
+	}
+}
+
 // The password is never an argument (contract). Each of these is a usage
 // error, and none creates an account.
 func TestAccountCreateBadArguments(t *testing.T) {
@@ -133,6 +178,8 @@ func TestAccountCreateBadArguments(t *testing.T) {
 		{"no data directory", []string{"account", "create", "admin@example.test"}},
 		{"no subcommand", []string{"account"}},
 		{"unknown subcommand", []string{"account", "delete", "--data-dir", dataDir, "admin@example.test"}},
+		{"a password beside --no-password", []string{"account", "create", "--no-password", "--data-dir", dataDir, "admin@example.test", accountPassword}},
+		{"--no-password without a data directory", []string{"account", "create", "--no-password", "admin@example.test"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -423,6 +470,7 @@ func TestAccountSetPasswordBadArguments(t *testing.T) {
 		{"password as an extra argument", []string{"account", "set-password", "--data-dir", dataDir, "admin@example.test", accountPassword}},
 		{"no address", []string{"account", "set-password", "--data-dir", dataDir}},
 		{"no data directory", []string{"account", "set-password", "admin@example.test"}},
+		{"--no-password", []string{"account", "set-password", "--no-password", "--data-dir", dataDir, "admin@example.test"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

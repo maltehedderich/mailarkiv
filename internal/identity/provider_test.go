@@ -324,8 +324,7 @@ func TestProviderSignInLeavesTheSignInLimitAlone(t *testing.T) {
 func TestAnAccountWithoutAPasswordCanBeLinked(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.seedAccount(t, "admin@example.test")
-	f.removePassword(t, "admin@example.test")
+	f.createWithoutPassword(t, "admin@example.test")
 	f.assertSession(t, f.link(t, person("1"), "admin@example.test"), "admin@example.test")
 }
 
