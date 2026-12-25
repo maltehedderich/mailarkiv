@@ -212,6 +212,17 @@ func migrate(ctx context.Context, writer *sql.DB, set fs.FS) (err error) {
 	}
 	defer func() { err = errors.Join(err, conn.Close()) }()
 
+	// An index on a large table is sorted in a temporary file by default. The
+	// container's root file system is read-only, so SQLite finds no place for
+	// one there, and the upgrade would fail.
+	if _, err := conn.ExecContext(ctx, "PRAGMA temp_store = MEMORY"); err != nil {
+		return fmt.Errorf("prepare the catalog for a migration: %w", err)
+	}
+	defer func() {
+		_, resetErr := conn.ExecContext(ctx, "PRAGMA temp_store = DEFAULT")
+		err = errors.Join(err, resetErr)
+	}()
+
 	for {
 		applied, err := migrateOnce(ctx, conn, set, files)
 		if err != nil {

@@ -424,6 +424,25 @@ func TestMigrationWithABrokenReferenceRollsBack(t *testing.T) {
 	}
 }
 
+// The container's root file system is read-only, so SQLite finds no directory
+// for a temporary file there. An upgrade that needs one, as to sort an index on
+// a large table, would keep the server from starting.
+func TestMigrationSortsInMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	db, err := open(path, withSecond(t, "CREATE TABLE setting AS SELECT temp_store FROM pragma_temp_store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const memory, unchanged = 2, "0"
+	if got := readDirectly(t, path, "SELECT temp_store FROM setting"); got != memory {
+		t.Errorf("temp_store is %d during a migration, want %d", got, memory)
+	}
+	if got := pragma(t, connections(t, db.Writer, 1)[0], "temp_store"); got != unchanged {
+		t.Errorf("temp_store is %s after the migrations, want %s", got, unchanged)
+	}
+}
+
 // SQLite can't change a CHECK or NOT NULL in place, so widening a table means
 // create, copy, drop, and rename. Dropping a table that another one references
 // fails while foreign keys are on.
