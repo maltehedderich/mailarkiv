@@ -114,6 +114,7 @@ export {
   type ProblemList,
   type Security,
   type ServerFolder,
+  type SmtpSource,
   type Source,
   type SourceChange,
   type SourceDetail,
@@ -123,3 +124,10 @@ export {
   type SyncCategory,
   type SyncFailure,
 } from "./api/sources.js";
+
+export {
+  addSmtpSource,
+  readSmtpSource,
+  type SmtpSourceDetail,
+  type SmtpSourceField,
+} from "./api/smtp-sources.js";

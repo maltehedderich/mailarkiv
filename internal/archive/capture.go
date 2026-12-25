@@ -50,7 +50,7 @@ func (a *Archive) Import(ctx context.Context, body io.Reader, meta ImportMeta) (
 	return a.capture(context.WithoutCancel(ctx), head, body, a.importing(meta))
 }
 
-// captureKind is what differs between an import and a collection.
+// captureKind is what differs between an import, a collection, and a delivery.
 type captureKind struct {
 	// record adds the entry for the message in the commit's transaction.
 	// observedAt is in Unix milliseconds.

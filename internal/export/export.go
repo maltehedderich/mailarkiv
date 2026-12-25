@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
+	"github.com/maltehedderich/mailarkiv/internal/intake"
 )
 
 const (
@@ -104,6 +106,7 @@ func (e *UnavailableError) Error() string {
 type Config struct {
 	Archive  *archive.Archive
 	Collect  *collect.Collector
+	Intake   *intake.Intake
 	Identity *identity.Identity
 	Logger   *slog.Logger
 	Now      func() time.Time
@@ -285,26 +288,36 @@ func (m *Module) Start(ctx context.Context, session identity.Session, ids []int6
 }
 
 // readHistory writes each item's history as the manifest will, with the
-// labels of every folder the entries name read in one call. The manifest
-// keeps each label exactly, and JSON would replace bytes that aren't UTF-8,
-// so such a label refuses the export. The error names the folder and the
-// field, never the value, because the server logs it.
+// labels of every folder and SMTP source the entries name read in one call
+// each. The manifest keeps each label exactly, and JSON would replace bytes
+// that aren't UTF-8, so such a label refuses the export. The error names the
+// folder or source and the field, never the value, because the server logs it.
 func (m *Module) readHistory(ctx context.Context, items []archive.Item) ([][]historyEntry, error) {
-	var folderIDs []int64
-	seen := map[int64]bool{}
+	folderIDs, sourceIDs := map[int64]bool{}, map[int64]bool{}
 	for _, item := range items {
 		for _, entry := range item.History {
-			if collected, ok := entry.(archive.CollectionEntry); ok && !seen[collected.FolderID] {
-				seen[collected.FolderID] = true
-				folderIDs = append(folderIDs, collected.FolderID)
+			switch entry := entry.(type) {
+			case archive.CollectionEntry:
+				folderIDs[entry.FolderID] = true
+			case archive.DeliveryEntry:
+				sourceIDs[entry.SourceID] = true
 			}
 		}
 	}
-	labels, err := m.config.Collect.Labels(ctx, folderIDs)
-	if err != nil {
+	var labels historyLabels
+	var err error
+	if labels.folders, err = m.config.Collect.Labels(ctx, slices.Collect(maps.Keys(folderIDs))); err != nil {
 		return nil, err
 	}
-	for id, label := range labels {
+	if labels.smtpSources, err = m.config.Intake.Labels(ctx, slices.Collect(maps.Keys(sourceIDs))); err != nil {
+		return nil, err
+	}
+	for id, label := range labels.smtpSources {
+		if !utf8.ValidString(label.Name) {
+			return nil, fmt.Errorf("SMTP source %d has a name that isn't valid UTF-8", id)
+		}
+	}
+	for id, label := range labels.folders {
 		for _, field := range []struct{ name, value string }{
 			{"folder name", label.Folder},
 			{"source name", label.Source.Name},

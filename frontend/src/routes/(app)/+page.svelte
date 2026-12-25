@@ -379,7 +379,7 @@
       <FailedLoad retry={listPage.retry} />
     {:else if listPage.list?.kind === "ok" && listPage.list.value.total === 0}
       <p class="empty">
-        No mail yet. <a href="/sources">Add a source</a> or
+        No mail yet. <a href="/sources">Add a mailbox</a> or
         <a href="/import">import a file</a>.
       </p>
     {:else}

@@ -143,6 +143,12 @@ func describeEntry(entry Entry) string {
 	case ArchiveImportEntry:
 		return fmt.Sprintf("archive import at %s labelled %q from %q at %q",
 			entry.ObservedAt.Format(time.RFC3339Nano), entry.SourceLabel, entry.ArchiveName, entry.EntryPath)
+	case DeliveryEntry:
+		sender := "<none>"
+		if entry.EnvelopeSender != nil {
+			sender = fmt.Sprintf("%q", *entry.EnvelopeSender)
+		}
+		return fmt.Sprintf("delivery at %s from source %d by %s", entry.ObservedAt.Format(time.RFC3339Nano), entry.SourceID, sender)
 	default:
 		return fmt.Sprintf("unknown entry %T", entry)
 	}
@@ -198,6 +204,10 @@ func TestSnapshotReadsHistory(t *testing.T) {
 	otherSourceAt := backdate()
 	f.storeEntry(t, shared, entryMeta(mailArchiva, "ab/cd/1234.eml"))
 	archiveAt := backdate()
+	f.deliver(t, shared, name("anna@example.test"), sourcePostfix)
+	deliveredAt := backdate()
+	f.deliver(t, shared, nil, sourceExchange)
+	bouncedAt := backdate()
 
 	items, err := f.archive.Snapshot(context.Background(), []int64{aloneID, sharedID})
 	if err != nil {
@@ -211,6 +221,8 @@ func TestSnapshotReadsHistory(t *testing.T) {
 			ImportEntry{ObservedAt: reimportedAt, AccountEmail: account},
 			CollectionEntry{ObservedAt: otherSourceAt, SourceID: 2, FolderID: 3},
 			ArchiveImportEntry{ObservedAt: archiveAt, SourceLabel: mailArchiva, ArchiveName: exportName, EntryPath: "ab/cd/1234.eml"},
+			DeliveryEntry{ObservedAt: deliveredAt, SourceID: sourcePostfix, EnvelopeSender: name("anna@example.test")},
+			DeliveryEntry{ObservedAt: bouncedAt, SourceID: sourceExchange},
 		},
 		aloneID: {
 			ImportEntry{ObservedAt: aloneAt, AccountEmail: account},
@@ -240,6 +252,8 @@ func entryTime(entry Entry) time.Time {
 		return entry.ObservedAt
 	case ArchiveImportEntry:
 		return entry.ObservedAt
+	case DeliveryEntry:
+		return entry.ObservedAt
 	}
 	return time.Time{}
 }
@@ -254,6 +268,10 @@ func TestSnapshotRefusesInvalidUTF8(t *testing.T) {
 	archived := func(t *testing.T, f *fixture) Result {
 		return f.storeEntry(t, body, ArchiveImportMeta{SourceLabel: "q3", ArchiveName: "q3.tar.gz", EntryPath: "q3.eml"})
 	}
+	delivered := func(t *testing.T, f *fixture) Result {
+		f.addSources(t)
+		return f.deliver(t, body, name("q3@example.test"), sourcePostfix)
+	}
 	for _, tt := range []struct {
 		field string
 		store func(t *testing.T, f *fixture) Result
@@ -263,6 +281,7 @@ func TestSnapshotRefusesInvalidUTF8(t *testing.T) {
 		{"source_label", archived},
 		{"archive_name", archived},
 		{"entry_path", archived},
+		{"envelope_sender", delivered},
 	} {
 		t.Run(tt.field, func(t *testing.T) {
 			f := newFixture(t)

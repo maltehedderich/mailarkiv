@@ -270,7 +270,7 @@
       </div>
     </Facts>
     <p class="note">
-      These can't change. To collect another mailbox, add a source.
+      These can't change. To collect another mailbox, add it under Sources.
     </p>
   </div>
   <SecurityField

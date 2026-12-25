@@ -158,9 +158,9 @@ func TestBackupBadArguments(t *testing.T) {
 		"  mailarkiv backup --data-dir DIR --stdout\n",
 		"  mailarkiv restore --data-dir DIR --input FILE\n",
 		"  mailarkiv restore --data-dir DIR --stdin\n",
-		"  --output PATH    File to write a backup to. It must not exist.\n",
-		"  --input FILE     Backup file to restore.\n",
-		"  --stdin          Read a backup from standard input.\n",
+		"  --output PATH       File to write a backup to. It must not exist.\n",
+		"  --input FILE        Backup file to restore.\n",
+		"  --stdin             Read a backup from standard input.\n",
 	} {
 		if !strings.Contains(usage, line) {
 			t.Errorf("the usage text lacks %q", line)

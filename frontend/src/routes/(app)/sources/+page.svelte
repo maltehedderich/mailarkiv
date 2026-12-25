@@ -1,11 +1,15 @@
 <script lang="ts">
   import ChevronRightIcon from "~icons/lucide/chevron-right";
   import FolderIcon from "~icons/lucide/folder";
+  import NetworkIcon from "~icons/lucide/network";
 
   import { goto, invalidate } from "$app/navigation";
   import { page } from "$app/state";
 
+  import type { SmtpSource, Source } from "#lib/api.js";
+  import AddMailServer from "#lib/components/AddMailServer.svelte";
   import AddSource from "#lib/components/AddSource.svelte";
+  import DeliveryFacts from "#lib/components/DeliveryFacts.svelte";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import SourceFacts from "#lib/components/SourceFacts.svelte";
   import SourceState from "#lib/components/SourceState.svelte";
@@ -13,6 +17,7 @@
   import { formatCount } from "#lib/format/count.js";
   import { formatTimeToday, untilMidnight } from "#lib/format/time.js";
   import {
+    INTAKE_GUIDE_URL,
     KEY_GUIDE_URL,
     REFRESH_MS,
     SOURCES_DATA,
@@ -23,7 +28,7 @@
 
   let { data }: PageProps = $props();
 
-  // Each source shows two times, nearly always today's, and their dates hid
+  // Each source shows its times, nearly always today's, and their dates hid
   // the minutes that differ. So the list drops today's date, and a source's
   // page keeps it. At midnight the day changes, and today's times must take
   // their date back.
@@ -38,35 +43,50 @@
     data.session.kind === "ok" && data.sources.kind === "ok",
   );
 
-  // The address opens the add drawer, so Back closes it and the address can
-  // be shared. Without the key nothing can be added, and the notice says why.
-  const adding = $derived(
-    page.url.searchParams.has("add") &&
-      data.sources.kind === "ok" &&
-      data.sources.value.collection === "available",
+  /** What each add drawer's address has after `add=`. */
+  type Kind = "" | "smtp";
+  const ADDRESSES: Record<Kind, string> = {
+    "": "/sources?add",
+    smtp: "/sources?add=smtp",
+  };
+
+  // Collection and SMTP intake are independent. When one is off, a notice says
+  // why, and nothing offers to add its kind of source.
+  const canCollect = $derived(
+    data.sources.kind === "ok" && data.sources.value.collection === "available",
   );
+  const canReceive = $derived(
+    data.sources.kind === "ok" && data.sources.value.intake === "listening",
+  );
+
+  // The address opens an add drawer, so Back closes it and the address can be
+  // shared.
+  const asked = $derived(page.url.searchParams.get("add"));
 
   // A plain click keeps focus on the link, so the drawer gives it back there.
   // Other clicks open the address as the browser would.
-  function openAdd(event: MouseEvent) {
+  function openAdd(event: MouseEvent, kind: Kind) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey) return;
     if (event.shiftKey || event.altKey) return;
     event.preventDefault();
-    void goto("/sources?add", { reset: false });
+    void goto(ADDRESSES[kind], { reset: false });
   }
 
   // The drawer has closed, by Escape, Close, Cancel, or Back.
-  async function closeAdd() {
+  async function closeAdd(kind: Kind) {
     if (page.url.pathname !== "/sources") return;
-    if (page.url.searchParams.has("add")) {
-      await goto("/sources", { reset: false });
-    }
+    if (asked === kind) await goto("/sources", { reset: false });
     // Closing after a direct address or a scrim click may leave focus on
     // the document. Restore it after navigation has finished too.
-    if (page.url.pathname === "/sources" && !page.url.searchParams.has("add")) {
-      document.querySelector<HTMLElement>("a.add")?.focus();
+    if (page.url.pathname === "/sources" && asked === null) {
+      document
+        .querySelector<HTMLElement>(`main a[href="${ADDRESSES[kind]}"]`)
+        ?.focus();
     }
   }
+
+  /** How many networks a row names before it counts the rest. */
+  const NETWORKS_SHOWN = 3;
 
   // While a source syncs, reload so its archived count climbs. Each load
   // gives a new result, so the next timer starts only once the last load
@@ -75,9 +95,10 @@
   $effect(() => {
     const result = data.sources;
     if (result.kind !== "ok") return;
-    if (!result.value.sources.some((source) => source.state === "syncing")) {
-      return;
-    }
+    const syncing = result.value.sources.some(
+      (source) => source.type === "imap" && source.state === "syncing",
+    );
+    if (!syncing) return;
     const timer = setTimeout(() => void invalidate(SOURCES_DATA), REFRESH_MS);
     return () => clearTimeout(timer);
   });
@@ -95,35 +116,106 @@
   <title>Sources · MailArkiv</title>
 </svelte:head>
 
+{#snippet addLinks()}
+  {#if canCollect}
+    <a
+      class="button primary"
+      href={ADDRESSES[""]}
+      onclick={(event) => openAdd(event, "")}
+    >
+      Add a mailbox
+    </a>
+  {/if}
+  {#if canReceive}
+    <a
+      class="button"
+      href={ADDRESSES.smtp}
+      onclick={(event) => openAdd(event, "smtp")}
+    >
+      Add a mail server
+    </a>
+  {/if}
+{/snippet}
+
+<!-- Its ::after stretches over the row, so the whole row opens the source. -->
+{#snippet nameLink(name: string, href: string)}
+  <h2 class="name"><a {href}><UntrustedText value={name} /></a></h2>
+{/snippet}
+
+{#snippet mailbox(source: Source)}
+  <div class="identity">
+    {@render nameLink(source.name, `/sources/${source.id}`)}
+    <!-- Port and security rarely matter while scanning, so they wait on the
+         source's page. -->
+    <p class="mailbox">
+      <UntrustedText value={source.userName} /> on
+      <span class="unit">
+        <UntrustedText value={source.host} />
+      </span>
+    </p>
+    <p class="folders">
+      <FolderIcon />
+      <span class="visually-hidden">Folders</span>
+      <!-- A comma stays on its folder's line. The space after it is an
+           expression, so formatting can't drop it. -->
+      <span class="names">
+        {#each source.folders as folder, index (index)}<span class="unit">
+            <UntrustedText
+              value={folder}
+            />{#if index < source.folders.length - 1},{/if}
+          </span>{" "}{/each}
+      </span>
+    </p>
+  </div>
+  <div class="evidence">
+    <SourceState {source} {format} aligned />
+    <SourceFacts {source} {format} problems mailbox={false} />
+  </div>
+{/snippet}
+
+{#snippet mailServer(source: SmtpSource)}
+  {@const shown = source.networks.slice(0, NETWORKS_SHOWN)}
+  {@const more = source.networks.length - shown.length}
+  <div class="identity">
+    {@render nameLink(source.name, `/sources/smtp/${source.id}`)}
+    <p class="mailbox">Mail server, delivers over SMTP</p>
+    <p class="folders">
+      <NetworkIcon />
+      <span class="visually-hidden">Networks</span>
+      <span class="names">
+        {shown.join(", ")}{#if more > 0}{" "}and {formatCount(more)} more{/if}
+      </span>
+    </p>
+  </div>
+  <div class="evidence">
+    <DeliveryFacts {source} {format} />
+  </div>
+{/snippet}
+
 <main>
   <header class="view-header">
     <h1 bind:this={heading} tabindex="-1">Sources</h1>
-    <!-- With no sources, the empty state carries the button. Without the key
-         there is none, and the notice says why. -->
+    <!-- With no sources, the empty state carries the buttons. -->
     {#if data.sources.kind === "ok" && data.sources.value.sources.length > 0}
-      {@const { collection, sources } = data.sources.value}
+      {@const { sources } = data.sources.value}
       <div class="actions">
         <!-- A single row needs no count. -->
         {#if sources.length > 1}
           <p class="count">{formatCount(sources.length)} sources</p>
         {/if}
-        {#if collection === "available"}
-          <a class="button primary add" href="/sources?add" onclick={openAdd}>
-            Add a source
-          </a>
-        {/if}
+        {@render addLinks()}
       </div>
     {/if}
   </header>
 
   <div class="view-body">
     {#if data.session.kind === "ok" && data.sources.kind === "ok"}
-      {@const { collection, sources } = data.sources.value}
-      {#if collection === "no_key"}
+      {@const { sources } = data.sources.value}
+      {#if !canCollect}
         <div class="notice">
           <p class="what">
             Collection needs the server's key, and the server started without
-            one. No source syncs, and none can be added.
+            one. No mailbox syncs, and none can be added.
           </p>
           <p class="next">
             Start the server with its key file, as the operator guide's
@@ -131,67 +223,58 @@
           </p>
         </div>
       {/if}
+      {#if !canReceive}
+        <div class="notice">
+          <p class="what">
+            SMTP intake is off, because the server started without an SMTP
+            listen address. No mail server can deliver to MailArkiv, and none
+            can be added.
+          </p>
+          <p class="next">
+            To turn it on, follow the operator guide's
+            <a href={INTAKE_GUIDE_URL}>section on SMTP</a>.
+          </p>
+        </div>
+      {/if}
       {#if sources.length === 0}
-        <!-- Without the key, the notice above already says why the list is
-             empty and nothing can be added. -->
-        {#if collection === "no_key"}
+        <!-- With both off, the notices above already say why the list is empty
+             and nothing can be added. -->
+        {#if !canCollect && !canReceive}
           <h2 class="none">No sources yet</h2>
         {:else}
           <div class="empty">
             <h2>No sources yet</h2>
-            <p class="what">
-              A source is an IMAP mailbox. MailArkiv first archives every
-              message in the folders you choose, then checks for new mail every
-              5&nbsp;minutes. It only reads the mailbox and never changes it.
-            </p>
-            <p class="next">
-              You'll need the server's address, a user name, and a password.
-            </p>
-            <a class="button primary add" href="/sources?add" onclick={openAdd}>
-              Add a source
-            </a>
+            {#if canCollect}
+              <p class="what">
+                MailArkiv can collect from an IMAP mailbox. It first archives
+                every message in the folders you choose, then checks for new
+                mail every 5&nbsp;minutes. It only reads the mailbox and never
+                changes it.
+              </p>
+              <p class="next">
+                You'll need the server's address, a user name, and a password.
+              </p>
+            {/if}
+            {#if canReceive}
+              <p class="what">
+                A mail server can send MailArkiv a copy of every message it
+                handles.
+              </p>
+              <p class="next">You'll need the IP addresses it connects from.</p>
+            {/if}
+            <div class="buttons">{@render addLinks()}</div>
           </div>
         {/if}
       {:else}
         <ul class="sources" aria-label="Sources">
-          {#each sources as source (source.id)}
+          <!-- A mailbox and a mail server can have the same ID. -->
+          {#each sources as source (`${source.type}-${source.id}`)}
             <li>
-              <div class="identity">
-                <!-- Its ::after stretches over the row, so the whole row
-                     opens the source. -->
-                <h2 class="name">
-                  <a href="/sources/{source.id}">
-                    <UntrustedText value={source.name} />
-                  </a>
-                </h2>
-                <!-- Port and security rarely matter while scanning, so they
-                     wait on the source's page. -->
-                <p class="mailbox">
-                  <UntrustedText value={source.userName} /> on
-                  <span class="unit">
-                    <UntrustedText value={source.host} />
-                  </span>
-                </p>
-                <p class="folders">
-                  <FolderIcon />
-                  <span class="visually-hidden">Folders</span>
-                  <!-- A comma stays on its folder's line. The space after it
-                       is an expression, so formatting can't drop it. -->
-                  <span class="names">
-                    {#each source.folders as folder, index (index)}<span
-                        class="unit"
-                      >
-                        <UntrustedText
-                          value={folder}
-                        />{#if index < source.folders.length - 1},{/if}
-                      </span>{" "}{/each}
-                  </span>
-                </p>
-              </div>
-              <div class="evidence">
-                <SourceState {source} {format} aligned />
-                <SourceFacts {source} {format} problems mailbox={false} />
-              </div>
+              {#if source.type === "imap"}
+                {@render mailbox(source)}
+              {:else}
+                {@render mailServer(source)}
+              {/if}
               <ChevronRightIcon />
             </li>
           {/each}
@@ -203,7 +286,11 @@
   </div>
 </main>
 
-<AddSource open={adding} onclose={closeAdd} />
+<AddSource open={asked === "" && canCollect} onclose={() => closeAdd("")} />
+<AddMailServer
+  open={asked === "smtp" && canReceive}
+  onclose={() => closeAdd("smtp")}
+/>
 
 <style>
   .actions {
@@ -260,7 +347,15 @@
     text-wrap: pretty;
   }
 
-  .empty .button {
+  /* The second kind of source, apart from the first. */
+  .empty .next + .what {
+    margin-top: var(--space-8);
+  }
+
+  .empty .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8);
     margin-top: var(--space-12);
   }
 
@@ -346,10 +441,13 @@
     font-weight: var(--weight-medium);
   }
 
+  /* A cut name has its baseline at its top, so aligned to the baseline it
+     would hang a line below the chevron. */
   .name a {
     display: inline-flex;
     max-width: 100%;
     min-width: 0;
+    vertical-align: bottom;
     color: inherit;
     text-decoration: none;
   }
@@ -370,7 +468,8 @@
     outline-offset: -2px;
   }
 
-  /* Server, user name, and folders rarely change, so they stay quiet. */
+  /* Server, user name, folders, and networks rarely change, so they stay
+     quiet. */
   .mailbox,
   .folders {
     min-width: 0;
@@ -415,6 +514,14 @@
     align-content: start;
     gap: var(--space-4);
     min-width: 0;
+  }
+
+  /* A mail server has no state, so its first fact takes a line as tall as the
+     name's. */
+  @media (min-width: 1041px) {
+    .evidence > :global(.facts:first-child > div:first-child) {
+      padding-block: var(--space-2);
+    }
   }
 
   /* Level with the name, and quiet until its row is lit. Lucide's chevron
@@ -479,6 +586,11 @@
   }
 
   @media (max-width: 720px) {
+    /* The title and both buttons fill the header of a phone. */
+    .count {
+      display: none;
+    }
+
     /* As in the drop zone, the button takes the full width below the text. */
     .empty {
       justify-items: stretch;

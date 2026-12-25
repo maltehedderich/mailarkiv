@@ -293,6 +293,35 @@ describe("entryName", () => {
     expect(entryName(entry)).toBe("MailArchiva, ab/cd/1234.eml");
   });
 
+  test.each([
+    [
+      "its source and sender",
+      false,
+      "anna@example.test",
+      "Office Postfix, anna@example.test",
+    ],
+    [
+      "a sender it didn't have",
+      false,
+      null,
+      "Office Postfix, (no sender given)",
+    ],
+    [
+      "a source since removed",
+      true,
+      "anna@example.test",
+      "Office Postfix (removed), anna@example.test",
+    ],
+  ])("a delivery is named by %s", (_name, removed, envelopeSender, want) => {
+    const entry: Observation = {
+      sourceType: "smtp_delivery",
+      observedAt: "2026-12-23T15:04:05.000Z",
+      source: { id: 3, name: "Office Postfix", removed },
+      envelopeSender,
+    };
+    expect(entryName(entry)).toBe(want);
+  });
+
   test("a removed source keeps its name", () => {
     const entry: Observation = {
       sourceType: "imap_collection",

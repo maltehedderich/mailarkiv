@@ -93,7 +93,7 @@ func (h *harness) sourceIDs(t *testing.T) int {
 // entryJSON is a source's list entry as the contract writes it, while
 // syncing or waiting. progress, lastSuccess, and nextSyncAt are JSON.
 func entryJSON(id int64, port int, state, progress, lastSuccess, nextSyncAt string, collected int) string {
-	return fmt.Sprintf(`{"id":%d,"name":"Anna","host":"127.0.0.1","port":%d,"security":"tls","user_name":%q,`+
+	return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"127.0.0.1","port":%d,"security":"tls","user_name":%q,`+
 		`"state":%q,"folders":["INBOX","Archiv"],"journal_mailbox":false,"progress":%s,"last_success":%s,"collected":%d,`+
 		`"next_sync_at":%s,"paused_at":null,"failure":null,`+
 		`"problems":{"unavailable_folders":0,"waiting_for_retry":0,"not_archived":0}}`,
@@ -152,7 +152,7 @@ func TestAddSource(t *testing.T) {
 	t.Run("the list", func(t *testing.T) {
 		response, body := h.do(t, http.MethodGet, "/api/sources", session)
 		assertJSONResponse(t, response, body, http.StatusOK,
-			`{"collection":"available","sources":[`+entryJSON(created.ID, port, "waiting", "null", finished, nextSync, 2)+`]}`)
+			`{"collection":"available","intake":"listening","sources":[`+entryJSON(created.ID, port, "waiting", "null", finished, nextSync, 2)+`]}`)
 	})
 
 	t.Run("one source", func(t *testing.T) {
@@ -395,7 +395,7 @@ func TestAddSourceWithoutKey(t *testing.T) {
 		t.Errorf("the double saw %s", command.Name)
 	}
 	response, body = h.do(t, http.MethodGet, "/api/sources", session)
-	assertJSONResponse(t, response, body, http.StatusOK, `{"collection":"no_key","sources":[]}`)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"collection":"no_key","intake":"listening","sources":[]}`)
 }
 
 // Contract: POST /api/sources whose sign-in fails answers 422 check_failed
@@ -988,7 +988,7 @@ func TestRemoveSourceRoute(t *testing.T) {
 		assertJSONResponse(t, response, answer, http.StatusNotFound, `{"error":"not_found"}`)
 	}
 	response, answer = h.do(t, http.MethodGet, "/api/sources", session)
-	assertJSONResponse(t, response, answer, http.StatusOK, `{"collection":"available","sources":[]}`)
+	assertJSONResponse(t, response, answer, http.StatusOK, `{"collection":"available","intake":"listening","sources":[]}`)
 
 	response, answer = h.do(t, http.MethodGet, "/api/messages", session)
 	source := fmt.Sprintf(`"source":{"id":%d,"name":"Anna","host":"127.0.0.1","user_name":%q,"removed":true}`, id, mailboxUser)
@@ -1031,7 +1031,7 @@ func TestSourcePageListsProblems(t *testing.T) {
 		}
 	}
 	entry := func(folders, extra string) string {
-		return fmt.Sprintf(`{"id":%d,"name":"Anna","host":"imap.example.test","port":993,"security":"tls","user_name":%q,`+
+		return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"imap.example.test","port":993,"security":"tls","user_name":%q,`+
 			`"state":"waiting","folders":%s,"journal_mailbox":false,"progress":null,"last_success":null,"collected":0,"next_sync_at":null,`+
 			`"paused_at":null,"failure":null,"problems":{"unavailable_folders":1,"waiting_for_retry":1,"not_archived":1}%s}`,
 			id, mailboxUser, folders, extra)
@@ -1039,7 +1039,7 @@ func TestSourcePageListsProblems(t *testing.T) {
 
 	response, body := h.do(t, http.MethodGet, "/api/sources", session)
 	assertJSONResponse(t, response, body, http.StatusOK,
-		`{"collection":"no_key","sources":[`+entry(`["INBOX","Projekte"]`, "")+`]}`)
+		`{"collection":"no_key","intake":"listening","sources":[`+entry(`["INBOX","Projekte"]`, "")+`]}`)
 
 	response, body = h.do(t, http.MethodGet, "/api/sources/"+strconv.FormatInt(id, 10), session)
 	assertJSONResponse(t, response, body, http.StatusOK, entry(

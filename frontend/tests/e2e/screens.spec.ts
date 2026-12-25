@@ -24,6 +24,7 @@ import {
 } from "./support/app";
 import { packTarGz } from "./support/archivefile";
 import { runImport, startServer, type TestServer } from "./support/server";
+import { addMailServer, deliver } from "./support/smtp";
 import {
   historyButton,
   messageSheet,
@@ -134,6 +135,9 @@ const ARCHIVED = Buffer.from(
   "Subject: Archived elsewhere\r\n\r\nFrom an archive file.\r\n",
 );
 const ARCHIVED_PATH = `ab/cd/${"quarterly-statement-".repeat(6)}\u0007\u202Efdp.eml`;
+/** What a mail server delivers, for a sender too long for one line. */
+const DELIVERED = "Subject: Delivered\r\n\r\nFrom a mail server.\r\n";
+const LONG_SENDER = `bounces+${"0123456789abcdef".repeat(3)}@lists.example.test`;
 const FAILED_LOAD = "This page couldn't be loaded.";
 /** The error page's heading when a page's code didn't arrive. */
 const PAGE_FAILED = "This page couldn't be loaded";
@@ -143,7 +147,7 @@ const PAGE_CODE = "**/_app/immutable/nodes/**";
 let server: TestServer;
 
 test.beforeEach(async () => {
-  server = await startServer();
+  server = await startServer({ smtp: true });
   await server.createAccount(EMAIL, PASSWORD);
 });
 
@@ -444,8 +448,8 @@ test("selection and export work by keyboard", async ({ page }) => {
 /**
  * Opens every screen in turn and runs check on each: sign-in and its error,
  * the list with an import result, the import box with a choice and with a
- * refusal, the message sheet, the history, the history of an archive import,
- * search results, a result in the sheet with its preview, image notice, and
+ * refusal, the message sheet, the history, the history of an archive import
+ * and of a delivery, search results, a result in the sheet with its preview, image notice, and
  * attachments, a journal report's message with its envelope recipients folded
  * and unfolded, the problem list, status with a failure and an unreferenced
  * original, the failed-download toast, and the failed-load state.
@@ -535,6 +539,25 @@ async function visitEveryScreen(
   );
   await expect(drawer(page).getByText("Imported from")).toBeVisible();
   await check("the history of an archive import");
+  await drawer(page).getByRole("button", { name: "Close" }).click();
+  await expect(drawer(page)).toBeHidden();
+  await closeSheet(page).click();
+  await expect(messageSheet(page)).toBeHidden();
+
+  const { address } = await addMailServer(page, server, "Office Postfix");
+  await deliver(server, { address, sender: LONG_SENDER, message: DELIVERED });
+  await page.reload();
+  // As above, the row names it by its entry until processing reads it.
+  await openHistory(
+    page,
+    page
+      .getByRole("list", { name: "Messages" })
+      .getByRole("link", { name: /^Open (Delivered|Office Postfix, )/ }),
+  );
+  await expect(
+    drawer(page).getByRole("definition").filter({ hasText: LONG_SENDER }),
+  ).toBeVisible();
+  await check("the history of a delivery");
   await drawer(page).getByRole("button", { name: "Close" }).click();
   await expect(drawer(page)).toBeHidden();
   await closeSheet(page).click();

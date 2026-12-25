@@ -81,6 +81,9 @@ func TestSourceResponsesHaveNoPassword(t *testing.T) {
 	}{
 		{"POST /api/sources", string(encode(t, sourceBody(t, double))), waiting},
 		{"POST /api/sources/check", string(encode(t, check)), nil},
+		// The first of its kind too, so it has the ID of the mailbox.
+		{"POST /api/sources/smtp", smtpSourceBody, nil},
+		{"GET /api/sources/smtp/{id}", "", nil},
 		{"GET /api/sources", "", nil},
 		{"GET /api/sources/{id}", "", nil},
 		{"POST /api/sources/{id}/check", `{"password":` + marker + `}`, nil},

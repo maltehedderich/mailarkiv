@@ -768,10 +768,11 @@ func TestMigrateVersion3Catalog(t *testing.T) {
 			columns         string
 		}
 		want := map[string]index{
-			"source_observation_by_message":      {false, false, "message_id, id"},
-			"source_observation_once_per_folder": {true, true, "imap_folder_id, message_id"},
-			"source_observation_by_source":       {false, true, "imap_source_id, message_id"},
-			"source_observation_once_per_label":  {true, true, "source_label, message_id"},
+			"source_observation_by_message":           {false, false, "message_id, id"},
+			"source_observation_once_per_folder":      {true, true, "imap_folder_id, message_id"},
+			"source_observation_by_source":            {false, true, "imap_source_id, message_id"},
+			"source_observation_once_per_label":       {true, true, "source_label, message_id"},
+			"source_observation_once_per_smtp_source": {true, true, "smtp_source_id, message_id"},
 		}
 		got := map[string]index{}
 		rows, err := db.Reader.Query(`SELECT l.name, l."unique", l.partial, group_concat(i.name, ', ')
@@ -1004,8 +1005,25 @@ func assertJournalUpgrade(t *testing.T, dataDir string, created map[string][]str
 	for i := range want["message_summary"] {
 		want["message_summary"][i] += "|0"
 	}
+	withIntake(want)
+	assertUpgraded(t, dataDir, want)
+}
 
-	db, err := sqlitedb.Open(path)
+// withIntake adds to want what migration 0008 does to every catalog: the
+// tables for SMTP sources, empty, and an entry's two new columns.
+func withIntake(want map[string][]string) {
+	for _, table := range []string{"smtp_source", "smtp_source_network", "smtp_journal_source", "smtp_source_delivery"} {
+		want[table] = []string{}
+	}
+	for i := range want["source_observation"] {
+		want["source_observation"][i] += "|<nil>|<nil>"
+	}
+}
+
+// assertUpgraded opens an earlier catalog and checks the rows of every table.
+func assertUpgraded(t *testing.T, dataDir string, want map[string][]string) {
+	t.Helper()
+	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
 	if err != nil {
 		t.Fatalf("sqlitedb.Open on an earlier catalog: %v", err)
 	}
@@ -1039,4 +1057,40 @@ func TestMigrateVersion6Catalog(t *testing.T) {
 		"INSERT INTO problem_item (operation_id, message_id, stage, outcome) VALUES ('finished-retry-key-01', 2, 'done', 'remaining')",
 	)
 	assertJournalUpgrade(t, dataDir, nil)
+}
+
+// Migration 0008 rebuilds source_observation once more and renames
+// journal_source. The catalog holds an entry of each kind, a marked journal
+// mailbox, and a removed one.
+func TestMigrateVersion7Catalog(t *testing.T) {
+	dataDir := t.TempDir()
+	buildVersion5Catalog(t, dataDir)
+	upgradeCatalog(t, dataDir, []string{"0006_problem_operations.sql", "0007_journal_reports.sql"}, 7,
+		"INSERT INTO journal_source (imap_source_id) VALUES (1)",
+		`INSERT INTO imap_source (id, name, host, port, security, user_name, user_key, created_at, removed_at)
+			VALUES (2, 'Old journal', 'imap.example.test', 993, 'tls', 'journal@example.test', 'journal@example.test', 0, 20000)`,
+		"INSERT INTO imap_folder (id, source_id, name, chosen) VALUES (3, 2, 'INBOX', 1)",
+		"INSERT INTO journal_source (imap_source_id) VALUES (2)",
+		`INSERT INTO source_observation (id, message_id, source_type, observed_at, imap_source_id, imap_folder_id)
+			VALUES (12, 6, 'imap_collection', 16000, 2, 3)`,
+		"INSERT INTO collected_message_count (imap_source_id, messages) VALUES (2, 1)",
+		"UPDATE message SET latest_observation_id = 12 WHERE id = 6",
+	)
+	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tableRows(t, raw)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(want["journal_source"], []string{"1", "2"}) || len(want["source_observation"]) != 12 {
+		t.Fatalf("the version 7 catalog holds %v and %d entries, want two journal mailboxes and 12 entries",
+			want["journal_source"], len(want["source_observation"]))
+	}
+	want["imap_journal_source"] = want["journal_source"]
+	delete(want, "journal_source")
+	withIntake(want)
+
+	assertUpgraded(t, dataDir, want)
 }

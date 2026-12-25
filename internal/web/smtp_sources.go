@@ -1,0 +1,107 @@
+package web
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/maltehedderich/mailarkiv/internal/intake"
+)
+
+// smtpSourceRequest holds each field undecoded, so a field of the wrong type
+// breaks only its own rule.
+type smtpSourceRequest struct {
+	Name           json.RawMessage `json:"name"`
+	Networks       json.RawMessage `json:"networks"`
+	JournalReports json.RawMessage `json:"journal_reports"`
+}
+
+// addSMTPSource answers POST /api/sources/smtp.
+func addSMTPSource(s *server, w http.ResponseWriter, r *http.Request) {
+	request, ok := decodeBody[smtpSourceRequest](w, r, maxSourceBody)
+	if !ok {
+		return
+	}
+	reports, ok := decodeJournalSetting(w, "journal_reports", request.JournalReports)
+	if !ok {
+		return
+	}
+	source, err := s.intake.Add(r.Context(), intake.SourceInput{
+		Name:           decodeField[string](request.Name),
+		Networks:       decodeField[[]string](request.Networks),
+		JournalReports: reports != nil && *reports,
+	})
+	if err != nil {
+		s.writeSMTPSourceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, newSMTPSourceDetailJSON(source))
+}
+
+// readSMTPSource answers GET /api/sources/smtp/{id}.
+func readSMTPSource(s *server, w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	source, err := s.intake.Source(r.Context(), id)
+	if err != nil {
+		s.writeSMTPSourceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newSMTPSourceDetailJSON(source))
+}
+
+func (s *server) writeSMTPSourceError(w http.ResponseWriter, r *http.Request, err error) {
+	if invalid, ok := errors.AsType[*intake.InvalidFieldsError](err); ok {
+		writeInvalidFields(w, invalid.Fields)
+		return
+	}
+	switch {
+	case errors.Is(err, intake.ErrOff):
+		writeError(w, http.StatusConflict, "intake_off")
+	case errors.Is(err, intake.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found")
+	default:
+		s.writeInternalError(w, r, err)
+	}
+}
+
+// smtpSourceJSON is a mail server's list entry. It leaves out the address,
+// which works like a password.
+type smtpSourceJSON struct {
+	Type           string   `json:"type"`
+	ID             int64    `json:"id"`
+	Name           string   `json:"name"`
+	Networks       []string `json:"networks"`
+	JournalReports bool     `json:"journal_reports"`
+	CreatedAt      string   `json:"created_at"`
+	Archived       int      `json:"archived"`
+	LastDeliveryAt *string  `json:"last_delivery_at"`
+}
+
+type smtpSourceDetailJSON struct {
+	smtpSourceJSON
+	Address string `json:"address"`
+}
+
+func newSMTPSourceJSON(source intake.Source) smtpSourceJSON {
+	networks := make([]string, len(source.Networks))
+	for i, network := range source.Networks {
+		networks[i] = network.String()
+	}
+	return smtpSourceJSON{
+		Type:           "smtp",
+		ID:             source.ID,
+		Name:           source.Name,
+		Networks:       networks,
+		JournalReports: source.JournalReports,
+		CreatedAt:      formatTime(source.CreatedAt),
+		Archived:       source.Archived,
+		LastDeliveryAt: optionalTime(source.LastDeliveryAt),
+	}
+}
+
+func newSMTPSourceDetailJSON(source intake.SourceDetails) smtpSourceDetailJSON {
+	return smtpSourceDetailJSON{newSMTPSourceJSON(source.Source), source.Address}
+}

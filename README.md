@@ -6,7 +6,7 @@ MailArkiv is for individuals, small businesses, and IT teams who want a searchab
 
 > **Status:** MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, searches and previews it, exports selected messages, and backs up and restores the archive. Search has been measured at 5,000,000 messages, but IMAP collection has been tested only against Dovecot 2.4.2, and journal reports only with synthetic ones, not with real ones from Exchange. The operator guide lists [what this version doesn't promise](docs/OPERATIONS.md#what-this-version-doesnt-promise).
 
-To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a source**.
+To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a mailbox**.
 
 ## Start here
 

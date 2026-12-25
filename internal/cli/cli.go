@@ -21,7 +21,7 @@ const (
 	exitPartial = 3
 
 	usage = `Usage:
-  mailarkiv serve --data-dir DIR [--listen ADDR] [--key-file PATH]
+  mailarkiv serve --data-dir DIR [--listen ADDR] [--smtp-listen ADDR] [--key-file PATH]
   mailarkiv account create --data-dir DIR EMAIL
   mailarkiv account set-password --data-dir DIR EMAIL
   mailarkiv key create --data-dir DIR PATH
@@ -33,14 +33,15 @@ const (
   mailarkiv restore --data-dir DIR --stdin
 
 Options:
-  --data-dir DIR   Directory that holds the archive. Required.
-  --listen ADDR    Address to listen on. Default: ` + defaultListen + `
-  --key-file PATH  Key file for stored IMAP passwords (or MAILARKIV_KEY_FILE). Required for collection.
-  --stdout         Write a new key, or a backup, to standard output instead of a file.
-  --source LABEL   Label for an import's history entries, such as the archiver's name.
-  --output PATH    File to write a backup to. It must not exist.
-  --input FILE     Backup file to restore.
-  --stdin          Read a backup from standard input.
+  --data-dir DIR      Directory that holds the archive. Required.
+  --listen ADDR       Address to listen on. Default: ` + defaultListen + `
+  --smtp-listen ADDR  Address to receive mail on over SMTP. Without it, no SMTP port opens.
+  --key-file PATH     Key file for stored IMAP passwords (or MAILARKIV_KEY_FILE). Required for collection.
+  --stdout            Write a new key, or a backup, to standard output instead of a file.
+  --source LABEL      Label for an import's history entries, such as the archiver's name.
+  --output PATH       File to write a backup to. It must not exist.
+  --input FILE        Backup file to restore.
+  --stdin             Read a backup from standard input.
 
 The account commands ask for the password. Without a terminal, they read one
 line from stdin. The password is never an argument.

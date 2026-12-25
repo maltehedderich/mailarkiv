@@ -55,7 +55,9 @@ export async function addSource(
 ): Promise<void> {
   await page.goto(`${server.origin}/sources?add`);
   await connect(page, imap, connection);
-  await page.getByLabel("Name", { exact: true }).fill(connection.name);
+  await page
+    .getByRole("textbox", { name: "Name", exact: true })
+    .fill(connection.name);
   for (const folder of folders) {
     await folderChoice(page)
       .getByRole("checkbox", { name: folder, exact: true })

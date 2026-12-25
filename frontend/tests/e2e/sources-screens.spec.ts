@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EMAIL, PASSWORD, signIn, tabTo } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
+import { deliver } from "./support/smtp";
 import {
   connect,
   expectState,
@@ -26,7 +27,10 @@ test.beforeEach(async () => {
       { name: "Gesendete Objekte", messages: 1 },
     ],
   });
-  server = await startServer({ collection: { caFile: imap.caFile } });
+  server = await startServer({
+    collection: { caFile: imap.caFile },
+    smtp: true,
+  });
   await server.createAccount(EMAIL, PASSWORD);
 });
 
@@ -49,6 +53,9 @@ async function toggleJournalMailbox(page: Page, checked: boolean) {
  * list, the add form plain, with field problems, and with a failed check,
  * the folder choice, a source, its edit form, its remove confirmation, and
  * the list with the source. Both forms are checked with Journal mailbox on.
+ * Then the form for a mail server, plain and with field problems, its page
+ * before and after a delivery, and the list with both kinds, while SMTP
+ * intake is on and while it is off.
  */
 async function visitSourceScreens(
   page: Page,
@@ -61,7 +68,7 @@ async function visitSourceScreens(
   ).toBeVisible();
   await check("the empty sources list");
 
-  await page.getByRole("link", { name: "Add a source" }).click();
+  await page.getByRole("link", { name: "Add a mailbox" }).click();
   await expect(
     page.getByRole("heading", { name: "Connect to the mailbox" }),
   ).toBeVisible();
@@ -92,7 +99,7 @@ async function visitSourceScreens(
   await page.getByRole("button", { name: "Keep editing" }).click();
   // Saved unmarked, so the edit form has a box to check.
   await toggleJournalMailbox(page, false);
-  await page.getByLabel("Name", { exact: true }).fill("Anna");
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Anna");
 
   await page.getByRole("button", { name: "Save" }).click();
   await expectState(page, "Waiting", 20_000);
@@ -113,6 +120,50 @@ async function visitSourceScreens(
   await page.goto(`${server.origin}/sources`);
   await expect(page.getByRole("link", { name: "Anna" })).toBeVisible();
   await check("the sources list");
+
+  await page.getByRole("link", { name: "Add a mail server" }).click();
+  const adding = page.getByRole("dialog", { name: "Add a mail server" });
+  await expect(adding).toBeVisible();
+  await check("the form for a mail server");
+  await adding.getByRole("button", { name: "Save" }).click();
+  await expect(adding.getByLabel("Name", { exact: true })).toBeFocused();
+  await check("the form for a mail server with field problems");
+  await adding
+    .getByLabel("Name", { exact: true })
+    .fill("Postfix in the main office, behind the second gateway");
+  await adding
+    .getByLabel("Networks", { exact: true })
+    .fill(
+      "127.0.0.1\n2001:db8:1234:5678:9abc:def0:1234:5678\n192.0.2.0/24\n198.51.100.0/24",
+    );
+  await adding.getByRole("button", { name: "Save" }).click();
+  await expect(page).toHaveURL(/\/sources\/smtp\/\d+$/);
+  await expect(page.getByText("Nothing delivered yet")).toBeVisible();
+  await check("a mail server");
+
+  const address = await page
+    .getByRole("region", { name: "Address" })
+    .getByRole("code")
+    .innerText();
+  await deliver(server, {
+    address,
+    sender: "anna@example.test",
+    message: "Subject: Lieferschein\r\n\r\nHallo.\r\n",
+  });
+  await page.reload();
+  await expect(page.getByText("1 message", { exact: true })).toBeVisible();
+  await check("a mail server after a delivery");
+
+  await page.goto(`${server.origin}/sources`);
+  const sources = page.getByRole("list", { name: "Sources" });
+  await expect(sources.getByRole("listitem")).toHaveCount(2);
+  await expect(sources).toContainText("and 1 more");
+  await check("the sources list with both kinds");
+
+  await server.restart({ smtp: false });
+  await page.reload();
+  await expect(page.getByText(/^SMTP intake is off/)).toBeVisible();
+  await check("the sources list while SMTP intake is off");
 }
 
 for (const width of [1280, 360]) {

@@ -1,5 +1,6 @@
-// Mail sources: IMAP mailboxes MailArkiv collects from, their state, and the
-// calls that add, change, sync, and remove them.
+// The list of mail sources, and those that are IMAP mailboxes MailArkiv
+// collects from: their state, and the calls that add, change, sync, and remove
+// them. smtp-sources.ts has the mail servers.
 
 import * as v from "valibot";
 
@@ -21,6 +22,7 @@ import {
   time,
   type Refused,
 } from "./schema.js";
+import { smtpSourceEntries } from "./smtp-sources.js";
 
 /** Source states use the server's names. */
 export const SOURCE_STATES = [
@@ -104,11 +106,12 @@ const ProblemCountsSchema = v.pipe(
 export type ProblemCounts = v.InferOutput<typeof ProblemCountsSchema>;
 
 /**
- * What the list entry and the page share: all but `folders`. A source's
+ * What a mailbox's list entry and page share: all but `folders`. A source's
  * name, server, user name, and folders are untrusted. Times are RFC 3339 in
  * UTC.
  */
 const sourceEntries = {
+  type: v.literal("imap"),
   id: count,
   name: v.string(),
   host: v.string(),
@@ -132,19 +135,34 @@ const sourceEntries = {
   problems: ProblemCountsSchema,
 };
 
-/** A source as the list has it, with its folders as names in sync order. */
-const SourceSchema = v.pipe(
-  v.object({ ...sourceEntries, folders: v.array(v.string()) }),
+/** A mailbox as the list has it, with its folders as names in sync order. */
+const sourceItem = v.object({
+  ...sourceEntries,
+  folders: v.array(v.string()),
+});
+
+const SourceSchema = v.pipe(sourceItem, v.transform(camel));
+
+export type Source = v.InferOutput<typeof SourceSchema>;
+
+/** One of either kind. Its ID is unique only together with its `type`. */
+const ListedSourceSchema = v.pipe(
+  v.variant("type", [sourceItem, v.object(smtpSourceEntries)]),
   v.transform(camel),
 );
 
-export type Source = v.InferOutput<typeof SourceSchema>;
+type ListedSource = v.InferOutput<typeof ListedSourceSchema>;
+
+/** A mail server as the list has it, without its address. */
+export type SmtpSource = Extract<ListedSource, { type: "smtp" }>;
 
 const SourceListSchema = v.object({
   /** `no_key` when the server started without its key file. */
   collection: v.picklist(["available", "no_key"]),
-  /** By name, then ID. */
-  sources: v.array(SourceSchema),
+  /** `off` when the server started without an SMTP listen address. */
+  intake: v.picklist(["listening", "off"]),
+  /** By name, then type, then ID. */
+  sources: v.array(ListedSourceSchema),
 });
 
 /** A message waiting for retry or not archived. It holds no mail content. */
@@ -328,7 +346,7 @@ type ChangeResult<T> =
 type SyncResult =
   ApiResult<Source> | RefusalOf<"already_syncing" | "paused" | "no_key">;
 
-/** Lists the mail sources, unpaged. */
+/** Lists the mail sources of both kinds, unpaged. */
 export async function listSources(
   fetch: Fetch = globalThis.fetch,
 ): Promise<ApiResult<v.InferOutput<typeof SourceListSchema>>> {

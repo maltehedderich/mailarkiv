@@ -1,0 +1,85 @@
+// Package intake decides which mail servers may deliver over SMTP, and stores
+// what they deliver in the archive. Each one is a source with an address of
+// its own, which works like a password.
+package intake
+
+import (
+	"context"
+	"crypto/tls"
+	"database/sql"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"sync"
+	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+)
+
+// Deps are what an intake works with.
+type Deps struct {
+	DB      *sqlitedb.DB
+	Archive *archive.Archive
+	Logger  *slog.Logger
+	Now     func() time.Time
+	// Listening is set when serve has an SMTP listen address. Without one,
+	// sources can be listed but not added.
+	Listening bool
+}
+
+// Intake holds the sources that may deliver now. It is safe for concurrent
+// use.
+type Intake struct {
+	deps Deps
+	// certificate is nil when the intake isn't listening.
+	certificate *tls.Certificate
+
+	mu     sync.RWMutex
+	active []activeSource
+}
+
+// activeSource is what decides on a delivery.
+type activeSource struct {
+	id       int64
+	address  string
+	networks []netip.Prefix
+}
+
+// Open loads the sources that weren't removed.
+func Open(ctx context.Context, deps Deps) (*Intake, error) {
+	i := &Intake{deps: deps}
+	err := sqlitedb.InTx(ctx, deps.DB.Reader, func(tx *sql.Tx) error {
+		networks, err := loadNetworks(ctx, tx, "", nil)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT id, address_key FROM smtp_source WHERE removed_at IS NULL ORDER BY id")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var source activeSource
+			if err := rows.Scan(&source.id, &source.address); err != nil {
+				return err
+			}
+			source.networks = networks[source.id]
+			i.active = append(i.active, source)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load the SMTP sources: %w", err)
+	}
+	if deps.Listening {
+		if i.certificate, err = temporaryCertificate(deps.Now()); err != nil {
+			return nil, err
+		}
+	}
+	return i, nil
+}
+
+// Listening reports whether serve has an SMTP listen address, without which
+// no source can be added and nothing is delivered.
+func (i *Intake) Listening() bool { return i.deps.Listening }

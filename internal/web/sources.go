@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -55,7 +57,7 @@ func addSource(s *server, w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	journal, ok := decodeJournalMailbox(w, request.JournalMailbox)
+	journal, ok := decodeJournalSetting(w, "journal_mailbox", request.JournalMailbox)
 	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
@@ -131,7 +133,7 @@ func editSource(s *server, w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	journal, ok := decodeJournalMailbox(w, request.JournalMailbox)
+	journal, ok := decodeJournalSetting(w, "journal_mailbox", request.JournalMailbox)
 	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
@@ -297,11 +299,11 @@ func optionalPassword(raw json.RawMessage) *string {
 	return &password
 }
 
-// decodeJournalMailbox decodes the journal mailbox setting, which is nil when
-// the request leaves it out. false, the zero value, is a real choice, so the
-// input rules can't refuse a value of the wrong type. Anything but true or
-// false therefore answers 400 here, naming only this field.
-func decodeJournalMailbox(w http.ResponseWriter, raw json.RawMessage) (*bool, bool) {
+// decodeJournalSetting decodes whether a source gets journal reports, which
+// is nil when the request leaves it out. false, the zero value, is a real
+// choice, so the input rules can't refuse a value of the wrong type. Anything
+// but true or false therefore answers 400 here, naming only this field.
+func decodeJournalSetting(w http.ResponseWriter, field string, raw json.RawMessage) (*bool, bool) {
 	var journal bool
 	switch string(raw) {
 	case "":
@@ -310,7 +312,7 @@ func decodeJournalMailbox(w http.ResponseWriter, raw json.RawMessage) (*bool, bo
 		journal = true
 	case "false":
 	default:
-		writeInvalidFields(w, []string{"journal_mailbox"})
+		writeInvalidFields(w, []string{field})
 		return nil, false
 	}
 	return &journal, true
@@ -333,9 +335,15 @@ func writeCheckFailed(w http.ResponseWriter, failed *collect.CheckFailedError) {
 	}{"check_failed", failed.Category.String(), failed.Reply})
 }
 
-// listSources answers GET /api/sources.
+// listSources answers GET /api/sources with both kinds, by name, then type,
+// then ID. The two kinds have separate IDs.
 func listSources(s *server, w http.ResponseWriter, r *http.Request) {
 	sources, err := s.collect.List(r.Context())
+	if err != nil {
+		s.writeInternalError(w, r, err)
+		return
+	}
+	smtpSources, err := s.intake.Sources(r.Context())
 	if err != nil {
 		s.writeInternalError(w, r, err)
 		return
@@ -344,14 +352,33 @@ func listSources(s *server, w http.ResponseWriter, r *http.Request) {
 	if !s.collect.HasKey() {
 		collection = "no_key"
 	}
-	entries := make([]sourceJSON, len(sources))
-	for i, source := range sources {
-		entries[i] = newSourceJSON(source)
+	receiving := "listening"
+	if !s.intake.Listening() {
+		receiving = "off"
+	}
+	// Each module returns its sources by name, then ID. The sort is stable,
+	// and imap comes before smtp.
+	type listed struct {
+		name  string
+		entry any
+	}
+	all := make([]listed, 0, len(sources)+len(smtpSources))
+	for _, source := range sources {
+		all = append(all, listed{source.Name, newSourceJSON(source)})
+	}
+	for _, source := range smtpSources {
+		all = append(all, listed{source.Name, newSMTPSourceJSON(source)})
+	}
+	slices.SortStableFunc(all, func(a, b listed) int { return strings.Compare(a.name, b.name) })
+	entries := make([]any, len(all))
+	for i, source := range all {
+		entries[i] = source.entry
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Collection string       `json:"collection"`
-		Sources    []sourceJSON `json:"sources"`
-	}{collection, entries})
+		Collection string `json:"collection"`
+		Intake     string `json:"intake"`
+		Sources    []any  `json:"sources"`
+	}{collection, receiving, entries})
 }
 
 // readSource answers GET /api/sources/{id}, with each folder's state and the
@@ -404,8 +431,9 @@ func newProblemListJSON(list collect.ProblemList) problemListJSON {
 	return problemListJSON{Total: list.Total, Items: items}
 }
 
-// sourceJSON is a source's list entry.
+// sourceJSON is a mailbox's list entry.
 type sourceJSON struct {
+	Type           string           `json:"type"`
 	ID             int64            `json:"id"`
 	Name           string           `json:"name"`
 	Host           string           `json:"host"`
@@ -484,6 +512,7 @@ func newSourceJSON(source collect.Source) sourceJSON {
 		names[i] = folder.Name
 	}
 	entry := sourceJSON{
+		Type:           "imap",
 		ID:             source.ID,
 		Name:           source.Name,
 		Host:           source.Host,

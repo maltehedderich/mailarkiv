@@ -3,11 +3,18 @@ import type { Message, Observation } from "#lib/api.js";
 import { senderDisplay, type SenderDisplay } from "./sender.js";
 import { displayName, displayParts, type DisplayText } from "./untrusted.js";
 
+/** Stands after the name of a mail server that is no longer a source. */
+export const REMOVED = "(removed)";
+
+/** Stands in for the sender a mail server didn't give with its delivery. */
+export const NO_SENDER_GIVEN = "(no sender given)";
+
 /**
  * The words that name a message by one of its entries, as its row does: an
- * import's file name, a collection's source name and folder, or an archive
- * import's label and entry path. They are untrusted text. Null is an import
- * that supplied no file name.
+ * import's file name, a collection's source name and folder, an archive
+ * import's label and entry path, or a delivery's source name and envelope
+ * sender. They are untrusted text. Null is an import that supplied no file
+ * name.
  */
 export function entryName(entry: Observation): string | null {
   switch (entry.sourceType) {
@@ -17,6 +24,10 @@ export function entryName(entry: Observation): string | null {
       return `${entry.source.name}, ${entry.folder}`;
     case "archive_import":
       return `${entry.sourceLabel}, ${entry.entryPath}`;
+    case "smtp_delivery": {
+      const { name, removed } = entry.source;
+      return `${name}${removed ? ` ${REMOVED}` : ""}, ${entry.envelopeSender ?? NO_SENDER_GIVEN}`;
+    }
   }
 }
 

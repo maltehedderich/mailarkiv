@@ -213,15 +213,35 @@ The key command refuses to overwrite an existing file and creates new files with
 
 You can also pass the key file path in `MAILARKIV_KEY_FILE` instead of `--key-file`; `--key-file` takes precedence when both are set. `serve` accepts a key line ending in `\n`, `\r\n`, or no trailing newline.
 
-Open **Sources → Add a source**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
+Open **Sources → Add a mailbox**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
 
 Check **Journal mailbox** only for a mailbox that receives nothing but [journal reports](#journal-reports) from your own mail server. See [Collecting from a journal mailbox](#collecting-from-a-journal-mailbox).
 
-Without `--key-file` or `MAILARKIV_KEY_FILE`, as after [taking the key out of the service](#changing-the-service), Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
+Without `--key-file` or `MAILARKIV_KEY_FILE`, as after [taking the key out of the service](#changing-the-service), Sources explains that collection needs the key. No mail is collected and no mailbox can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
 
 If the key is lost, every source's IMAP password must be saved again. To replace it, stop the server, create a key at a new path outside the data directory, and start with that path. Each source shows **Needs attention** until you save its password again. Archived messages remain available. There is no command to re-encrypt saved passwords under a new key.
 
 For development, `mise run dev` uses `.data/dev` for the archive and `.data/mailarkiv.key` for its key. It creates the key if missing and reuses it on later starts.
+
+## Receive mail over SMTP
+
+A mail server can send MailArkiv a copy of every message it handles, so no mailbox has to hold those copies. MailArkiv listens for them only when `serve` has an SMTP listen address:
+
+```sh
+mailarkiv serve --data-dir /var/lib/mailarkiv --smtp-listen :2525
+```
+
+The startup log then has a line `smtp listening` with the address in `addr`. Mail servers must connect with `STARTTLS`. MailArkiv makes a new certificate at each start, so a mail server that checks certificates won't accept it.
+
+To allow a mail server, open **Sources → Add a mail server** and enter:
+
+- **Name:** what the source list and each message's history call it.
+- **Networks:** the IP addresses the mail server connects from, one per line. A line can also be a range, such as `192.0.2.0/24` or `2001:db8::/64`.
+- **Sends journal reports:** only for a mail server that wraps every message in a [journal report](#journal-reports). Leave it off for Postfix or Google Workspace, which send plain copies.
+
+The page that opens shows the address MailArkiv made up, without a domain. Add an `@` and any domain that leads to this server, then have the mail server send its copies there. Keep the address secret, because it works like a password.
+
+Without `--smtp-listen`, no SMTP port opens. Mail servers added earlier stay listed, and none can be added. The key file has no part in this: SMTP works without one.
 
 ## Imports and what a result means
 

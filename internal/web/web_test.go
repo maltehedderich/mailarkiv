@@ -24,6 +24,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
+	"github.com/maltehedderich/mailarkiv/internal/intake"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
 	"github.com/maltehedderich/mailarkiv/internal/processing"
@@ -48,6 +49,7 @@ type harness struct {
 	status    *opstatus.Status
 	clock     *testutil.FakeClock
 	collector *collect.Collector
+	intake    *intake.Intake
 	search    *search.Module
 	exports   *export.Module
 	// stopProcessing stops processing early, when a search program runs.
@@ -68,6 +70,10 @@ type harnessOptions struct {
 	roots *x509.CertPool
 	// start starts the collector. It stops when the test ends.
 	start bool
+	// smtpOff is a server without an SMTP listen address. Otherwise SMTP
+	// sources can be added, and a test delivers through h.intake, because the
+	// harness opens no SMTP port.
+	smtpOff bool
 	// checkLimit, if set, gives each request a deadline that far ahead. A
 	// request that signs in then ends as collect's check limit would end it.
 	checkLimit time.Duration
@@ -271,8 +277,13 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 	h.archive = files
 	h.status = status
 	collector := h.openCollector(t, options)
+	if h.intake, err = intake.Open(context.Background(), intake.Deps{
+		DB: db, Archive: files, Logger: logger, Now: now, Listening: !options.smtpOff,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	h.exports = export.New(export.Config{
-		Archive: files, Collect: collector, Identity: h.identity, Logger: logger, Now: now,
+		Archive: files, Collect: collector, Intake: h.intake, Identity: h.identity, Logger: logger, Now: now,
 	})
 	return Deps{
 		Files:    staticFiles(),
@@ -281,6 +292,7 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 		Archive:  files,
 		Status:   status,
 		Collect:  collector,
+		Intake:   h.intake,
 		Export:   h.exports,
 	}
 }

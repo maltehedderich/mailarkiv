@@ -89,14 +89,18 @@ type HistoryEntry struct {
 	// Import only. FileName is nil when the browser sent no name.
 	AccountEmail string  `json:"account_email"`
 	FileName     *string `json:"file_name"`
+	// Collection and delivery only. A delivery's source has no server and no
+	// user name.
+	Source *Source `json:"source"`
 	// Collection only. ReceivedAt is nil when the server didn't say.
-	Source     *Source    `json:"source"`
 	Folder     string     `json:"folder"`
 	ReceivedAt *time.Time `json:"received_at"`
 	// Archive import only.
 	SourceLabel string `json:"source_label"`
 	ArchiveName string `json:"archive_name"`
 	EntryPath   string `json:"entry_path"`
+	// Delivery only. It is nil when the sender gave none.
+	EnvelopeSender *string `json:"envelope_sender"`
 }
 
 type Source struct {
@@ -537,7 +541,11 @@ var (
 	archiveImportFields = map[string]rule{
 		"kind": {}, "recorded_at": {time: true}, "source_label": {}, "archive_name": {}, "entry_path": {},
 	}
-	sourceFields = map[string]rule{"name": {}, "server": {}, "user_name": {}, "removed": {}}
+	deliveryFields = map[string]rule{
+		"kind": {}, "recorded_at": {time: true}, "source": {}, "envelope_sender": {null: true},
+	}
+	sourceFields         = map[string]rule{"name": {}, "server": {}, "user_name": {}, "removed": {}}
+	deliverySourceFields = map[string]rule{"name": {}, "removed": {}}
 )
 
 // decodeManifest refuses invalid UTF-8, which encoding/json would replace,
@@ -602,8 +610,15 @@ func checkHistoryEntry(raw json.RawMessage, where string) error {
 	case "archive_import":
 		_, err := object(raw, where, archiveImportFields)
 		return err
+	case "smtp_delivery":
+		entry, err := object(raw, where, deliveryFields)
+		if err != nil {
+			return err
+		}
+		_, err = object(entry["source"], where+".source", deliverySourceFields)
+		return err
 	default:
-		return fmt.Errorf("%s has kind %q, want import, collection, or archive_import", where, kind.Kind)
+		return fmt.Errorf("%s has kind %q, want import, collection, archive_import, or smtp_delivery", where, kind.Kind)
 	}
 }
 

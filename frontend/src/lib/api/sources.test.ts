@@ -12,11 +12,19 @@ import {
   resumeSource,
   SIGN_IN_TIMEOUT_MS,
   syncSource,
+  type Source,
 } from "./sources";
 import { answer, failing, timeout } from "./testing";
 
-// The contract's list entry, retrying after three timeouts.
+/** The mailboxes of a list, which is all these answers hold. */
+function mailboxes(list: Awaited<ReturnType<typeof listSources>>): Source[] {
+  if (list.kind !== "ok") throw new Error(`the list is ${list.kind}`);
+  return list.value.sources.filter((source) => source.type === "imap");
+}
+
+// A mailbox's list entry, retrying after three timeouts.
 const RETRYING = {
+  type: "imap",
   id: 3,
   name: "Anna",
   host: "imap.example.test",
@@ -42,6 +50,7 @@ const RETRYING = {
 };
 
 const RETRYING_PARSED = {
+  type: "imap",
   id: 3,
   name: "Anna",
   host: "imap.example.test",
@@ -83,16 +92,30 @@ const SYNCING = {
   problems: { unavailable_folders: 0, waiting_for_retry: 0, not_archived: 0 },
 };
 
+// The contract's mail server, which can share its ID with a mailbox.
+const POSTFIX = {
+  type: "smtp",
+  id: 3,
+  name: "Office Postfix",
+  networks: ["192.0.2.10/32", "2001:db8::/64"],
+  journal_reports: false,
+  created_at: "2026-12-23T09:00:00.000Z",
+  archived: 1284,
+  last_delivery_at: "2026-12-23T15:04:05.000Z",
+};
+
 describe("listSources", () => {
   test("reads the contract's list, keeping its order", async () => {
     const { fetch, calls } = answer(200, {
       collection: "available",
+      intake: "off",
       sources: [RETRYING, SYNCING],
     });
     expect(await listSources(fetch)).toEqual({
       kind: "ok",
       value: {
         collection: "available",
+        intake: "off",
         sources: [
           RETRYING_PARSED,
           {
@@ -121,6 +144,52 @@ describe("listSources", () => {
     expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
   });
 
+  test("reads mail servers beside a mailbox with the same ID", async () => {
+    const { fetch } = answer(200, {
+      collection: "no_key",
+      intake: "listening",
+      sources: [
+        RETRYING,
+        POSTFIX,
+        {
+          ...POSTFIX,
+          id: 4,
+          journal_reports: true,
+          archived: 0,
+          last_delivery_at: null,
+        },
+      ],
+    });
+    const postfix = {
+      type: "smtp",
+      id: 3,
+      name: "Office Postfix",
+      networks: ["192.0.2.10/32", "2001:db8::/64"],
+      journalReports: false,
+      createdAt: "2026-12-23T09:00:00.000Z",
+      archived: 1284,
+      lastDeliveryAt: "2026-12-23T15:04:05.000Z",
+    };
+    expect(await listSources(fetch)).toEqual({
+      kind: "ok",
+      value: {
+        collection: "no_key",
+        intake: "listening",
+        sources: [
+          RETRYING_PARSED,
+          postfix,
+          {
+            ...postfix,
+            id: 4,
+            journalReports: true,
+            archived: 0,
+            lastDeliveryAt: null,
+          },
+        ],
+      },
+    });
+  });
+
   test("reads every state", async () => {
     const states = [
       "waiting",
@@ -134,11 +203,13 @@ describe("listSources", () => {
       id: i + 1,
       state,
     }));
-    const { fetch } = answer(200, { collection: "available", sources });
-    const list = await listSources(fetch);
-    expect(list.kind).toBe("ok");
-    if (list.kind !== "ok") return;
-    expect(list.value.sources.map((source) => source.state)).toEqual(states);
+    const { fetch } = answer(200, {
+      collection: "available",
+      intake: "off",
+      sources,
+    });
+    const listed = mailboxes(await listSources(fetch));
+    expect(listed.map((source) => source.state)).toEqual(states);
   });
 
   test("reads every failure category a source can have", async () => {
@@ -158,13 +229,15 @@ describe("listSources", () => {
       id: i + 1,
       failure: { ...RETRYING.failure, category },
     }));
-    const { fetch } = answer(200, { collection: "available", sources });
-    const list = await listSources(fetch);
-    expect(list.kind).toBe("ok");
-    if (list.kind !== "ok") return;
-    expect(
-      list.value.sources.map((source) => source.failure?.category),
-    ).toEqual(categories);
+    const { fetch } = answer(200, {
+      collection: "available",
+      intake: "off",
+      sources,
+    });
+    const listed = mailboxes(await listSources(fetch));
+    expect(listed.map((source) => source.failure?.category)).toEqual(
+      categories,
+    );
   });
 
   test("reads an unreadable password, which no sign-in tried", async () => {
@@ -177,6 +250,7 @@ describe("listSources", () => {
     };
     const { fetch } = answer(200, {
       collection: "no_key",
+      intake: "off",
       sources: [
         { ...RETRYING, state: "needs_attention", next_sync_at: null, failure },
       ],
@@ -185,7 +259,7 @@ describe("listSources", () => {
     expect(list.kind).toBe("ok");
     if (list.kind !== "ok") return;
     expect(list.value.collection).toBe("no_key");
-    expect(list.value.sources[0].failure).toEqual({
+    expect(mailboxes(list)[0].failure).toEqual({
       category: "password_unreadable",
       since: "2026-11-08T09:00:00.000Z",
       failedAttempts: null,
@@ -198,24 +272,28 @@ describe("listSources", () => {
     const reply = "[UNAVAILABLE] ‮Backend down";
     const { fetch } = answer(200, {
       collection: "available",
+      intake: "off",
       sources: [{ ...RETRYING, failure: { ...RETRYING.failure, reply } }],
     });
-    const list = await listSources(fetch);
-    expect(list.kind === "ok" && list.value.sources[0].failure?.reply).toBe(
-      reply,
-    );
+    const listed = mailboxes(await listSources(fetch));
+    expect(listed[0].failure?.reply).toBe(reply);
   });
 
   test("reads an empty list", async () => {
-    const { fetch } = answer(200, { collection: "available", sources: [] });
+    const { fetch } = answer(200, {
+      collection: "available",
+      intake: "off",
+      sources: [],
+    });
     expect(await listSources(fetch)).toEqual({
       kind: "ok",
-      value: { collection: "available", sources: [] },
+      value: { collection: "available", intake: "off", sources: [] },
     });
   });
 
   const list = (source: unknown) => ({
     collection: "available",
+    intake: "listening",
     sources: [source],
   });
   test.each([
@@ -224,8 +302,46 @@ describe("listSources", () => {
       404,
       { error: "not_found" },
     ],
-    ["no sources field", 200, { collection: "available" }],
-    ["an unknown collection", 200, { collection: "maybe", sources: [] }],
+    ["no sources field", 200, { collection: "available", intake: "listening" }],
+    [
+      "an unknown collection",
+      200,
+      { collection: "maybe", intake: "listening", sources: [] },
+    ],
+    ["no intake", 200, { collection: "available", sources: [] }],
+    [
+      "an unknown intake",
+      200,
+      { collection: "available", intake: "maybe", sources: [] },
+    ],
+    ["a source with no type", 200, list({ ...RETRYING, type: undefined })],
+    ["a source of an unknown type", 200, list({ ...RETRYING, type: "pop3" })],
+    [
+      "a mailbox passed off as a mail server",
+      200,
+      list({ ...RETRYING, type: "smtp" }),
+    ],
+    ["a mail server with no networks", 200, list({ ...POSTFIX, networks: [] })],
+    [
+      "a mail server with no journal report setting",
+      200,
+      list({ ...POSTFIX, journal_reports: undefined }),
+    ],
+    [
+      "a last delivery that isn't a time",
+      200,
+      list({ ...POSTFIX, last_delivery_at: "recently" }),
+    ],
+    [
+      "a mail server with no last delivery field",
+      200,
+      list({ ...POSTFIX, last_delivery_at: undefined }),
+    ],
+    [
+      "a negative count of archived messages",
+      200,
+      list({ ...POSTFIX, archived: -1 }),
+    ],
     [
       "a state the interface doesn't know",
       200,

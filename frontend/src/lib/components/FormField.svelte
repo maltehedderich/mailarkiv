@@ -3,13 +3,14 @@
 
   // A labelled input with a hint and a problem line below it, each tied to
   // the input by aria-describedby. They sit outside the label, so the label
-  // alone names the input.
+  // alone names the input. With `rows` it takes several lines.
 
   let {
     label,
     value = $bindable(""),
     hint = null,
     problem = null,
+    rows = null,
     ...input
   }: {
     label: string;
@@ -17,10 +18,16 @@
     hint?: string | null;
     /** What the last attempt refused in this field. */
     problem?: string | null;
-  } & Omit<
-    HTMLInputAttributes,
-    "value" | "aria-invalid" | "aria-describedby"
-  > = $props();
+  } & (
+    | {
+        /** How many lines a field for several values shows at first. */
+        rows: number;
+      }
+    | ({ rows?: null } & Omit<
+        HTMLInputAttributes,
+        "value" | "aria-invalid" | "aria-describedby"
+      >)
+  ) = $props();
 
   const id = $props.id();
 
@@ -37,12 +44,23 @@
 <div class="block">
   <label class="field">
     <span>{label}</span>
-    <input
-      {...input}
-      bind:value
-      aria-invalid={problem === null ? undefined : "true"}
-      aria-describedby={describedBy}
-    />
+    {#if rows === null}
+      <input
+        {...input}
+        bind:value
+        aria-invalid={problem === null ? undefined : "true"}
+        aria-describedby={describedBy}
+      />
+    {:else}
+      <textarea
+        {rows}
+        bind:value
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false"
+        aria-invalid={problem === null ? undefined : "true"}
+        aria-describedby={describedBy}></textarea>
+    {/if}
   </label>
   {#if hint !== null}
     <p id="{id}-hint" class="hint">{hint}</p>

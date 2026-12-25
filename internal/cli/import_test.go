@@ -190,7 +190,7 @@ func assertStored(t *testing.T, dataDir string, contents ...[]byte) {
 func TestImportBadArguments(t *testing.T) {
 	for _, line := range []string{
 		"  mailarkiv import --data-dir DIR --source LABEL FILE\n",
-		"  --source LABEL   Label for an import's history entries, such as the archiver's name.\n",
+		"  --source LABEL      Label for an import's history entries, such as the archiver's name.\n",
 	} {
 		if !strings.Contains(usage, line) {
 			t.Errorf("the usage text lacks %q", line)

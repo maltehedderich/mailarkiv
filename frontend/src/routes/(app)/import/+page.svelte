@@ -106,7 +106,7 @@
     <ImportBox {step} onchoose={chooseFiles} onimport={startImport} />
     <p class="note">
       An import adds one message. To archive a mailbox as new mail arrives,
-      <a href="/sources">add a source</a>.
+      <a href="/sources">add it under Sources</a>.
     </p>
   </div>
 </main>

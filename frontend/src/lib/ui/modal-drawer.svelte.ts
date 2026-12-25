@@ -4,9 +4,9 @@ type ModalPlace = Parameters<typeof setModalOpen>[0];
 
 /**
  * Shared modal-drawer lifecycle for right-edge `<dialog>` components
- * (`AddSource`, `HistoryDrawer`, `MessageSheet`): `showModal()`, `inert` /
- * `aria-hidden` while sliding out, `setModalOpen` toast-layer coordination,
- * unmount cleanup, and scrim-click guarding.
+ * (`AddSource`, `AddMailServer`, `HistoryDrawer`, `MessageSheet`):
+ * `showModal()`, `inert` / `aria-hidden` while sliding out, `setModalOpen`
+ * toast-layer coordination, unmount cleanup, and scrim-click guarding.
  */
 export class ModalDrawer {
   #dialog: () => HTMLDialogElement | undefined;

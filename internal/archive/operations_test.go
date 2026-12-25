@@ -82,9 +82,13 @@ func (f *fixture) updateIDs(t *testing.T, want ...int64) []int64 {
 	return ids
 }
 
+func mailWithSubject(subject string) []byte {
+	return []byte("Subject: " + subject + "\r\n\r\nbody of " + subject)
+}
+
 func (f *fixture) storeMail(t *testing.T, subject string) Message {
 	t.Helper()
-	return f.importBytes(t, []byte("Subject: "+subject+"\r\n\r\nbody of "+subject), nil).(Stored).Message
+	return f.importBytes(t, mailWithSubject(subject), nil).(Stored).Message
 }
 
 func assertStale(t *testing.T, what string, err error, want ...int64) {
@@ -177,6 +181,7 @@ func TestRepairedSelection(t *testing.T) {
 // cleanup queued.
 func TestDeleteMessageInAnyState(t *testing.T) {
 	f := newFixture(t)
+	f.addSources(t)
 	f.withAccounts(t)
 	ctx := t.Context()
 	waiting := f.storeMail(t, "waiting")
@@ -184,6 +189,13 @@ func TestDeleteMessageInAnyState(t *testing.T) {
 	partly := f.storeMail(t, "partly")
 	unreadable := f.storeMail(t, "unreadable")
 	control := f.storeMail(t, "control")
+	// Three of the four messages to delete came from one mail server, one of
+	// them also from the other, and the control message from both.
+	for _, subject := range []string{"waiting", "processed", "unreadable"} {
+		f.deliver(t, mailWithSubject(subject), nil, sourcePostfix)
+	}
+	f.deliver(t, mailWithSubject("processed"), nil, sourceExchange)
+	f.deliver(t, mailWithSubject("control"), nil, sourcePostfix, sourceExchange)
 	f.record(t, processed.ID, ProcessingResult{State: Processed, ListDate: testNow, Summary: &Summary{Subject: text("processed")}})
 	f.record(t, partly.ID, readSummary(testNow))
 	f.record(t, unreadable.ID, unreadableAt(testNow))
@@ -218,11 +230,14 @@ func TestDeleteMessageInAnyState(t *testing.T) {
 		operations:   f.count(t, "SELECT COUNT(*) FROM problem_operation"),
 		items:        f.count(t, "SELECT COUNT(*) FROM problem_item"),
 	}
-	// The control message keeps its entry, summary, two problems, and place in both queues.
-	want := catalogState{messages: 1, observations: 1, summaries: 1, problems: 2, rereads: 1, indexUpdates: 1, operations: 4, items: 4}
+	// The control message keeps its three entries, summary, two problems, and place in both queues.
+	want := catalogState{messages: 1, observations: 3, summaries: 1, problems: 2, rereads: 1, indexUpdates: 1, operations: 4, items: 4}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after the deletions the catalog holds %+v, want %+v", got, want)
 	}
+	// Deleting messages doesn't change when the mail server last delivered.
+	f.assertDeliveries(t, sourcePostfix, 1, testNow)
+	f.assertDeliveries(t, sourceExchange, 1, testNow)
 }
 
 // A refused or rolled-back deletion leaves the message, its history, and the
@@ -293,14 +308,19 @@ ORDER BY o.started_at, i.message_id`)
 	return audit
 }
 
-// sourceCounts is the collected count of the two test sources.
-func (f *fixture) sourceCounts(t *testing.T) [2]int {
+// sourceCounts is the message count of the two test mailboxes, then of the
+// first mail server.
+func (f *fixture) sourceCounts(t *testing.T) [3]int {
 	t.Helper()
-	return [2]int{f.collectedCount(t, sourceAnna), f.collectedCount(t, sourceOffice)}
+	counts, err := f.archive.DeliveryCounts(t.Context(), []int64{sourcePostfix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return [3]int{f.collectedCount(t, sourceAnna), f.collectedCount(t, sourceOffice), counts[sourcePostfix].Messages}
 }
 
 // One deletion wins when the message sheet and Processing problems race to
-// delete a message collected from two sources and imported. Requests with the
+// delete a message collected from two sources, imported, and delivered. Requests with the
 // winning key replay it, and every other key finds the message gone. A
 // rolled-back attempt before them leaves the message whole, and cleanup keeps
 // the audit row as it was accepted.
@@ -314,17 +334,19 @@ func TestConcurrentDeletions(t *testing.T) {
 	f.collectBytes(t, body, CollectedMeta{SourceID: sourceAnna, FolderID: annaArchive})
 	f.collectBytes(t, body, CollectedMeta{SourceID: sourceOffice, FolderID: officeInbox})
 	f.importBytes(t, body, nil)
+	f.deliver(t, body, nil, sourcePostfix)
+	f.deliver(t, []byte("Subject: another\r\n\r\nbody"), nil, sourcePostfix)
 	control := f.collectBytes(t, []byte("Subject: control\r\n\r\nbody of control"), CollectedMeta{SourceID: sourceAnna, FolderID: annaInbox}).(Stored).Message
 	for _, id := range []int64{target.ID, control.ID} {
 		f.record(t, id, readSummary(testNow))
 		f.queue(t, id)
 	}
 	history, err := f.archive.History(ctx, target.ID)
-	if err != nil || len(history.Entries) != 4 {
-		t.Fatalf("the target's history = %+v, %v; want 4 entries", history, err)
+	if err != nil || len(history.Entries) != 5 {
+		t.Fatalf("the target's history = %+v, %v; want 5 entries", history, err)
 	}
-	if counts := f.sourceCounts(t); counts != [2]int{2, 1} {
-		t.Fatalf("the sources count %v, want [2 1]", counts)
+	if counts := f.sourceCounts(t); counts != [3]int{2, 1, 2} {
+		t.Fatalf("the sources count %v, want [2 1 2]", counts)
 	}
 
 	before := f.catalogState(t)
@@ -338,8 +360,8 @@ func TestConcurrentDeletions(t *testing.T) {
 	if again, err := f.archive.History(ctx, target.ID); err != nil || !reflect.DeepEqual(again, history) {
 		t.Errorf("after the failed write the history is %+v, %v; want %+v", again, err, history)
 	}
-	if counts := f.sourceCounts(t); counts != [2]int{2, 1} {
-		t.Errorf("after the failed write the sources count %v, want [2 1]", counts)
+	if counts := f.sourceCounts(t); counts != [3]int{2, 1, 2} {
+		t.Errorf("after the failed write the sources count %v, want [2 1 2]", counts)
 	}
 	if _, err := f.db.Writer.Exec("DROP TRIGGER hold"); err != nil {
 		t.Fatal(err)
@@ -394,13 +416,14 @@ func TestConcurrentDeletions(t *testing.T) {
 	if _, err := f.archive.History(ctx, target.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("the deleted message's history: %v, want ErrNotFound", err)
 	}
-	if counts := f.sourceCounts(t); counts != [2]int{1, 0} {
-		t.Errorf("after the deletion the sources count %v, want [1 0]", counts)
+	if counts := f.sourceCounts(t); counts != [3]int{1, 0, 1} {
+		t.Errorf("after the deletion the sources count %v, want [1 0 1]", counts)
 	}
-	// The control message keeps its entry, summary, two problems, and place in both queues.
+	// The control message keeps its entry, summary, two problems, and place in
+	// both queues. The mail server's other message keeps its entry.
 	got := f.catalogState(t)
 	got.blobs = nil
-	want := catalogState{messages: 1, observations: 1, summaries: 1, problems: 2, rereads: 1, indexUpdates: 1, operations: 1, items: 1}
+	want := catalogState{messages: 2, observations: 2, summaries: 1, problems: 2, rereads: 1, indexUpdates: 1, operations: 1, items: 1}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after the deletion the catalog holds %+v, want %+v", got, want)
 	}

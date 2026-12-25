@@ -1,21 +1,29 @@
 <script lang="ts">
   import type { Observation } from "#lib/api.js";
+  import { NO_SENDER_GIVEN, REMOVED } from "#lib/format/row.js";
 
   import FileName from "./FileName.svelte";
   import UntrustedText from "./UntrustedText.svelte";
 
   // Names a message by one of its entries on one line: an import by its file
-  // name, a collection by its source name and folder, and an archive import
-  // by its label and entry path. Each name is cut in its own middle.
+  // name, a collection by its source name and folder, an archive import by its
+  // label and entry path, and a delivery by its source name and envelope
+  // sender. Each name is cut in its own middle.
 
   let { entry }: { entry: Observation } = $props();
 </script>
 
-{#snippet pair(first: string, second: string)}<span class="pair">
-    <span class="part"><UntrustedText value={first} /></span><span
-      class="part second"
-    >
-      <UntrustedText value={second} />
+{#snippet pair(first: string, second: string | null, removed = false)}<span
+    class="pair"
+  >
+    <span class="part">
+      <UntrustedText value={first} />{#if removed}<span class="own">
+          {REMOVED}
+        </span>{/if}
+    </span><span class="part second">
+      {#if second === null}<span class="own">
+          {NO_SENDER_GIVEN}
+        </span>{:else}<UntrustedText value={second} />{/if}
     </span>
   </span>{/snippet}
 
@@ -27,6 +35,10 @@
   )}{:else if entry.sourceType === "archive_import"}{@render pair(
     entry.sourceLabel,
     entry.entryPath,
+  )}{:else if entry.sourceType === "smtp_delivery"}{@render pair(
+    entry.source.name,
+    entry.envelopeSender,
+    entry.source.removed,
   )}{/if}
 
 <style>
@@ -41,6 +53,7 @@
 
   .part {
     display: flex;
+    gap: var(--space-4);
     min-width: 0;
   }
 
@@ -56,5 +69,13 @@
   .second {
     color: var(--text-2);
     font-weight: var(--weight-regular);
+  }
+
+  /* MailArkiv's own words, never cut, so they stay readable beside a name. */
+  .own {
+    flex: none;
+    color: var(--text-3);
+    font-weight: var(--weight-regular);
+    white-space: nowrap;
   }
 </style>

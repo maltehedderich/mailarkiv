@@ -46,8 +46,9 @@ export type Sender = v.InferOutput<typeof SenderSchema>;
 const filledText = v.pipe(v.string(), v.nonEmpty());
 
 /**
- * One history entry: an import, a collection from a mailbox folder, or an
- * entry of an archive file imported on the host. Times are RFC 3339 in UTC.
+ * One history entry: an import, a collection from a mailbox folder, an entry
+ * of an archive file imported on the host, or a mail server's delivery. Times
+ * are RFC 3339 in UTC.
  */
 const ObservationSchema = v.pipe(
   v.variant("source_type", [
@@ -91,6 +92,15 @@ const ObservationSchema = v.pipe(
       archive_name: filledText,
       /** The entry's path inside the archive, as the archive gave it. */
       entry_path: filledText,
+    }),
+    v.object({
+      source_type: v.literal("smtp_delivery"),
+      /** When the delivery was stored. */
+      observed_at: time,
+      /** A removed source keeps its name, which is untrusted. */
+      source: v.object({ id: count, name: v.string(), removed: v.boolean() }),
+      /** Untrusted. Null when the mail server gave none. */
+      envelope_sender: v.nullable(v.string()),
     }),
   ]),
   v.transform(camel),

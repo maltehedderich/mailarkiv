@@ -518,7 +518,7 @@ func TestSchemaTables(t *testing.T) {
 
 	want := "account collected_message_count imap_folder imap_journal_source imap_message_problem imap_source index_update " +
 		"message message_problem message_summary problem_item problem_operation processing_counter reread search_generation search_needs_rebuild search_rebuild " +
-		"session sign_in_block sign_in_failure source_observation"
+		"session sign_in_block sign_in_failure smtp_journal_source smtp_source smtp_source_delivery smtp_source_network source_observation"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("tables = %v, want %s", got, want)
 	}
@@ -653,24 +653,40 @@ func archiveEntry(messageID int64) row {
 	}
 }
 
-func TestSourceTypeAcceptsImportCollectionAndArchiveImport(t *testing.T) {
+func activeSMTPSource(addressKey string) row {
+	return row{"name": "Postfix", "address_key": addressKey, "created_at": 1}
+}
+
+func deliveryEntry(messageID, sourceID int64) row {
+	return row{
+		"message_id":     messageID,
+		"source_type":    "smtp_delivery",
+		"observed_at":    1,
+		"smtp_source_id": sourceID,
+	}
+}
+
+func TestSourceTypeAcceptsTheFourKinds(t *testing.T) {
 	db, _ := openCatalog(t)
 	messageID := insertMessage(t, db, "hash")
+	smtpID := mustInsert(t, db, "smtp_source", activeSMTPSource("key"))
 	sourceID := mustInsert(t, db, "imap_source", activeSource("imap.example.test", "anna@example.test"))
 	folderID := mustInsert(t, db, "imap_folder", chosenFolder(sourceID, "INBOX"))
 
-	for _, sourceType := range []string{"imap", "mbox", "MANUAL_IMPORT", "IMAP_COLLECTION", "ARCHIVE_IMPORT", "archive", ""} {
+	for _, sourceType := range []string{"imap", "mbox", "MANUAL_IMPORT", "IMAP_COLLECTION", "ARCHIVE_IMPORT", "archive", "SMTP_DELIVERY", "smtp", ""} {
 		t.Run(sourceType, func(t *testing.T) {
 			change := row{"source_type": sourceType}
 			refused(t, db, "source_observation", importEntry(messageID).with(change), "CHECK constraint")
 			refused(t, db, "source_observation", collectionEntry(messageID, sourceID, folderID).with(change), "CHECK constraint")
 			refused(t, db, "source_observation", archiveEntry(messageID).with(change), "CHECK constraint")
+			refused(t, db, "source_observation", deliveryEntry(messageID, smtpID).with(change), "CHECK constraint")
 		})
 	}
 
 	mustInsert(t, db, "source_observation", importEntry(messageID))
 	mustInsert(t, db, "source_observation", collectionEntry(messageID, sourceID, folderID))
 	mustInsert(t, db, "source_observation", archiveEntry(messageID))
+	mustInsert(t, db, "source_observation", deliveryEntry(messageID, smtpID))
 }
 
 func TestObservationColumnsMatchTheirType(t *testing.T) {
@@ -681,6 +697,8 @@ func TestObservationColumnsMatchTheirType(t *testing.T) {
 	imported := importEntry(messageID)
 	collected := collectionEntry(messageID, sourceID, folderID)
 	archived := archiveEntry(messageID)
+	smtpID := mustInsert(t, db, "smtp_source", activeSMTPSource("key"))
+	delivered := deliveryEntry(messageID, smtpID)
 
 	refusedRows := []struct {
 		name string
@@ -708,6 +726,21 @@ func TestObservationColumnsMatchTheirType(t *testing.T) {
 		{"an archive import naming a source", archived.with(row{"imap_source_id": sourceID})},
 		{"an archive import naming a folder", archived.with(row{"imap_folder_id": folderID})},
 		{"an archive import with a received time", archived.with(row{"received_at": 5})},
+		{"an import naming an SMTP source", imported.with(row{"smtp_source_id": smtpID})},
+		{"an import with an envelope sender", imported.with(row{"envelope_sender": "a@example.test"})},
+		{"a collection naming an SMTP source", collected.with(row{"smtp_source_id": smtpID})},
+		{"a collection with an envelope sender", collected.with(row{"envelope_sender": "a@example.test"})},
+		{"an archive import naming an SMTP source", archived.with(row{"smtp_source_id": smtpID})},
+		{"an archive import with an envelope sender", archived.with(row{"envelope_sender": "a@example.test"})},
+		{"a delivery without a source", delivered.with(row{"smtp_source_id": nil})},
+		{"a delivery naming a mailbox", delivered.with(row{"imap_source_id": sourceID})},
+		{"a delivery naming a folder", delivered.with(row{"imap_folder_id": folderID})},
+		{"a delivery with an address", delivered.with(row{"account_email": "a@example.test"})},
+		{"a delivery with a file name", delivered.with(row{"file_name": "invoice.eml"})},
+		{"a delivery with a received time", delivered.with(row{"received_at": 5})},
+		{"a delivery with a label", delivered.with(row{"source_label": "MailArchiva"})},
+		{"a delivery with an archive name", delivered.with(row{"archive_name": "export.tar.gz"})},
+		{"a delivery with an entry path", delivered.with(row{"entry_path": "ab/cd/1234.eml"})},
 	}
 	for _, tt := range refusedRows {
 		t.Run(tt.name, func(t *testing.T) {
@@ -737,6 +770,54 @@ func TestObservationColumnsMatchTheirType(t *testing.T) {
 		mustInsert(t, db, "source_observation", archived.with(row{"source_label": "Old server"}))
 		mustInsert(t, db, "source_observation", archived.with(row{"message_id": insertMessage(t, db, "other")}))
 	})
+
+	t.Run("one delivery entry per SMTP source and message", func(t *testing.T) {
+		mustInsert(t, db, "source_observation", delivered.with(row{"envelope_sender": "a@example.test"}))
+		refused(t, db, "source_observation", delivered, "UNIQUE constraint")
+
+		other := mustInsert(t, db, "smtp_source", activeSMTPSource("other key"))
+		mustInsert(t, db, "source_observation", delivered.with(row{"smtp_source_id": other}))
+		mustInsert(t, db, "source_observation", delivered.with(row{"message_id": insertMessage(t, db, "third")}))
+		refused(t, db, "source_observation", delivered.with(row{"smtp_source_id": 99}), "FOREIGN KEY constraint")
+	})
+}
+
+func TestSMTPSourceRowRules(t *testing.T) {
+	db, _ := openCatalog(t)
+	source := activeSMTPSource("key")
+
+	refused(t, db, "smtp_source", source.with(row{"name": nil}), "NOT NULL constraint")
+	refused(t, db, "smtp_source", source.with(row{"created_at": nil}), "NOT NULL constraint")
+	refused(t, db, "smtp_source", source.with(row{"address_key": nil}), "CHECK constraint")
+	refused(t, db, "smtp_source", source.with(row{"removed_at": 5}), "CHECK constraint")
+
+	id := mustInsert(t, db, "smtp_source", source)
+	refused(t, db, "smtp_source", source, "UNIQUE constraint")
+	// Removed sources have no address, so any number of them fits.
+	removed := source.with(row{"address_key": nil, "removed_at": 5})
+	mustInsert(t, db, "smtp_source", removed)
+	mustInsert(t, db, "smtp_source", removed)
+
+	network := row{"source_id": id, "network": "192.0.2.0/24"}
+	mustInsert(t, db, "smtp_source_network", network)
+	mustInsert(t, db, "smtp_source_network", network.with(row{"network": "2001:db8::/64"}))
+	refused(t, db, "smtp_source_network", network, "UNIQUE constraint")
+	refused(t, db, "smtp_source_network", network.with(row{"network": nil}), "NOT NULL constraint")
+
+	for table, r := range map[string]row{
+		"smtp_source_network":  network,
+		"smtp_journal_source":  {"smtp_source_id": id},
+		"smtp_source_delivery": {"smtp_source_id": id, "messages": 1, "last_delivery_at": 1},
+	} {
+		column := "smtp_source_id"
+		if table == "smtp_source_network" {
+			column = "source_id"
+		} else {
+			mustInsert(t, db, table, r)
+			refused(t, db, table, r, "UNIQUE constraint")
+		}
+		refused(t, db, table, r.with(row{column: 99}), "FOREIGN KEY constraint")
+	}
 }
 
 func TestSourceRowRules(t *testing.T) {

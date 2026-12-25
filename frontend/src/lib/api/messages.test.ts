@@ -401,6 +401,12 @@ describe("getMessage", () => {
     archive_name: "export.tar.gz",
     entry_path: "ab/cd/1234.eml",
   };
+  const DELIVERY = {
+    source_type: "smtp_delivery",
+    observed_at: "2026-12-23T15:04:05.000Z",
+    source: { id: 3, name: "Office Postfix", removed: false },
+    envelope_sender: "anna@example.test",
+  };
   const HISTORY = {
     id: 17,
     content_hash: HASH,
@@ -501,6 +507,59 @@ describe("getMessage", () => {
         ],
       },
     });
+  });
+
+  test("reads deliveries, with and without a sender", async () => {
+    const { fetch } = answer(200, {
+      ...HISTORY,
+      observations: [
+        DELIVERY,
+        {
+          ...DELIVERY,
+          source: { ...DELIVERY.source, removed: true },
+          envelope_sender: null,
+        },
+      ],
+    });
+    expect(await getMessage("17", fetch)).toEqual({
+      kind: "ok",
+      value: {
+        id: 17,
+        contentHash: HASH,
+        size: 31,
+        observations: [
+          {
+            sourceType: "smtp_delivery",
+            observedAt: "2026-12-23T15:04:05.000Z",
+            source: { id: 3, name: "Office Postfix", removed: false },
+            envelopeSender: "anna@example.test",
+          },
+          {
+            sourceType: "smtp_delivery",
+            observedAt: "2026-12-23T15:04:05.000Z",
+            source: { id: 3, name: "Office Postfix", removed: true },
+            envelopeSender: null,
+          },
+        ],
+      },
+    });
+  });
+
+  test.each([
+    ["no source", { source: undefined }],
+    ["a source with no name", { source: { id: 3, removed: false } }],
+    [
+      "a source that may or may not be removed",
+      { source: { id: 3, name: "Office Postfix" } },
+    ],
+    ["no sender field", { envelope_sender: undefined }],
+    ["a sender that isn't text", { envelope_sender: 7 }],
+  ])("reads a delivery with %s as unavailable", async (_name, change) => {
+    const { fetch } = answer(200, {
+      ...HISTORY,
+      observations: [{ ...DELIVERY, ...change }],
+    });
+    expect(await getMessage("17", fetch)).toEqual({ kind: "unavailable" });
   });
 
   // One broken entry makes the whole history unavailable, as for the other

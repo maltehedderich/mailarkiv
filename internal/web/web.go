@@ -17,6 +17,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
+	"github.com/maltehedderich/mailarkiv/internal/intake"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/processing"
 	"github.com/maltehedderich/mailarkiv/internal/search"
@@ -93,6 +94,8 @@ func routes() []route {
 		{method: http.MethodPost, path: "/api/sources/{id}/resume", access: signedIn, handler: resumeSource},
 		{method: http.MethodPost, path: "/api/sources/{id}/sync", access: signedIn, handler: syncSource},
 		{method: http.MethodDelete, path: "/api/sources/{id}", access: signedIn, handler: removeSource},
+		{method: http.MethodPost, path: "/api/sources/smtp", access: signedIn, handler: addSMTPSource},
+		{method: http.MethodGet, path: "/api/sources/smtp/{id}", access: signedIn, handler: readSMTPSource},
 		{path: "/", access: public, handler: serveStatic},
 	}
 }
@@ -107,6 +110,8 @@ type Deps struct {
 	Status   *opstatus.Status
 	// Collect is required, including when no password key is configured.
 	Collect *collect.Collector
+	// Intake is required, including when no SMTP port is open.
+	Intake *intake.Intake
 	// Search is required, including when the search process can't start.
 	Search *search.Module
 	// Processing reads originals for the message view.
@@ -127,6 +132,7 @@ type server struct {
 	archive    *archive.Archive
 	status     *opstatus.Status
 	collect    *collect.Collector
+	intake     *intake.Intake
 	search     *search.Module
 	processing *processing.Viewer
 	exports    *export.Module
@@ -182,6 +188,7 @@ func newServer(deps Deps) *server {
 		archive:     deps.Archive,
 		status:      deps.Status,
 		collect:     deps.Collect,
+		intake:      deps.Intake,
 		search:      deps.Search,
 		processing:  deps.Processing,
 		exports:     deps.Export,

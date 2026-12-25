@@ -28,10 +28,18 @@ const (
 	officeInbox  int64 = 3
 )
 
+// SMTP sources the delivery tests store into. Their IDs are those of the two
+// IMAP sources, because the two kinds count apart.
+const (
+	sourcePostfix  int64 = 1
+	sourceExchange int64 = 2
+)
+
 // received is an INTERNALDATE, which carries whole seconds.
 var received = time.Date(2026, 11, 5, 8, 30, 0, 0, time.UTC)
 
-// addSources writes the rows collect would own, so entries can reference them.
+// addSources writes the rows collect and intake would own, so entries can
+// reference them.
 func (f *fixture) addSources(t *testing.T) {
 	t.Helper()
 	statements := []string{
@@ -40,6 +48,7 @@ func (f *fixture) addSources(t *testing.T) {
 		`INSERT INTO imap_source (id, name, host, port, security, user_name, user_key, sealed_password, created_at)
 		 VALUES (2, 'Office', 'imap.example.test', 993, 'tls', 'office@example.test', 'office@example.test', x'00', 0)`,
 		`INSERT INTO imap_folder (id, source_id, name, chosen) VALUES (1, 1, 'INBOX', 1), (2, 1, 'Archiv', 1), (3, 2, 'INBOX', 1)`,
+		`INSERT INTO smtp_source (id, name, address_key, created_at) VALUES (1, 'Postfix', 'key-postfix', 0), (2, 'Exchange', 'key-exchange', 0)`,
 	}
 	for _, statement := range statements {
 		if _, err := f.db.Writer.Exec(statement); err != nil {
@@ -97,6 +106,9 @@ func sameEntry(a, b Entry) bool {
 		b, ok := b.(ArchiveImportEntry)
 		return ok && a.ObservedAt.Equal(b.ObservedAt) && a.SourceLabel == b.SourceLabel &&
 			a.ArchiveName == b.ArchiveName && a.EntryPath == b.EntryPath
+	case DeliveryEntry:
+		b, ok := b.(DeliveryEntry)
+		return ok && a.ObservedAt.Equal(b.ObservedAt) && a.SourceID == b.SourceID && equalNames(a.EnvelopeSender, b.EnvelopeSender)
 	default:
 		return false
 	}
@@ -417,6 +429,7 @@ func TestDeleteAndRecapture(t *testing.T) {
 	first := f.collectBytes(t, body, CollectedMeta{SourceID: sourceAnna, FolderID: annaInbox}).(Stored)
 	f.collectBytes(t, body, CollectedMeta{SourceID: sourceAnna, FolderID: annaArchive})
 	f.collectBytes(t, body, CollectedMeta{SourceID: sourceOffice, FolderID: officeInbox})
+	f.deliver(t, body, nil, sourcePostfix)
 	id := first.Message.ID
 	f.record(t, id, unreadableAt(testNow))
 	ids := []int64{id}
@@ -428,6 +441,7 @@ func TestDeleteAndRecapture(t *testing.T) {
 	if f.collectedCount(t, sourceAnna) != 0 || f.collectedCount(t, sourceOffice) != 0 {
 		t.Fatal("deleted message still counted")
 	}
+	f.assertDeliveries(t, sourcePostfix, 0, testNow)
 	if _, err := f.archive.OpenVerified(ctx, id); err != ErrNotFound {
 		t.Fatalf("deleted original: %v", err)
 	}
@@ -459,6 +473,14 @@ func TestDeleteAndRecapture(t *testing.T) {
  WHERE account_id=1 AND started_at=? AND message_id=? AND outcome='deleted' AND blob IS NULL`, testNow.UnixMilli(), id).Scan(&audit); err != nil || audit != 1 {
 		t.Fatalf("audit %d %v", audit, err)
 	}
+
+	// The mail server delivers the deleted message again.
+	f.archive.now = func() time.Time { return testNow.Add(time.Hour) }
+	delivered := f.deliver(t, body, nil, sourcePostfix)
+	if delivered.Message.ID != again.Message.ID || delivered.Message.ObservationCount != 2 {
+		t.Errorf("the delivery after the deletion gave %+v, want a second entry on message %d", delivered.Message, again.Message.ID)
+	}
+	f.assertDeliveries(t, sourcePostfix, 1, testNow.Add(time.Hour))
 }
 
 // Collecting the same bytes again while a deletion from the message sheet

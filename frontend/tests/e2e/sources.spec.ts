@@ -45,9 +45,12 @@ test.afterEach(async () => {
   await imap.stop();
 });
 
-/** Exact, so Name doesn't also find User name. */
+/**
+ * Exact, so Name doesn't also find User name, and visible, so it doesn't find
+ * the closed form for a mail server.
+ */
 function field(page: Page, label: string): Locator {
-  return page.getByLabel(label, { exact: true });
+  return page.getByLabel(label, { exact: true }).filter({ visible: true });
 }
 
 /** Tabs forward to the field, then replaces its text by keyboard. */
@@ -80,10 +83,10 @@ test("an administrator adds a source and follows its first sync", async ({
   ).toBeVisible();
   await expectNoSidewaysScroll(page, "the empty list");
 
-  await tabTo(page, page.getByRole("link", { name: "Add a source" }));
+  await tabTo(page, page.getByRole("link", { name: "Add a mailbox" }));
   await page.keyboard.press("Enter");
   // A drawer over the list, at its own address, starting at its first field.
-  const adding = page.getByRole("dialog", { name: /^Add a source/ });
+  const adding = page.getByRole("dialog", { name: /^Add a mailbox/ });
   await expect(
     adding.getByRole("heading", { name: "Connect to the mailbox" }),
   ).toBeVisible();
@@ -96,7 +99,7 @@ test("an administrator adds a source and follows its first sync", async ({
   await page.keyboard.press("Escape");
   await expect(adding).toBeHidden();
   await expect(page).toHaveURL(/\/sources$/);
-  const addLink = page.getByRole("link", { name: "Add a source" });
+  const addLink = page.getByRole("link", { name: "Add a mailbox" });
   await expect(addLink).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(field(page, "Server")).toBeFocused();

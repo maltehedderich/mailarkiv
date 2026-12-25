@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // journaledSummary is the row of the message inside each good report.
@@ -78,6 +79,42 @@ func TestImportedReport(t *testing.T) {
 			id := f.importBytes(journalFixture(t, tt.fixture)).Message.ID
 			f.runOnce(f.processor)
 			f.assertResult(id, tt.state, tt.summary, tt.listDate, tt.problems...)
+		})
+	}
+}
+
+// A report from a mail server marked as sending journal reports shows as the
+// same bytes do when an administrator imports them. A message that isn't a
+// report shows as any other.
+func TestDeliveredReport(t *testing.T) {
+	for _, tt := range []struct {
+		fixture string
+		report  bool
+	}{
+		{"exchange.eml", true},
+		{"workmail.eml", true},
+		{"journaled.eml", false},
+	} {
+		t.Run(tt.fixture, func(t *testing.T) {
+			// SMTP sends every line ending as CR LF.
+			original := testutil.CRLF(journalFixture(t, tt.fixture))
+			delivery, reference := newProcessingFixture(t), newProcessingFixture(t)
+			delivered := delivery.deliverBytes(original)
+			imported := reference.importBytes(original).Message.ID
+			delivery.runOnce(delivery.processor)
+			reference.runOnce(reference.processor)
+
+			delivery.assertResult(delivered, "processed", journaledSummary(tt.report), journaledDate)
+			got, want := delivery.shown(delivered), reference.shown(imported)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("the delivered message shows as %+v, want %+v", got, want)
+			}
+			if (got.Parsed.Envelope != nil) != tt.report {
+				t.Errorf("the delivered message has the envelope %+v, want one: %t", got.Parsed.Envelope, tt.report)
+			}
+			if got.Text == "" || len(got.Attachments) == 0 {
+				t.Errorf("the delivered message shows as %+v, want its text and attachment", got)
+			}
 		})
 	}
 }

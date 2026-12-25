@@ -19,6 +19,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
+	"github.com/maltehedderich/mailarkiv/internal/intake"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
@@ -81,7 +82,11 @@ func newFixtureAt(t *testing.T, now func() time.Time) *fixture {
 	}
 	t.Cleanup(collector.Stop)
 	id := identity.New(db, now)
-	module := New(Config{Archive: a, Collect: collector, Identity: id, Logger: logger, Now: now})
+	receiver, err := intake.Open(context.Background(), intake.Deps{DB: db, Archive: a, Logger: logger, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := New(Config{Archive: a, Collect: collector, Intake: receiver, Identity: id, Logger: logger, Now: now})
 	return &fixture{module: module, archive: a, identity: id, status: status, db: db, dataDir: dataDir, log: log}
 }
 

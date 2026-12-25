@@ -2,7 +2,7 @@
   import CloseIcon from "~icons/lucide/x";
   import { tick } from "svelte";
 
-  import { beforeNavigate, goto } from "$app/navigation";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
 
   import {
@@ -27,6 +27,7 @@
     type FormOutcome as Outcome,
   } from "#lib/sources/form.js";
   import { ModalDrawer } from "#lib/ui/modal-drawer.svelte.js";
+  import { guardForm } from "#lib/ui/unsaved.js";
 
   import DiscardSource from "./DiscardSource.svelte";
   import FolderChoice from "./FolderChoice.svelte";
@@ -38,7 +39,7 @@
   import Toasts from "./Toasts.svelte";
   import UntrustedText from "./UntrustedText.svelte";
 
-  // Adds a source in two steps over the Sources list: sign in to the mailbox,
+  // Adds a mailbox in two steps over the Sources list: sign in to it,
   // then name it and choose its folders. Each opening starts empty. A drawer,
   // not a page, keeps the list in view, and a long folder list scrolls
   // under a pinned Save.
@@ -75,7 +76,6 @@
   let suggestedName = "";
   /** Counts openings, so an answer to an earlier one is dropped. */
   let opening = 0;
-  let allowLeave = false;
   const dirty = $derived(
     host !== "" ||
       userName !== "" ||
@@ -95,8 +95,16 @@
   let foldersForm: HTMLFormElement | undefined = $state();
   let foldersHeading: HTMLHeadingElement | undefined = $state();
 
+  // A check saves nothing, so only a save holds the drawer.
+  const guard = guardForm({
+    dialog: () => dialog,
+    dirty: () => dirty,
+    saving: () => busy === "save",
+    ask: (discard) => discardDialog.open(discard),
+  });
+
   function reset() {
-    allowLeave = false;
+    guard.hold();
     host = "";
     security = "tls";
     port = String(DEFAULT_PORTS.tls);
@@ -134,50 +142,11 @@
       opening += 1;
       onclose();
     },
-    onScrimClose: close,
+    onScrimClose: guard.close,
     onDestroy: () => {
       opening += 1;
     },
   });
-
-  beforeNavigate((navigation) => {
-    // Session expiry must always be able to remove the signed-in page.
-    if (
-      !dialog?.open ||
-      allowLeave ||
-      navigation.to?.url.pathname === "/sign-in"
-    )
-      return;
-    if (busy !== "save" && !dirty) return;
-    navigation.cancel();
-    // Leaving the document uses the browser's own unload confirmation.
-    if (busy === "save" || navigation.type === "leave") return;
-    discardDialog.open(() => {
-      allowLeave = true;
-      if (navigation.type === "popstate") {
-        window.history.go(navigation.delta);
-      } else if (navigation.to !== null) {
-        if (navigation.willUnload)
-          window.location.href = navigation.to.url.href;
-        else void goto(navigation.to.url, { reset: false });
-      }
-    });
-  });
-
-  // A save that ends unseen could add a source nobody knows about, so the
-  // drawer stays until it's answered. A check saves nothing and may be left.
-  function cancelled(event: Event) {
-    event.preventDefault();
-    close();
-  }
-
-  // A stray click on the scrim mustn't throw away what was typed, so an
-  // edited form asks first.
-  function close() {
-    if (busy === "save") return;
-    if (dirty) discardDialog.open(() => dialog.close());
-    else dialog.close();
-  }
 
   function problem(field: SourceField): string | null {
     return refused.includes(field) ? FIELD_PROBLEMS[field] : null;
@@ -281,7 +250,7 @@
     switch (result.kind) {
       case "ok":
         // Still busy until the source's page replaces the list.
-        allowLeave = true;
+        guard.release();
         await goto(`/sources/${result.value.id}`);
         return;
       case "session_ended":
@@ -325,14 +294,14 @@
   class="drawer"
   aria-labelledby="{id}-kind {id}-title"
   onclose={modal.onclose}
-  oncancel={cancelled}
+  oncancel={guard.oncancel}
   onpointerdown={modal.onpointerdown}
   onclick={modal.onclick}
 >
   <header>
     <div class="titles">
       <p id="{id}-kind" class="kind">
-        <span>Add a source</span>
+        <span>Add a mailbox</span>
         <span class="steps">Step {step === "connect" ? 1 : 2} of 2</span>
       </p>
       {#if step === "connect"}
@@ -348,7 +317,7 @@
       type="button"
       aria-label="Close"
       aria-disabled={busy === "save" ? "true" : undefined}
-      onclick={close}
+      onclick={guard.close}
     >
       <CloseIcon />
     </button>
@@ -460,7 +429,7 @@
         class="button large"
         type="button"
         aria-disabled={busy === "save" ? "true" : undefined}
-        onclick={close}
+        onclick={guard.close}
       >
         Cancel
       </button>

@@ -52,8 +52,10 @@ test("without the key, Sources says why and offers no way to add one", async ({
   await expect(
     page.getByRole("heading", { name: "No sources yet" }),
   ).toBeVisible();
-  await expect(page.getByText(/^A source is an IMAP mailbox/)).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Add a source" })).toHaveCount(0);
+  await expect(page.getByText(/collect from an IMAP mailbox/)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Add a mailbox" })).toHaveCount(
+    0,
+  );
 
   // The add form's own address opens nothing either.
   await page.goto(`${server.origin}/sources?add`);

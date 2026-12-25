@@ -154,13 +154,15 @@ run = [
 
 # Go tests start the search program from bin/ and bin/faults/.
 [tasks."server:test"]
-description = "Run the Go tests with the race detector, then fuzz the boundary scanner for 10 seconds"
+description = "Run the Go tests with the race detector, then fuzz the boundary scanner and the SMTP message reader for 10 seconds each"
 depends = ["frontend:build", "search:build", "search:build:faults"]
 run = [
   # Export tests extract every export file with both tools. macOS has both.
   "{% if os() == 'linux' %}command -v unzip >/dev/null && command -v bsdtar >/dev/null || { echo 'Install unzip and bsdtar: sudo apt-get install unzip libarchive-tools' >&2; exit 1; }{% endif %}",
   "go test -race ./...",
   "go test -run '^$' -fuzz FuzzBoundaryScanner -fuzztime 10s ./internal/mailparse",
+  # Go would spend nearly all 10 seconds shrinking inputs that reach new code.
+  "go test -run '^$' -fuzz FuzzDataReader -fuzztime 10s -fuzzminimizetime 1x ./internal/smtpserver",
 ]
 
 [tasks."search:test"]

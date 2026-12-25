@@ -10,6 +10,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/buildinfo"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
+	"github.com/maltehedderich/mailarkiv/internal/intake"
 )
 
 const (
@@ -51,8 +52,9 @@ type manifestMessage struct {
 	History         []historyEntry `json:"history"`
 }
 
-// historyEntry is one import, collection, or archive import of a message's
-// bytes: importHistory, collectionHistory, or archiveImportHistory.
+// historyEntry is one import, collection, archive import, or delivery of a
+// message's bytes: importHistory, collectionHistory, archiveImportHistory, or
+// deliveryHistory.
 type historyEntry interface{ isHistoryEntry() }
 
 type importHistory struct {
@@ -89,13 +91,36 @@ type archiveImportHistory struct {
 	EntryPath   string       `json:"entry_path"`
 }
 
+// deliveryHistory leaves out the source's address, which works like a
+// password, and its networks.
+type deliveryHistory struct {
+	Kind       string         `json:"kind"`
+	RecordedAt manifestTime   `json:"recorded_at"`
+	Source     deliverySource `json:"source"`
+	// EnvelopeSender is nil when the sender gave none.
+	EnvelopeSender *string `json:"envelope_sender"`
+}
+
+type deliverySource struct {
+	Name    string `json:"name"`
+	Removed bool   `json:"removed"`
+}
+
 func (importHistory) isHistoryEntry()        {}
 func (collectionHistory) isHistoryEntry()    {}
 func (archiveImportHistory) isHistoryEntry() {}
+func (deliveryHistory) isHistoryEntry()      {}
+
+// historyLabels name what the entries refer to by ID.
+type historyLabels struct {
+	folders     map[int64]collect.Label
+	smtpSources map[int64]intake.SourceLabel
+}
 
 // writeHistory turns a message's entries into its manifest history, oldest
-// first, as the entries are. labels must hold every folder the entries name.
-func writeHistory(entries []archive.Entry, labels map[int64]collect.Label) ([]historyEntry, error) {
+// first, as the entries are. labels must hold every folder and SMTP source
+// the entries name.
+func writeHistory(entries []archive.Entry, labels historyLabels) ([]historyEntry, error) {
 	written := make([]historyEntry, len(entries))
 	for i, entry := range entries {
 		switch entry := entry.(type) {
@@ -107,7 +132,7 @@ func writeHistory(entries []archive.Entry, labels map[int64]collect.Label) ([]hi
 				FileName:     entry.FileName,
 			}
 		case archive.CollectionEntry:
-			label, ok := labels[entry.FolderID]
+			label, ok := labels.folders[entry.FolderID]
 			if !ok {
 				return nil, fmt.Errorf("folder %d has no label", entry.FolderID)
 			}
@@ -135,6 +160,17 @@ func writeHistory(entries []archive.Entry, labels map[int64]collect.Label) ([]hi
 				SourceLabel: entry.SourceLabel,
 				ArchiveName: entry.ArchiveName,
 				EntryPath:   entry.EntryPath,
+			}
+		case archive.DeliveryEntry:
+			label, ok := labels.smtpSources[entry.SourceID]
+			if !ok {
+				return nil, fmt.Errorf("SMTP source %d has no label", entry.SourceID)
+			}
+			written[i] = deliveryHistory{
+				Kind:           "smtp_delivery",
+				RecordedAt:     manifestTime(entry.ObservedAt),
+				Source:         deliverySource{Name: label.Name, Removed: label.Removed},
+				EnvelopeSender: entry.EnvelopeSender,
 			}
 		default:
 			return nil, fmt.Errorf("unknown history entry %T", entry)

@@ -43,14 +43,17 @@ type observation struct {
 	accountEmail, fileName              sql.NullString
 	sourceID, folderID, receivedAt      sql.NullInt64
 	sourceLabel, archiveName, entryPath sql.NullString
+	smtpSourceID                        sql.NullInt64
+	envelopeSender                      sql.NullString
 }
 
 const observationColumns = `id, message_id, observed_at, source_type, account_email, file_name,
-	imap_source_id, imap_folder_id, received_at, source_label, archive_name, entry_path`
+	imap_source_id, imap_folder_id, received_at, source_label, archive_name, entry_path, smtp_source_id, envelope_sender`
 
 func (o *observation) targets() []any {
 	return []any{&o.id, &o.messageID, &o.observedAt, &o.sourceType, &o.accountEmail, &o.fileName,
-		&o.sourceID, &o.folderID, &o.receivedAt, &o.sourceLabel, &o.archiveName, &o.entryPath}
+		&o.sourceID, &o.folderID, &o.receivedAt, &o.sourceLabel, &o.archiveName, &o.entryPath,
+		&o.smtpSourceID, &o.envelopeSender}
 }
 
 // readObservations returns every source_observation row, oldest first.

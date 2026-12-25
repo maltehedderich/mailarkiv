@@ -158,7 +158,7 @@ Run the loop again with `folder='Entwürfe' prefix=drafts count=10` to seed a se
 
 When `.data/ca.pem` exists, `mise run dev` sets `SSL_CERT_FILE` to it so MailArkiv trusts the test CA. An existing `SSL_CERT_FILE` takes precedence. Restart `mise run dev` after creating or replacing `.data/ca.pem`.
 
-In **Sources → Add a source**, enter:
+In **Sources → Add a mailbox**, enter:
 
 | Field               | Value                                    |
 | ------------------- | ---------------------------------------- |

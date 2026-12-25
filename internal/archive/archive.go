@@ -100,7 +100,7 @@ type Message struct {
 	ContentHash string // Lowercase hex SHA-256.
 	Size        int64
 	Latest      Entry
-	// ObservationCount counts every entry, imports and collections alike.
+	// ObservationCount counts every entry of any kind.
 	ObservationCount int
 	Processing       ProcessingState
 	ListDate         time.Time
@@ -113,7 +113,8 @@ type Message struct {
 }
 
 // Entry is one sighting of a message's bytes. Its method is private, so the
-// set is closed: ImportEntry, CollectionEntry, and ArchiveImportEntry.
+// set is closed: ImportEntry, CollectionEntry, ArchiveImportEntry, and
+// DeliveryEntry.
 type Entry interface{ isEntry() }
 
 // ImportEntry is one manual import.
@@ -146,9 +147,20 @@ type ArchiveImportEntry struct {
 	EntryPath string
 }
 
+// DeliveryEntry is an SMTP source that delivered these bytes. A source gets at
+// most one entry per message: the first delivery. The web adapter asks intake
+// for the source's label.
+type DeliveryEntry struct {
+	ObservedAt time.Time
+	SourceID   int64
+	// EnvelopeSender is nil when the sender gave none.
+	EnvelopeSender *string
+}
+
 func (ImportEntry) isEntry()        {}
 func (CollectionEntry) isEntry()    {}
 func (ArchiveImportEntry) isEntry() {}
+func (DeliveryEntry) isEntry()      {}
 
 // ArchiveImportMeta is what an archive import records besides the bytes.
 // bulkimport parses each field, so archive stores them as given.

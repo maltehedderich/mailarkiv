@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
-	"github.com/maltehedderich/mailarkiv/internal/collect"
 )
 
 // messageJSON is a message row as the contract writes it in the list, in
@@ -79,6 +78,19 @@ type archiveImportEntryJSON struct {
 	EntryPath   string `json:"entry_path"`
 }
 
+type deliveryEntryJSON struct {
+	SourceType     string             `json:"source_type"`
+	ObservedAt     string             `json:"observed_at"`
+	Source         deliverySourceJSON `json:"source"`
+	EnvelopeSender *string            `json:"envelope_sender"`
+}
+
+type deliverySourceJSON struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Removed bool   `json:"removed"`
+}
+
 type entrySourceJSON struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
@@ -106,20 +118,24 @@ func (s *server) encodeMessages(ctx context.Context, messages []archive.Message)
 }
 
 // encodeEntries writes history entries, taking the labels of collection
-// entries from one call.
+// entries from one call, and those of deliveries from another.
 func (s *server) encodeEntries(ctx context.Context, entries []archive.Entry) ([]any, error) {
-	var folderIDs []int64
+	var folderIDs, smtpSourceIDs []int64
 	for _, entry := range entries {
-		if collected, ok := entry.(archive.CollectionEntry); ok {
-			folderIDs = append(folderIDs, collected.FolderID)
+		switch entry := entry.(type) {
+		case archive.CollectionEntry:
+			folderIDs = append(folderIDs, entry.FolderID)
+		case archive.DeliveryEntry:
+			smtpSourceIDs = append(smtpSourceIDs, entry.SourceID)
 		}
 	}
-	labels := map[int64]collect.Label{}
-	if len(folderIDs) > 0 {
-		var err error
-		if labels, err = s.collect.Labels(ctx, folderIDs); err != nil {
-			return nil, err
-		}
+	labels, err := s.collect.Labels(ctx, folderIDs)
+	if err != nil {
+		return nil, err
+	}
+	smtpLabels, err := s.intake.Labels(ctx, smtpSourceIDs)
+	if err != nil {
+		return nil, err
 	}
 
 	encoded := make([]any, len(entries))
@@ -157,6 +173,17 @@ func (s *server) encodeEntries(ctx context.Context, entries []archive.Entry) ([]
 				SourceLabel: entry.SourceLabel,
 				ArchiveName: entry.ArchiveName,
 				EntryPath:   entry.EntryPath,
+			}
+		case archive.DeliveryEntry:
+			label, ok := smtpLabels[entry.SourceID]
+			if !ok {
+				return nil, fmt.Errorf("SMTP source %d has no label", entry.SourceID)
+			}
+			encoded[i] = deliveryEntryJSON{
+				SourceType:     "smtp_delivery",
+				ObservedAt:     formatTime(entry.ObservedAt),
+				Source:         deliverySourceJSON{ID: entry.SourceID, Name: label.Name, Removed: label.Removed},
+				EnvelopeSender: entry.EnvelopeSender,
 			}
 		default:
 			return nil, fmt.Errorf("unknown entry %T", entry)
