@@ -59,6 +59,8 @@ export interface TestServer {
   createAccount(email: string, password: string): Promise<void>;
   /** Sets a new password through the CLI, which ends the account's sessions. */
   setPassword(email: string, password: string): Promise<void>;
+  /** Disables an account through the CLI, which ends its sessions. */
+  disableAccount(email: string): Promise<void>;
   /**
    * Stops the server with SIGTERM and starts it again on the same port and
    * data directory, so the origin and the session cookie stay the same.
@@ -152,6 +154,8 @@ export async function startServer(
       runAccountCommand("create", dataDir, email, password),
     setPassword: (email, password) =>
       runAccountCommand("set-password", dataDir, email, password),
+    disableAccount: (email) =>
+      runCommand(["account", "disable", "--data-dir", dataDir, email]),
     restart: async ({ searchFaults, smtp } = {}) => {
       await stopProcess(running.child);
       if (smtp !== undefined) program.smtp = smtp;

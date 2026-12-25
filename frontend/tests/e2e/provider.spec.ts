@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { EMAIL, importFile, PASSWORD, signIn } from "./support/app";
 import {
+  PROVIDER_NAME,
   providerLink,
   setOffer,
   signInThroughProvider,
@@ -91,6 +92,85 @@ test("the sign-in page with a provider is accessible", async ({ page }) => {
   await page.reload();
   await expect(providerLink(page, longest)).toBeVisible();
   await expectAccessible(page, "sign-in with the longest provider name");
+});
+
+// Whoever the provider lets in could otherwise find out who has an account.
+test("everyone who isn't accepted sees the same page", async ({ page }) => {
+  const disabled = "left@example.test";
+  await server.createAccount(disabled, PASSWORD);
+  await server.disableAccount(disabled);
+  await page.goto(server.origin);
+  await signInThroughProvider(page, server, { userId: "1" });
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await page.context().clearCookies();
+
+  const pages: string[] = [];
+  for (const person of [
+    { userId: "2", address: "nobody@example.test" },
+    // User 1 has this account since the sign-in above.
+    { userId: "2", address: EMAIL },
+    { userId: "2", address: disabled },
+  ]) {
+    await page.goto(`${server.origin}/status`);
+    await signInThroughProvider(page, server, person);
+    await expect(page).toHaveURL(
+      `${server.origin}/sign-in?show=refused&next=%2Fstatus`,
+    );
+    await expect(page.getByText("MailArkiv didn't accept it")).toBeVisible();
+    await expect(providerLink(page)).toBeVisible();
+    await expect(page.getByLabel("Email address")).toHaveValue("");
+    pages.push(await page.getByRole("main").innerText());
+  }
+  expect(new Set(pages).size).toBe(1);
+  expect(pages[0]).not.toContain("@");
+  await expectAccessible(page, "sign-in after a refusal");
+});
+
+test("a canceled sign-in says it didn't finish, and the next try works", async ({
+  page,
+}) => {
+  await page.goto(`${server.origin}/status`);
+  await signInThroughProvider(page, server, { outcome: "unfinished" });
+  await expect(page).toHaveURL(
+    `${server.origin}/sign-in?show=unfinished&next=%2Fstatus`,
+  );
+  await expect(
+    page.getByText(`The sign-in at ${PROVIDER_NAME} didn't finish.`),
+  ).toBeVisible();
+  await expect(page.getByLabel("Email address")).toBeVisible();
+
+  await signInThroughProvider(page, server);
+  await expect(page).toHaveURL(`${server.origin}/status`);
+});
+
+test("a browser that drops the session cookie makes one trip and says so", async ({
+  page,
+}) => {
+  // Answers in the server's place with the same redirect and no cookie, which
+  // is all a browser that refuses the cookie takes from it.
+  await page.route("**/api/test-provider/callback?*", async (route) => {
+    const answer = await fetch(route.request().url(), { redirect: "manual" });
+    expect(answer.headers.get("set-cookie")).toContain("mailarkiv_session=");
+    await route.fulfill({
+      status: answer.status,
+      headers: { location: answer.headers.get("location") ?? "" },
+    });
+  });
+  let trips = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/test-provider/start")) trips++;
+  });
+
+  await page.goto(`${server.origin}/status`);
+  await signInThroughProvider(page, server);
+  await expect(page.getByText("didn't keep the sign-in")).toBeVisible();
+  await expect(providerLink(page)).toBeVisible();
+  // Long enough for another trip to have started.
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveURL(
+    `${server.origin}/sign-in?show=returned&next=%2Fstatus`,
+  );
+  expect(trips).toBe(1);
 });
 
 test("without passwords, the sign-in page has only the provider", async ({
