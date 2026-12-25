@@ -139,7 +139,7 @@ func accountEnable(args []string) int {
 	if code != 0 {
 		return code
 	}
-	fmt.Printf("Enabled the account %s.\n", target.address)
+	fmt.Printf("Enabled the account %s. Its next provider sign-in is matched by address again.\n", target.address)
 	return 0
 }
 

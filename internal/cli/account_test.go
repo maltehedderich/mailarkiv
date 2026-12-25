@@ -366,7 +366,7 @@ func TestAccountDisableAndEnable(t *testing.T) {
 	}
 	const (
 		disabled    = "Disabled the account " + adminAddress + ". Its sessions have ended.\n"
-		enabled     = "Enabled the account " + adminAddress + ".\n"
+		enabled     = "Enabled the account " + adminAddress + ". Its next provider sign-in is matched by address again.\n"
 		notDisabled = "That account isn't disabled. Nothing changed.\n"
 		noAccount   = "No account has that email address.\n"
 		passwordSet = "Set a new password for " + adminAddress + ".\n"

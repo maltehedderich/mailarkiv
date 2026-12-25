@@ -39,8 +39,10 @@ func (id *Identity) Disable(ctx context.Context, address string) error {
 	})
 }
 
-// Enable undoes Disable. It also lifts the address's sign-in block and
-// failures, because the person may have tried their password in the meantime.
+// Enable undoes Disable and clears the account's link, so the next provider
+// sign-in is matched by address again. That lets in someone the provider removed
+// and added again under a new user ID. It also lifts the address's sign-in block
+// and failures, because the person may have tried their password in the meantime.
 // Errors: ErrNoAccount, ErrNotDisabled.
 func (id *Identity) Enable(ctx context.Context, address string) error {
 	email, err := ParseAddress(address)
@@ -63,6 +65,9 @@ func (id *Identity) Enable(ctx context.Context, address string) error {
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE account SET disabled = 0 WHERE id = ?", accountID); err != nil {
 			return fmt.Errorf("enable the account: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM account_link WHERE account_id = ?", accountID); err != nil {
+			return fmt.Errorf("clear the link: %w", err)
 		}
 		return clearLimit(ctx, tx, addressKey(email))
 	})

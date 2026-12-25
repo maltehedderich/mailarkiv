@@ -210,12 +210,41 @@ func TestEnableLiftsTheBlockAndFailures(t *testing.T) {
 	f.assertSession(t, f.startSession(t, "admin@example.test", goodPassword), "admin@example.test")
 }
 
+// A provider can give someone it removed and added again a new user ID, which
+// the old link would keep out. Disabling the account and enabling it again lets
+// the new one in by address. No other account loses its link.
+func TestEnableClearsTheLink(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.seedAccount(t, "admin@example.test")
+	f.seedAccount(t, "other@example.test")
+	f.link(t, person("old"), "admin@example.test")
+	f.link(t, person("other"), "other@example.test")
+	other := storedLink{"other@example.test", issuer, "other"}
+
+	f.disable(t, "admin@example.test")
+	f.assertLinks(t, storedLink{"admin@example.test", issuer, "old"}, other)
+
+	f.enable(t, "ADMIN@Example.test")
+	f.assertLinks(t, other)
+	if token, err := f.identity.SignInLinked(context.Background(), person("old")); !errors.Is(err, ErrNotLinked) || token != "" {
+		t.Errorf("SignInLinked with the old identity = %q, %v, want ErrNotLinked", token, err)
+	}
+
+	f.assertSession(t, f.link(t, person("new"), "admin@example.test"), "admin@example.test")
+	f.assertLinks(t, storedLink{"admin@example.test", issuer, "new"}, other)
+	if token, err := f.identity.LinkAndSignIn(context.Background(), person("old"), "admin@example.test"); !errors.Is(err, ErrLinkedElsewhere) || token != "" {
+		t.Errorf("LinkAndSignIn with the old identity = %q, %v, want ErrLinkedElsewhere", token, err)
+	}
+}
+
 // Enabling an account that isn't disabled is refused, so it can't serve to
-// lift a block.
+// lift a block, or clear a link by accident.
 func TestEnableRefusesAnEnabledAccount(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.seedAccount(t, "admin@example.test")
+	f.link(t, person("1"), "admin@example.test")
 	session := f.startSession(t, "admin@example.test", goodPassword)
 	f.seedFailures(t, "admin@example.test", 3, f.clock.Now())
 	blockEnd := f.clock.Now().Add(15 * time.Minute)
@@ -226,6 +255,7 @@ func TestEnableRefusesAnEnabledAccount(t *testing.T) {
 	}
 
 	f.assertSession(t, session, "admin@example.test")
+	f.assertLinks(t, storedLink{"admin@example.test", issuer, "1"})
 	if got := f.failureCount(t, "admin@example.test"); got != 3 {
 		t.Errorf("failures = %d, want 3 still", got)
 	}
