@@ -179,9 +179,26 @@ describe("signIn", () => {
     });
   });
 
-  // A failure must never show the wrong-password message.
+  test("a marked 403 can mean that passwords are off", async () => {
+    const { fetch } = answer(403, { error: "password_sign_in_off" });
+    expect(await signIn("a@example.test", "x", fetch)).toEqual({
+      kind: "passwords_off",
+    });
+  });
+
+  // A failure must never show the wrong-password message, or say that passwords
+  // are off when a proxy or the origin is the problem.
   test.each([
     ["an unmarked 401", answer(401, "", { marked: false }).fetch],
+    [
+      "an unmarked 403",
+      answer(403, { error: "password_sign_in_off" }, { marked: false }).fetch,
+    ],
+    ["a refused origin", answer(403, { error: "cross_origin" }).fetch],
+    [
+      "passwords off with another status",
+      answer(500, { error: "password_sign_in_off" }).fetch,
+    ],
     ["a marked 500", answer(500, { error: "internal_error" }).fetch],
     ["sign-in overload", answer(503, { error: "sign_in_unavailable" }).fetch],
     ["a timeout", failing(timeout)],

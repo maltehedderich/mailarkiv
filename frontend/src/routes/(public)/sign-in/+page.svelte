@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
+  import { goto, refreshAll } from "$app/navigation";
   import { page } from "$app/state";
 
   import { signIn, type SignInResult } from "#lib/api.js";
@@ -9,6 +9,7 @@
     safeNext,
     showsSessionEnded,
   } from "#lib/session.js";
+  import { focusRecoveredHeading } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
 
@@ -21,6 +22,8 @@
     invalid: "That email address and password don't match.",
     blocked:
       "Too many failed sign-ins for this address. Try again in 15 minutes, or ask the operator to set a new password.",
+    passwords_off:
+      "Password sign-in is off on this server. If this page shows no other way to sign in, ask the operator.",
     unavailable:
       "Sign-in didn't finish. Try again. If this repeats, check the server log.",
   };
@@ -44,6 +47,7 @@
   let password = $state("");
   let busy = $state(false);
   let problem: Problem | null = $state(null);
+  let heading: HTMLElement | undefined = $state();
 
   // Only a tab that had a signed-in page open sees this.
   const ended = $derived(showsSessionEnded(page.url));
@@ -71,6 +75,12 @@
     }
     busy = false;
     problem = result.kind;
+    if (result.kind === "passwords_off") {
+      // This page is older than the setting. What the server offers now takes
+      // the form away, and the focus with it.
+      await refreshAll();
+      await focusRecoveredHeading(heading);
+    }
   }
 </script>
 
@@ -84,7 +94,7 @@
       <Logo stacked />
       <!-- The logo heads the page. Shown under it, the title read as a
            tagline, so it's for screen readers. -->
-      <h1 class="visually-hidden">Sign in</h1>
+      <h1 bind:this={heading} class="visually-hidden" tabindex="-1">Sign in</h1>
     </div>
 
     {#if ended || atProvider || !secure}
@@ -155,11 +165,13 @@
         >
           {busy ? "Signing in…" : "Sign in"}
         </button>
-        <p id="sign-in-problem" class="problem" role="status">
-          {problem === null ? "" : PROBLEMS[problem]}
-        </p>
       </form>
     {/if}
+
+    <!-- Outside the form, because it also says why the form went away. -->
+    <p id="sign-in-problem" class="problem result" role="status">
+      {problem === null ? "" : PROBLEMS[problem]}
+    </p>
   </div>
 </main>
 
@@ -225,6 +237,11 @@
   form .button {
     width: 100%;
     margin-top: var(--space-4);
+  }
+
+  /* As close to the button above it as the form's own rows are. */
+  .result {
+    margin-top: calc(var(--space-12) - var(--space-20));
   }
 
   .button.provider {

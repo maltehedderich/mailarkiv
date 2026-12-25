@@ -75,7 +75,13 @@ export type SignInResult =
   | { kind: "ok" }
   | { kind: "invalid" }
   | { kind: "blocked" }
+  /** The server takes no password, whatever the credentials. */
+  | { kind: "passwords_off" }
   | { kind: "unavailable" };
+
+const PasswordsOffSchema = v.object({
+  error: v.literal("password_sign_in_off"),
+});
 
 type SignOutResult =
   { kind: "ok" } | { kind: "session_ended" } | { kind: "unavailable" };
@@ -115,16 +121,21 @@ export async function signIn(
   password: string,
   fetch: Fetch = globalThis.fetch,
 ): Promise<SignInResult> {
-  const reply = await requestStatus(fetch, "POST", "/api/session", {
+  const reply = await sendJSON(fetch, "POST", "/api/session", {
     body: { email, password },
     authenticated: false,
   });
-  if (reply.kind !== "status") return { kind: "unavailable" };
+  if (reply.kind !== "answer") return { kind: "unavailable" };
   switch (reply.status) {
     case 204:
       return { kind: "ok" };
     case 401:
       return { kind: "invalid" };
+    case 403:
+      // A request from another origin gets a 403 too.
+      return parseOrNull(PasswordsOffSchema, reply.body) === null
+        ? { kind: "unavailable" }
+        : { kind: "passwords_off" };
     case 429:
       return { kind: "blocked" };
     default:
