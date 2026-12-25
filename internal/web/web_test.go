@@ -74,6 +74,9 @@ type harnessOptions struct {
 	// sources can be added, and a test delivers through h.intake, because the
 	// harness opens no SMTP port.
 	smtpOff bool
+	// smtpCertFile and smtpKeyFile are the operator's certificate. Without
+	// them, the SMTP certificate is a temporary one.
+	smtpCertFile, smtpKeyFile string
 	// checkLimit, if set, gives each request a deadline that far ahead. A
 	// request that signs in then ends as collect's check limit would end it.
 	checkLimit time.Duration
@@ -279,6 +282,7 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 	collector := h.openCollector(t, options)
 	if h.intake, err = intake.Open(context.Background(), intake.Deps{
 		DB: db, Archive: files, Logger: logger, Now: now, Listening: !options.smtpOff,
+		CertFile: options.smtpCertFile, KeyFile: options.smtpKeyFile,
 	}); err != nil {
 		t.Fatal(err)
 	}

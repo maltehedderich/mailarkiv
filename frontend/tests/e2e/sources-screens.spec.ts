@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EMAIL, PASSWORD, signIn, tabTo } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
-import { deliver } from "./support/smtp";
+import { answerWithQuietSources, deliver } from "./support/smtp";
 import {
   connect,
   expectState,
@@ -55,8 +55,8 @@ async function toggleJournalMailbox(page: Page, checked: boolean) {
  * the list with the source. Both forms are checked with Journal mailbox on.
  * Then the form for a mail server, plain and with field problems, its page
  * before and after a delivery, its edit form, the confirmations to replace its
- * address and to remove it, and the list with both kinds, while SMTP intake is
- * on and while it is off.
+ * address and to remove it, and the list with both kinds, while the mail server
+ * is quiet and while SMTP intake is off. Its own page is checked quiet too.
  */
 async function visitSourceScreens(
   page: Page,
@@ -181,6 +181,17 @@ async function visitSourceScreens(
   await expect(sources.getByRole("listitem")).toHaveCount(2);
   await expect(sources).toContainText("and 1 more");
   await check("the sources list with both kinds");
+
+  await page.route("**/api/sources", answerWithQuietSources);
+  await page.route("**/api/sources/smtp/*", answerWithQuietSources);
+  await page.reload();
+  await expect(sources.getByText("Quiet", { exact: true })).toBeVisible();
+  await check("the sources list with a quiet mail server");
+  await sources.getByRole("link").filter({ hasText: "Postfix" }).click();
+  await expect(page.getByText("Quiet", { exact: true })).toBeVisible();
+  await check("a quiet mail server");
+  await page.unrouteAll();
+  await page.goto(`${server.origin}/sources`);
 
   await server.restart({ smtp: false });
   await page.reload();

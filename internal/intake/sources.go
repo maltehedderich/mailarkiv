@@ -52,6 +52,9 @@ type Source struct {
 	Archived int
 	// LastDeliveryAt is nil before the first delivery.
 	LastDeliveryAt *time.Time
+	// QuietSince is the last delivery of a quiet source, or when it was added
+	// if it has none. It is nil for a source that isn't quiet.
+	QuietSince *time.Time
 }
 
 // SourceDetails is a source with its address. The address works like a
@@ -188,13 +191,32 @@ ORDER BY s.name, s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
+	now := i.deps.Now()
 	for n := range sources {
 		source := &sources[n]
 		source.JournalReports = journal[source.ID]
 		source.Archived = deliveries[source.ID].Messages
 		source.LastDeliveryAt = deliveries[source.ID].LastAt
+		source.QuietSince = quietSince(source.CreatedAt, source.LastDeliveryAt, now)
 	}
 	return sources, nil
+}
+
+// quietAfter is how long a source may deliver nothing before it is quiet. It
+// is the shortest time a sender keeps trying: Exchange Online gives up on a
+// message after a day.
+const quietAfter = 24 * time.Hour
+
+// quietSince works from stored times, so a restart doesn't hide a silence.
+func quietSince(createdAt time.Time, lastDeliveryAt *time.Time, now time.Time) *time.Time {
+	since := createdAt
+	if lastDeliveryAt != nil && lastDeliveryAt.After(since) {
+		since = *lastDeliveryAt
+	}
+	if now.Sub(since) < quietAfter {
+		return nil
+	}
+	return &since
 }
 
 // loadNetworks reads the networks of the sources that match filter, a

@@ -7,7 +7,10 @@ import { EMAIL, openMessages, PASSWORD, signIn, tabTo } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import {
   addMailServer,
+  answerWithQuietSources,
+  answerWithSmtpProblems,
   deliver,
+  expectEncryptionRequired,
   expectRefused,
   expectTurnedAway,
 } from "./support/smtp";
@@ -365,6 +368,114 @@ test("an administrator replaces an address, changes the networks, and removes th
       history.getByRole("list").getByRole("listitem").first(),
     ).toContainText("Main office");
   });
+});
+
+test("Status says what was refused, why, and what to do", async ({ page }) => {
+  const { id } = await addMailServer(page, server, "Office Postfix");
+  await expectRefused(server, "a".repeat(26));
+  await expectRefused(server, "a".repeat(26));
+  await expectEncryptionRequired(server);
+
+  const problems = page.getByRole("region", { name: "Problems" });
+  const problem = (name: string) =>
+    problems
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("heading", { name, exact: true }) });
+  const intake = page.getByRole("region", { name: "SMTP intake" });
+  const statusItem = page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Status 2 problems", exact: true });
+
+  await test.step("a refusal counts once, however often it repeats", async () => {
+    // Search counts as a problem until its program has started.
+    await expect(async () => {
+      await page.goto(`${server.origin}/status`);
+      await expect(statusItem).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    const address = problem("Unknown address");
+    await expect(address).toContainText(
+      "Compare the address in the mail server with the one on the source's page.",
+    );
+    const refused = address.getByRole("listitem");
+    await expect(refused).toHaveCount(1);
+    await expect(refused).toContainText("2 times, last");
+    await expect(refused.locator("time")).toBeVisible();
+
+    const encryption = problem("No encryption");
+    await expect(encryption).toContainText(
+      "Turn on encryption for deliveries to MailArkiv in the mail server.",
+    );
+    await expect(encryption.getByRole("listitem").locator("time")).toHaveCount(
+      1,
+    );
+    await expect(intake).toContainText("Listening");
+    await expect(fact(page, "Connections turned away")).toHaveText("0");
+  });
+
+  await test.step("a connection turned away shows its address and doesn't count", async () => {
+    await page.goto(`${server.origin}/sources/smtp/${id}?edit`);
+    const drawer = page.getByRole("dialog", { name: "Edit mail server" });
+    await drawer.getByLabel("Networks", { exact: true }).fill("192.0.2.1");
+    await drawer.getByRole("button", { name: "Save" }).click();
+    await expect(drawer).toBeHidden();
+    await expectTurnedAway(server);
+
+    await page.goto(`${server.origin}/status`);
+    await expect(fact(page, "Connections turned away")).toHaveText("1");
+    await expect(fact(page, "Latest at").locator("time")).toBeVisible();
+    await expect(fact(page, "Latest from")).toHaveText("127.0.0.1");
+    await expect(intake).toContainText(
+      "Scanners try every open mail port, so these aren't counted as problems.",
+    );
+    await expect(statusItem).toBeVisible();
+  });
+
+  await test.step("a restart clears them, and Status says that intake is off", async () => {
+    await server.restart({ smtp: false });
+    await page.reload();
+    await expect(intake).toContainText("Off");
+    await expect(intake.getByRole("term")).toHaveCount(0);
+    await expect(problem("Unknown address")).toHaveCount(0);
+  });
+});
+
+test("a quiet mail server is marked on Sources, its page, and Status", async ({
+  page,
+}) => {
+  await addMailServer(page, server, "Office Postfix");
+  await page.route("**/api/sources", answerWithQuietSources);
+  await page.route("**/api/sources/smtp/*", answerWithQuietSources);
+  await page.route("**/api/status", answerWithSmtpProblems);
+  const normal =
+    "No delivery for at least 24 hours. This can be normal, such as on a weekend.";
+
+  await page.goto(`${server.origin}/sources`);
+  const row = page
+    .getByRole("list", { name: "Sources" })
+    .getByRole("listitem")
+    .filter({ hasText: "Office Postfix" });
+  await expect(row).toContainText("Quiet");
+  await expect(row).toContainText(normal);
+
+  await sourceLink(page).click();
+  const deliveries = page.getByRole("region", { name: "Deliveries" });
+  await expect(deliveries).toContainText("Quiet");
+  await expect(deliveries).toContainText(normal);
+  await expect(deliveries).toContainText("check that SMTP intake is on");
+
+  await page.goto(`${server.origin}/status`);
+  const quiet = page
+    .getByRole("region", { name: "Problems" })
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name: /^Quiet/ }) });
+  await expect(quiet).toContainText(normal);
+  await expect(quiet.getByRole("link").first()).toHaveAttribute(
+    "href",
+    "/sources/smtp/1",
+  );
+  await expect(quiet.getByRole("listitem").nth(1)).toContainText(
+    "Nothing delivered yet, added",
+  );
 });
 
 test("an unknown mail server shows the failed load", async ({ page }) => {

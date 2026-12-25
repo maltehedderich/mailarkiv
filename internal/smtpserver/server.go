@@ -21,7 +21,8 @@ import (
 type Backend interface {
 	// Allows reports whether mail from an address may reach any recipient.
 	// The server closes a connection from any other address before it reads
-	// a command.
+	// a command. It asks once for each connection, so the backend can count
+	// the ones turned away.
 	Allows(from netip.Addr) bool
 	// Accepts reports whether a recipient may receive mail from an address.
 	// recipient is the part of its address before the last @, without quotes

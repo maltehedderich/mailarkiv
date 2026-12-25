@@ -45,7 +45,8 @@ func temporaryCertificate(now time.Time) (*tls.Certificate, error) {
 }
 
 // certificateFiles is the operator's certificate. A renewal replaces the files
-// while the server runs, so each new connection looks at them again.
+// while the server runs, so each new connection and each report looks at them
+// again.
 type certificateFiles struct {
 	certPath, keyPath string
 	logger            *slog.Logger
@@ -96,19 +97,35 @@ func (f *certificateFiles) look() [2]fileState {
 func (f *certificateFiles) certificate() *tls.Certificate {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.refresh()
+	return f.current
+}
+
+// problemSince looks at the files and returns since when they can't be used,
+// or nil while they can.
+func (f *certificateFiles) problemSince() *time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refresh()
+	return f.failingSince
+}
+
+// refresh loads the files again if they changed or failed. The caller holds
+// mu.
+func (f *certificateFiles) refresh() {
 	// Before loading, so files that change in between look changed next time.
 	found := f.look()
 	changed := found != f.tried
 	// Files that failed are tried again even if they look the same, because
 	// correcting only their permissions changes neither size nor time.
 	if !changed && f.failingSince == nil {
-		return f.current
+		return
 	}
 	f.tried = found
 	pair, err := tls.LoadX509KeyPair(f.certPath, f.keyPath)
 	if err == nil {
 		f.current, f.failingSince = &pair, nil
-		return f.current
+		return
 	}
 	if f.failingSince == nil {
 		f.failingSince = new(f.now())
@@ -116,7 +133,6 @@ func (f *certificateFiles) certificate() *tls.Certificate {
 	if changed {
 		f.logger.Error("certificate not loaded", "error", err.Error())
 	}
-	return f.current
 }
 
 // Certificate returns the certificate for a new encrypted connection.

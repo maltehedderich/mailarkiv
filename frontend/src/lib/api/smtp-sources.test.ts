@@ -21,6 +21,7 @@ const POSTFIX = {
   created_at: "2026-12-23T09:00:00.000Z",
   archived: 1284,
   last_delivery_at: "2026-12-23T15:04:05.000Z",
+  quiet: false,
   address: ADDRESS,
 };
 
@@ -33,6 +34,7 @@ const POSTFIX_PARSED = {
   createdAt: "2026-12-23T09:00:00.000Z",
   archived: 1284,
   lastDeliveryAt: "2026-12-23T15:04:05.000Z",
+  quiet: false,
   address: ADDRESS,
 };
 

@@ -14,11 +14,16 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/smtpserver"
 )
 
-// Allows reports whether any source accepts deliveries from an address.
+// Allows reports whether any source accepts deliveries from an address, and
+// counts the connection as turned away when none does.
 func (i *Intake) Allows(from netip.Addr) bool {
 	i.mu.RLock()
-	defer i.mu.RUnlock()
-	return slices.ContainsFunc(i.active, func(source activeSource) bool { return source.allows(from) })
+	allowed := slices.ContainsFunc(i.active, func(source activeSource) bool { return source.allows(from) })
+	i.mu.RUnlock()
+	if !allowed {
+		i.refusals.countTurnedAway(from, i.deps.Now())
+	}
+	return allowed
 }
 
 // Accepts reports whether recipient is the address of a source that allows
@@ -115,6 +120,7 @@ func (i *Intake) Store(delivery smtpserver.Delivery) smtpserver.Outcome {
 	if err != nil {
 		i.deps.Logger.Error("delivery not stored",
 			"category", opstatus.CatalogWriteFailed.String(), "error", err.Error())
+		i.countFailure(sourceIDs, opstatus.CatalogWriteFailed)
 		return smtpserver.NotStored
 	}
 	switch result := result.(type) {
@@ -135,6 +141,7 @@ func (i *Intake) Store(delivery smtpserver.Delivery) smtpserver.Outcome {
 		}
 	case archive.Failed:
 		// The archive has logged it.
+		i.countFailure(sourceIDs, result.Category)
 		if result.Category == opstatus.StorageFull {
 			return smtpserver.StorageFull
 		}

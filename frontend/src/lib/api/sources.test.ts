@@ -102,6 +102,7 @@ const POSTFIX = {
   created_at: "2026-12-23T09:00:00.000Z",
   archived: 1284,
   last_delivery_at: "2026-12-23T15:04:05.000Z",
+  quiet: false,
 };
 
 describe("listSources", () => {
@@ -157,6 +158,7 @@ describe("listSources", () => {
           journal_reports: true,
           archived: 0,
           last_delivery_at: null,
+          quiet: true,
         },
       ],
     });
@@ -169,6 +171,7 @@ describe("listSources", () => {
       createdAt: "2026-12-23T09:00:00.000Z",
       archived: 1284,
       lastDeliveryAt: "2026-12-23T15:04:05.000Z",
+      quiet: false,
     };
     expect(await listSources(fetch)).toEqual({
       kind: "ok",
@@ -184,6 +187,7 @@ describe("listSources", () => {
             journalReports: true,
             archived: 0,
             lastDeliveryAt: null,
+            quiet: true,
           },
         ],
       },
@@ -336,6 +340,11 @@ describe("listSources", () => {
       "a mail server with no last delivery field",
       200,
       list({ ...POSTFIX, last_delivery_at: undefined }),
+    ],
+    [
+      "a mail server that may or may not be quiet",
+      200,
+      list({ ...POSTFIX, quiet: undefined }),
     ],
     [
       "a negative count of archived messages",

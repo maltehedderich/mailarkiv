@@ -22,7 +22,7 @@ import {
   time,
   type Refused,
 } from "./schema.js";
-import { smtpSourceEntries } from "./smtp-sources.js";
+import { intakeState, smtpSourceEntries } from "./smtp-sources.js";
 
 /** Source states use the server's names. */
 export const SOURCE_STATES = [
@@ -159,8 +159,7 @@ export type SmtpSource = Extract<ListedSource, { type: "smtp" }>;
 const SourceListSchema = v.object({
   /** `no_key` when the server started without its key file. */
   collection: v.picklist(["available", "no_key"]),
-  /** `off` when the server started without an SMTP listen address. */
-  intake: v.picklist(["listening", "off"]),
+  intake: intakeState,
   /** By name, then type, then ID. */
   sources: v.array(ListedSourceSchema),
 });

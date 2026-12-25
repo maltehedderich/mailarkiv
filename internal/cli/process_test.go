@@ -887,11 +887,24 @@ type statusAnswer struct {
 	Integrity            integrityEntry        `json:"integrity"`
 	Recovery             recoveryEntry         `json:"recovery"`
 	Sources              []problemSourceAnswer `json:"sources"`
+	SMTP                 smtpStatusEntry       `json:"smtp"`
 	UnreferencedTotal    int                   `json:"unreferenced_total"`
 	Unreferenced         []unreferencedEntry   `json:"unreferenced"`
 	MissingOriginalTotal int                   `json:"missing_original_total"`
 	DamagedOriginalTotal int                   `json:"damaged_original_total"`
 	Failures             []failureEntry        `json:"failures"`
+}
+
+type smtpStatusEntry struct {
+	Quiet              []json.RawMessage `json:"quiet"`
+	Refused            []refusedEntry    `json:"refused"`
+	CertificateProblem *json.RawMessage  `json:"certificate_problem"`
+}
+
+type refusedEntry struct {
+	Reason   string `json:"reason"`
+	SourceID *int64 `json:"source_id"`
+	Count    int    `json:"count"`
 }
 
 type integrityEntry struct {
@@ -907,9 +920,10 @@ type integrityCounts struct {
 }
 
 // problems is the problem count the status implies: each missing, damaged,
-// and unreferenced original once, every other failure with its repeats, and
-// the problem sources, plus one while search is Unavailable or Needs rebuild
-// and one while indexing is Paused.
+// and unreferenced original once, every other failure with its repeats, the
+// problem sources, each quiet SMTP source, and each entry of refused
+// deliveries once, plus one for a certificate that can't be used, one while
+// search is Unavailable or Needs rebuild, and one while indexing is Paused.
 func (s statusAnswer) problems() int {
 	n := s.MissingOriginalTotal + s.DamagedOriginalTotal + s.UnreferencedTotal + len(s.Sources)
 	for _, failure := range s.Failures {
@@ -917,6 +931,10 @@ func (s statusAnswer) problems() int {
 		if !original || failure.Restored {
 			n += failure.Repeats
 		}
+	}
+	n += len(s.SMTP.Quiet) + len(s.SMTP.Refused)
+	if s.SMTP.CertificateProblem != nil {
+		n++
 	}
 	if s.Search.State != "available" {
 		n++

@@ -13,6 +13,7 @@
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import SourceFacts from "#lib/components/SourceFacts.svelte";
   import SourceState from "#lib/components/SourceState.svelte";
+  import StateLine from "#lib/components/StateLine.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatTimeToday, untilMidnight } from "#lib/format/time.js";
@@ -22,6 +23,7 @@
     REFRESH_MS,
     SOURCES_DATA,
   } from "#lib/sources/describe.js";
+  import { QUIET_WORDS } from "#lib/status/smtp.js";
   import { isPlainClick } from "#lib/ui/click.js";
   import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
@@ -188,6 +190,11 @@
     </p>
   </div>
   <div class="evidence">
+    {#if source.quiet}
+      <StateLine tone="warn" word={QUIET_WORDS.name} aligned>
+        {QUIET_WORDS.meaning}
+      </StateLine>
+    {/if}
     <DeliveryFacts {source} {format} />
   </div>
 {/snippet}
@@ -516,8 +523,8 @@
     min-width: 0;
   }
 
-  /* A mail server has no state, so its first fact takes a line as tall as the
-     name's. */
+  /* A mail server has a state only while it's quiet. Otherwise its first
+     fact takes a line as tall as the name's. */
   @media (min-width: 1041px) {
     .evidence > :global(.facts:first-child > div:first-child) {
       padding-block: var(--space-2);

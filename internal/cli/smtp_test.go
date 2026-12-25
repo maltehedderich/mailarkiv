@@ -221,6 +221,12 @@ func TestDeliverStorageFailures(t *testing.T) {
 			}
 			server.assertDelivered(token, []smtpSourceAnswer{source})
 			assertNoTempFiles(t, dataDir)
+			status := server.status(token)
+			want := []refusedEntry{{Reason: tt.category, SourceID: &source.ID, Count: 1}}
+			if !reflect.DeepEqual(status.SMTP.Refused, want) {
+				t.Errorf("the status lists %+v, want one %s for source %d", status.SMTP.Refused, tt.category, source.ID)
+			}
+			server.assertProblemCount(token, status)
 			stopServer(t, server)
 			failed := server.logLines("delivery not stored")
 			if len(failed) != 1 || failed[0]["level"] != "ERROR" || failed[0]["category"] != tt.category || failed[0]["error"] == nil {

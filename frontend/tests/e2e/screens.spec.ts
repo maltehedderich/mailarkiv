@@ -24,7 +24,7 @@ import {
 } from "./support/app";
 import { packTarGz } from "./support/archivefile";
 import { runImport, startServer, type TestServer } from "./support/server";
-import { addMailServer, deliver } from "./support/smtp";
+import { addMailServer, answerWithSmtpProblems, deliver } from "./support/smtp";
 import {
   historyButton,
   messageSheet,
@@ -452,7 +452,8 @@ test("selection and export work by keyboard", async ({ page }) => {
  * and of a delivery, search results, a result in the sheet with its preview, image notice, and
  * attachments, a journal report's message with its envelope recipients folded
  * and unfolded, the problem list, status with a failure and an unreferenced
- * original, the failed-download toast, and the failed-load state.
+ * original, status with every problem of SMTP intake, the failed-download
+ * toast, and the failed-load state.
  */
 async function visitEveryScreen(
   page: Page,
@@ -683,6 +684,15 @@ async function visitEveryScreen(
       .getByRole("listitem"),
   ).toHaveCount(1);
   await check("status");
+
+  await page.route("**/api/status", answerWithSmtpProblems);
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Certificate not loaded" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Quiet/ })).toBeVisible();
+  await check("status with the problems of SMTP intake");
+  await page.unroute("**/api/status");
 
   await page.route("**/api/messages*", (route) => route.abort());
   await page

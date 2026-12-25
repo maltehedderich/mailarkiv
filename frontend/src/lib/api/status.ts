@@ -5,6 +5,7 @@ import * as v from "valibot";
 import { getJSON, sendJSON, type ApiResult, type Fetch } from "./http.js";
 import { RunningRebuildSchema } from "./search.js";
 import { camel, contentHash, count, parseValue, time } from "./schema.js";
+import { intakeState } from "./smtp-sources.js";
 import { SOURCE_PROBLEM_CATEGORIES } from "./sources.js";
 
 /** Failure categories use the server's names. */
@@ -248,6 +249,86 @@ const IntegritySchema = v.pipe(
 
 export type IntegrityCheck = v.InferOutput<typeof IntegritySchema>;
 
+/** Why a mail server couldn't deliver, with the server's names. */
+export const REFUSAL_REASONS = [
+  "unknown_address",
+  "network_not_allowed",
+  "no_encryption",
+  "tls_failed",
+  "interrupted",
+  "storage_full",
+  "storage_write_failed",
+  "catalog_write_failed",
+] as const;
+
+export type RefusalReason = (typeof REFUSAL_REASONS)[number];
+
+/** The deliveries that failed for one reason, by source. */
+const RefusedDeliveriesSchema = v.pipe(
+  v.object({
+    reason: v.picklist(REFUSAL_REASONS),
+    /** Null, with `source_name`, when the server can't tell the source. */
+    source_id: v.nullable(count),
+    source_name: v.nullable(v.string()),
+    count: v.pipe(count, v.minValue(1)),
+    last_at: time,
+  }),
+  v.check(
+    ({ source_id, source_name }) =>
+      (source_id === null) === (source_name === null),
+  ),
+  v.transform(({ source_id, source_name, ...refused }) => ({
+    ...camel(refused),
+    source:
+      source_id !== null && source_name !== null
+        ? { id: source_id, name: source_name }
+        : null,
+  })),
+);
+
+export type RefusedDeliveries = v.InferOutput<typeof RefusedDeliveriesSchema>;
+
+/** What mail servers deliver over SMTP, and what kept them from it. */
+const SmtpStatusSchema = v.pipe(
+  v.object({
+    intake: intakeState,
+    /** By name, then ID. */
+    quiet: v.array(
+      v.pipe(
+        v.object({
+          id: count,
+          /** Untrusted. */
+          name: v.string(),
+          /** Null before the first delivery. */
+          last_delivery_at: v.nullable(time),
+          /** Its last delivery, or when it was added. */
+          since: time,
+        }),
+        v.transform(camel),
+      ),
+    ),
+    /** One entry for each reason and source, since the server started. */
+    refused: v.array(RefusedDeliveriesSchema),
+    /** Connections from networks that no source allows. */
+    turned_away: v.nullable(
+      v.pipe(
+        v.object({
+          count: v.pipe(count, v.minValue(1)),
+          last_at: time,
+          /** The network address of the latest one. */
+          last_address: v.string(),
+        }),
+        v.transform(camel),
+      ),
+    ),
+    /** Set while the certificate files can't be used. */
+    certificate_problem: v.nullable(v.object({ since: time })),
+  }),
+  v.transform(camel),
+);
+
+export type SmtpStatus = v.InferOutput<typeof SmtpStatusSchema>;
+
 const StatusSchema = v.pipe(
   v.object({
     /** RFC 3339 in UTC. */
@@ -300,7 +381,8 @@ const StatusSchema = v.pipe(
     ),
     /** In the order they happened. */
     failures: v.array(FailureEventSchema),
-    /** Mail sources with a problem, by name, then ID. Each appears once. */
+    smtp: SmtpStatusSchema,
+    /** Mailboxes with a problem, by name, then ID. Each appears once. */
     sources: v.array(
       v.pipe(
         v.object({

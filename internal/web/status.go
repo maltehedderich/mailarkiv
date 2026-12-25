@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/maltehedderich/mailarkiv/internal/intake"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/search"
 )
@@ -169,6 +170,76 @@ func newIntegrityJSON(check opstatus.IntegrityCheck) integrityJSON {
 	return integrity
 }
 
+type smtpStatusJSON struct {
+	Intake             string                  `json:"intake"`
+	Quiet              []quietSourceJSON       `json:"quiet"`
+	Refused            []refusedDeliveriesJSON `json:"refused"`
+	TurnedAway         *turnedAwayJSON         `json:"turned_away"`
+	CertificateProblem *certificateProblemJSON `json:"certificate_problem"`
+}
+
+type quietSourceJSON struct {
+	ID             int64   `json:"id"`
+	Name           string  `json:"name"`
+	LastDeliveryAt *string `json:"last_delivery_at"`
+	Since          string  `json:"since"`
+}
+
+type refusedDeliveriesJSON struct {
+	Reason     string  `json:"reason"`
+	SourceID   *int64  `json:"source_id"`
+	SourceName *string `json:"source_name"`
+	Count      int     `json:"count"`
+	LastAt     string  `json:"last_at"`
+}
+
+type turnedAwayJSON struct {
+	Count       int    `json:"count"`
+	LastAt      string `json:"last_at"`
+	LastAddress string `json:"last_address"`
+}
+
+type certificateProblemJSON struct {
+	Since string `json:"since"`
+}
+
+func newSMTPStatusJSON(state string, report intake.Report) smtpStatusJSON {
+	status := smtpStatusJSON{
+		Intake:  state,
+		Quiet:   make([]quietSourceJSON, len(report.Quiet)),
+		Refused: make([]refusedDeliveriesJSON, len(report.Refused)),
+	}
+	for i, source := range report.Quiet {
+		status.Quiet[i] = quietSourceJSON{
+			ID:             source.ID,
+			Name:           source.Name,
+			LastDeliveryAt: optionalTime(source.LastDeliveryAt),
+			Since:          formatTime(*source.QuietSince),
+		}
+	}
+	for i, refused := range report.Refused {
+		status.Refused[i] = refusedDeliveriesJSON{
+			Reason: refused.Reason.String(),
+			Count:  refused.Count,
+			LastAt: formatTime(refused.LastAt),
+		}
+		if source := refused.Source; source != nil {
+			status.Refused[i].SourceID, status.Refused[i].SourceName = &source.ID, &source.Name
+		}
+	}
+	if turnedAway := report.TurnedAway; turnedAway != nil {
+		status.TurnedAway = &turnedAwayJSON{
+			Count:       turnedAway.Count,
+			LastAt:      formatTime(turnedAway.LastAt),
+			LastAddress: turnedAway.LastAddress.String(),
+		}
+	}
+	if since := report.CertificateProblemSince; since != nil {
+		status.CertificateProblem = &certificateProblemJSON{Since: formatTime(*since)}
+	}
+	return status
+}
+
 // startIntegrityCheck answers POST /api/integrity/check, which has no body:
 // 202 with the check it started, or 200 with the one that already runs.
 func startIntegrityCheck(s *server, w http.ResponseWriter, r *http.Request) {
@@ -184,7 +255,8 @@ func startIntegrityCheck(s *server, w http.ResponseWriter, r *http.Request) {
 
 // readStatus answers GET /api/status. It reads opstatus, the names of the
 // sources its events point to, the sources with problems, the message counts,
-// and the search module's report. No route here changes the archive.
+// and the reports of the intake and search modules. No route here changes the
+// archive.
 func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 	problemSources, err := s.collect.ProblemSources(r.Context())
 	if err != nil {
@@ -197,6 +269,11 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report, err := s.search.Report(r.Context())
+	if err != nil {
+		s.writeInternalError(w, r, err)
+		return
+	}
+	deliveries, err := s.intake.Report(r.Context())
 	if err != nil {
 		s.writeInternalError(w, r, err)
 		return
@@ -274,6 +351,7 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		Integrity            integrityJSON       `json:"integrity"`
 		Recovery             *recoveryJSON       `json:"recovery"`
 		Sources              []problemSourceJSON `json:"sources"`
+		SMTP                 smtpStatusJSON      `json:"smtp"`
 		UnreferencedTotal    int                 `json:"unreferenced_total"`
 		Unreferenced         []unreferencedJSON  `json:"unreferenced"`
 		MissingOriginalTotal int                 `json:"missing_original_total"`
@@ -289,23 +367,28 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		},
 		newSearchStatusJSON(report),
 		newIntegrityJSON(snapshot.Integrity),
-		recovery, sources, snapshot.UnreferencedTotal, unreferenced,
+		recovery, sources, newSMTPStatusJSON(s.intakeState(), deliveries),
+		snapshot.UnreferencedTotal, unreferenced,
 		snapshot.MissingOriginalTotal, snapshot.DamagedOriginalTotal, failures,
 	})
 }
 
 // problemCount is the number every signed-in page shows: each missing,
 // damaged, and unreferenced original once, a damaged catalog, every other
-// failure with its repeats, and the problem sources, plus one while search is
-// Unavailable or Needs rebuild and one while indexing is Paused. Messages with
-// processing problems have their own list and don't count, and neither do
-// messages waiting to be read again.
+// failure with its repeats, the problem sources, and the problems with SMTP
+// deliveries, plus one while search is Unavailable or Needs rebuild and one
+// while indexing is Paused. Messages with processing problems have their own
+// list and don't count, and neither do messages waiting to be read again.
 func (s *server) problemCount(ctx context.Context) (int, error) {
 	sources, err := s.collect.ProblemSources(ctx)
 	if err != nil {
 		return 0, err
 	}
-	count := s.status.ProblemCount() + len(sources)
+	deliveries, err := s.intake.Report(ctx)
+	if err != nil {
+		return 0, err
+	}
+	count := s.status.ProblemCount() + len(sources) + deliveries.Problems()
 	state := s.search.State()
 	if state.Search != search.SearchAvailable {
 		count++

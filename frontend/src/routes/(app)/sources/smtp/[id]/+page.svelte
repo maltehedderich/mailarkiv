@@ -10,7 +10,9 @@
   import ReplaceAddress from "#lib/components/ReplaceAddress.svelte";
   import SourceAddress from "#lib/components/SourceAddress.svelte";
   import SourcePage from "#lib/components/SourcePage.svelte";
+  import StateLine from "#lib/components/StateLine.svelte";
   import { SOURCES_DATA } from "#lib/sources/describe.js";
+  import { QUIET_WORDS } from "#lib/status/smtp.js";
   import { isPlainClick } from "#lib/ui/click.js";
 
   import type { PageProps } from "./$types";
@@ -128,7 +130,15 @@
 
     <section aria-labelledby="deliveries">
       <h2 id="deliveries">Deliveries</h2>
-      <div class="content"><DeliveryFacts {source} /></div>
+      <div class="content">
+        {#if source.quiet}
+          <StateLine tone="warn" word={QUIET_WORDS.name}>
+            {QUIET_WORDS.meaning}
+          </StateLine>
+          <p class="note">{QUIET_WORDS.nextStep}</p>
+        {/if}
+        <DeliveryFacts {source} />
+      </div>
     </section>
 
     <section aria-labelledby="mail-server">

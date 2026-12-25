@@ -87,9 +87,12 @@ export {
   type IntegrityCounts,
   type IntegrityStopCause,
   type NeedsRebuildCause,
+  type RefusalReason,
+  type RefusedDeliveries,
   type SearchOperation,
   type SearchState,
   type SearchStatus,
+  type SmtpStatus,
 } from "./api/status.js";
 
 export {

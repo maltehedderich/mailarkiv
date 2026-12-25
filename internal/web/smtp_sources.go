@@ -133,6 +133,7 @@ type smtpSourceJSON struct {
 	CreatedAt      string   `json:"created_at"`
 	Archived       int      `json:"archived"`
 	LastDeliveryAt *string  `json:"last_delivery_at"`
+	Quiet          bool     `json:"quiet"`
 }
 
 type smtpSourceDetailJSON struct {
@@ -154,6 +155,7 @@ func newSMTPSourceJSON(source intake.Source) smtpSourceJSON {
 		CreatedAt:      formatTime(source.CreatedAt),
 		Archived:       source.Archived,
 		LastDeliveryAt: optionalTime(source.LastDeliveryAt),
+		Quiet:          source.QuietSince != nil,
 	}
 }
 

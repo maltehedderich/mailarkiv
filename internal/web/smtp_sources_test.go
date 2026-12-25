@@ -66,10 +66,10 @@ func (h *harness) deliver(t *testing.T, content []byte, sender string, sources .
 	return id
 }
 
-// smtpEntryJSON is an SMTP source's list entry as the contract writes it.
-// networks and lastDeliveryAt are JSON.
+// smtpEntryJSON is the list entry of an SMTP source that isn't quiet, as the
+// contract writes it. networks and lastDeliveryAt are JSON.
 func smtpEntryJSON(id int64, name, networks string, journalReports bool, archived int, lastDeliveryAt string) string {
-	return fmt.Sprintf(`{"type":"smtp","id":%d,"name":%s,"networks":%s,"journal_reports":%t,"created_at":%q,"archived":%d,"last_delivery_at":%s}`,
+	return fmt.Sprintf(`{"type":"smtp","id":%d,"name":%s,"networks":%s,"journal_reports":%t,"created_at":%q,"archived":%d,"last_delivery_at":%s,"quiet":false}`,
 		id, quote(name), networks, journalReports, testTime, archived, lastDeliveryAt)
 }
 
@@ -295,6 +295,29 @@ func TestSMTPSourcesWhileOff(t *testing.T) {
 	if response.StatusCode != http.StatusNoContent {
 		t.Errorf("DELETE /api/sources/smtp/4 = %d %s, want 204", response.StatusCode, body)
 	}
+}
+
+// Contract: the list and the source's own answer mark a quiet source, until
+// its next delivery.
+func TestQuietSMTPSource(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	source := h.addSMTPSource(t, h.signIn(t, "admin@example.test"), `{"name":"Postfix","networks":["192.0.2.1"]}`)
+	h.clock.Advance(24 * time.Hour)
+	// The first session ended meanwhile.
+	session := h.signIn(t, "admin@example.test")
+	assert := func(entry string) {
+		t.Helper()
+		response, body := h.do(t, http.MethodGet, "/api/sources", session)
+		assertJSONResponse(t, response, body, http.StatusOK, `{"collection":"no_key","intake":"listening","sources":[`+entry+`]}`)
+		response, body = h.do(t, http.MethodGet, "/api/sources/smtp/"+strconv.FormatInt(source.ID, 10), session)
+		assertJSONResponse(t, response, body, http.StatusOK, withAddress(entry, source.Address))
+	}
+
+	assert(strings.Replace(smtpEntryJSON(source.ID, "Postfix", `["192.0.2.1/32"]`, false, 0, "null"), `"quiet":false`, `"quiet":true`, 1))
+	h.deliver(t, mail("one"), "", source)
+	assert(smtpEntryJSON(source.ID, "Postfix", `["192.0.2.1/32"]`, false, 1, quote(formatTime(testNow.Add(24*time.Hour)))))
 }
 
 // Contract: the list holds both kinds, sorted by name, then type, then ID.

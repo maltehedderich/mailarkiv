@@ -1,7 +1,7 @@
 import { connect, type Socket } from "node:net";
 import { connect as connectTls } from "node:tls";
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 import type { TestServer } from "./server";
 
@@ -64,11 +64,77 @@ export async function expectRefused(
   });
 }
 
+/** Fails unless MailArkiv refuses a delivery that never asks for encryption. */
+export async function expectEncryptionRequired(
+  server: TestServer,
+): Promise<void> {
+  await connected(server, async (plain) => {
+    await answer(plain, "220");
+    await send(plain, "EHLO mail.example.test", "250");
+    await send(plain, "MAIL FROM:<anna@example.test>", "451 4.7.0");
+  });
+}
+
 /** Fails unless MailArkiv turns a connection from 127.0.0.1 away. */
 export async function expectTurnedAway(server: TestServer): Promise<void> {
   await connected(server, (plain) =>
     answer(plain, "421 4.7.1 Not accepted from this network."),
   );
+}
+
+/**
+ * Answers the page's reads of Status as if every mail server were quiet, and
+ * the certificate files couldn't be used, with a refusal of each kind that a
+ * source is known for. A quiet source needs 24 hours, and a certificate needs
+ * files that this server doesn't have.
+ */
+export async function answerWithSmtpProblems(route: Route): Promise<void> {
+  const response = await route.fetch();
+  const status = await response.json();
+  const at = status.started_at;
+  const name = "Postfix in the main office, behind the second gateway";
+  status.smtp = {
+    intake: "listening",
+    quiet: [
+      { id: 1, name, last_delivery_at: at, since: at },
+      { id: 2, name: "Exchange", last_delivery_at: null, since: at },
+    ],
+    refused: [
+      {
+        reason: "unknown_address",
+        source_id: null,
+        source_name: null,
+        count: 41,
+        last_at: at,
+      },
+      ...["network_not_allowed", "interrupted", "storage_full"].map(
+        (reason) => ({
+          reason,
+          source_id: 1,
+          source_name: name,
+          count: 1204,
+          last_at: at,
+        }),
+      ),
+    ],
+    turned_away: {
+      count: 1204,
+      last_at: at,
+      last_address: "2001:db8:1234:5678:9abc:def0:1234:5678",
+    },
+    certificate_problem: { since: at },
+  };
+  await route.fulfill({ response, json: status });
+}
+
+/** Answers the page's reads of Sources as if every mail server were quiet. */
+export async function answerWithQuietSources(route: Route): Promise<void> {
+  const response = await route.fetch();
+  const answer = await response.json();
+  for (const source of answer.sources ?? [answer]) {
+    if ("quiet" in source) source.quiet = true;
+  }
+  await route.fulfill({ response, json: answer });
 }
 
 function recipient(address: string): string {

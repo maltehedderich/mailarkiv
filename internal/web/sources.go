@@ -352,10 +352,6 @@ func listSources(s *server, w http.ResponseWriter, r *http.Request) {
 	if !s.collect.HasKey() {
 		collection = "no_key"
 	}
-	receiving := "listening"
-	if !s.intake.Listening() {
-		receiving = "off"
-	}
 	// Each module returns its sources by name, then ID. The sort is stable,
 	// and imap comes before smtp.
 	type listed struct {
@@ -378,7 +374,15 @@ func listSources(s *server, w http.ResponseWriter, r *http.Request) {
 		Collection string `json:"collection"`
 		Intake     string `json:"intake"`
 		Sources    []any  `json:"sources"`
-	}{collection, receiving, entries})
+	}{collection, s.intakeState(), entries})
+}
+
+// intakeState says whether mail servers can deliver over SMTP.
+func (s *server) intakeState() string {
+	if s.intake.Listening() {
+		return "listening"
+	}
+	return "off"
 }
 
 // readSource answers GET /api/sources/{id}, with each folder's state and the

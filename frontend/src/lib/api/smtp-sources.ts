@@ -19,6 +19,11 @@ import {
   type Refused,
 } from "./schema.js";
 
+/** `off` when the server started without an SMTP listen address. */
+export const intakeState = v.picklist(["listening", "off"]);
+
+export type IntakeState = v.InferOutput<typeof intakeState>;
+
 /** What the list entry and the page share: all but `address`. */
 export const smtpSourceEntries = {
   type: v.literal("smtp"),
@@ -34,6 +39,8 @@ export const smtpSourceEntries = {
   archived: count,
   /** Null before the first delivery. A repeated delivery moves it too. */
   last_delivery_at: v.nullable(time),
+  /** Nothing delivered for 24 hours, or since it was added. */
+  quiet: v.boolean(),
 };
 
 /** An SMTP source as its own page shows it. */

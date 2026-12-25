@@ -47,6 +47,8 @@ type Intake struct {
 
 	mu     sync.RWMutex
 	active []activeSource
+
+	refusals refusals
 }
 
 // activeSource is what decides on a delivery.
