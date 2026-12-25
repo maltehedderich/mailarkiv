@@ -18,7 +18,10 @@ const (
 
 	// A sender keeps the message after a 4xx and tries again. A 5xx would
 	// make it give up, so 502 refuses only commands that no message needs.
+	replyTurnedAway   reply = "421 4.7.1 Not accepted from this network. Try again later."
 	replyNoEncryption reply = "451 4.7.0 Encryption is required. Use STARTTLS."
+	// The same for a wrong address and a wrong network, so it doesn't tell a
+	// stranger which addresses exist.
 	replyNotAccepted  reply = "451 4.7.1 Address not accepted. Try again later."
 	replyNotStored    reply = "451 4.3.0 The message wasn't stored. Try again later."
 	replyOutOfOrder   reply = "451 4.5.1 Out of order. Try again later."

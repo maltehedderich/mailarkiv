@@ -14,6 +14,7 @@ import {
   isValidName,
   journalMailboxChange,
   listsFoldersOnOpen,
+  mailServerChange,
   parsePort,
   portAfterSwitch,
   splitNetworks,
@@ -192,6 +193,38 @@ describe("journalMailboxChange", () => {
     [true, true, {}],
   ])("from %j to %j sends %j", (before, now, want) => {
     expect(journalMailboxChange(before, now)).toEqual(want);
+  });
+});
+
+describe("mailServerChange", () => {
+  const before = {
+    name: "Postfix",
+    networks: ["192.0.2.1/32", "2001:db8::/64"],
+    journalReports: false,
+  };
+
+  test.each([
+    ["nothing", {}, {}],
+    ["the name", { name: "Office" }, { name: "Office" }],
+    [
+      "a network",
+      { networks: ["192.0.2.1/32"] },
+      { networks: ["192.0.2.1/32"] },
+    ],
+    [
+      "the networks' order",
+      { networks: ["2001:db8::/64", "192.0.2.1/32"] },
+      { networks: ["2001:db8::/64", "192.0.2.1/32"] },
+    ],
+    ["journal reports", { journalReports: true }, { journalReports: true }],
+  ])("sends only %s", (_name, change, want) => {
+    expect(mailServerChange(before, { ...before, ...change })).toEqual(want);
+  });
+
+  test("sends journal reports turned off", () => {
+    expect(
+      mailServerChange({ ...before, journalReports: true }, before),
+    ).toEqual({ journalReports: false });
   });
 });
 

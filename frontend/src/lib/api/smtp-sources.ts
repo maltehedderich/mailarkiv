@@ -1,5 +1,5 @@
 // SMTP sources: mail servers that may deliver to MailArkiv, and the calls that
-// add and read them.
+// add, read, change, and remove them.
 
 import * as v from "valibot";
 
@@ -56,7 +56,8 @@ const SMTP_SOURCE_FIELDS = ["name", "networks"] as const;
 
 export type SmtpSourceField = (typeof SMTP_SOURCE_FIELDS)[number];
 
-interface NewSmtpSource {
+/** What an administrator enters for a mail server. */
+export interface SmtpSourceInput {
   name: string;
   /** Single addresses or ranges, as typed. */
   networks: string[];
@@ -85,17 +86,13 @@ type RefusalOf<K extends Refusal["kind"]> = Extract<Refusal, { kind: K }>;
 
 /** Adds a source, whose address works at once. */
 export async function addSmtpSource(
-  source: NewSmtpSource,
+  source: SmtpSourceInput,
   fetch: Fetch = globalThis.fetch,
 ): Promise<
   ApiResult<SmtpSourceDetail> | RefusalOf<"intake_off" | "invalid_fields">
 > {
   const reply = await sendJSON(fetch, "POST", "/api/sources/smtp", {
-    body: {
-      name: source.name,
-      networks: source.networks,
-      journal_reports: source.journalReports,
-    },
+    body: inputJSON(source),
   });
   return read(reply, 201, ["intake_off", "invalid_fields"]);
 }
@@ -105,8 +102,53 @@ export async function readSmtpSource(
   id: string,
   fetch: Fetch = globalThis.fetch,
 ): Promise<ApiResult<SmtpSourceDetail> | RefusalOf<"not_found">> {
-  const path = `/api/sources/smtp/${encodeURIComponent(id)}`;
-  return read(await sendJSON(fetch, "GET", path), 200, ["not_found"]);
+  return read(await sendJSON(fetch, "GET", sourcePath(id)), 200, ["not_found"]);
+}
+
+/** Changes a source's given fields. The others stay. */
+export async function editSmtpSource(
+  id: string,
+  change: Partial<SmtpSourceInput>,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<SmtpSourceDetail> | RefusalOf<"invalid_fields">> {
+  const reply = await sendJSON(fetch, "PATCH", sourcePath(id), {
+    body: inputJSON(change),
+  });
+  return read(reply, 200, ["invalid_fields"]);
+}
+
+/** Gives a source a new address. The old one stops working at once. */
+export async function replaceSmtpAddress(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<SmtpSourceDetail>> {
+  const path = `${sourcePath(id)}/replace-address`;
+  return read(await sendJSON(fetch, "POST", path), 200, []);
+}
+
+/** Removes a source and its address. Its messages and history stay. */
+export async function removeSmtpSource(
+  id: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<null>> {
+  const reply = await sendJSON(fetch, "DELETE", sourcePath(id));
+  if (reply.kind === "session_ended") return reply;
+  return reply.kind === "answer" && reply.status === 204
+    ? { kind: "ok", value: null }
+    : { kind: "unavailable" };
+}
+
+function sourcePath(id: string): string {
+  return `/api/sources/smtp/${encodeURIComponent(id)}`;
+}
+
+/** The request's body. JSON drops the fields that aren't given. */
+function inputJSON(input: Partial<SmtpSourceInput>): object {
+  return {
+    name: input.name,
+    networks: input.networks,
+    journal_reports: input.journalReports,
+  };
 }
 
 /**

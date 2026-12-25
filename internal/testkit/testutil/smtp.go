@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// SMTPReplies are the server's replies to each step of DeliverSMTP. A step
-// that wasn't reached is empty.
+// SMTPReplies are the server's replies to each step of a delivery. A step that
+// wasn't reached is empty.
 type SMTPReplies struct {
 	Greeting, StartTLS, Mail string
 	// Recipients holds one reply for each recipient.
@@ -27,8 +27,20 @@ type SMTPReplies struct {
 // any certificate. An empty sender is a bounce. The bytes arrive as given,
 // which the client in net/smtp doesn't do: it turns a bare LF into CR LF. The
 // message must end with CR LF, because SMTP has no other end of a message.
-// Without an accepted recipient, the message isn't sent.
+// The delivery ends at the first refusal that leaves nothing to send, such as
+// one of every recipient.
 func DeliverSMTP(t testing.TB, addr, sender string, recipients []string, message []byte) SMTPReplies {
+	t.Helper()
+	return deliverSMTP(t, addr, sender, recipients, message, true)
+}
+
+// DeliverSMTPInTheOpen is DeliverSMTP without STARTTLS.
+func DeliverSMTPInTheOpen(t testing.TB, addr, sender string, recipients []string, message []byte) SMTPReplies {
+	t.Helper()
+	return deliverSMTP(t, addr, sender, recipients, message, false)
+}
+
+func deliverSMTP(t testing.TB, addr, sender string, recipients []string, message []byte, encrypt bool) SMTPReplies {
 	t.Helper()
 	if !bytes.HasSuffix(message, []byte("\r\n")) {
 		t.Fatal("the message to deliver doesn't end with CR LF")
@@ -42,10 +54,10 @@ func DeliverSMTP(t testing.TB, addr, sender string, recipients []string, message
 		t.Fatal(err)
 	}
 	reader := bufio.NewReader(conn)
-	step := func(w io.Writer, command string) string {
+	step := func(command string) string {
 		t.Helper()
 		if command != "" {
-			if _, err := io.WriteString(w, command+"\r\n"); err != nil {
+			if _, err := io.WriteString(conn, command+"\r\n"); err != nil {
 				t.Fatalf("send %q: %v", command, err)
 			}
 		}
@@ -53,28 +65,34 @@ func DeliverSMTP(t testing.TB, addr, sender string, recipients []string, message
 	}
 
 	var replies SMTPReplies
-	replies.Greeting = step(conn, "")
-	step(conn, "EHLO sender.example.test")
-	if replies.StartTLS = step(conn, "STARTTLS"); !strings.HasPrefix(replies.StartTLS, "220 ") {
+	if replies.Greeting = step(""); !strings.HasPrefix(replies.Greeting, "220 ") {
 		return replies
 	}
-	encrypted := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
-	if err := encrypted.Handshake(); err != nil {
-		t.Fatalf("encrypt the connection: %v", err)
+	step("EHLO sender.example.test")
+	if encrypt {
+		if replies.StartTLS = step("STARTTLS"); !strings.HasPrefix(replies.StartTLS, "220 ") {
+			return replies
+		}
+		encrypted := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
+		if err := encrypted.Handshake(); err != nil {
+			t.Fatalf("encrypt the connection: %v", err)
+		}
+		conn, reader = encrypted, bufio.NewReader(encrypted)
+		step("EHLO sender.example.test")
 	}
-	reader = bufio.NewReader(encrypted)
-	step(encrypted, "EHLO sender.example.test")
-	replies.Mail = step(encrypted, "MAIL FROM:<"+sender+">")
+	if replies.Mail = step("MAIL FROM:<" + sender + ">"); !strings.HasPrefix(replies.Mail, "250 ") {
+		return replies
+	}
 	accepted := false
 	for _, recipient := range recipients {
-		reply := step(encrypted, "RCPT TO:<"+recipient+">")
+		reply := step("RCPT TO:<" + recipient + ">")
 		replies.Recipients = append(replies.Recipients, reply)
 		accepted = accepted || strings.HasPrefix(reply, "250 ")
 	}
 	if !accepted {
 		return replies
 	}
-	if replies.Data = step(encrypted, "DATA"); !strings.HasPrefix(replies.Data, "354 ") {
+	if replies.Data = step("DATA"); !strings.HasPrefix(replies.Data, "354 ") {
 		return replies
 	}
 	// A line that starts with a dot gets a second one, so none ends the
@@ -83,11 +101,11 @@ func DeliverSMTP(t testing.TB, addr, sender string, recipients []string, message
 	if message[0] == '.' {
 		stuffed = append([]byte("."), stuffed...)
 	}
-	if _, err := encrypted.Write(stuffed); err != nil {
+	if _, err := conn.Write(stuffed); err != nil {
 		t.Fatalf("send the message: %v", err)
 	}
-	replies.Message = step(encrypted, ".")
-	step(encrypted, "QUIT")
+	replies.Message = step(".")
+	step("QUIT")
 	return replies
 }
 

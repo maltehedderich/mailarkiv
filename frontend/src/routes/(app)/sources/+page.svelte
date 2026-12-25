@@ -22,6 +22,7 @@
     REFRESH_MS,
     SOURCES_DATA,
   } from "#lib/sources/describe.js";
+  import { isPlainClick } from "#lib/ui/click.js";
   import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
@@ -66,8 +67,7 @@
   // A plain click keeps focus on the link, so the drawer gives it back there.
   // Other clicks open the address as the browser would.
   function openAdd(event: MouseEvent, kind: Kind) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey) return;
-    if (event.shiftKey || event.altKey) return;
+    if (!isPlainClick(event)) return;
     event.preventDefault();
     void goto(ADDRESSES[kind], { reset: false });
   }

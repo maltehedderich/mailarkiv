@@ -5,7 +5,12 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { EMAIL, openMessages, PASSWORD, signIn, tabTo } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
-import { addMailServer, deliver } from "./support/smtp";
+import {
+  addMailServer,
+  deliver,
+  expectRefused,
+  expectTurnedAway,
+} from "./support/smtp";
 import { historyButton, messageSheet, openHistory } from "./support/view";
 
 // An administrator adds a mail server, and what it delivers shows with where
@@ -237,6 +242,128 @@ test("the form names what it can't take, and asks before it drops edits", async 
     await expect(addDrawer(page)).toBeHidden();
     await expect(page).toHaveURL(`${server.origin}/sources`);
     await expect(addLink(page)).toBeFocused();
+  });
+});
+
+test("an administrator replaces an address, changes the networks, and removes the source", async ({
+  page,
+}) => {
+  const { id, address } = await addMailServer(page, server, "Office Postfix");
+  const path = `${server.origin}/sources/smtp/${id}`;
+  const delivery = { sender: "anna@example.test", message: MESSAGE };
+  const shownAddress = page
+    .getByRole("region", { name: "Address" })
+    .getByRole("code");
+  await page.goto(path);
+
+  await test.step("Cancel keeps the address", async () => {
+    const replace = page.getByRole("button", { name: "Replace address" });
+    await tabTo(page, replace);
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", {
+      name: "Replace the address of Office Postfix?",
+    });
+    await expect(dialog).toContainText(
+      /copies already queued for it.*add a second source/s,
+    );
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(replace).toBeFocused();
+    await expect(shownAddress).toHaveText(address);
+    await deliver(server, { ...delivery, address });
+  });
+
+  let replaced = "";
+  await test.step("the old address is refused and the new one works", async () => {
+    await page.getByRole("button", { name: "Replace address" }).click();
+    const dialog = page.getByRole("dialog", { name: /^Replace the address/ });
+    await dialog.getByRole("button", { name: "Replace address" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText(/^Address replaced\./)).toBeVisible();
+    await expect(shownAddress).toHaveText(/^[a-z2-7]{26}$/);
+    replaced = await shownAddress.innerText();
+    expect(replaced).not.toBe(address);
+    await expectRefused(server, address);
+    await deliver(server, { ...delivery, address: replaced });
+  });
+
+  const edit = page.getByRole("link", { name: "Edit" });
+  const drawer = page.getByRole("dialog", { name: "Edit mail server" });
+  const networks = drawer.getByLabel("Networks", { exact: true });
+
+  await test.step("Back asks before it drops an edit", async () => {
+    await edit.click();
+    await expect(page).toHaveURL(`${path}?edit`);
+    await expect(drawer.getByLabel("Name", { exact: true })).toBeFocused();
+    await expect(networks).toHaveValue("127.0.0.1/32");
+    await networks.fill("0.0.0.0/0");
+    await drawer.getByRole("button", { name: "Save" }).click();
+    await expect(networks).toHaveAccessibleDescription(
+      /A range can't cover every address\./,
+    );
+    await page.goBack();
+    const confirmation = page.getByRole("dialog", {
+      name: "Discard your changes?",
+    });
+    await confirmation.getByRole("button", { name: "Discard changes" }).click();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(path);
+    await expect(edit).toBeFocused();
+    await expect(fact(page, "Networks")).toHaveText("127.0.0.1/32");
+  });
+
+  await test.step("a network taken off the list is turned away", async () => {
+    await edit.click();
+    await networks.fill("192.0.2.0/24");
+    await drawer.getByRole("button", { name: "Save" }).click();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(path);
+    await expect(edit).toBeFocused();
+    await expect(fact(page, "Networks")).toHaveText("192.0.2.0/24");
+    await expectTurnedAway(server);
+  });
+
+  await test.step("an edit at its own address, of every field", async () => {
+    await page.goto(`${path}?edit`);
+    await drawer.getByLabel("Name", { exact: true }).fill("Main office");
+    await networks.fill("192.0.2.0/24\n127.0.0.1");
+    await drawer
+      .getByRole("checkbox", { name: "Sends journal reports" })
+      .check();
+    await drawer.getByRole("button", { name: "Save" }).click();
+    await expect(drawer).toBeHidden();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Main office",
+    );
+    await expect(fact(page, "Networks").getByRole("listitem")).toHaveText([
+      "192.0.2.0/24",
+      "127.0.0.1/32",
+    ]);
+    await expect(fact(page, "Sends journal reports")).toHaveText("Yes");
+    await expect(shownAddress).toHaveText(replaced);
+    await deliver(server, { ...delivery, address: replaced });
+  });
+
+  await test.step("remove it, and its name stays in the history", async () => {
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Remove Main office?" });
+    await expect(dialog).toContainText(
+      /The messages it delivered stay in the archive/,
+    );
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await dialog.getByRole("button", { name: "Remove source" }).click();
+    await expect(page).toHaveURL(`${server.origin}/sources`);
+    await expect(
+      page.getByRole("heading", { name: "No sources yet" }),
+    ).toBeVisible();
+    await expectTurnedAway(server);
+
+    await openMessages(page);
+    const history = await openHistory(page, rowLink(page).first());
+    await expect(
+      history.getByRole("list").getByRole("listitem").first(),
+    ).toContainText("Main office");
   });
 });
 

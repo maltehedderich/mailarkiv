@@ -127,7 +127,11 @@ export {
 
 export {
   addSmtpSource,
+  editSmtpSource,
   readSmtpSource,
+  removeSmtpSource,
+  replaceSmtpAddress,
   type SmtpSourceDetail,
   type SmtpSourceField,
+  type SmtpSourceInput,
 } from "./api/smtp-sources.js";

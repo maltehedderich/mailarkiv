@@ -90,11 +90,9 @@ func (i *Intake) Add(ctx context.Context, in SourceInput) (SourceDetails, error)
 			JournalReports: in.JournalReports,
 			CreatedAt:      time.UnixMilli(i.deps.Now().UnixMilli()).UTC(),
 		},
-		// 26 characters with at least 128 bits of randomness. Mail servers
-		// may change the letter case of an address, so it has only one.
-		Address: strings.ToLower(rand.Text()),
+		Address: newAddress(),
 	}
-	err := sqlitedb.InTx(ctx, i.deps.DB.Writer, func(tx *sql.Tx) error {
+	err := i.change(ctx, func(tx *sql.Tx) error {
 		inserted, err := tx.ExecContext(ctx, "INSERT INTO smtp_source (name, address_key, created_at) VALUES (?, ?, ?)",
 			source.Name, source.Address, source.CreatedAt.UnixMilli())
 		if err != nil {
@@ -103,23 +101,21 @@ func (i *Intake) Add(ctx context.Context, in SourceInput) (SourceDetails, error)
 		if source.ID, err = inserted.LastInsertId(); err != nil {
 			return err
 		}
-		for _, network := range networks {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO smtp_source_network (source_id, network) VALUES (?, ?)",
-				source.ID, network.String()); err != nil {
-				return err
-			}
+		if err := insertNetworks(ctx, tx, source.ID, networks); err != nil {
+			return err
 		}
 		return i.deps.Archive.SetSMTPJournalSource(ctx, tx, source.ID, source.JournalReports)
 	})
 	if err != nil {
 		return SourceDetails{}, fmt.Errorf("save the SMTP source: %w", err)
 	}
-
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.active = append(i.active, activeSource{id: source.ID, address: source.Address, networks: networks})
 	return source, nil
 }
+
+// newAddress makes up the part of a source's address before the @: 26
+// characters with at least 128 bits of randomness. Mail servers may change
+// the letter case of an address, so it has only one.
+func newAddress() string { return strings.ToLower(rand.Text()) }
 
 // Sources returns every source that wasn't removed, by name, then ID, without
 // the addresses.

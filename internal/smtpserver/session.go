@@ -35,8 +35,8 @@ type envelope struct {
 	recipients []string
 }
 
-func newSession(server *Server, conn net.Conn) *session {
-	return &session{server: server, conn: conn, reader: bufio.NewReaderSize(conn, maxLine), from: remoteAddr(conn)}
+func newSession(server *Server, conn net.Conn, from netip.Addr) *session {
+	return &session{server: server, conn: conn, reader: bufio.NewReaderSize(conn, maxLine), from: from}
 }
 
 // serve talks to the sender until one side ends the connection. The caller
@@ -143,7 +143,7 @@ func (s *session) encrypt() bool {
 	if err := conn.Handshake(); err != nil {
 		return false
 	}
-	encrypted := newSession(s.server, conn)
+	encrypted := newSession(s.server, conn, s.from)
 	encrypted.encrypted = true
 	*s = *encrypted
 	return true
@@ -151,6 +151,7 @@ func (s *session) encrypt() bool {
 
 func (s *session) startMail(argument string) reply {
 	if !s.encrypted {
+		s.server.backend.Refused(NoEncryption)
 		return replyNoEncryption
 	}
 	if !s.greeted || s.mail != nil {
@@ -199,10 +200,14 @@ func (s *session) receive() bool {
 	if _, err := io.Copy(io.Discard, body); err != nil {
 		return false
 	}
-	if outcome != Stored {
+	switch outcome {
+	case Stored:
+		return s.reply(replyArchived)
+	case NotAccepted:
+		return s.reply(replyNotAccepted)
+	default:
 		return s.reply(replyNotStored)
 	}
-	return s.reply(replyArchived)
 }
 
 // path returns what stands between < and > after prefix, such as FROM:. It

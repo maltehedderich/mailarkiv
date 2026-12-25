@@ -75,6 +75,8 @@ func requestBody(t *testing.T, r route, messageID int64, addr string) io.Reader 
 		return strings.NewReader(`{"name":"Changed directly","folders":["INBOX","Sent directly"]}`)
 	case "POST /api/sources/smtp":
 		return strings.NewReader(smtpSourceBody)
+	case "PATCH /api/sources/smtp/{id}":
+		return strings.NewReader(`{"name":"Changed directly","networks":["192.0.2.99"],"journal_reports":true}`)
 	case "POST /api/sources/{id}/check":
 		return strings.NewReader(`{}`)
 	case "POST /api/exports":

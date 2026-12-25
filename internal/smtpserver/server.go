@@ -19,15 +19,31 @@ import (
 
 // Backend decides about deliveries. Several connections call it at once.
 type Backend interface {
+	// Allows reports whether mail from an address may reach any recipient.
+	// The server closes a connection from any other address before it reads
+	// a command.
+	Allows(from netip.Addr) bool
 	// Accepts reports whether a recipient may receive mail from an address.
 	// recipient is the part of its address before the last @, without quotes
-	// and in the sender's letter case.
+	// and in the sender's letter case. The sender isn't told why one isn't
+	// accepted, so the backend records it.
 	Accepts(recipient string, from netip.Addr) bool
 	// Store stores one message for every recipient of the delivery. Stored
 	// promises that the message survives a power loss, because the sender
 	// deletes its copy.
 	Store(Delivery) Outcome
+	// Refused is told of each delivery from an allowed address that the
+	// server refused without asking.
+	Refused(Refusal)
 }
+
+// Refusal is why the server itself refused a delivery.
+type Refusal struct{ name string }
+
+// NoEncryption is a delivery without STARTTLS.
+var NoEncryption = Refusal{"no_encryption"}
+
+func (r Refusal) String() string { return r.name }
 
 // Delivery is one message on its way in.
 type Delivery struct {
@@ -49,8 +65,11 @@ type Delivery struct {
 type Outcome struct{ name string }
 
 var (
-	Stored    = Outcome{"stored"}
-	NotStored = Outcome{"not_stored"}
+	Stored = Outcome{"stored"}
+	// NotAccepted means a recipient stopped accepting mail from the sender's
+	// address after the server had asked.
+	NotAccepted = Outcome{"not_accepted"}
+	NotStored   = Outcome{"not_stored"}
 )
 
 type Config struct {
@@ -149,6 +168,10 @@ func (s *Server) listen(listener net.Listener) bool {
 	return !s.stopped
 }
 
+// turnAwayTime is how long a connection that no recipient takes mail from may
+// need to receive the reply.
+const turnAwayTime = 5 * time.Second
+
 // start serves conn on its own goroutine. Under the lock, so Stop either sees
 // the connection or keeps it from starting.
 func (s *Server) start(conn net.Conn) {
@@ -161,8 +184,23 @@ func (s *Server) start(conn net.Conn) {
 	s.conns[conn] = struct{}{}
 	s.sessions.Go(func() {
 		defer s.finish(conn)
-		newSession(s, conn).serve()
+		from := remoteAddr(conn)
+		if !s.backend.Allows(from) {
+			turnAway(conn)
+			return
+		}
+		newSession(s, conn, from).serve()
 	})
+}
+
+// turnAway answers a stranger without reading anything from it. Nothing logs
+// this, because scanners try every open mail port on the internet.
+func turnAway(conn net.Conn) {
+	if err := conn.SetWriteDeadline(time.Now().Add(turnAwayTime)); err != nil {
+		return
+	}
+	// A failed write means the stranger left.
+	_, _ = io.WriteString(conn, string(replyTurnedAway)+"\r\n")
 }
 
 func (s *Server) finish(conn net.Conn) {

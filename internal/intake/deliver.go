@@ -3,6 +3,8 @@ package intake
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
+	"io"
 	"net/netip"
 	"slices"
 	"strings"
@@ -11,16 +13,30 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/smtpserver"
 )
 
-// Accepts reports whether recipient is the address of a source that allows
-// from.
-func (i *Intake) Accepts(recipient string, from netip.Addr) bool {
-	_, ok := i.receiver(recipient, from)
-	return ok
+// Allows reports whether any source accepts deliveries from an address.
+func (i *Intake) Allows(from netip.Addr) bool {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return slices.ContainsFunc(i.active, func(source activeSource) bool { return source.allows(from) })
 }
 
-// receiver returns the ID of the source with the address recipient, when that
-// source allows from.
-func (i *Intake) receiver(recipient string, from netip.Addr) (int64, bool) {
+// Accepts reports whether recipient is the address of a source that allows
+// from, and records the refusal when it isn't.
+func (i *Intake) Accepts(recipient string, from netip.Addr) bool {
+	_, refused := i.receiver(recipient, from)
+	if refused != nil {
+		i.recordRefusal(*refused)
+	}
+	return refused == nil
+}
+
+func (s activeSource) allows(from netip.Addr) bool {
+	return slices.ContainsFunc(s.networks, func(network netip.Prefix) bool { return network.Contains(from) })
+}
+
+// receiver returns the ID of the source with the address recipient, or why it
+// can't receive from from.
+func (i *Intake) receiver(recipient string, from netip.Addr) (int64, *refusal) {
 	address := []byte(strings.ToLower(recipient))
 	i.mu.RLock()
 	defer i.mu.RUnlock()
@@ -33,26 +49,56 @@ func (i *Intake) receiver(recipient string, from netip.Addr) (int64, bool) {
 		}
 	}
 	if found < 0 {
-		return 0, false
+		return 0, &refusal{reason: unknownAddress}
 	}
 	source := i.active[found]
-	allowed := slices.ContainsFunc(source.networks, func(network netip.Prefix) bool { return network.Contains(from) })
-	return source.id, allowed
+	if !source.allows(from) {
+		return 0, &refusal{reason: networkNotAllowed, sourceID: &source.id}
+	}
+	return source.id, nil
+}
+
+// receivers returns the source of every recipient, each once, or why one of
+// them can't receive the delivery.
+func (i *Intake) receivers(delivery smtpserver.Delivery) ([]int64, *refusal) {
+	var sourceIDs []int64
+	for _, recipient := range delivery.Recipients {
+		id, refused := i.receiver(recipient, delivery.From)
+		if refused != nil {
+			return nil, refused
+		}
+		if !slices.Contains(sourceIDs, id) {
+			sourceIDs = append(sourceIDs, id)
+		}
+	}
+	return sourceIDs, nil
 }
 
 // Store archives one delivery for the source of every recipient. Only an
 // original that is on disk with its history counts as stored, because the
 // mail server deletes its copy then.
+//
+// A transfer can take long enough for a source to change meanwhile. So the
+// sources are asked again once the last byte has arrived, and can't change
+// from then until the message is stored. Otherwise a message to an address
+// could still arrive after its replacement was confirmed.
 func (i *Intake) Store(delivery smtpserver.Delivery) smtpserver.Outcome {
-	var sourceIDs []int64
-	for _, recipient := range delivery.Recipients {
-		if id, ok := i.receiver(recipient, delivery.From); ok && !slices.Contains(sourceIDs, id) {
-			sourceIDs = append(sourceIDs, id)
+	sourceIDs, refused := i.receivers(delivery)
+	if refused != nil {
+		i.recordRefusal(*refused)
+		return smtpserver.NotAccepted
+	}
+	body := &recheckedBody{body: delivery.Body, recheck: func() bool {
+		i.changes.RLock()
+		_, refused = i.receivers(delivery)
+		return refused == nil
+	}}
+	defer func() {
+		if body.ended {
+			i.changes.RUnlock()
 		}
-	}
-	if len(sourceIDs) == 0 {
-		return smtpserver.NotStored
-	}
+	}()
+
 	meta := archive.DeliveredMeta{SourceIDs: sourceIDs}
 	if delivery.Sender != "" {
 		sender := strings.ToValidUTF8(delivery.Sender, "\uFFFD")
@@ -60,7 +106,11 @@ func (i *Intake) Store(delivery smtpserver.Delivery) smtpserver.Outcome {
 	}
 	// A message whose last byte arrived is stored also when the connection
 	// ends, so no context of the connection applies.
-	result, err := i.deps.Archive.StoreDelivered(context.Background(), delivery.Body, meta)
+	result, err := i.deps.Archive.StoreDelivered(context.Background(), body, meta)
+	if refused != nil {
+		i.recordRefusal(*refused)
+		return smtpserver.NotAccepted
+	}
 	if err != nil {
 		i.deps.Logger.Error("delivery not stored", "error", err.Error())
 		return smtpserver.NotStored
@@ -69,4 +119,32 @@ func (i *Intake) Store(delivery smtpserver.Delivery) smtpserver.Outcome {
 		return smtpserver.NotStored
 	}
 	return smtpserver.Stored
+}
+
+// errNotAccepted ends a message that its recipients no longer accept, so the
+// archive drops it like one that broke off.
+var errNotAccepted = errors.New("a recipient no longer accepts the message")
+
+// recheckedBody is a message that ends with io.EOF only when recheck agrees.
+type recheckedBody struct {
+	body io.Reader
+	// recheck runs once, when the last byte has arrived. The archive can read
+	// the end more than once.
+	recheck func() bool
+	ended   bool
+	end     error
+}
+
+func (b *recheckedBody) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	if !errors.Is(err, io.EOF) {
+		return n, err
+	}
+	if !b.ended {
+		b.ended, b.end = true, io.EOF
+		if !b.recheck() {
+			b.end = errNotAccepted
+		}
+	}
+	return n, b.end
 }

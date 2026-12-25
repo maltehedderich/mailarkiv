@@ -54,8 +54,9 @@ async function toggleJournalMailbox(page: Page, checked: boolean) {
  * the folder choice, a source, its edit form, its remove confirmation, and
  * the list with the source. Both forms are checked with Journal mailbox on.
  * Then the form for a mail server, plain and with field problems, its page
- * before and after a delivery, and the list with both kinds, while SMTP
- * intake is on and while it is off.
+ * before and after a delivery, its edit form, the confirmations to replace its
+ * address and to remove it, and the list with both kinds, while SMTP intake is
+ * on and while it is off.
  */
 async function visitSourceScreens(
   page: Page,
@@ -153,6 +154,27 @@ async function visitSourceScreens(
   await page.reload();
   await expect(page.getByText("1 message", { exact: true })).toBeVisible();
   await check("a mail server after a delivery");
+
+  await page.getByRole("link", { name: "Edit" }).click();
+  const editing = page.getByRole("dialog", { name: "Edit mail server" });
+  await expect(editing).toBeVisible();
+  await check("the edit form for a mail server");
+  await editing.getByRole("button", { name: "Cancel" }).click();
+  await expect(editing).toBeHidden();
+
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  const removing = page.getByRole("dialog", { name: /^Remove Postfix/ });
+  await expect(removing).toBeVisible();
+  await check("the remove confirmation for a mail server");
+  await removing.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: "Replace address" }).click();
+  const replacing = page.getByRole("dialog", { name: /^Replace the address/ });
+  await expect(replacing).toBeVisible();
+  await check("the replace confirmation");
+  await replacing.getByRole("button", { name: "Replace address" }).click();
+  await expect(page.getByText(/^Address replaced\./)).toBeVisible();
+  await check("a mail server after its address was replaced");
 
   await page.goto(`${server.origin}/sources`);
   const sources = page.getByRole("list", { name: "Sources" });

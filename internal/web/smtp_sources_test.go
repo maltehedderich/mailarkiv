@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -37,16 +38,10 @@ func (h *harness) addSMTPSource(t *testing.T, session func(*http.Request), body 
 	return source
 }
 
-// removeSMTPSource removes a source as the catalog holds it.
 func (h *harness) removeSMTPSource(t *testing.T, id int64) {
 	t.Helper()
-	for _, statement := range []string{
-		"UPDATE smtp_source SET removed_at = 1, address_key = NULL WHERE id = ?",
-		"DELETE FROM smtp_source_network WHERE source_id = ?",
-	} {
-		if _, err := h.db.Writer.Exec(statement, id); err != nil {
-			t.Fatal(err)
-		}
+	if err := h.intake.Remove(context.Background(), id); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -159,8 +154,113 @@ func TestAddSMTPSourceInputRules(t *testing.T) {
 	assertJSONResponse(t, response, body, http.StatusOK, `{"collection":"no_key","intake":"listening","sources":[]}`)
 }
 
-// Contract: without an SMTP listen address no source can be added, and the
-// ones there are stay readable.
+// Contract: PATCH /api/sources/smtp/{id} changes the fields it gets and
+// answers the source with its address. A broken rule changes nothing.
+func TestEditSMTPSource(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	source := h.addSMTPSource(t, session, smtpSourceBody)
+	path := "/api/sources/smtp/" + strconv.FormatInt(source.ID, 10)
+	const before = `["192.0.2.10/32","2001:db8::/64"]`
+	const after = `["198.51.100.0/24","192.0.2.1/32"]`
+
+	// Each step starts from what the one before it left.
+	for _, tt := range []struct {
+		name, body     string
+		sourceName     string
+		networks       string
+		journalReports bool
+	}{
+		{"nothing", `{}`, "Office Postfix", before, false},
+		{"the name", `{"name":" Büro \u200b"}`, "Büro", before, false},
+		{"the networks", `{"networks":["198.51.100.9/24","::ffff:192.0.2.1"]}`, "Büro", after, false},
+		{"journal reports on", `{"journal_reports":true}`, "Büro", after, true},
+		{"the name again", `{"name":"Exchange"}`, "Exchange", after, true},
+		{"journal reports off", `{"journal_reports":false}`, "Exchange", after, false},
+		{"everything", `{"name":"Office Postfix","networks":["192.0.2.10","2001:db8::/64"],"journal_reports":true}`,
+			"Office Postfix", before, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := withAddress(smtpEntryJSON(source.ID, tt.sourceName, tt.networks, tt.journalReports, 0, "null"), source.Address)
+			response, body := h.send(t, http.MethodPatch, path, strings.NewReader(tt.body), session)
+			assertJSONResponse(t, response, body, http.StatusOK, want)
+			response, body = h.do(t, http.MethodGet, path, session)
+			assertJSONResponse(t, response, body, http.StatusOK, want)
+		})
+	}
+
+	unchanged := withAddress(smtpEntryJSON(source.ID, "Office Postfix", before, true, 0, "null"), source.Address)
+	for _, tt := range []struct{ name, body, fields string }{
+		{"an empty name", `{"name":" ","journal_reports":false}`, `["name"]`},
+		{"a null name", `{"name":null}`, `["name"]`},
+		{"an empty list of networks", `{"name":"Changed","networks":[]}`, `["networks"]`},
+		{"null networks", `{"networks":null}`, `["networks"]`},
+		{"every address", `{"networks":["::/0"]}`, `["networks"]`},
+		{"name and networks", `{"name":7,"networks":"192.0.2.1"}`, `["name","networks"]`},
+		{"journal reports as text", `{"name":"Changed","journal_reports":"false"}`, `["journal_reports"]`},
+		{"null journal reports", `{"journal_reports":null}`, `["journal_reports"]`},
+		{"an address of the administrator's own", `{"address":"abcdefghijklmnopqrstuvwxyz"}`, `[]`},
+		{"no body", ``, `[]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			response, body := h.send(t, http.MethodPatch, path, strings.NewReader(tt.body), session)
+			assertJSONResponse(t, response, body, http.StatusBadRequest, `{"error":"invalid_fields","fields":`+tt.fields+`}`)
+			response, body = h.do(t, http.MethodGet, path, session)
+			assertJSONResponse(t, response, body, http.StatusOK, unchanged)
+		})
+	}
+}
+
+// Contract: replacing the address answers the source with its new one, and
+// removing answers 204. After that, every route of the source answers 404.
+func TestReplaceAddressAndRemoveSMTPSource(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	source := h.addSMTPSource(t, session, `{"name":"Postfix","networks":["192.0.2.1"],"journal_reports":true}`)
+	kept := h.addSMTPSource(t, session, `{"name":"Kept","networks":["192.0.2.1"]}`)
+	h.deliver(t, mail("one"), "", source)
+	path := "/api/sources/smtp/" + strconv.FormatInt(source.ID, 10)
+
+	response, body := h.do(t, http.MethodPost, path+"/replace-address", session)
+	var replaced smtpSource
+	if err := json.Unmarshal([]byte(body), &replaced); err != nil {
+		t.Fatalf("%q isn't JSON: %v", body, err)
+	}
+	if replaced.Address == source.Address || !regexp.MustCompile(`^[a-z2-7]{26}$`).MatchString(replaced.Address) {
+		t.Errorf("the address changed from %q to %q, want another one", source.Address, replaced.Address)
+	}
+	want := withAddress(smtpEntryJSON(source.ID, "Postfix", `["192.0.2.1/32"]`, true, 1, quote(testTime)), replaced.Address)
+	assertJSONResponse(t, response, body, http.StatusOK, want)
+	response, body = h.do(t, http.MethodGet, path, session)
+	assertJSONResponse(t, response, body, http.StatusOK, want)
+
+	response, body = h.do(t, http.MethodDelete, path, session)
+	if response.StatusCode != http.StatusNoContent || body != "" {
+		t.Errorf("DELETE %s = %d %q, want 204 and no body", path, response.StatusCode, body)
+	}
+	for _, id := range []string{strconv.FormatInt(source.ID, 10), "999", "abc", "0"} {
+		path := "/api/sources/smtp/" + id
+		for _, request := range []struct{ method, path, body string }{
+			{http.MethodGet, path, ""},
+			{http.MethodPatch, path, smtpSourceBody},
+			{http.MethodPost, path + "/replace-address", ""},
+			{http.MethodDelete, path, ""},
+		} {
+			response, body := h.send(t, request.method, request.path, strings.NewReader(request.body), session)
+			assertJSONResponse(t, response, body, http.StatusNotFound, `{"error":"not_found"}`)
+		}
+	}
+	response, body = h.do(t, http.MethodGet, "/api/sources", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"collection":"no_key","intake":"listening","sources":[`+
+		smtpEntryJSON(kept.ID, "Kept", `["192.0.2.1/32"]`, false, 0, "null")+`]}`)
+}
+
+// Contract: without an SMTP listen address no source can be added. The ones
+// there are stay readable, and can still be changed and removed.
 func TestSMTPSourcesWhileOff(t *testing.T) {
 	t.Parallel()
 	h := newHarnessWith(t, routes(), harnessOptions{smtpOff: true})
@@ -183,6 +283,18 @@ func TestSMTPSourcesWhileOff(t *testing.T) {
 	assertJSONResponse(t, response, body, http.StatusOK, `{"collection":"no_key","intake":"off","sources":[`+entry+`]}`)
 	response, body = h.do(t, http.MethodGet, "/api/sources/smtp/4", session)
 	assertJSONResponse(t, response, body, http.StatusOK, withAddress(entry, address))
+
+	entry = smtpEntryJSON(4, "Office", `["192.0.2.1/32"]`, false, 0, "null")
+	response, body = h.send(t, http.MethodPatch, "/api/sources/smtp/4", strings.NewReader(`{"name":"Office"}`), session)
+	assertJSONResponse(t, response, body, http.StatusOK, withAddress(entry, address))
+	response, body = h.do(t, http.MethodPost, "/api/sources/smtp/4/replace-address", session)
+	if response.StatusCode != http.StatusOK || strings.Contains(body, address) {
+		t.Errorf("replacing the address = %d %s, want 200 with another address", response.StatusCode, body)
+	}
+	response, body = h.do(t, http.MethodDelete, "/api/sources/smtp/4", session)
+	if response.StatusCode != http.StatusNoContent {
+		t.Errorf("DELETE /api/sources/smtp/4 = %d %s, want 204", response.StatusCode, body)
+	}
 }
 
 // Contract: the list holds both kinds, sorted by name, then type, then ID.

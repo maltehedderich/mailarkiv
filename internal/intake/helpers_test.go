@@ -75,18 +75,29 @@ func (f *fixture) add(t *testing.T, name string, networks ...string) SourceDetai
 	return source
 }
 
-// remove removes a source as the catalog holds it. It takes effect for
-// deliveries at the next start.
 func (f *fixture) remove(t *testing.T, id int64) {
 	t.Helper()
-	for _, statement := range []string{
-		"UPDATE smtp_source SET removed_at = 1, address_key = NULL WHERE id = ?",
-		"DELETE FROM smtp_source_network WHERE source_id = ?",
-	} {
-		if _, err := f.db.Writer.Exec(statement, id); err != nil {
-			t.Fatal(err)
-		}
+	if err := f.intake.Remove(context.Background(), id); err != nil {
+		t.Fatal(err)
 	}
+}
+
+func (f *fixture) edit(t *testing.T, id int64, in EditInput) SourceDetails {
+	t.Helper()
+	source, err := f.intake.Edit(context.Background(), id, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
+
+func (f *fixture) replaceAddress(t *testing.T, id int64) SourceDetails {
+	t.Helper()
+	source, err := f.intake.ReplaceAddress(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return source
 }
 
 func (f *fixture) count(t *testing.T, query string) int {

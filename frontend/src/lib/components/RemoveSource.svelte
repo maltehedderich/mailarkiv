@@ -1,18 +1,30 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
+
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
 
-  import { removeSource } from "#lib/api.js";
+  import type { ApiResult } from "#lib/api.js";
   import { displayText } from "#lib/format/untrusted.js";
   import { signInPath } from "#lib/session.js";
 
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import UntrustedText from "./UntrustedText.svelte";
 
-  // Asks before removing a source, naming it. Cancel comes first and takes
-  // focus, so Enter alone removes nothing.
+  // Asks before removing a source of either kind, naming it. Cancel comes
+  // first and takes focus, so Enter alone removes nothing.
 
-  let { id, name }: { id: number; name: string } = $props();
+  let {
+    name,
+    remove,
+    children,
+  }: {
+    /** Untrusted. */
+    name: string;
+    remove: () => Promise<ApiResult<null>>;
+    /** What stops, and what stays. */
+    children: Snippet;
+  } = $props();
 
   let dialog: ConfirmDialog;
   let busy = $state(false);
@@ -23,11 +35,11 @@
     dialog.open();
   }
 
-  async function remove() {
+  async function confirm() {
     if (busy) return;
     busy = true;
     failed = false;
-    const result = await removeSource(String(id));
+    const result = await remove();
     switch (result.kind) {
       case "ok":
         dialog.clearOpener();
@@ -55,17 +67,13 @@
 >
   <!-- In full, so the question names exactly what it removes. -->
   {#snippet title()}Remove <UntrustedText value={name} full />?{/snippet}
-  <p>
-    Collection from this mailbox stops, and its stored password is deleted. The
-    messages it collected stay in the archive, and their history still names
-    this source.
-  </p>
+  {@render children()}
   {#snippet action()}
     <button
       class="button large primary"
       type="button"
       aria-disabled={busy ? "true" : undefined}
-      onclick={remove}
+      onclick={confirm}
     >
       {busy ? "Removing…" : "Remove source"}
     </button>

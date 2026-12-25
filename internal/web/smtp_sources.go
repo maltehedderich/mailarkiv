@@ -52,6 +52,61 @@ func readSMTPSource(s *server, w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, newSMTPSourceDetailJSON(source))
 }
 
+// editSMTPSource answers PATCH /api/sources/smtp/{id}. A field the request
+// leaves out stays.
+func editSMTPSource(s *server, w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	request, ok := decodeBody[smtpSourceRequest](w, r, maxSourceBody)
+	if !ok {
+		return
+	}
+	reports, ok := decodeJournalSetting(w, "journal_reports", request.JournalReports)
+	if !ok {
+		return
+	}
+	source, err := s.intake.Edit(r.Context(), id, intake.EditInput{
+		Name:           optional[string](request.Name),
+		Networks:       optional[[]string](request.Networks),
+		JournalReports: reports,
+	})
+	if err != nil {
+		s.writeSMTPSourceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newSMTPSourceDetailJSON(source))
+}
+
+// replaceSMTPAddress answers POST /api/sources/smtp/{id}/replace-address. It
+// takes no body.
+func replaceSMTPAddress(s *server, w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	source, err := s.intake.ReplaceAddress(r.Context(), id)
+	if err != nil {
+		s.writeSMTPSourceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newSMTPSourceDetailJSON(source))
+}
+
+// removeSMTPSource answers DELETE /api/sources/smtp/{id}.
+func removeSMTPSource(s *server, w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.intake.Remove(r.Context(), id); err != nil {
+		s.writeSMTPSourceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *server) writeSMTPSourceError(w http.ResponseWriter, r *http.Request, err error) {
 	if invalid, ok := errors.AsType[*intake.InvalidFieldsError](err); ok {
 		writeInvalidFields(w, invalid.Fields)

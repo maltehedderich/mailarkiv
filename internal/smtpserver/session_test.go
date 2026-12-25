@@ -31,15 +31,28 @@ type message struct {
 // fakeBackend accepts recipients that begin with "known", and records what it
 // stores.
 type fakeBackend struct {
+	// stranger is set when no recipient takes mail from the sender's address.
+	stranger bool
+
 	mu sync.Mutex
 	// asked are the recipients Accepts was called with.
 	asked  []string
 	from   netip.Addr
 	stored []message
+	// refused are the refusals the server decided itself.
+	refused []Refusal
 	// cut counts messages whose body ended with an error.
 	cut int
 	// store, if set, runs instead of recording.
 	store func(Delivery) Outcome
+}
+
+func (b *fakeBackend) Allows(netip.Addr) bool { return !b.stranger }
+
+func (b *fakeBackend) Refused(refusal Refusal) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.refused = append(b.refused, refusal)
 }
 
 func (b *fakeBackend) Accepts(recipient string, from netip.Addr) bool {

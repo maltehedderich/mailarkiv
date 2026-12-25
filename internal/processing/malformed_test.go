@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
@@ -79,18 +81,15 @@ func (f *processingFixture) collectBytes(original []byte) int64 {
 	return stored.Message.ID
 }
 
-// deliverBytes stores original as a mail server marked as sending journal
-// reports delivered it.
-func (f *processingFixture) deliverBytes(original []byte) int64 {
+// deliverBytes stores original as SMTP source 1 delivered it. journalReports
+// is whether the source is marked as sending journal reports.
+func (f *processingFixture) deliverBytes(original []byte, journalReports bool) int64 {
 	f.t.Helper()
-	for _, statement := range []string{
-		"INSERT OR IGNORE INTO smtp_source (id, name, address_key, created_at) VALUES (1, 'Exchange', 'key', 0)",
-		"INSERT OR IGNORE INTO smtp_journal_source (smtp_source_id) VALUES (1)",
-	} {
-		if _, err := f.db.Writer.Exec(statement); err != nil {
-			f.t.Fatal(err)
-		}
+	if _, err := f.db.Writer.Exec(
+		"INSERT OR IGNORE INTO smtp_source (id, name, address_key, created_at) VALUES (1, 'Exchange', 'key', 0)"); err != nil {
+		f.t.Fatal(err)
 	}
+	f.markSMTPSource(journalReports)
 	result, err := f.archive.StoreDelivered(context.Background(), bytes.NewReader(original), archive.DeliveredMeta{SourceIDs: []int64{1}})
 	if err != nil {
 		f.t.Fatal(err)
@@ -100,6 +99,19 @@ func (f *processingFixture) deliverBytes(original []byte) int64 {
 		f.t.Fatalf("the delivery gave %#v, want Stored", result)
 	}
 	return stored.Message.ID
+}
+
+// markSMTPSource marks SMTP source 1 as sending journal reports, or unmarks
+// it.
+func (f *processingFixture) markSMTPSource(journalReports bool) {
+	f.t.Helper()
+	ctx := context.Background()
+	err := sqlitedb.InTx(ctx, f.db.Writer, func(tx *sql.Tx) error {
+		return f.archive.SetSMTPJournalSource(ctx, tx, 1, journalReports)
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // archiveDigest hashes every stored original with its path, and every

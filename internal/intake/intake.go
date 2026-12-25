@@ -35,6 +35,11 @@ type Intake struct {
 	// certificate is nil when the intake isn't listening.
 	certificate *tls.Certificate
 
+	// changes is held for writing while a source changes, and for reading from
+	// the last check of a delivery's recipients until the message is stored.
+	// It is taken before mu.
+	changes sync.RWMutex
+
 	mu     sync.RWMutex
 	active []activeSource
 }
@@ -50,24 +55,9 @@ type activeSource struct {
 func Open(ctx context.Context, deps Deps) (*Intake, error) {
 	i := &Intake{deps: deps}
 	err := sqlitedb.InTx(ctx, deps.DB.Reader, func(tx *sql.Tx) error {
-		networks, err := loadNetworks(ctx, tx, "", nil)
-		if err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, "SELECT id, address_key FROM smtp_source WHERE removed_at IS NULL ORDER BY id")
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var source activeSource
-			if err := rows.Scan(&source.id, &source.address); err != nil {
-				return err
-			}
-			source.networks = networks[source.id]
-			i.active = append(i.active, source)
-		}
-		return rows.Err()
+		var err error
+		i.active, err = loadActive(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("load the SMTP sources: %w", err)
@@ -78,6 +68,28 @@ func Open(ctx context.Context, deps Deps) (*Intake, error) {
 		}
 	}
 	return i, nil
+}
+
+func loadActive(ctx context.Context, tx *sql.Tx) ([]activeSource, error) {
+	networks, err := loadNetworks(ctx, tx, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id, address_key FROM smtp_source WHERE removed_at IS NULL ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var active []activeSource
+	for rows.Next() {
+		var source activeSource
+		if err := rows.Scan(&source.id, &source.address); err != nil {
+			return nil, err
+		}
+		source.networks = networks[source.id]
+		active = append(active, source)
+	}
+	return active, rows.Err()
 }
 
 // Listening reports whether serve has an SMTP listen address, without which

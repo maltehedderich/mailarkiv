@@ -6,6 +6,7 @@
 
   import {
     pauseSource,
+    removeSource,
     resumeSource,
     syncSource,
     type SourceState as State,
@@ -130,7 +131,17 @@
     <button class="button" type="button" onclick={() => removal?.open()}>
       Remove
     </button>
-    <RemoveSource bind:this={removal} id={source.id} name={source.name} />
+    <RemoveSource
+      bind:this={removal}
+      name={source.name}
+      remove={() => removeSource(String(source.id))}
+    >
+      <p>
+        Collection from this mailbox stops, and its stored password is deleted.
+        The messages it collected stay in the archive, and their history still
+        names this source.
+      </p>
+    </RemoveSource>
   {/if}
 {/snippet}
 

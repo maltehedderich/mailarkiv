@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 
-import { addSmtpSource, readSmtpSource } from "./smtp-sources";
+import {
+  addSmtpSource,
+  editSmtpSource,
+  readSmtpSource,
+  removeSmtpSource,
+  replaceSmtpAddress,
+} from "./smtp-sources";
 import { answer, failing, networkError, timeout } from "./testing";
 
 const ADDRESS = "k7q2mnopqrstuvwxyzabcdef23";
@@ -151,5 +157,105 @@ describe("readSmtpSource", () => {
   test("reads an ended session", async () => {
     const { fetch } = answer(401, { error: "no_session" });
     expect(await readSmtpSource("3", fetch)).toEqual({ kind: "session_ended" });
+  });
+});
+
+describe("editSmtpSource", () => {
+  test.each([
+    [{ name: "Office" }, { name: "Office" }],
+    [{ networks: ["192.0.2.1"] }, { networks: ["192.0.2.1"] }],
+    [{ journalReports: false }, { journal_reports: false }],
+    [
+      NEW,
+      {
+        name: "Office Postfix",
+        networks: ["192.0.2.10", "2001:db8::/64"],
+        journal_reports: true,
+      },
+    ],
+    [{}, {}],
+  ])("sends only the given fields of %j", async (change, body) => {
+    const { fetch, calls } = answer(200, POSTFIX);
+    expect(await editSmtpSource("3", change, fetch)).toEqual({
+      kind: "ok",
+      value: POSTFIX_PARSED,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/sources/smtp/3");
+    expect(calls[0].init?.method).toBe("PATCH");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual(body);
+  });
+
+  test.each([
+    [
+      "refused fields",
+      400,
+      { error: "invalid_fields", fields: ["networks"] },
+      { kind: "invalid_fields", fields: ["networks"] },
+    ],
+    ["an ended session", 401, { error: "x" }, { kind: "session_ended" }],
+    ["a removed source", 404, { error: "not_found" }, { kind: "unavailable" }],
+    // An edit works while intake is off.
+    [
+      "a refusal that editing can't meet",
+      409,
+      { error: "intake_off" },
+      { kind: "unavailable" },
+    ],
+    [
+      "a source with another success status",
+      201,
+      POSTFIX,
+      { kind: "unavailable" },
+    ],
+  ])("reads %s", async (_name, status, body, want) => {
+    const { fetch } = answer(status, body);
+    expect(await editSmtpSource("3", { name: "Office" }, fetch)).toEqual(want);
+  });
+});
+
+describe("replaceSmtpAddress", () => {
+  test("posts without a body and reads the new address", async () => {
+    const address = "abcdefghijklmnopqrstuvwx23";
+    const { fetch, calls } = answer(200, { ...POSTFIX, address });
+    expect(await replaceSmtpAddress("3", fetch)).toEqual({
+      kind: "ok",
+      value: { ...POSTFIX_PARSED, address },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/sources/smtp/3/replace-address");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(calls[0].init?.body).toBeUndefined();
+  });
+
+  test.each([
+    ["an ended session", 401, { error: "x" }, { kind: "session_ended" }],
+    ["a removed source", 404, { error: "not_found" }, { kind: "unavailable" }],
+    ["a server error", 500, { error: "internal" }, { kind: "unavailable" }],
+  ])("reads %s", async (_name, status, body, want) => {
+    const { fetch } = answer(status, body);
+    expect(await replaceSmtpAddress("3", fetch)).toEqual(want);
+  });
+});
+
+describe("removeSmtpSource", () => {
+  test("reads the empty answer as done", async () => {
+    const { fetch, calls } = answer(204, undefined);
+    expect(await removeSmtpSource("3", fetch)).toEqual({
+      kind: "ok",
+      value: null,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/sources/smtp/3");
+    expect(calls[0].init?.method).toBe("DELETE");
+  });
+
+  test.each([
+    ["an ended session", 401, { error: "x" }, { kind: "session_ended" }],
+    ["a removed source", 404, { error: "not_found" }, { kind: "unavailable" }],
+    ["another success status", 200, POSTFIX, { kind: "unavailable" }],
+  ])("reads %s", async (_name, status, body, want) => {
+    const { fetch } = answer(status, body);
+    expect(await removeSmtpSource("3", fetch)).toEqual(want);
   });
 });

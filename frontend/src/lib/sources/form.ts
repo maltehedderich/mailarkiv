@@ -3,6 +3,7 @@ import type {
   Security,
   ServerFolder,
   SmtpSourceField,
+  SmtpSourceInput,
   SourceChange,
   SourceField,
   SyncFailure,
@@ -164,6 +165,25 @@ export const SMTP_FIELD_PROBLEMS: Record<SmtpSourceField, string> = {
  */
 export function splitNetworks(text: string): string[] {
   return text.split(/[\s,]+/).filter((entry) => entry !== "");
+}
+
+/**
+ * What an edit of a mail server sends: only the fields that differ. An edit of
+ * one then can't undo a change made to another since the form opened.
+ */
+export function mailServerChange(
+  before: SmtpSourceInput,
+  now: SmtpSourceInput,
+): Partial<SmtpSourceInput> {
+  const change: Partial<SmtpSourceInput> = {};
+  if (now.name !== before.name) change.name = now.name;
+  if (now.networks.join("\n") !== before.networks.join("\n")) {
+    change.networks = now.networks;
+  }
+  if (now.journalReports !== before.journalReports) {
+    change.journalReports = now.journalReports;
+  }
+  return change;
 }
 
 /**

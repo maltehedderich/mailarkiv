@@ -75,10 +75,40 @@ func TestAccepts(t *testing.T) {
 				t.Errorf("%s, %s: Accepts = %t, want %t", intake.name, tt.name, got, tt.want)
 			}
 		}
+		if intake.Accepts(removed.Address, allowedAddress) {
+			t.Errorf("%s: a removed source accepts a delivery", intake.name)
+		}
 	}
-	if f.reopen(t, true).Accepts(removed.Address, allowedAddress) {
-		t.Error("a removed source accepts a delivery")
+}
+
+// Only an address that some source allows may talk to the server at all.
+func TestAllows(t *testing.T) {
+	f := newFixture(t)
+	if f.intake.Allows(allowedAddress) {
+		t.Error("without a source, an address is allowed")
 	}
+	f.add(t, "Postfix", "192.0.2.0/24")
+	exchange := f.add(t, "Exchange", "198.51.100.7", "2001:db8::/64")
+	assert := func(name string, intake *Intake, want map[string]bool) {
+		t.Helper()
+		for address, allowed := range want {
+			if got := intake.Allows(netip.MustParseAddr(address)); got != allowed {
+				t.Errorf("%s: Allows(%s) = %t, want %t", name, address, got, allowed)
+			}
+		}
+	}
+	both := map[string]bool{
+		"192.0.2.200": true, "198.51.100.7": true, "2001:db8::9": true,
+		"192.0.3.1": false, "198.51.100.8": false, "2001:db8:0:1::1": false,
+	}
+	assert("two sources", f.intake, both)
+	assert("after a restart", f.reopen(t, true), both)
+
+	f.edit(t, exchange.ID, EditInput{Networks: &[]string{"203.0.113.0/24"}})
+	assert("after a change of networks", f.intake,
+		map[string]bool{"192.0.2.200": true, "203.0.113.9": true, "198.51.100.7": false, "2001:db8::9": false})
+	f.remove(t, exchange.ID)
+	assert("after a removal", f.intake, map[string]bool{"192.0.2.200": true, "203.0.113.9": false})
 }
 
 func TestStore(t *testing.T) {
@@ -104,9 +134,11 @@ func TestStore(t *testing.T) {
 		t.Errorf("the message has %d entries, want 2", n)
 	}
 
-	// The session asked before, but nothing may be stored without a source.
-	if outcome := f.store("no source", elsewhere); outcome != smtpserver.NotStored {
-		t.Errorf("a delivery from a network that isn't allowed ended as %v, want not stored", outcome)
+	// The session asked before, but the sources may have changed since. The
+	// one reply covers every recipient, so one that isn't accepted refuses the
+	// message for all.
+	if outcome := f.store("not for both", postfix, elsewhere); outcome != smtpserver.NotAccepted {
+		t.Errorf("a delivery from a network that isn't allowed ended as %v, want not accepted", outcome)
 	}
 	if n := f.count(t, "SELECT COUNT(*) FROM message"); n != 1 {
 		t.Errorf("%d messages, want 1", n)

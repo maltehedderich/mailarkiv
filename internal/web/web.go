@@ -96,6 +96,9 @@ func routes() []route {
 		{method: http.MethodDelete, path: "/api/sources/{id}", access: signedIn, handler: removeSource},
 		{method: http.MethodPost, path: "/api/sources/smtp", access: signedIn, handler: addSMTPSource},
 		{method: http.MethodGet, path: "/api/sources/smtp/{id}", access: signedIn, handler: readSMTPSource},
+		{method: http.MethodPatch, path: "/api/sources/smtp/{id}", access: signedIn, handler: editSMTPSource},
+		{method: http.MethodPost, path: "/api/sources/smtp/{id}/replace-address", access: signedIn, handler: replaceSMTPAddress},
+		{method: http.MethodDelete, path: "/api/sources/smtp/{id}", access: signedIn, handler: removeSMTPSource},
 		{path: "/", access: public, handler: serveStatic},
 	}
 }
