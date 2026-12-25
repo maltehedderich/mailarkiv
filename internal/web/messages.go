@@ -63,11 +63,11 @@ type importEntryJSON struct {
 }
 
 type collectionEntryJSON struct {
-	SourceType string          `json:"source_type"`
-	ObservedAt string          `json:"observed_at"`
-	Source     entrySourceJSON `json:"source"`
-	Folder     string          `json:"folder"`
-	ReceivedAt *string         `json:"received_at"`
+	SourceType string               `json:"source_type"`
+	ObservedAt string               `json:"observed_at"`
+	Source     collectionSourceJSON `json:"source"`
+	Folder     string               `json:"folder"`
+	ReceivedAt *string              `json:"received_at"`
 }
 
 type archiveImportEntryJSON struct {
@@ -91,7 +91,7 @@ type deliverySourceJSON struct {
 	Removed bool   `json:"removed"`
 }
 
-type entrySourceJSON struct {
+type collectionSourceJSON struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Host     string `json:"host"`
@@ -156,7 +156,7 @@ func (s *server) encodeEntries(ctx context.Context, entries []archive.Entry) ([]
 			encoded[i] = collectionEntryJSON{
 				SourceType: "imap_collection",
 				ObservedAt: formatTime(entry.ObservedAt),
-				Source: entrySourceJSON{
+				Source: collectionSourceJSON{
 					ID:       label.Source.ID,
 					Name:     label.Source.Name,
 					Host:     label.Source.Host,

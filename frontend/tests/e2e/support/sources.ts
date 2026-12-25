@@ -43,10 +43,10 @@ export function folderChoice(page: Page): Locator {
 }
 
 /**
- * Adds a source through the add drawer with the given folders checked, besides
+ * Adds a mailbox through the add drawer with the given folders checked, besides
  * INBOX, and returns once its page is open.
  */
-export async function addSource(
+export async function addMailbox(
   page: Page,
   server: TestServer,
   imap: ImapServer,

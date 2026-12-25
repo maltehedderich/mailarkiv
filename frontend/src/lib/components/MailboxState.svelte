@@ -1,12 +1,12 @@
 <script lang="ts">
-  import type { Source } from "#lib/api.js";
+  import type { ImapSource } from "#lib/api.js";
   import StateLine from "#lib/components/StateLine.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { stateTone } from "#lib/sources/describe.js";
   import { CATEGORY_WORDS, STATE_WORDS } from "#lib/sources/words.js";
 
-  // The state word, and what the state is shown with: the next sync, the
+  // A mailbox's state word, and what the state is shown with: the next sync, the
   // progress, the failure, or when it was paused.
 
   let {
@@ -14,7 +14,7 @@
     format = formatTime,
     aligned = false,
   }: {
-    source: Omit<Source, "folders">;
+    source: Omit<ImapSource, "folders">;
     /** Formats each time. The list drops today's date. */
     format?: (rfc3339: string) => string;
     /** Line the state up with the facts below it. */

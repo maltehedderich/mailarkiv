@@ -6,13 +6,13 @@
   import { goto, invalidate } from "$app/navigation";
   import { page } from "$app/state";
 
-  import type { SmtpSource, Source } from "#lib/api.js";
+  import type { ImapSource, SmtpSource } from "#lib/api.js";
   import AddMailServer from "#lib/components/AddMailServer.svelte";
-  import AddSource from "#lib/components/AddSource.svelte";
+  import AddMailbox from "#lib/components/AddMailbox.svelte";
   import DeliveryFacts from "#lib/components/DeliveryFacts.svelte";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
-  import SourceFacts from "#lib/components/SourceFacts.svelte";
-  import SourceState from "#lib/components/SourceState.svelte";
+  import MailboxFacts from "#lib/components/MailboxFacts.svelte";
+  import MailboxState from "#lib/components/MailboxState.svelte";
   import StateLine from "#lib/components/StateLine.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
@@ -144,7 +144,7 @@
   <h2 class="name"><a {href}><UntrustedText value={name} /></a></h2>
 {/snippet}
 
-{#snippet mailbox(source: Source)}
+{#snippet mailbox(source: ImapSource)}
   <div class="identity">
     {@render nameLink(source.name, `/sources/${source.id}`)}
     <!-- Port and security rarely matter while scanning, so they wait on the
@@ -170,8 +170,8 @@
     </p>
   </div>
   <div class="evidence">
-    <SourceState {source} {format} aligned />
-    <SourceFacts {source} {format} problems mailbox={false} />
+    <MailboxState {source} {format} aligned />
+    <MailboxFacts {source} {format} problems mailbox={false} />
   </div>
 {/snippet}
 
@@ -293,7 +293,7 @@
   </div>
 </main>
 
-<AddSource open={asked === "" && canCollect} onclose={() => closeAdd("")} />
+<AddMailbox open={asked === "" && canCollect} onclose={() => closeAdd("")} />
 <AddMailServer
   open={asked === "smtp" && canReceive}
   onclose={() => closeAdd("smtp")}

@@ -6,18 +6,18 @@
   import { page } from "$app/state";
 
   import {
-    addSource,
-    checkNewSource,
+    addImapSource,
+    checkNewImapSource,
     type Connection,
     type Security,
-    type SourceField,
+    type ImapSourceField,
   } from "#lib/api.js";
   import { signInPath } from "#lib/session.js";
   import { SECURITY_WORDS } from "#lib/sources/describe.js";
   import {
     chosenNames,
     DEFAULT_PORTS,
-    FIELD_PROBLEMS,
+    IMAP_FIELD_PROBLEMS,
     firstChoice,
     isValidName,
     NO_PASSWORD_MANAGER,
@@ -70,7 +70,7 @@
   let busy: "connect" | "save" | null = $state(null);
   let outcome: Outcome | null = $state(null);
   /** The fields the last attempt refused, each with a line under it. */
-  let refused: SourceField[] = $state([]);
+  let refused: ImapSourceField[] = $state([]);
 
   /** The name Connect filled in, replaced on a later Connect unless edited. */
   let suggestedName = "";
@@ -148,13 +148,13 @@
     },
   });
 
-  function problem(field: SourceField): string | null {
-    return refused.includes(field) ? FIELD_PROBLEMS[field] : null;
+  function problem(field: ImapSourceField): string | null {
+    return refused.includes(field) ? IMAP_FIELD_PROBLEMS[field] : null;
   }
 
   /** Marks the fields and moves focus to the first, so its line is heard. */
   async function refuse(
-    fields: SourceField[],
+    fields: ImapSourceField[],
     form: HTMLFormElement | undefined,
   ) {
     refused = fields;
@@ -192,7 +192,7 @@
     };
     const asked = opening;
     busy = "connect";
-    const result = await checkNewSource(details);
+    const result = await checkNewImapSource(details);
     if (asked !== opening) return;
     busy = null;
     switch (result.kind) {
@@ -240,7 +240,7 @@
 
     busy = "save";
     const asked = opening;
-    const result = await addSource({
+    const result = await addImapSource({
       ...connected,
       name,
       folders: chosen,

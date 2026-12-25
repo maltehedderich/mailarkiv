@@ -5,7 +5,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { EMAIL, PASSWORD, signIn } from "./app";
 import { startImap, type ImapServer } from "./imap";
 import { startServer, type TestServer } from "./server";
-import { addSource, MAILBOX } from "./sources";
+import { addMailbox, MAILBOX } from "./sources";
 
 // The malformed messages, collected from a test mailbox, so the one an import
 // refuses for not starting with a header arrives as mail from a server would.
@@ -73,7 +73,7 @@ export async function collectMalformedSet(
   set: MalformedSet,
 ): Promise<Locator> {
   await signIn(page, set.server);
-  await addSource(page, set.server, set.imap, { name: SOURCE });
+  await addMailbox(page, set.server, set.imap, { name: SOURCE });
   await page.goto(set.server.origin);
   const list = page.getByRole("list", { name: "Messages" });
   await expect(async () => {

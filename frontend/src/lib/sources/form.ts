@@ -1,11 +1,11 @@
 import type {
-  NewSourceResult,
+  NewImapSourceResult,
   Security,
   ServerFolder,
   SmtpSourceField,
   SmtpSourceInput,
-  SourceChange,
-  SourceField,
+  ImapSourceChange,
+  ImapSourceField,
   SyncFailure,
 } from "#lib/api.js";
 
@@ -137,12 +137,12 @@ export function chosenNames(options: FolderOption[]): string[] {
 export function journalMailboxChange(
   before: boolean,
   now: boolean,
-): Pick<SourceChange, "journalMailbox"> {
+): Pick<ImapSourceChange, "journalMailbox"> {
   return now === before ? {} : { journalMailbox: now };
 }
 
 /** The line under a field the server refused, from its input rules. */
-export const FIELD_PROBLEMS: Record<SourceField, string> = {
+export const IMAP_FIELD_PROBLEMS: Record<ImapSourceField, string> = {
   name: "Enter a name of 1 to 100 characters.",
   host: "Enter the server's name or address.",
   port: "Enter a port from 1 to 65535.",
@@ -154,7 +154,7 @@ export const FIELD_PROBLEMS: Record<SourceField, string> = {
 
 /** The line under a mail server's field that was refused. */
 export const SMTP_FIELD_PROBLEMS: Record<SmtpSourceField, string> = {
-  name: FIELD_PROBLEMS.name,
+  name: IMAP_FIELD_PROBLEMS.name,
   networks:
     "Enter 1 to 100 IP addresses or ranges, each only once. A range can't cover every address.",
 };
@@ -197,6 +197,6 @@ export function isValidName(name: string): boolean {
 
 /** What a form shows below its button after an attempt that didn't succeed. */
 export type FormOutcome = Exclude<
-  NewSourceResult<never>,
+  NewImapSourceResult<never>,
   { kind: "ok" | "session_ended" | "invalid_fields" }
 >;

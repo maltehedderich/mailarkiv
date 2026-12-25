@@ -1,23 +1,25 @@
 import { describe, expect, test } from "vitest";
 
 import {
-  addSource,
-  checkNewSource,
-  checkSource,
-  editSource,
+  addImapSource,
+  checkNewImapSource,
+  checkImapSource,
+  editImapSource,
   listSources,
-  pauseSource,
-  readSource,
-  removeSource,
-  resumeSource,
+  pauseImapSource,
+  readImapSource,
+  removeImapSource,
+  resumeImapSource,
   SIGN_IN_TIMEOUT_MS,
-  syncSource,
-  type Source,
+  syncImapSource,
+  type ImapSource,
 } from "./sources";
 import { answer, failing, timeout } from "./testing";
 
 /** The mailboxes of a list, which is all these answers hold. */
-function mailboxes(list: Awaited<ReturnType<typeof listSources>>): Source[] {
+function mailboxes(
+  list: Awaited<ReturnType<typeof listSources>>,
+): ImapSource[] {
   if (list.kind !== "ok") throw new Error(`the list is ${list.kind}`);
   return list.value.sources.filter((source) => source.type === "imap");
 }
@@ -415,7 +417,7 @@ describe("listSources", () => {
   });
 });
 
-describe("readSource", () => {
+describe("readImapSource", () => {
   const WAITING_ITEM = {
     folder: "INBOX",
     size: 48211,
@@ -456,7 +458,7 @@ describe("readSource", () => {
 
   test("reads the contract's page", async () => {
     const { fetch, calls } = answer(200, DETAIL);
-    expect(await readSource("3", fetch)).toEqual({
+    expect(await readImapSource("3", fetch)).toEqual({
       kind: "ok",
       value: {
         ...RETRYING_PARSED,
@@ -506,7 +508,9 @@ describe("readSource", () => {
 
   test("sends the ID as typed, encoded", async () => {
     const { fetch, calls } = answer(404, { error: "not_found" });
-    expect(await readSource("a/b?c", fetch)).toEqual({ kind: "unavailable" });
+    expect(await readImapSource("a/b?c", fetch)).toEqual({
+      kind: "unavailable",
+    });
     expect(calls[0].url).toBe("/api/sources/a%2Fb%3Fc");
   });
 
@@ -521,7 +525,7 @@ describe("readSource", () => {
         },
       },
     });
-    const page = await readSource("3", fetch);
+    const page = await readImapSource("3", fetch);
     expect(
       page.kind === "ok" && page.value.messages.waitingForRetry.items[0].size,
     ).toBeNull();
@@ -536,7 +540,7 @@ describe("readSource", () => {
         not_archived: { total: 1, items: [removed] },
       },
     });
-    const page = await readSource("3", fetch);
+    const page = await readImapSource("3", fetch);
     expect(
       page.kind === "ok" && page.value.messages.notArchived.items[0].category,
     ).toBe("message_removed");
@@ -544,7 +548,7 @@ describe("readSource", () => {
 
   test("reads a marked 401 as session_ended", async () => {
     const { fetch } = answer(401, { error: "no_session" });
-    expect(await readSource("3", fetch)).toEqual({ kind: "session_ended" });
+    expect(await readImapSource("3", fetch)).toEqual({ kind: "session_ended" });
   });
 
   const withWaiting = (item: unknown) => ({
@@ -601,7 +605,7 @@ describe("readSource", () => {
     ],
   ])("reads %s as unavailable", async (_name, status, body) => {
     const { fetch } = answer(status, body);
-    expect(await readSource("3", fetch)).toEqual({ kind: "unavailable" });
+    expect(await readImapSource("3", fetch)).toEqual({ kind: "unavailable" });
   });
 });
 
@@ -641,7 +645,7 @@ describe("SIGN_IN_TIMEOUT_MS", () => {
   });
 });
 
-describe("checkNewSource", () => {
+describe("checkNewImapSource", () => {
   test("posts the details and reads the folders in the server's order", async () => {
     const { fetch, calls } = answer(200, {
       folders: [
@@ -650,7 +654,7 @@ describe("checkNewSource", () => {
         { name: "Archiv/2025", messages: null },
       ],
     });
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({
+    expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
       kind: "ok",
       value: [
         { name: "INBOX", messages: 1204 },
@@ -669,7 +673,7 @@ describe("checkNewSource", () => {
 
   test("sends a port that isn't a number as null, for the server to refuse", async () => {
     const { fetch, calls } = answer(200, { folders: [] });
-    await checkNewSource({ ...DETAILS, port: null }, fetch);
+    await checkNewImapSource({ ...DETAILS, port: null }, fetch);
     expect(JSON.parse(String(calls[0].init?.body)).port).toBeNull();
   });
 
@@ -679,7 +683,7 @@ describe("checkNewSource", () => {
       category: "sign_in_rejected",
       reply: "[AUTHENTICATIONFAILED] Invalid credentials",
     });
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({
+    expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
       kind: "check_failed",
       category: "sign_in_rejected",
       reply: "[AUTHENTICATIONFAILED] Invalid credentials",
@@ -694,7 +698,7 @@ describe("checkNewSource", () => {
     "server_error",
   ])("reads the check category %s, with no reply", async (category) => {
     const { fetch } = answer(422, { error: "check_failed", category });
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({
+    expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
       kind: "check_failed",
       category,
       reply: null,
@@ -703,7 +707,7 @@ describe("checkNewSource", () => {
 
   test("reads an existing source with its ID", async () => {
     const { fetch } = answer(409, { error: "source_exists", source_id: 3 });
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({
+    expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
       kind: "source_exists",
       sourceId: 3,
     });
@@ -711,7 +715,9 @@ describe("checkNewSource", () => {
 
   test("reads a server without its key", async () => {
     const { fetch } = answer(409, { error: "no_key" });
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({ kind: "no_key" });
+    expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
+      kind: "no_key",
+    });
   });
 
   test("reads the fields that broke a rule", async () => {
@@ -719,7 +725,7 @@ describe("checkNewSource", () => {
       error: "invalid_fields",
       fields: ["port", "password"],
     });
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({
+    expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
       kind: "invalid_fields",
       fields: ["port", "password"],
     });
@@ -728,14 +734,14 @@ describe("checkNewSource", () => {
   // A body that isn't JSON or has unknown fields names no field.
   test("reads a refusal that names no field", async () => {
     const { fetch } = answer(400, { error: "invalid_fields", fields: [] });
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({
+    expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
       kind: "invalid_fields",
       fields: [],
     });
   });
 
   test("reads the client's timeout as timed out", async () => {
-    expect(await checkNewSource(DETAILS, failing(timeout))).toEqual({
+    expect(await checkNewImapSource(DETAILS, failing(timeout))).toEqual({
       kind: "timed_out",
     });
   });
@@ -773,17 +779,17 @@ describe("checkNewSource", () => {
     // Sync now's refusals don't answer a check.
     ["a sync refusal", answer(409, { error: "already_syncing" }).fetch],
   ])("reads %s as unavailable", async (_name, fetch) => {
-    expect(await checkNewSource(DETAILS, fetch)).toEqual({
+    expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
       kind: "unavailable",
     });
   });
 });
 
-describe("addSource", () => {
+describe("addImapSource", () => {
   test("posts the details, name, folders, and setting, and reads the new source", async () => {
     const { fetch, calls } = answer(201, RETRYING);
     expect(
-      await addSource(
+      await addImapSource(
         {
           ...DETAILS,
           name: "Anna",
@@ -823,7 +829,7 @@ describe("addSource", () => {
   ])("reads a %d %j", async (status, body, want) => {
     const { fetch } = answer(status, body);
     expect(
-      await addSource(
+      await addImapSource(
         { ...DETAILS, name: "Anna", folders: [], journalMailbox: false },
         fetch,
       ),
@@ -832,7 +838,7 @@ describe("addSource", () => {
 
   test("reads the client's timeout as timed out", async () => {
     expect(
-      await addSource(
+      await addImapSource(
         {
           ...DETAILS,
           name: "Anna",
@@ -847,7 +853,7 @@ describe("addSource", () => {
   test("reads a 201 that isn't a source as unavailable", async () => {
     const { fetch } = answer(201, { ...RETRYING, state: "napping" });
     expect(
-      await addSource(
+      await addImapSource(
         { ...DETAILS, name: "Anna", folders: ["INBOX"], journalMailbox: false },
         fetch,
       ),
@@ -855,10 +861,10 @@ describe("addSource", () => {
   });
 });
 
-describe("editSource", () => {
+describe("editImapSource", () => {
   test("sends only the given fields and reads the source's page", async () => {
     const { fetch, calls } = answer(200, EMPTY_DETAIL);
-    const result = await editSource(
+    const result = await editImapSource(
       "3",
       { name: "Anna B", folders: ["INBOX"] },
       fetch,
@@ -876,7 +882,7 @@ describe("editSource", () => {
     "sends the journal mailbox setting %j when given",
     async (journalMailbox) => {
       const { fetch, calls } = answer(200, EMPTY_DETAIL);
-      await editSource("3", { journalMailbox }, fetch);
+      await editImapSource("3", { journalMailbox }, fetch);
       expect(JSON.parse(String(calls[0].init?.body))).toEqual({
         journal_mailbox: journalMailbox,
       });
@@ -885,7 +891,7 @@ describe("editSource", () => {
 
   test("sends a port, security, and password when given", async () => {
     const { fetch, calls } = answer(200, EMPTY_DETAIL);
-    await editSource(
+    await editImapSource(
       "3",
       { port: 143, security: "starttls", password: "new password" },
       fetch,
@@ -915,22 +921,22 @@ describe("editSource", () => {
     [409, { error: "source_exists", source_id: 3 }, { kind: "unavailable" }],
   ])("reads a %d %j", async (status, body, want) => {
     const { fetch } = answer(status, body);
-    expect(await editSource("3", { name: "Anna" }, fetch)).toEqual(want);
+    expect(await editImapSource("3", { name: "Anna" }, fetch)).toEqual(want);
   });
 
   test("reads the client's timeout as timed out", async () => {
     expect(
-      await editSource("3", { password: "new" }, failing(timeout)),
+      await editImapSource("3", { password: "new" }, failing(timeout)),
     ).toEqual({ kind: "timed_out" });
   });
 });
 
-describe("checkSource", () => {
+describe("checkImapSource", () => {
   test("posts the changed details and reads the folders", async () => {
     const { fetch, calls } = answer(200, {
       folders: [{ name: "INBOX", messages: 3 }],
     });
-    expect(await checkSource("3", { port: 1993 }, fetch)).toEqual({
+    expect(await checkImapSource("3", { port: 1993 }, fetch)).toEqual({
       kind: "ok",
       value: [{ name: "INBOX", messages: 3 }],
     });
@@ -941,7 +947,7 @@ describe("checkSource", () => {
 
   test("posts an empty object when nothing changed", async () => {
     const { fetch, calls } = answer(200, { folders: [] });
-    await checkSource("3", {}, fetch);
+    await checkImapSource("3", {}, fetch);
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({});
   });
 
@@ -960,21 +966,21 @@ describe("checkSource", () => {
     [404, { error: "not_found" }, { kind: "unavailable" }],
   ])("reads a %d %j", async (status, body, want) => {
     const { fetch } = answer(status, body);
-    expect(await checkSource("3", {}, fetch)).toEqual(want);
+    expect(await checkImapSource("3", {}, fetch)).toEqual(want);
   });
 
   test("reads the client's timeout as timed out", async () => {
-    expect(await checkSource("3", {}, failing(timeout))).toEqual({
+    expect(await checkImapSource("3", {}, failing(timeout))).toEqual({
       kind: "timed_out",
     });
   });
 });
 
-describe("pauseSource, resumeSource, and syncSource", () => {
+describe("pauseImapSource, resumeImapSource, and syncImapSource", () => {
   test.each([
-    ["pause", pauseSource],
-    ["resume", resumeSource],
-    ["sync", syncSource],
+    ["pause", pauseImapSource],
+    ["resume", resumeImapSource],
+    ["sync", syncImapSource],
   ] as const)(
     "%s posts with no body and reads the source",
     async (path, act) => {
@@ -995,12 +1001,12 @@ describe("pauseSource, resumeSource, and syncSource", () => {
     [{ error: "no_key" }, { kind: "no_key" }],
   ])("sync reads a 409 %j", async (body, want) => {
     const { fetch } = answer(409, body);
-    expect(await syncSource("4", fetch)).toEqual(want);
+    expect(await syncImapSource("4", fetch)).toEqual(want);
   });
 
   test.each([
-    ["pause", pauseSource],
-    ["resume", resumeSource],
+    ["pause", pauseImapSource],
+    ["resume", resumeImapSource],
   ] as const)("%s reads a sync refusal as unavailable", async (_path, act) => {
     const { fetch } = answer(409, { error: "already_syncing" });
     expect(await act("4", fetch)).toEqual({ kind: "unavailable" });
@@ -1011,14 +1017,17 @@ describe("pauseSource, resumeSource, and syncSource", () => {
     // Only a sign-in waits long enough to call a timeout timed out.
     ["a timeout", failing(timeout), "unavailable"],
   ] as const)("sync reads %s as %s", async (_name, fetch, kind) => {
-    expect(await syncSource("4", fetch)).toEqual({ kind });
+    expect(await syncImapSource("4", fetch)).toEqual({ kind });
   });
 });
 
-describe("removeSource", () => {
+describe("removeImapSource", () => {
   test("sends DELETE and succeeds on a marked 204", async () => {
     const { fetch, calls } = answer(204, undefined);
-    expect(await removeSource("3", fetch)).toEqual({ kind: "ok", value: null });
+    expect(await removeImapSource("3", fetch)).toEqual({
+      kind: "ok",
+      value: null,
+    });
     expect(calls[0].url).toBe("/api/sources/3");
     expect(calls[0].init?.method).toBe("DELETE");
   });
@@ -1027,6 +1036,6 @@ describe("removeSource", () => {
     ["a 404", answer(404, { error: "not_found" }).fetch, "unavailable"],
     ["a timeout", failing(timeout), "unavailable"],
   ] as const)("reads %s as %s", async (_name, fetch, kind) => {
-    expect(await removeSource("3", fetch)).toEqual({ kind });
+    expect(await removeImapSource("3", fetch)).toEqual({ kind });
   });
 });

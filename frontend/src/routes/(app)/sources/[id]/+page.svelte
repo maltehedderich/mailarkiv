@@ -5,20 +5,20 @@
   import { page } from "$app/state";
 
   import {
-    pauseSource,
-    removeSource,
-    resumeSource,
-    syncSource,
-    type SourceState as State,
+    pauseImapSource,
+    removeImapSource,
+    resumeImapSource,
+    syncImapSource,
+    type ImapSourceState,
   } from "#lib/api.js";
   import CategoryFacts from "#lib/components/CategoryFacts.svelte";
-  import EditSource from "#lib/components/EditSource.svelte";
+  import EditMailbox from "#lib/components/EditMailbox.svelte";
   import Facts from "#lib/components/Facts.svelte";
   import ProblemMessages from "#lib/components/ProblemMessages.svelte";
   import RemoveSource from "#lib/components/RemoveSource.svelte";
-  import SourceFacts from "#lib/components/SourceFacts.svelte";
+  import MailboxFacts from "#lib/components/MailboxFacts.svelte";
   import SourcePage from "#lib/components/SourcePage.svelte";
-  import SourceState from "#lib/components/SourceState.svelte";
+  import MailboxState from "#lib/components/MailboxState.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
@@ -61,7 +61,7 @@
   let actionLine: string | null = $state(null);
   /** Said by the hidden status each time the state changes. */
   let announcement = $state("");
-  let lastState: State | null = null;
+  let lastState: ImapSourceState | null = null;
   $effect(() => {
     const state = data.source.kind === "ok" ? data.source.value.state : null;
     if (state !== null && lastState !== null && state !== lastState) {
@@ -77,7 +77,11 @@
     if (busy !== null) return;
     busy = action;
     actionLine = null;
-    const run = { sync: syncSource, pause: pauseSource, resume: resumeSource };
+    const run = {
+      sync: syncImapSource,
+      pause: pauseImapSource,
+      resume: resumeImapSource,
+    };
     const result = await run[action](String(id));
     switch (result.kind) {
       case "ok":
@@ -134,7 +138,7 @@
     <RemoveSource
       bind:this={removal}
       name={source.name}
-      remove={() => removeSource(String(source.id))}
+      remove={() => removeImapSource(String(source.id))}
     >
       <p>
         Collection from this mailbox stops, and its stored password is deleted.
@@ -156,12 +160,12 @@
       (folder) => folder.unavailableSince !== null,
     )}
     {#if editing}
-      <EditSource {source} onsaved={saved} oncancel={stopEditing} />
+      <EditMailbox {source} onsaved={saved} oncancel={stopEditing} />
     {:else}
       <section aria-labelledby="state">
         <h2 id="state">State</h2>
         <div class="content">
-          <SourceState {source} />
+          <MailboxState {source} />
           {#if source.failure !== null}
             {@const failure = source.failure}
             <!-- The state line already names the category, so the failure
@@ -236,7 +240,7 @@
       <section aria-labelledby="source">
         <h2 id="source">Source</h2>
         <div class="content">
-          <SourceFacts {source} />
+          <MailboxFacts {source} />
         </div>
       </section>
 

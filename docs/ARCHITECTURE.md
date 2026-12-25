@@ -12,7 +12,7 @@ No required Node.js process at runtime, no required Redis/message broker, and no
 
 | Responsibility      | What it owns                                                                    |
 | ------------------- | ------------------------------------------------------------------------------- |
-| Source adapters     | SMTP journal intake, IMAP synchronization, manual imports                       |
+| Source adapters     | SMTP intake, IMAP synchronization, manual imports                               |
 | Durable capture     | Safely persisting the original message and recording the ingestion attempt      |
 | Catalog             | Message metadata, source observations, and processing state                     |
 | Processing          | MIME parsing, attachment extraction, derived metadata, bounded background work  |

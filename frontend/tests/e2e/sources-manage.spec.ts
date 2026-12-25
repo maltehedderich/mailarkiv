@@ -4,7 +4,7 @@ import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
 import {
-  addSource,
+  addMailbox,
   connect,
   expectState,
   MAILBOX,
@@ -208,7 +208,7 @@ test("a pending save blocks Back, Escape, Close, Cancel, and the scrim", async (
 
 /** Adds Anna with INBOX and waits for the first sync to end. */
 async function addAnna(page: Page) {
-  await addSource(page, server, imap, { name: "Anna" });
+  await addMailbox(page, server, imap, { name: "Anna" });
   await expectState(page, "Waiting", 20_000);
 }
 
@@ -216,7 +216,7 @@ test("Sync now, Pause, and Resume change the state, and a second sync is refused
   page,
 }) => {
   await start(page, 1_500);
-  await addSource(page, server, imap, { name: "Anna" });
+  await addMailbox(page, server, imap, { name: "Anna" });
   const state = stateSection(page);
   const syncNow = state.getByRole("button", { name: "Sync now" });
   await expectState(page, "Syncing");
@@ -299,7 +299,7 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
       .filter({ hasText: "1 more folder listed, unchecked." }),
   ).toHaveCount(1);
   await expect(
-    page.getByRole("heading", { name: "Edit source" }),
+    page.getByRole("heading", { name: "Edit mailbox" }),
   ).toBeFocused();
 
   // The edit form's password has no user name beside it, so a manager would

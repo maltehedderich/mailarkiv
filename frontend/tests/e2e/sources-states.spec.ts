@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
-import { addSource, expectState, MAILBOX } from "./support/sources";
+import { addMailbox, expectState, MAILBOX } from "./support/sources";
 
 // The states a first sync doesn't reach: no key, more than one source, a
 // source that fails, a reload that fails, and a source's problem lists.
@@ -72,7 +72,7 @@ test("Status lists a source that can't reach its server, and leads to it", async
     { name: "INBOX", messages: 1 },
     { name: "Projekte", messages: 1 },
   ]);
-  await addSource(page, server, imap, { name: "Anna" }, ["Projekte"]);
+  await addMailbox(page, server, imap, { name: "Anna" }, ["Projekte"]);
   await expectState(page, "Waiting", 20_000);
   const sourcePage = page.url();
 
@@ -177,7 +177,7 @@ test("Status lists a source that can't reach its server, and leads to it", async
 
     // Sources are told apart by host as typed, so the same mailbox under the
     // certificate's other name is a second source.
-    await addSource(
+    await addMailbox(
       page,
       server,
       { ...imap, host: "localhost" },
@@ -235,7 +235,7 @@ for (const screen of ["list", "source"] as const) {
       [{ name: "INBOX", messages: 4 }],
       2_000,
     );
-    await addSource(page, server, imap, { name: "Anna" });
+    await addMailbox(page, server, imap, { name: "Anna" });
     if (screen === "list") await page.goto(`${server.origin}/sources`);
     const syncing = page.getByRole("main").getByText("Syncing", {
       exact: true,

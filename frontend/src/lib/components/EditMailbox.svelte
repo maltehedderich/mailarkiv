@@ -5,20 +5,20 @@
   import { page } from "$app/state";
 
   import {
-    checkSource,
-    editSource,
+    checkImapSource,
+    editImapSource,
     type ConnectionChange,
     type Security,
-    type SourceChange,
-    type SourceDetail,
-    type SourceField,
+    type ImapSourceChange,
+    type ImapSourceDetail,
+    type ImapSourceField,
   } from "#lib/api.js";
   import { formatCount } from "#lib/format/count.js";
   import { signInPath } from "#lib/session.js";
   import {
     chosenNames,
     currentChoice,
-    FIELD_PROBLEMS,
+    IMAP_FIELD_PROBLEMS,
     isValidName,
     journalMailboxChange,
     listsFoldersOnOpen,
@@ -39,18 +39,19 @@
   import SecurityField from "./SecurityField.svelte";
   import UntrustedText from "./UntrustedText.svelte";
 
-  // Changes a source's name, connection, password, folders, or journal mailbox
-  // setting. The server and user name can't change. Only the fields that differ are sent, and an
-  // empty password keeps the stored one. The server's other folders are
-  // listed as the form opens, unless signing in could lock the account; then
-  // Add folders lists them once the administrator has entered a password.
+  // Changes a mailbox's name, connection, password, folders, or journal
+  // mailbox setting. The server and user name can't change. Only the fields
+  // that differ are sent, and an empty password keeps the stored one. The
+  // server's other folders are listed as the form opens, unless signing in
+  // could lock the account; then Add folders lists them once the
+  // administrator has entered a password.
 
   let {
     source,
     onsaved,
     oncancel,
   }: {
-    source: SourceDetail;
+    source: ImapSourceDetail;
     /** After the server saved the change. */
     onsaved: () => Promise<void>;
     oncancel: () => void;
@@ -91,7 +92,7 @@
   /** What made the check that `checkOutcome` describes. */
   let checkAction = $state("Add folders");
   let saveOutcome: Outcome | null = $state(null);
-  let refused: SourceField[] = $state([]);
+  let refused: ImapSourceField[] = $state([]);
 
   let form: HTMLFormElement;
   let heading: HTMLHeadingElement;
@@ -106,11 +107,11 @@
     };
   });
 
-  function problem(field: SourceField): string | null {
-    return refused.includes(field) ? FIELD_PROBLEMS[field] : null;
+  function problem(field: ImapSourceField): string | null {
+    return refused.includes(field) ? IMAP_FIELD_PROBLEMS[field] : null;
   }
 
-  async function refuse(fields: SourceField[]) {
+  async function refuse(fields: ImapSourceField[]) {
     refused = fields;
     await tick();
     form
@@ -149,7 +150,7 @@
     reset();
     checkAction = "Add folders";
     busy = "check";
-    const result = await checkSource(before.id, connectionChange());
+    const result = await checkImapSource(before.id, connectionChange());
     busy = null;
     switch (result.kind) {
       case "ok": {
@@ -176,7 +177,7 @@
   // password didn't open, which the administrator didn't type, so the form
   // asks for one instead of marking the field.
   async function listOnOpen(isOpen: () => boolean) {
-    const result = await checkSource(before.id, {});
+    const result = await checkImapSource(before.id, {});
     if (!isOpen()) return;
     switch (result.kind) {
       case "ok": {
@@ -215,7 +216,7 @@
       return;
     }
 
-    const change: SourceChange = {
+    const change: ImapSourceChange = {
       ...connectionChange(),
       ...journalMailboxChange(before.journalMailbox, journalMailbox),
     };
@@ -224,7 +225,7 @@
       change.folders = chosen;
     }
     busy = "save";
-    const result = await editSource(before.id, change);
+    const result = await editImapSource(before.id, change);
     switch (result.kind) {
       case "ok":
         // Still busy until the page has the saved source.
@@ -251,7 +252,7 @@
 </script>
 
 <form bind:this={form} aria-labelledby="edit-title" novalidate onsubmit={save}>
-  <h2 id="edit-title" bind:this={heading} tabindex="-1">Edit source</h2>
+  <h2 id="edit-title" bind:this={heading} tabindex="-1">Edit mailbox</h2>
   <FormField
     label="Name"
     bind:value={name}

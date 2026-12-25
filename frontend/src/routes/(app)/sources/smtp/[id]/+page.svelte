@@ -8,7 +8,7 @@
   import Facts from "#lib/components/Facts.svelte";
   import RemoveSource from "#lib/components/RemoveSource.svelte";
   import ReplaceAddress from "#lib/components/ReplaceAddress.svelte";
-  import SourceAddress from "#lib/components/SourceAddress.svelte";
+  import MailServerAddress from "#lib/components/MailServerAddress.svelte";
   import SourcePage from "#lib/components/SourcePage.svelte";
   import StateLine from "#lib/components/StateLine.svelte";
   import { SOURCES_DATA } from "#lib/sources/describe.js";
@@ -96,7 +96,7 @@
     <section aria-labelledby="address">
       <h2 id="address">Address</h2>
       <div class="content">
-        <SourceAddress address={source.address} />
+        <MailServerAddress address={source.address} />
         <p class="note">
           Have your mail server send a copy of each message to this address. Add
           an @ and any domain that leads to this server. Keep the address

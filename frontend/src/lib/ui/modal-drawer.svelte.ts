@@ -4,7 +4,7 @@ type ModalPlace = Parameters<typeof setModalOpen>[0];
 
 /**
  * Shared modal-drawer lifecycle for right-edge `<dialog>` components
- * (`AddSource`, `MailServerDrawer`, `HistoryDrawer`, `MessageSheet`):
+ * (`AddMailbox`, `MailServerDrawer`, `HistoryDrawer`, `MessageSheet`):
  * `showModal()`, `inert` / `aria-hidden` while sliding out, `setModalOpen`
  * toast-layer coordination, unmount cleanup, and scrim-click guarding.
  */

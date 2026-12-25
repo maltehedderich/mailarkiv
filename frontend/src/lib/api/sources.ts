@@ -24,8 +24,8 @@ import {
 } from "./schema.js";
 import { intakeState, smtpSourceEntries } from "./smtp-sources.js";
 
-/** Source states use the server's names. */
-export const SOURCE_STATES = [
+/** The states of a mailbox, with the server's names. */
+export const IMAP_SOURCE_STATES = [
   "waiting",
   "syncing",
   "retrying",
@@ -33,7 +33,7 @@ export const SOURCE_STATES = [
   "paused",
 ] as const;
 
-export type SourceState = (typeof SOURCE_STATES)[number];
+export type ImapSourceState = (typeof IMAP_SOURCE_STATES)[number];
 
 /** The categories a sync can fail with. */
 export const SYNC_CATEGORIES = [
@@ -110,7 +110,7 @@ export type ProblemCounts = v.InferOutput<typeof ProblemCountsSchema>;
  * name, server, user name, and folders are untrusted. Times are RFC 3339 in
  * UTC.
  */
-const sourceEntries = {
+const imapSourceEntries = {
   type: v.literal("imap"),
   id: count,
   name: v.string(),
@@ -118,7 +118,7 @@ const sourceEntries = {
   port: v.pipe(count, v.minValue(1), v.maxValue(65535)),
   security: v.picklist(SECURITY),
   user_name: v.string(),
-  state: v.picklist(SOURCE_STATES),
+  state: v.picklist(IMAP_SOURCE_STATES),
   /** Marked as receiving nothing but journal reports. */
   journal_mailbox: v.boolean(),
   /** Set while syncing. `archived` counts only stored messages. */
@@ -136,18 +136,18 @@ const sourceEntries = {
 };
 
 /** A mailbox as the list has it, with its folders as names in sync order. */
-const sourceItem = v.object({
-  ...sourceEntries,
+const imapSourceItem = v.object({
+  ...imapSourceEntries,
   folders: v.array(v.string()),
 });
 
-const SourceSchema = v.pipe(sourceItem, v.transform(camel));
+const ImapSourceSchema = v.pipe(imapSourceItem, v.transform(camel));
 
-export type Source = v.InferOutput<typeof SourceSchema>;
+export type ImapSource = v.InferOutput<typeof ImapSourceSchema>;
 
 /** One of either kind. Its ID is unique only together with its `type`. */
 const ListedSourceSchema = v.pipe(
-  v.variant("type", [sourceItem, v.object(smtpSourceEntries)]),
+  v.variant("type", [imapSourceItem, v.object(smtpSourceEntries)]),
   v.transform(camel),
 );
 
@@ -188,10 +188,10 @@ const ProblemListSchema = v.object({
 
 export type ProblemList = v.InferOutput<typeof ProblemListSchema>;
 
-/** A source as its own page shows it. */
-const SourceDetailSchema = v.pipe(
+/** A mailbox as its own page shows it. */
+const ImapSourceDetailSchema = v.pipe(
   v.object({
-    ...sourceEntries,
+    ...imapSourceEntries,
     folders: v.array(
       v.pipe(
         v.object({
@@ -214,7 +214,7 @@ const SourceDetailSchema = v.pipe(
   v.transform(camel),
 );
 
-export type SourceDetail = v.InferOutput<typeof SourceDetailSchema>;
+export type ImapSourceDetail = v.InferOutput<typeof ImapSourceDetailSchema>;
 
 /** The folders a sign-in check found, in the server's order. */
 const ServerFoldersSchema = v.pipe(
@@ -253,7 +253,7 @@ const CHECK_CATEGORIES = [
  * the server's names. A checkbox can only send a boolean, so
  * `journal_mailbox` isn't one.
  */
-const SOURCE_FIELDS = [
+const IMAP_SOURCE_FIELDS = [
   "name",
   "host",
   "port",
@@ -263,7 +263,7 @@ const SOURCE_FIELDS = [
   "folders",
 ] as const;
 
-export type SourceField = (typeof SOURCE_FIELDS)[number];
+export type ImapSourceField = (typeof IMAP_SOURCE_FIELDS)[number];
 
 /** How to reach and sign in to a mailbox. */
 export interface Connection {
@@ -275,7 +275,7 @@ export interface Connection {
   password: string;
 }
 
-interface NewSource extends Connection {
+interface NewImapSource extends Connection {
   name: string;
   /** In sync order. */
   folders: string[];
@@ -290,14 +290,14 @@ export interface ConnectionChange {
 }
 
 /** The fields an edit sends. A missing password keeps the stored one. */
-export interface SourceChange extends ConnectionChange {
+export interface ImapSourceChange extends ConnectionChange {
   name?: string;
   folders?: string[];
   journalMailbox?: boolean;
 }
 
 /** Why the server refused to change a source, as it answered. */
-const SourceErrorSchema = v.variant("error", [
+const ImapSourceErrorSchema = v.variant("error", [
   v.object({
     error: v.literal("check_failed"),
     category: v.picklist(CHECK_CATEGORIES),
@@ -308,13 +308,13 @@ const SourceErrorSchema = v.variant("error", [
   v.object({ error: v.literal("no_key") }),
   v.object({
     error: v.literal("invalid_fields"),
-    fields: v.array(v.picklist(SOURCE_FIELDS)),
+    fields: v.array(v.picklist(IMAP_SOURCE_FIELDS)),
   }),
   v.object({ error: v.literal("already_syncing") }),
   v.object({ error: v.literal("paused") }),
 ]);
 
-const SOURCE_ERROR_STATUS = {
+const IMAP_SOURCE_ERROR_STATUS = {
   check_failed: 422,
   source_exists: 409,
   no_key: 409,
@@ -323,7 +323,7 @@ const SOURCE_ERROR_STATUS = {
   paused: 409,
 };
 
-type Refusal = Refused<v.InferOutput<typeof SourceErrorSchema>>;
+type Refusal = Refused<v.InferOutput<typeof ImapSourceErrorSchema>>;
 
 type RefusalOf<K extends Refusal["kind"]> = Extract<Refusal, { kind: K }>;
 
@@ -331,7 +331,7 @@ type RefusalOf<K extends Refusal["kind"]> = Extract<Refusal, { kind: K }>;
 type TimedOut = { kind: "timed_out" };
 
 /** What a new source's check or save ends in. */
-export type NewSourceResult<T> =
+export type NewImapSourceResult<T> =
   | ApiResult<T>
   | RefusalOf<"check_failed" | "source_exists" | "no_key" | "invalid_fields">
   | TimedOut;
@@ -343,7 +343,7 @@ type ChangeResult<T> =
   | TimedOut;
 
 type SyncResult =
-  ApiResult<Source> | RefusalOf<"already_syncing" | "paused" | "no_key">;
+  ApiResult<ImapSource> | RefusalOf<"already_syncing" | "paused" | "no_key">;
 
 /** Lists the mail sources of both kinds, unpaged. */
 export async function listSources(
@@ -356,18 +356,18 @@ export async function listSources(
  * Reads one source's page. `id` goes to the server as typed, so one that
  * names no source comes back as unavailable.
  */
-export async function readSource(
+export async function readImapSource(
   id: string,
   fetch: Fetch = globalThis.fetch,
-): Promise<ApiResult<SourceDetail>> {
-  return getJSON(fetch, sourcePath(id), SourceDetailSchema);
+): Promise<ApiResult<ImapSourceDetail>> {
+  return getJSON(fetch, sourcePath(id), ImapSourceDetailSchema);
 }
 
 /** Signs in to the mailbox and lists its folders, saving nothing. */
-export async function checkNewSource(
+export async function checkNewImapSource(
   connection: Connection,
   fetch: Fetch = globalThis.fetch,
-): Promise<NewSourceResult<ServerFolder[]>> {
+): Promise<NewImapSourceResult<ServerFolder[]>> {
   const reply = await send(fetch, "POST", "/api/sources/check", {
     body: connectionJSON(connection),
     signsIn: true,
@@ -381,10 +381,10 @@ export async function checkNewSource(
 }
 
 /** Saves a source, which signs in again first. Its first sync starts. */
-export async function addSource(
-  source: NewSource,
+export async function addImapSource(
+  source: NewImapSource,
   fetch: Fetch = globalThis.fetch,
-): Promise<NewSourceResult<Source>> {
+): Promise<NewImapSourceResult<ImapSource>> {
   const reply = await send(fetch, "POST", "/api/sources", {
     body: {
       ...connectionJSON(source),
@@ -394,7 +394,7 @@ export async function addSource(
     },
     signsIn: true,
   });
-  return read(reply, 201, SourceSchema, [
+  return read(reply, 201, ImapSourceSchema, [
     "check_failed",
     "source_exists",
     "no_key",
@@ -406,16 +406,16 @@ export async function addSource(
  * Changes a source. A new port, security, or password signs in first, so
  * the call waits as long as a sign-in.
  */
-export async function editSource(
+export async function editImapSource(
   id: string,
-  change: SourceChange,
+  change: ImapSourceChange,
   fetch: Fetch = globalThis.fetch,
-): Promise<ChangeResult<SourceDetail>> {
+): Promise<ChangeResult<ImapSourceDetail>> {
   const reply = await send(fetch, "PATCH", sourcePath(id), {
     body: changeJSON(change),
     signsIn: true,
   });
-  return read(reply, 200, SourceDetailSchema, [
+  return read(reply, 200, ImapSourceDetailSchema, [
     "check_failed",
     "no_key",
     "invalid_fields",
@@ -423,7 +423,7 @@ export async function editSource(
 }
 
 /** Lists a saved source's folders, signing in with the changed details. */
-export async function checkSource(
+export async function checkImapSource(
   id: string,
   change: ConnectionChange,
   fetch: Fetch = globalThis.fetch,
@@ -440,35 +440,35 @@ export async function checkSource(
 }
 
 /** Stops a running sync, and any sync until the source is resumed. */
-export async function pauseSource(
+export async function pauseImapSource(
   id: string,
   fetch: Fetch = globalThis.fetch,
-): Promise<ApiResult<Source>> {
+): Promise<ApiResult<ImapSource>> {
   const reply = await send(fetch, "POST", `${sourcePath(id)}/pause`);
-  return withoutTimedOut(read(reply, 200, SourceSchema, []));
+  return withoutTimedOut(read(reply, 200, ImapSourceSchema, []));
 }
 
 /** Resuming a paused source starts a sync at once. */
-export async function resumeSource(
+export async function resumeImapSource(
   id: string,
   fetch: Fetch = globalThis.fetch,
-): Promise<ApiResult<Source>> {
+): Promise<ApiResult<ImapSource>> {
   const reply = await send(fetch, "POST", `${sourcePath(id)}/resume`);
-  return withoutTimedOut(read(reply, 200, SourceSchema, []));
+  return withoutTimedOut(read(reply, 200, ImapSourceSchema, []));
 }
 
-export async function syncSource(
+export async function syncImapSource(
   id: string,
   fetch: Fetch = globalThis.fetch,
 ): Promise<SyncResult> {
   const reply = await send(fetch, "POST", `${sourcePath(id)}/sync`);
   return withoutTimedOut(
-    read(reply, 200, SourceSchema, ["already_syncing", "paused", "no_key"]),
+    read(reply, 200, ImapSourceSchema, ["already_syncing", "paused", "no_key"]),
   );
 }
 
 /** Removes a source and its password. Its messages and history stay. */
-export async function removeSource(
+export async function removeImapSource(
   id: string,
   fetch: Fetch = globalThis.fetch,
 ): Promise<ApiResult<null>> {
@@ -510,8 +510,8 @@ function read<T, K extends Refusal["kind"]>(
   if (reply.kind !== "answer") return reply;
   if (reply.status === status) return parseValue(schema, reply.body);
   const error = readError(
-    SourceErrorSchema,
-    SOURCE_ERROR_STATUS,
+    ImapSourceErrorSchema,
+    IMAP_SOURCE_ERROR_STATUS,
     reply.status,
     reply.body,
   );
@@ -553,7 +553,7 @@ function connectionJSON(connection: Connection) {
 }
 
 /** Only the fields given, so the server keeps the rest. */
-function changeJSON(change: SourceChange) {
+function changeJSON(change: ImapSourceChange) {
   const { name, port, security, password, folders, journalMailbox } = change;
   return Object.fromEntries(
     Object.entries({
