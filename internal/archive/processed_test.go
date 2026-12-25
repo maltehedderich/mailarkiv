@@ -573,7 +573,7 @@ func TestProcessingCounts(t *testing.T) {
 	}
 
 	// A deleted message leaves the count at once, while its cleanup waits.
-	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.archive.DeleteMessage(t.Context(), "delete", 1, ids[1]); err != nil {
@@ -652,7 +652,7 @@ func TestReadMessage(t *testing.T) {
 func TestCleanupFailureLeavesOtherFilesAndProgressIndependent(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
-	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
 	}
 	var ids []int64

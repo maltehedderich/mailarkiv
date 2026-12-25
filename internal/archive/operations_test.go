@@ -48,7 +48,7 @@ func (f *fixture) assertUnchanged(t *testing.T, what string, before catalogState
 // withAccounts adds accounts 1 and 2, which operations name as their actor.
 func (f *fixture) withAccounts(t *testing.T) {
 	t.Helper()
-	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0),(2,'other@example.test','unused',0)"); err != nil {
+	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0),(2,'other@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
 	}
 }
