@@ -27,7 +27,6 @@
 
 <style>
   .block {
-    --box-size: 16px;
     display: grid;
   }
 
@@ -42,15 +41,15 @@
 
   input {
     flex: none;
-    width: var(--box-size);
-    height: var(--box-size);
+    width: var(--check-size);
+    height: var(--check-size);
     margin: 0;
     accent-color: var(--text-1);
   }
 
   /* Under the label's text, so the box hangs. */
   .hint {
-    padding-inline-start: calc(var(--box-size) + var(--space-8));
+    padding-inline-start: calc(var(--check-size) + var(--space-8));
     color: var(--text-3);
     font-size: var(--size-label);
     line-height: var(--leading-label);

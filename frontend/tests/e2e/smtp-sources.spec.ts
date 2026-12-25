@@ -23,6 +23,30 @@ const MESSAGE =
   "From: Anna <anna@example.test>\r\nTo: ben@example.test\r\n" +
   "Subject: Lieferschein\r\n\r\nHallo Ben,\r\n.\r\nbis morgen.\r\n";
 
+/** How long the list waits between reloads while a mailbox syncs. */
+const REFRESH_MS = 3_000;
+
+/** As the server lists a mailbox during its first sync. */
+const SYNCING_MAILBOX = {
+  type: "imap",
+  id: 1,
+  name: "Anna",
+  host: "imap.example.test",
+  port: 993,
+  security: "tls",
+  user_name: "anna@example.test",
+  state: "syncing",
+  journal_mailbox: false,
+  folders: ["INBOX"],
+  progress: { archived: 120, found: 4500 },
+  last_success: null,
+  collected: 120,
+  next_sync_at: null,
+  paused_at: null,
+  failure: null,
+  problems: { unavailable_folders: 0, waiting_for_retry: 0, not_archived: 0 },
+};
+
 let server: TestServer;
 
 test.beforeEach(async ({ page }) => {
@@ -179,6 +203,9 @@ test("an administrator adds a mail server and sees what it delivers", async ({
 
     await sourceLink(page).click();
     await expect(page.getByText(address, { exact: true })).toBeVisible();
+    await expect(page.getByText(/^SMTP intake is off/)).toContainText(
+      "This mail server can't deliver to MailArkiv.",
+    );
   });
 });
 
@@ -224,6 +251,7 @@ test("the form names what it can't take, and asks before it drops edits", async 
   });
 
   await test.step("an answer that never came", async () => {
+    await server.restart({ smtp: true });
     await page.route("**/api/sources/smtp", (route) => route.abort());
     await save.click();
     await expect(addDrawer(page)).toContainText(
@@ -246,6 +274,64 @@ test("the form names what it can't take, and asks before it drops edits", async 
     await expect(page).toHaveURL(`${server.origin}/sources`);
     await expect(addLink(page)).toBeFocused();
   });
+});
+
+test("closing the form after a save without an answer shows what was saved", async ({
+  page,
+}) => {
+  await page.goto(`${server.origin}/sources`);
+  await addLink(page).click();
+  await field(page, "Name").fill("Office Postfix");
+  await field(page, "Networks").fill("127.0.0.1");
+  // The server saves the source, and its answer gets lost.
+  await page.route("**/api/sources/smtp", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await addDrawer(page).getByRole("button", { name: "Save" }).click();
+  await expect(addDrawer(page)).toContainText(
+    "Close this form and look for it in the list before you try again.",
+  );
+
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Discard source" }).click();
+  await expect(addDrawer(page)).toBeHidden();
+  await expect(sourceLink(page)).toBeVisible();
+  // The empty list's link, which opened the form, went away with it.
+  await expect(
+    page.getByRole("heading", { name: "Sources", level: 1 }),
+  ).toBeFocused();
+});
+
+test("a sync on the list doesn't take the form that covers it", async ({
+  page,
+}) => {
+  await page.clock.install();
+  let reads = 0;
+  await page.route("**/api/sources", async (route) => {
+    reads += 1;
+    const response = await route.fetch();
+    const answer = await response.json();
+    answer.sources.push(SYNCING_MAILBOX);
+    await route.fulfill({ response, json: answer });
+  });
+  await page.goto(`${server.origin}/sources`);
+  await page.clock.fastForward(REFRESH_MS);
+  await expect.poll(() => reads).toBe(2);
+
+  await addLink(page).click();
+  await field(page, "Name").fill("Office Postfix");
+  // A reload that fails would close the form and drop what was typed.
+  await page.route("**/api/sources", (route) => {
+    reads += 1;
+    return route.abort();
+  });
+  const before = reads;
+  await page.clock.fastForward(2 * REFRESH_MS);
+  // Sent after any reload, so its answer proves that none was.
+  await page.evaluate(() => fetch("/api/session"));
+  expect(reads).toBe(before);
+  await expect(field(page, "Name")).toHaveValue("Office Postfix");
 });
 
 test("an administrator replaces an address, changes the networks, and removes the source", async ({
@@ -352,7 +438,7 @@ test("an administrator replaces an address, changes the networks, and removes th
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Remove Main office?" });
     await expect(dialog).toContainText(
-      /The messages it delivered stay in the archive/,
+      "The messages it delivered stay in the archive",
     );
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
     await dialog.getByRole("button", { name: "Remove source" }).click();

@@ -216,10 +216,17 @@ a {
   background: var(--fill-1);
 }
 
-/* As tall as its rows. The padding puts its first line where an input's
-   sits, and it only grows downward, so it never leaves its column. */
+/* As tall as what it holds, from its rows up to half the screen, so no line
+   hides. A browser without field-sizing keeps the rows. The padding puts its
+   first line where an input's sits, and it only grows downward, so it never
+   leaves its column. */
 .field > textarea {
   height: auto;
+  min-height: calc(
+    (var(--rows) - 1) * var(--leading-body) + var(--control-height-large)
+  );
+  max-height: 50dvh;
+  field-sizing: content;
   padding-block: calc(
     (var(--control-height-large) - var(--leading-body)) / 2 - 1px
   );
@@ -356,6 +363,7 @@ dialog.confirm .confirm-body {
 
 dialog.confirm p {
   color: var(--text-2);
+  text-wrap: pretty;
 }
 
 dialog.confirm .buttons {

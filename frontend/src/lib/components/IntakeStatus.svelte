@@ -113,6 +113,7 @@
     color: var(--text-3);
     font-size: var(--size-label);
     line-height: var(--leading-label);
+    text-wrap: pretty;
   }
 
   @media (max-width: 720px) {
@@ -120,13 +121,16 @@
       grid-template-columns: minmax(0, 1fr);
     }
 
-    /* The label keeps its width, so a long address wraps beside it. */
+    /* An address too long to sit beside its label takes the next line whole,
+       so it can be compared with the mail server's. */
     .facts > div {
-      grid-template-columns: auto minmax(0, 1fr);
+      display: flex;
+      flex-wrap: wrap;
       column-gap: var(--space-16);
     }
 
     dd {
+      margin-left: auto;
       text-align: right;
     }
 

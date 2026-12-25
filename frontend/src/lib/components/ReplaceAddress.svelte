@@ -68,8 +68,9 @@
     Replace the address of <UntrustedText value={name} full />?
   {/snippet}
   <p>
-    The old address stops working at once. MailArkiv refuses new mail to it, and
-    copies already queued for it, until the mail server gives up on them.
+    The old address stops working at once. MailArkiv refuses new mail to it and
+    copies already queued for it. Copies that the mail server gives up on never
+    reach the archive.
   </p>
   <p>
     To change the address without a gap, add a second source and switch the mail
@@ -77,12 +78,16 @@
   </p>
   {#snippet action()}
     <button
-      class="button large primary"
+      class="button large primary swap"
       type="button"
       aria-disabled={busy ? "true" : undefined}
       onclick={replace}
     >
-      {busy ? "Replacing…" : "Replace address"}
+      <span class:unused={busy}>Replace address</span><span
+        class:unused={!busy}
+      >
+        Replacing…
+      </span>
     </button>
   {/snippet}
 </ConfirmDialog>

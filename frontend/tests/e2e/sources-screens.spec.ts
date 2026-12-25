@@ -56,7 +56,7 @@ async function toggleJournalMailbox(page: Page, checked: boolean) {
  * Then the form for a mail server, plain and with field problems, its page
  * before and after a delivery, its edit form, the confirmations to replace its
  * address and to remove it, and the list with both kinds, while the mail server
- * is quiet and while SMTP intake is off. Its own page is checked quiet too.
+ * is quiet and while SMTP intake is off. Its own page is checked in both, too.
  */
 async function visitSourceScreens(
   page: Page,
@@ -197,6 +197,9 @@ async function visitSourceScreens(
   await page.reload();
   await expect(page.getByText(/^SMTP intake is off/)).toBeVisible();
   await check("the sources list while SMTP intake is off");
+  await sources.getByRole("link").filter({ hasText: "Postfix" }).click();
+  await expect(page.getByText(/^SMTP intake is off/)).toBeVisible();
+  await check("a mail server while SMTP intake is off");
 }
 
 for (const width of [1280, 360]) {

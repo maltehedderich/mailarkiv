@@ -11,6 +11,7 @@
   import AddMailbox from "#lib/components/AddMailbox.svelte";
   import DeliveryFacts from "#lib/components/DeliveryFacts.svelte";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
+  import IntakeOff from "#lib/components/IntakeOff.svelte";
   import MailboxFacts from "#lib/components/MailboxFacts.svelte";
   import MailboxState from "#lib/components/MailboxState.svelte";
   import StateLine from "#lib/components/StateLine.svelte";
@@ -18,7 +19,6 @@
   import { formatCount } from "#lib/format/count.js";
   import { formatTimeToday, untilMidnight } from "#lib/format/time.js";
   import {
-    INTAKE_GUIDE_URL,
     KEY_GUIDE_URL,
     REFRESH_MS,
     SOURCES_DATA,
@@ -85,6 +85,10 @@
         .querySelector<HTMLElement>(`main a[href="${ADDRESSES[kind]}"]`)
         ?.focus();
     }
+    // A save that didn't finish may still have added the source, or found that
+    // intake is off. Either can take the focused link away.
+    await invalidate(SOURCES_DATA);
+    if (document.activeElement === document.body) heading?.focus();
   }
 
   /** How many networks a row names before it counts the rest. */
@@ -92,10 +96,12 @@
 
   // While a source syncs, reload so its archived count climbs. Each load
   // gives a new result, so the next timer starts only once the last load
-  // has finished. A failed reload shows the failed-load block, not the old
+  // has finished. Not while something is being added: a failed load would take
+  // the form. A failed reload shows the failed-load block, not the old
   // counts, which could show a sync that has already ended.
   $effect(() => {
     const result = data.sources;
+    if (asked !== null) return;
     if (result.kind !== "ok") return;
     const syncing = result.value.sources.some(
       (source) => source.type === "imap" && source.state === "syncing",
@@ -107,7 +113,7 @@
 
   // Try again went away with the failed-load block, so focus moves on purpose
   // instead of falling to the page.
-  let heading: HTMLHeadingElement;
+  let heading: HTMLHeadingElement | undefined = $state();
   focusHeadingOnRecovery(
     () => loaded,
     () => heading,
@@ -129,8 +135,10 @@
     </a>
   {/if}
   {#if canReceive}
+    <!-- The view's main action when it's the only one. -->
     <a
       class="button"
+      class:primary={!canCollect}
       href={ADDRESSES.smtp}
       onclick={(event) => openAdd(event, "smtp")}
     >
@@ -185,7 +193,9 @@
       <NetworkIcon />
       <span class="visually-hidden">Networks</span>
       <span class="names">
-        {shown.join(", ")}{#if more > 0}{" "}and {formatCount(more)} more{/if}
+        {shown.join(", ")}{#if more > 0}{" "}<span class="more">
+            and {formatCount(more)} more
+          </span>{/if}
       </span>
     </p>
   </div>
@@ -232,15 +242,9 @@
       {/if}
       {#if !canReceive}
         <div class="notice">
-          <p class="what">
-            SMTP intake is off, because the server started without an SMTP
-            listen address. No mail server can deliver to MailArkiv, and none
-            can be added.
-          </p>
-          <p class="next">
-            To turn it on, follow the operator guide's
-            <a href={INTAKE_GUIDE_URL}>section on SMTP</a>.
-          </p>
+          <IntakeOff
+            consequence="No mail server can deliver to MailArkiv, and none can be added."
+          />
         </div>
       {/if}
       {#if sources.length === 0}
@@ -303,10 +307,11 @@
   .actions {
     display: flex;
     align-items: center;
-    gap: var(--space-12);
+    gap: var(--space-8);
   }
 
   .count {
+    margin-right: var(--space-4);
     color: var(--text-3);
     font-size: var(--size-label);
     font-variant-numeric: tabular-nums;
@@ -505,6 +510,10 @@
     margin-top: 1px;
   }
 
+  .more {
+    white-space: nowrap;
+  }
+
   /* A name and its comma break together, and a long name still cuts in its
      middle. */
   .unit {
@@ -523,9 +532,15 @@
     min-width: 0;
   }
 
-  /* A mail server has a state only while it's quiet. Otherwise its first
-     fact takes a line as tall as the name's. */
   @media (min-width: 1041px) {
+    /* A state's dot hangs in the gap beside the name, so a long name ends
+       before it. */
+    .name {
+      padding-right: var(--space-8);
+    }
+
+    /* A mail server has a state only while it's quiet. Otherwise its first
+       fact takes a line as tall as the name's. */
     .evidence > :global(.facts:first-child > div:first-child) {
       padding-block: var(--space-2);
     }

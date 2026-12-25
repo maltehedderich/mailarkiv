@@ -592,6 +592,12 @@
     background: var(--state-warn);
   }
 
+  .what,
+  .next {
+    max-width: 68ch;
+    text-wrap: pretty;
+  }
+
   .what {
     color: var(--text-2);
   }
@@ -623,16 +629,23 @@
   }
 
   /* A source name is untrusted text in --text-1, cut in its middle when the
-     line is too narrow. A quiet source's name links to its page. */
-  a.source {
-    display: inline-flex;
-  }
-
+     line is too narrow. */
   .source {
     min-width: 0;
     max-width: 100%;
     color: var(--text-1);
     font-weight: var(--weight-medium);
+  }
+
+  /* A quiet source's name links to its page. */
+  a.source {
+    display: inline-flex;
+    color: var(--accent);
+  }
+
+  /* 24 px from one link to the next, so each can be hit (WCAG 2.5.8). */
+  .events:has(a.source) {
+    gap: var(--space-8);
   }
 
   .when {

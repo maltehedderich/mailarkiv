@@ -20,7 +20,7 @@
     problem?: string | null;
   } & (
     | {
-        /** How many lines a field for several values shows at first. */
+        /** The fewest lines a field for several values shows. */
         rows: number;
       }
     | ({ rows?: null } & Omit<
@@ -54,6 +54,7 @@
     {:else}
       <textarea
         {rows}
+        style:--rows={rows}
         bind:value
         autocomplete="off"
         autocapitalize="none"

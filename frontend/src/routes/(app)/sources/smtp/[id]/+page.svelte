@@ -6,6 +6,7 @@
   import DeliveryFacts from "#lib/components/DeliveryFacts.svelte";
   import EditMailServer from "#lib/components/EditMailServer.svelte";
   import Facts from "#lib/components/Facts.svelte";
+  import IntakeOff from "#lib/components/IntakeOff.svelte";
   import RemoveSource from "#lib/components/RemoveSource.svelte";
   import ReplaceAddress from "#lib/components/ReplaceAddress.svelte";
   import MailServerAddress from "#lib/components/MailServerAddress.svelte";
@@ -20,7 +21,9 @@
   let { data }: PageProps = $props();
 
   const loaded = $derived(
-    data.session.kind === "ok" && data.source.kind === "ok",
+    data.session.kind === "ok" &&
+      data.source.kind === "ok" &&
+      data.sources.kind === "ok",
   );
 
   let removal: RemoveSource | undefined = $state();
@@ -77,10 +80,9 @@
       remove={() => removeSmtpSource(String(source.id))}
     >
       <p>
-        Its address stops working at once. MailArkiv refuses new mail to it, and
-        copies already queued for it, until the mail server gives up on them.
-        The messages it delivered stay in the archive, and their history still
-        names this source.
+        Its address stops working at once. MailArkiv refuses new mail to it and
+        copies already queued for it. The messages it delivered stay in the
+        archive, and their history still names this source.
       </p>
     </RemoveSource>
   {/if}
@@ -93,6 +95,11 @@
 >
   {#if data.source.kind === "ok"}
     {@const source = data.source.value}
+    {#if data.sources.kind === "ok" && data.sources.value.intake === "off"}
+      <div class="notice">
+        <IntakeOff consequence="This mail server can't deliver to MailArkiv." />
+      </div>
+    {/if}
     <section aria-labelledby="address">
       <h2 id="address">Address</h2>
       <div class="content">
@@ -179,6 +186,11 @@
     max-width: 64ch;
     color: var(--text-3);
     text-wrap: pretty;
+  }
+
+  /* The facts are evidence, apart from the advice above them. */
+  .note + :global(.facts) {
+    margin-top: var(--space-4);
   }
 
   .replace {

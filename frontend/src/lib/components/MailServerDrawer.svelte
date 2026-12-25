@@ -259,12 +259,14 @@
         Cancel
       </button>
       <button
-        class="button large primary"
+        class="button large primary swap"
         type="submit"
         form="{id}-form"
         aria-disabled={saving ? "true" : undefined}
       >
-        {saving ? "Saving…" : "Save"}
+        <span class:unused={saving}>Save</span><span class:unused={!saving}>
+          Saving…
+        </span>
       </button>
     </div>
   </footer>
@@ -317,6 +319,13 @@
   }
 
   /* Empty until an attempt fails, and only then apart from the fields. */
+  .result {
+    display: grid;
+    gap: var(--space-4);
+    /* Scrolled into view, it keeps off the footer's line. */
+    scroll-margin-bottom: var(--space-16);
+  }
+
   .result:has(:global(p)) {
     margin-top: var(--space-20);
   }

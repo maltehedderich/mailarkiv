@@ -37,8 +37,7 @@
 </div>
 
 <style>
-  /* The result sits beside the button where there's room, and takes the line
-     below at narrow widths. */
+  /* The result sits beside the button, so it moves nothing. */
   .address {
     display: flex;
     flex-wrap: wrap;
@@ -65,5 +64,14 @@
 
   .result.problem {
     color: var(--state-bad-text);
+  }
+
+  /* There's no room beside the button, so the result has a line that is always
+     there. One that came and went would move Replace address under a finger. */
+  @media (max-width: 720px) {
+    .result {
+      flex-basis: 100%;
+      min-height: var(--leading-label);
+    }
   }
 </style>

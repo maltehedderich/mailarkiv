@@ -70,12 +70,14 @@
   {@render children()}
   {#snippet action()}
     <button
-      class="button large primary"
+      class="button large primary swap"
       type="button"
       aria-disabled={busy ? "true" : undefined}
       onclick={confirm}
     >
-      {busy ? "Removing…" : "Remove source"}
+      <span class:unused={busy}>Remove source</span><span class:unused={!busy}>
+        Removing…
+      </span>
     </button>
   {/snippet}
 </ConfirmDialog>
