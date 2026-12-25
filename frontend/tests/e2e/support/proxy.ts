@@ -86,3 +86,82 @@ export async function startImportGate(target: string): Promise<ImportGate> {
       }),
   };
 }
+
+/**
+ * A reverse proxy in front of the test server that wants a sign-in of its own,
+ * as Cloudflare Access does. While it does, it sends reads of the session to
+ * another site, where a page's fetch can't follow. Everything else passes
+ * straight through. The browser signs in to it by loading a whole page.
+ */
+export interface SignInGate {
+  /** The proxy's origin, also on localhost, so the session cookie works. */
+  origin: string;
+  /** How many reads of the session it has sent elsewhere. */
+  readonly refused: number;
+  /**
+   * Wants a sign-in from now on. The next page the browser loads passes it,
+   * unless `passes` is false.
+   */
+  ask(options?: { passes: boolean }): void;
+  close(): Promise<void>;
+}
+
+export async function startSignInGate(target: string): Promise<SignInGate> {
+  const upstream = new URL(target);
+  let asking = false;
+  let passes = true;
+  let refused = 0;
+
+  const proxy = createServer((incoming, outgoing) => {
+    if (incoming.headers["sec-fetch-dest"] === "document" && passes) {
+      asking = false;
+    }
+    if (
+      asking &&
+      incoming.method === "GET" &&
+      incoming.url === "/api/session"
+    ) {
+      refused += 1;
+      outgoing.writeHead(302, { Location: "https://access.example.test/" });
+      outgoing.end();
+      return;
+    }
+    const forward = request(
+      {
+        host: upstream.hostname,
+        port: upstream.port,
+        method: incoming.method,
+        path: incoming.url,
+        headers: incoming.headers,
+      },
+      (reply) => {
+        outgoing.writeHead(reply.statusCode ?? 502, reply.headers);
+        reply.pipe(outgoing);
+      },
+    );
+    forward.on("error", () => outgoing.destroy());
+    incoming.pipe(forward);
+  });
+
+  await new Promise<void>((resolve) =>
+    proxy.listen(0, "127.0.0.1", () => resolve()),
+  );
+  // A server listening on a TCP port always reports an AddressInfo.
+  const { port } = proxy.address() as AddressInfo;
+
+  return {
+    origin: `http://localhost:${port}`,
+    get refused() {
+      return refused;
+    },
+    ask(options = { passes: true }) {
+      asking = true;
+      passes = options.passes;
+    },
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        proxy.closeAllConnections();
+        proxy.close((error) => (error ? reject(error) : resolve()));
+      }),
+  };
+}

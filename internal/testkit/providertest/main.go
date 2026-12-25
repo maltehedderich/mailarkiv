@@ -34,6 +34,10 @@ import (
 const (
 	startPath    = "/api/test-provider/start"
 	callbackPath = "/api/test-provider/callback"
+
+	// personCookie names the person a browser is signed in as at the provider,
+	// as the callback's user_id and address. The tests set it.
+	personCookie = "providertest_person"
 )
 
 func main() {
@@ -75,7 +79,7 @@ func extend(logger *slog.Logger, accounts *identity.Identity) (cli.Additions, er
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /authorize", p.showPage)
+	mux.HandleFunc("GET /authorize", p.authorize)
 	mux.HandleFunc("PUT /control", p.replaceOffer)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	// It ends with the process.
@@ -138,7 +142,20 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
 </form>
 `))
 
-func (p *provider) showPage(w http.ResponseWriter, r *http.Request) {
+// authorize shows the page, or sends a browser the provider remembers straight
+// back.
+func (p *provider) authorize(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(personCookie); err == nil {
+		person, err := url.ParseQuery(cookie.Value)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		person.Set("outcome", string(web.OutcomeReturned))
+		person.Set("next", r.URL.Query().Get("next"))
+		http.Redirect(w, r, p.publicURL+callbackPath+"?"+person.Encode(), http.StatusSeeOther)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = page.Execute(w, map[string]any{
 		"Callback": p.publicURL + callbackPath,

@@ -2,8 +2,10 @@ import { expect, test } from "@playwright/test";
 
 import { EMAIL, importFile, PASSWORD, signIn } from "./support/app";
 import {
+  countTrips,
   PROVIDER_NAME,
   providerLink,
+  refuseSessionCookie,
   setOffer,
   signInThroughProvider,
 } from "./support/provider";
@@ -146,20 +148,8 @@ test("a canceled sign-in says it didn't finish, and the next try works", async (
 test("a browser that drops the session cookie makes one trip and says so", async ({
   page,
 }) => {
-  // Answers in the server's place with the same redirect and no cookie, which
-  // is all a browser that refuses the cookie takes from it.
-  await page.route("**/api/test-provider/callback?*", async (route) => {
-    const answer = await fetch(route.request().url(), { redirect: "manual" });
-    expect(answer.headers.get("set-cookie")).toContain("mailarkiv_session=");
-    await route.fulfill({
-      status: answer.status,
-      headers: { location: answer.headers.get("location") ?? "" },
-    });
-  });
-  let trips = 0;
-  page.on("request", (request) => {
-    if (request.url().includes("/api/test-provider/start")) trips++;
-  });
+  await refuseSessionCookie(page);
+  const trips = countTrips(page);
 
   await page.goto(`${server.origin}/status`);
   await signInThroughProvider(page, server);
@@ -170,7 +160,7 @@ test("a browser that drops the session cookie makes one trip and says so", async
   await expect(page).toHaveURL(
     `${server.origin}/sign-in?show=returned&next=%2Fstatus`,
   );
-  expect(trips).toBe(1);
+  expect(trips()).toBe(1);
 });
 
 test("without passwords, the sign-in page has only the provider", async ({
