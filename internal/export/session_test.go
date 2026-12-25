@@ -160,7 +160,7 @@ func TestExportStopsWhenSessionEnds(t *testing.T) {
 			}
 		}},
 		{"new password", func(t *testing.T, address, _ string) {
-			if err := f.identity.SetPassword(context.Background(), address, "another horse battery"); err != nil {
+			if _, err := f.identity.SetPassword(context.Background(), address, "another horse battery"); err != nil {
 				t.Fatal(err)
 			}
 		}},

@@ -35,7 +35,7 @@ func TestCredentialRefusalPreservesAccountAndSession(t *testing.T) {
 			f.seedAccount(t, "admin@example.test")
 			token := f.startSession(t, "admin@example.test", goodPassword)
 			before := f.storedAccounts(t)["admin@example.test"]
-			if err := f.identity.SetPassword(context.Background(), tt.address, tt.password); !errors.Is(err, tt.want) {
+			if _, err := f.identity.SetPassword(context.Background(), tt.address, tt.password); !errors.Is(err, tt.want) {
 				t.Fatalf("SetPassword = %v, want %v", err, tt.want)
 			}
 			if after := f.storedAccounts(t)["admin@example.test"]; after != before {

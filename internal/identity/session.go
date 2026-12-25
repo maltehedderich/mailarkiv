@@ -22,41 +22,54 @@ func (id *Identity) SignOut(ctx context.Context, token string) error {
 
 // SetPassword replaces an account's password. In the same transaction it ends
 // all of that account's sessions and lifts the address's sign-in block and
-// failures.
-func (id *Identity) SetPassword(ctx context.Context, address, password string) error {
+// failures. A disabled account stays disabled, and disabled then reports true.
+func (id *Identity) SetPassword(ctx context.Context, address, password string) (disabled bool, err error) {
 	email, err := ParseAddress(address)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := checkPassword(password); err != nil {
-		return err
+		return false, err
 	}
 	// Hashed before the transaction, so the writer isn't held for it.
 	hash, err := id.passwords.hash(ctx, password)
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	return sqlitedb.InTx(ctx, id.db.Writer, func(tx *sql.Tx) error {
+	err = sqlitedb.InTx(ctx, id.db.Writer, func(tx *sql.Tx) error {
 		var accountID int64
 		err := tx.QueryRowContext(ctx,
-			"UPDATE account SET password_hash = ? WHERE email = ? RETURNING id", hash, email).Scan(&accountID)
+			"UPDATE account SET password_hash = ? WHERE email = ? RETURNING id, disabled", hash, email).Scan(&accountID, &disabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNoAccount
 		}
 		if err != nil {
 			return fmt.Errorf("store the password: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM session WHERE account_id = ?", accountID); err != nil {
-			return fmt.Errorf("delete the account's sessions: %w", err)
+		if err := endSessions(ctx, tx, accountID); err != nil {
+			return err
 		}
 		return clearLimit(ctx, tx, addressKey(email))
 	})
+	if err != nil {
+		return false, err
+	}
+	return disabled, nil
+}
+
+// endSessions deletes every session of the account, inside the caller's
+// transaction.
+func endSessions(ctx context.Context, tx *sql.Tx, accountID int64) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM session WHERE account_id = ?", accountID); err != nil {
+		return fmt.Errorf("delete the account's sessions: %w", err)
+	}
+	return nil
 }
 
 // SessionActive reports whether the key's session still exists and hasn't
-// expired. Sign-out, a new password, and expiry end it, as they end
-// LookupSession's answer. An error means the catalog failed.
+// expired. Sign-out, a new password, disabling the account, and expiry end it,
+// as they end LookupSession's answer. An error means the catalog failed.
 func (id *Identity) SessionActive(ctx context.Context, key SessionKey) (bool, error) {
 	var found int
 	err := id.db.Reader.QueryRowContext(ctx,

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
@@ -137,6 +138,44 @@ func TestRestoreRoundTrip(t *testing.T) {
 	wantBytes += info.Size()
 	if result.MessagesInCatalog != 3 || result.OriginalsRestored != 3 || result.OriginalsOmitted != 0 || result.BytesWritten != wantBytes {
 		t.Errorf("result = %+v, want 3 messages, 3 originals, and %d bytes", result, wantBytes)
+	}
+}
+
+// A restore must not let someone back in whom the operator had shut out before
+// the backup.
+func TestRestoreKeepsADisabledAccountDisabled(t *testing.T) {
+	const address, password = "leaver@example.test", "correct horse battery"
+	ctx := context.Background()
+	f := newFixture(t)
+	accounts := identity.New(f.db, time.Now)
+	if err := accounts.SeedTestAccount(ctx, address, password); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Disable(ctx, address); err != nil {
+		t.Fatal(err)
+	}
+	backup, _ := backupOf(t, f.dataDir)
+	dir := target(t)
+	if _, err := restoreInto(ctx, dir, backup); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	db, err := sqlitedb.Open(filepath.Join(dir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	restored := identity.New(db, time.Now)
+	if _, err := restored.SignIn(ctx, address, password); !errors.Is(err, identity.ErrInvalidCredentials) {
+		t.Errorf("SignIn after the restore = %v, want ErrInvalidCredentials", err)
+	}
+	// Enable refuses an account that isn't disabled, so this shows that the
+	// mark, and not a lost password, kept the sign-in out.
+	if err := restored.Enable(ctx, address); err != nil {
+		t.Fatalf("Enable after the restore = %v", err)
+	}
+	if _, err := restored.SignIn(ctx, address, password); err != nil {
+		t.Errorf("SignIn after Enable = %v, want success", err)
 	}
 }
 
