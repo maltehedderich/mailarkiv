@@ -7,9 +7,16 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"sync"
 	"time"
 )
+
+// ErrCertificate means the operator's certificate files can't be used.
+var ErrCertificate = errors.New("the SMTP certificate can't be used")
 
 // temporaryCertificate makes a certificate for this start. It keeps mail
 // unreadable on the way, but a mail server can't check it, because nobody
@@ -37,10 +44,89 @@ func temporaryCertificate(now time.Time) (*tls.Certificate, error) {
 	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }
 
+// certificateFiles is the operator's certificate. A renewal replaces the files
+// while the server runs, so each new connection looks at them again.
+type certificateFiles struct {
+	certPath, keyPath string
+	logger            *slog.Logger
+	now               func() time.Time
+
+	mu sync.Mutex
+	// current is the pair that loaded last.
+	current *tls.Certificate
+	// tried is how the files looked when they were last loaded or failed to.
+	tried [2]fileState
+	// failingSince is when the files stopped being usable, or nil while
+	// current is what they hold.
+	failingSince *time.Time
+}
+
+// fileState tells a changed file from the one before. It is zero for a file
+// that can't be looked at, such as a deleted one.
+type fileState struct {
+	size int64
+	// changed is the modification time in Unix nanoseconds.
+	changed int64
+}
+
+func openCertificateFiles(certPath, keyPath string, logger *slog.Logger, now func() time.Time) (*certificateFiles, error) {
+	f := &certificateFiles{certPath: certPath, keyPath: keyPath, logger: logger, now: now}
+	f.tried = f.look()
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCertificate, err)
+	}
+	f.current = &pair
+	return f, nil
+}
+
+func (f *certificateFiles) look() [2]fileState {
+	var states [2]fileState
+	for i, path := range []string{f.certPath, f.keyPath} {
+		// Loading the file reports why it can't be looked at.
+		if info, err := os.Stat(path); err == nil {
+			states[i] = fileState{size: info.Size(), changed: info.ModTime().UnixNano()}
+		}
+	}
+	return states
+}
+
+// certificate returns what the files hold now, or the last pair that worked
+// when they can't be used, as while a renewal has replaced only one of them.
+func (f *certificateFiles) certificate() *tls.Certificate {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	// Before loading, so files that change in between look changed next time.
+	found := f.look()
+	changed := found != f.tried
+	// Files that failed are tried again even if they look the same, because
+	// correcting only their permissions changes neither size nor time.
+	if !changed && f.failingSince == nil {
+		return f.current
+	}
+	f.tried = found
+	pair, err := tls.LoadX509KeyPair(f.certPath, f.keyPath)
+	if err == nil {
+		f.current, f.failingSince = &pair, nil
+		return f.current
+	}
+	if f.failingSince == nil {
+		f.failingSince = new(f.now())
+	}
+	if changed {
+		f.logger.Error("certificate not loaded", "error", err.Error())
+	}
+	return f.current
+}
+
 // Certificate returns the certificate for a new encrypted connection.
 func (i *Intake) Certificate() (*tls.Certificate, error) {
-	if i.certificate == nil {
+	switch {
+	case i.files != nil:
+		return i.files.certificate(), nil
+	case i.temporary != nil:
+		return i.temporary, nil
+	default:
 		return nil, ErrOff
 	}
-	return i.certificate, nil
 }

@@ -5,7 +5,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -36,9 +35,10 @@ func TestTurnsAwayAStranger(t *testing.T) {
 	if err != nil || string(said) != turnedAway+"\r\n" {
 		t.Errorf("the server sent %q, %v; want %q and an orderly end", said, err, turnedAway)
 	}
-	if len(backend.asked) != 0 || len(backend.refused) != 0 {
-		t.Errorf("the backend was asked about %q and told of %v, want neither", backend.asked, backend.refused)
+	if len(backend.asked) != 0 {
+		t.Errorf("the backend was asked about %q", backend.asked)
 	}
+	backend.assertRefused(t)
 	backend.assertStored(t)
 }
 
@@ -91,9 +91,7 @@ func TestRefusesADeliveryInTheOpen(t *testing.T) {
 	p.expect("250 2.0.0 Archived")
 
 	backend.assertStored(t, message{"a@example.test", []string{"known"}, "x\r\n"})
-	if !slices.Equal(backend.refused, []Refusal{NoEncryption}) {
-		t.Errorf("the backend was told of %v, want one delivery without encryption", backend.refused)
-	}
+	backend.assertRefused(t, NoEncryption)
 }
 
 // A recipient refused at the end of a message gets the reply of one refused at

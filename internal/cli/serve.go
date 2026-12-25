@@ -44,7 +44,8 @@ const (
 	// msgListening, so whoever waits for that one can read both.
 	msgSMTPListening = "smtp listening"
 
-	// shutdownGrace is how long requests in progress get after SIGTERM.
+	// shutdownGrace is how long requests and SMTP deliveries in progress get
+	// after SIGTERM.
 	shutdownGrace = 5 * time.Second
 
 	// searchProgram is found in the server binary's directory.
@@ -57,13 +58,14 @@ const (
 // Startup causes, logged in the "cause" field when the server refuses to
 // start, so the log names what failed.
 const (
-	causeLock     = "lock"
-	causeStorage  = "storage"
-	causeCatalog  = "catalog"
-	causePort     = "port"
-	causeSMTPPort = "smtp_port"
-	causeKey      = "key"
-	causeWorkers  = "workers"
+	causeLock            = "lock"
+	causeStorage         = "storage"
+	causeCatalog         = "catalog"
+	causePort            = "port"
+	causeSMTPPort        = "smtp_port"
+	causeSMTPCertificate = "smtp_certificate"
+	causeKey             = "key"
+	causeWorkers         = "workers"
 )
 
 // serveOptions are serve's settings besides the data directory.
@@ -71,6 +73,8 @@ type serveOptions struct {
 	listen string
 	// smtpListen is empty when no SMTP port opens.
 	smtpListen string
+	// smtpCert and smtpKey are empty for a temporary certificate.
+	smtpCert, smtpKey string
 	// key is nil when neither --key-file nor MAILARKIV_KEY_FILE is set.
 	key *passwordkey.Key
 	// extend is nil in the public program.
@@ -82,12 +86,19 @@ func serve(args []string, extend Extend) int {
 	dataDir := flags.String("data-dir", "", "")
 	listen := flags.String("listen", defaultListen, "")
 	smtpListen := flags.String("smtp-listen", "", "")
+	smtpCert := flags.String("smtp-cert", "", "")
+	smtpKey := flags.String("smtp-key", "", "")
 	keyFile := flags.String("key-file", "", "")
 
 	if err := flags.Parse(args); err != nil {
 		return badArgs()
 	}
 	if *dataDir == "" || flags.NArg() != 0 {
+		return badArgs()
+	}
+	// Half a certificate, or one without a port, is a mistake that would
+	// otherwise show only as a certificate that mail servers don't accept.
+	if (*smtpCert == "") != (*smtpKey == "") || *smtpCert != "" && *smtpListen == "" {
 		return badArgs()
 	}
 
@@ -113,7 +124,9 @@ func serve(args []string, extend Extend) int {
 			keyPath = *keyFile
 		}
 	})
-	options := serveOptions{listen: *listen, smtpListen: *smtpListen, extend: extend}
+	options := serveOptions{
+		listen: *listen, smtpListen: *smtpListen, smtpCert: *smtpCert, smtpKey: *smtpKey, extend: extend,
+	}
 	if keyPath != "" {
 		loaded, reason, err := loadKey(*dataDir, keyPath)
 		if err != nil {
@@ -212,7 +225,12 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Logger:    logger,
 		Now:       time.Now,
 		Listening: options.smtpListen != "",
+		CertFile:  options.smtpCert,
+		KeyFile:   options.smtpKey,
 	})
+	if errors.Is(err, intake.ErrCertificate) {
+		return startupFailed(logger, causeSMTPCertificate, err)
+	}
 	if err != nil {
 		return startupFailed(logger, causeCatalog, err)
 	}
@@ -274,7 +292,11 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		}
 		// The task closes it too. This is for a start that fails before it runs.
 		defer listener.Close()
-		logger.Info(msgSMTPListening, "addr", listener.Addr().String(), "certificate", "temporary")
+		certificate := "temporary"
+		if options.smtpCert != "" {
+			certificate = "files"
+		}
+		logger.Info(msgSMTPListening, "addr", listener.Addr().String(), "certificate", certificate)
 		tasks = append(tasks, receiveMail(logger, listener, receiver))
 	}
 	return listenAndServe(logger, options.listen, web.New(web.Deps{
@@ -292,15 +314,15 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 	}), collector, tasks, exports.Stop)
 }
 
-// receiveMail returns the task that serves the SMTP port. It returns once
-// every message that had arrived in full is stored or refused, so the catalog
-// can close after it.
+// receiveMail returns the task that serves the SMTP port. When it ends, it
+// gives deliveries in progress the grace period, and returns once each one is
+// stored or cut, so the catalog can close after it.
 func receiveMail(logger *slog.Logger, listener net.Listener, receiver *intake.Intake) func(context.Context) {
 	server := smtpserver.New(smtpserver.Config{Backend: receiver, Certificate: receiver.Certificate, Logger: logger})
 	return func(ctx context.Context) {
 		go server.Serve(listener)
 		<-ctx.Done()
-		server.Stop()
+		server.Stop(shutdownGrace)
 	}
 }
 

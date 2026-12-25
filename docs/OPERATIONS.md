@@ -231,7 +231,7 @@ A mail server can send MailArkiv a copy of every message it handles, so no mailb
 mailarkiv serve --data-dir /var/lib/mailarkiv --smtp-listen :2525
 ```
 
-The startup log then has a line `smtp listening` with the address in `addr`. Mail servers must connect with `STARTTLS`. MailArkiv makes a new certificate at each start, so a mail server that checks certificates won't accept it.
+The startup log then has a line `smtp listening` with the address in `addr`. Mail servers must connect with `STARTTLS`. MailArkiv makes a new certificate at each start, so a mail server that checks certificates won't accept it. To use your own, name its two PEM files with `--smtp-cert` (the certificate chain) and `--smtp-key`. MailArkiv picks up renewed files without a restart. While they can't be used, it keeps the earlier certificate and logs `certificate not loaded`.
 
 To allow a mail server, open **Sources → Add a mail server** and enter:
 

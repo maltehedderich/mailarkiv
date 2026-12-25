@@ -9,12 +9,12 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
-	"log/slog"
 	"math/big"
 	"net"
 	"net/netip"
 	"net/smtp"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,8 +39,10 @@ type fakeBackend struct {
 	asked  []string
 	from   netip.Addr
 	stored []message
-	// refused are the refusals the server decided itself.
+	// refused are the refusals the server decided itself, and causes their
+	// errors.
 	refused []Refusal
+	causes  []error
 	// cut counts messages whose body ended with an error.
 	cut int
 	// store, if set, runs instead of recording.
@@ -49,10 +51,11 @@ type fakeBackend struct {
 
 func (b *fakeBackend) Allows(netip.Addr) bool { return !b.stranger }
 
-func (b *fakeBackend) Refused(refusal Refusal) {
+func (b *fakeBackend) Refused(refusal Refusal, cause error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.refused = append(b.refused, refusal)
+	b.causes = append(b.causes, cause)
 }
 
 func (b *fakeBackend) Accepts(recipient string, from netip.Addr) bool {
@@ -67,6 +70,10 @@ func (b *fakeBackend) Store(d Delivery) Outcome {
 	if b.store != nil {
 		return b.store(d)
 	}
+	return b.record(d)
+}
+
+func (b *fakeBackend) record(d Delivery) Outcome {
 	body, err := io.ReadAll(d.Body)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -76,6 +83,22 @@ func (b *fakeBackend) Store(d Delivery) Outcome {
 	}
 	b.stored = append(b.stored, message{d.Sender, d.Recipients, string(body)})
 	return Stored
+}
+
+// assertRefused checks what the server refused by itself, and that only a
+// failed handshake came with an error.
+func (b *fakeBackend) assertRefused(t *testing.T, want ...Refusal) {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !slices.Equal(b.refused, want) {
+		t.Errorf("the backend was told of %v, want %v", b.refused, want)
+	}
+	for i, refusal := range b.refused {
+		if (b.causes[i] != nil) != (refusal == TLSFailed) {
+			t.Errorf("%v came with the error %v", refusal, b.causes[i])
+		}
+	}
 }
 
 func (b *fakeBackend) assertStored(t *testing.T, want ...message) {
@@ -111,15 +134,11 @@ func startServer(t *testing.T, backend Backend) (*Server, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := New(Config{
-		Backend:     backend,
-		Certificate: func() (*tls.Certificate, error) { return testCertificate(), nil },
-		Logger:      slog.New(slog.NewTextHandler(t.Output(), nil)),
-	})
+	server := newTestServer(t, backend)
 	served := make(chan struct{})
 	go func() { defer close(served); server.Serve(listener) }()
 	t.Cleanup(func() {
-		server.Stop()
+		server.Stop(0)
 		<-served
 	})
 	return server, listener.Addr().String()
@@ -163,6 +182,11 @@ func (p *peer) startTLS() {
 	p.t.Helper()
 	p.write("STARTTLS\r\n")
 	p.expect("220 2.0.0 Ready to start TLS")
+	p.handshake()
+}
+
+func (p *peer) handshake() {
+	p.t.Helper()
 	conn := tls.Client(p.conn, &tls.Config{InsecureSkipVerify: true})
 	if err := conn.Handshake(); err != nil {
 		p.t.Fatalf("handshake: %v", err)
@@ -391,12 +415,16 @@ func TestCommandReplies(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, addr := startServer(t, &fakeBackend{})
+			backend := &fakeBackend{}
+			_, addr := startServer(t, backend)
 			p := dialEncrypted(t, addr)
 			for i, command := range tt.commands {
 				p.write(command + "\r\n")
 				p.expect(strings.Split(tt.replies[i], "\r\n")...)
 			}
+			// Only an unreadable command could have been a message.
+			backend.assertRefused(t, slices.Repeat([]Refusal{UnreadableCommand},
+				strings.Count(strings.Join(tt.replies, "\n"), unreadable))...)
 		})
 	}
 }
@@ -404,7 +432,8 @@ func TestCommandReplies(t *testing.T) {
 // A line may have 4,096 bytes with its CR LF.
 func TestCommandLineLimit(t *testing.T) {
 	t.Parallel()
-	_, addr := startServer(t, &fakeBackend{})
+	backend := &fakeBackend{}
+	_, addr := startServer(t, backend)
 	p := dialEncrypted(t, addr)
 
 	p.write("NOOP " + strings.Repeat("x", 4096-len("NOOP \r\n")) + "\r\n")
@@ -412,58 +441,7 @@ func TestCommandLineLimit(t *testing.T) {
 	p.write("NOOP " + strings.Repeat("x", 4097-len("NOOP \r\n")) + "\r\n")
 	p.expect("421 4.5.2 Line too long. Try again later.")
 	p.expectClosed()
-}
-
-// A message that wasn't stored gets a temporary refusal, also when storing
-// stopped before the end of the message, and the connection goes on.
-func TestNotStored(t *testing.T) {
-	t.Parallel()
-	backend := &fakeBackend{}
-	backend.store = func(d Delivery) Outcome {
-		if _, err := d.Body.Read(make([]byte, 3)); err != nil {
-			t.Error(err)
-		}
-		return NotStored
-	}
-	_, addr := startServer(t, backend)
-	p := dialEncrypted(t, addr)
-
-	for range 2 {
-		p.write("MAIL FROM:<>\r\nRCPT TO:<known@x>\r\nDATA\r\n")
-		p.expect("250 2.1.0 OK", "250 2.1.5 OK", "354 End data with <CR><LF>.<CR><LF>")
-		p.write(strings.Repeat("a line\r\n", 100_000) + ".\r\n")
-		p.expect("451 4.3.0 The message wasn't stored. Try again later.")
-	}
-}
-
-// Without the end mark there is no message, however the connection ends.
-func TestCutMessageIsNotStored(t *testing.T) {
-	t.Parallel()
-	for _, orderly := range []bool{true, false} {
-		ended := make(chan error, 1)
-		backend := &fakeBackend{}
-		backend.store = func(d Delivery) Outcome {
-			_, err := io.ReadAll(d.Body)
-			ended <- err
-			return NotStored
-		}
-		_, addr := startServer(t, backend)
-		p := dialEncrypted(t, addr)
-		raw := p.conn.(*tls.Conn).NetConn()
-		p.write("MAIL FROM:<>\r\nRCPT TO:<known@x>\r\nDATA\r\n")
-		p.expect("250 2.1.0 OK", "250 2.1.5 OK", "354 End data with <CR><LF>.<CR><LF>")
-		p.write("Subject: cut\r\n\r\nbody\r\n.\r")
-
-		if orderly {
-			p.conn.Close()
-		} else {
-			raw.Close()
-		}
-
-		if err := <-ended; err == nil {
-			t.Errorf("orderly %t: the cut message ended without an error", orderly)
-		}
-	}
+	backend.assertRefused(t, UnreadableCommand)
 }
 
 func TestStartTLS(t *testing.T) {
@@ -524,58 +502,28 @@ func TestStartTLS(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, addr := startServer(t, &fakeBackend{})
+			backend := &fakeBackend{}
+			server, addr := startServer(t, backend)
 			p := dial(t, addr)
 			p.write("STARTTLS\r\n")
 			p.expect("220 2.0.0 Ready to start TLS")
 			tt.config.InsecureSkipVerify = true
-			err := tls.Client(p.conn, tt.config).Handshake()
+			conn := tls.Client(p.conn, tt.config)
+			err := conn.Handshake()
 			if (err == nil) != tt.works {
-				t.Errorf("handshake: %v, want it to work: %t", err, tt.works)
+				t.Fatalf("handshake: %v, want it to work: %t", err, tt.works)
 			}
+			if !tt.works {
+				// The server ends the connection after it has reported it.
+				server.sessions.Wait()
+				backend.assertRefused(t, TLSFailed)
+				return
+			}
+			p.conn, p.reader = conn, bufio.NewReader(conn)
+			p.write("NOOP\r\n")
+			p.expect("250 2.0.0 OK")
+			backend.assertRefused(t)
 		})
-	}
-}
-
-// Whoever closes the catalog after Stop must not do it under a delivery.
-func TestStopWaitsForDeliveries(t *testing.T) {
-	t.Parallel()
-	storing, release := make(chan struct{}), make(chan struct{})
-	backend := &fakeBackend{}
-	backend.store = func(d Delivery) Outcome {
-		if _, err := io.ReadAll(d.Body); err != nil {
-			t.Error(err)
-		}
-		close(storing)
-		<-release
-		return Stored
-	}
-	server, addr := startServer(t, backend)
-	idle := dialEncrypted(t, addr)
-	busy := dialEncrypted(t, addr)
-	busy.write("MAIL FROM:<>\r\nRCPT TO:<known@x>\r\nDATA\r\n")
-	busy.expect("250 2.1.0 OK", "250 2.1.5 OK", "354 End data with <CR><LF>.<CR><LF>")
-	busy.write("x\r\n.\r\n")
-	<-storing
-
-	stopped := make(chan struct{})
-	go func() { defer close(stopped); server.Stop() }()
-	idle.expectClosed()
-	busy.expectClosed()
-	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-		conn.Close()
-		t.Error("the port still accepts connections")
-	}
-	select {
-	case <-stopped:
-		t.Fatal("Stop returned while a delivery was being stored")
-	default:
-	}
-	close(release)
-	select {
-	case <-stopped:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Stop didn't return after the last delivery")
 	}
 }
 

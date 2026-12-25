@@ -3,21 +3,33 @@ package smtpserver
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/netip"
+	"os"
+	"strconv"
 	"strings"
 )
 
-// maxLine is the longest command line in bytes, with its CR LF.
-const maxLine = 4096
+const (
+	// maxLine is the longest command line in bytes, with its CR LF.
+	maxLine = 4096
+	// maxRecipients is how many recipients one message may have. RFC 5321 asks
+	// for at least 100.
+	maxRecipients = 100
+	// maxMessage is the size limit that EHLO announces, in bytes. The backend
+	// has the same one for the message itself.
+	maxMessage = 150_000_000
+)
 
 // session is one connection's dialogue.
 type session struct {
 	server *Server
-	// conn is the connection as accepted, or the encrypted one over it.
+	timed  *timedConn
+	// conn is timed, or the encrypted connection over it.
 	conn net.Conn
 	// reader's buffer is as long as the longest command line, so a line that
 	// doesn't fit is too long.
@@ -35,8 +47,8 @@ type envelope struct {
 	recipients []string
 }
 
-func newSession(server *Server, conn net.Conn, from netip.Addr) *session {
-	return &session{server: server, conn: conn, reader: bufio.NewReaderSize(conn, maxLine), from: from}
+func newSession(server *Server, conn *timedConn, from netip.Addr) *session {
+	return &session{server: server, timed: conn, conn: conn, reader: bufio.NewReaderSize(conn, maxLine), from: from}
 }
 
 // serve talks to the sender until one side ends the connection. The caller
@@ -55,17 +67,26 @@ func (s *session) serve() {
 
 // next reads and answers one command, and reports whether to go on.
 func (s *session) next() bool {
-	line, err := s.reader.ReadSlice('\n')
-	if errors.Is(err, bufio.ErrBufferFull) {
-		s.reply(replyLineTooLong)
-		return false
+	// Commands sent ahead need no read that Stop could interrupt.
+	if s.timed.interrupted() {
+		return s.end(replyShuttingDown)
 	}
-	if err != nil {
+	line, err := s.reader.ReadSlice('\n')
+	switch {
+	case err == nil:
+	case errors.Is(err, bufio.ErrBufferFull):
+		s.server.backend.Refused(UnreadableCommand, nil)
+		return s.end(replyLineTooLong)
+	case errors.Is(err, ErrStopping):
+		return s.end(replyShuttingDown)
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return s.end(replyTimedOut)
+	default:
 		return false
 	}
 	command, ok := bytes.CutSuffix(line, []byte("\r\n"))
 	if !ok {
-		return s.reply(replyUnreadable)
+		return s.reply(s.unreadable())
 	}
 	verb, argument, _ := strings.Cut(string(command), " ")
 	argument = strings.TrimRight(argument, " \t")
@@ -73,11 +94,11 @@ func (s *session) next() bool {
 	verb = strings.ToUpper(verb)
 	switch verb {
 	case "":
-		return s.reply(replyUnreadable)
+		return s.reply(s.unreadable())
 	case "STARTTLS", "DATA", "RSET", "QUIT":
 		// These take no argument.
 		if argument != "" {
-			return s.reply(replyUnreadable)
+			return s.reply(s.unreadable())
 		}
 	}
 
@@ -102,8 +123,7 @@ func (s *session) next() bool {
 	case "VRFY":
 		return s.reply(replyCantVerify)
 	case "QUIT":
-		s.reply(replyBye)
-		return false
+		return s.end(replyBye)
 	default:
 		return s.reply(replyNotSupported)
 	}
@@ -113,6 +133,17 @@ func (s *session) next() bool {
 func (s *session) reply(r reply) bool {
 	_, err := io.WriteString(s.conn, string(r)+"\r\n")
 	return err == nil
+}
+
+// end is reply for the last one of a connection.
+func (s *session) end(r reply) bool {
+	s.reply(r)
+	return false
+}
+
+func (s *session) unreadable() reply {
+	s.server.backend.Refused(UnreadableCommand, nil)
+	return replyUnreadable
 }
 
 func (s *session) hello(extended bool) bool {
@@ -139,28 +170,35 @@ func (s *session) encrypt() bool {
 	if s.reader.Buffered() > 0 || !s.reply(replyStartTLS) {
 		return false
 	}
-	conn := tls.Server(s.conn, s.server.tls)
-	if err := conn.Handshake(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), handshakeTime)
+	defer cancel()
+	conn := tls.Server(s.timed, s.server.tls)
+	if err := conn.HandshakeContext(ctx); err != nil {
+		if !s.timed.interrupted() {
+			s.server.backend.Refused(TLSFailed, err)
+		}
 		return false
 	}
-	encrypted := newSession(s.server, conn, s.from)
-	encrypted.encrypted = true
-	*s = *encrypted
+	s.conn, s.reader = conn, bufio.NewReaderSize(conn, maxLine)
+	s.encrypted, s.greeted, s.mail = true, false, nil
 	return true
 }
 
 func (s *session) startMail(argument string) reply {
 	if !s.encrypted {
-		s.server.backend.Refused(NoEncryption)
+		s.server.backend.Refused(NoEncryption, nil)
 		return replyNoEncryption
 	}
 	if !s.greeted || s.mail != nil {
 		return replyOutOfOrder
 	}
-	// Parameters are ignored, because none changes what is stored.
-	sender, ok := path(argument, "FROM:")
+	sender, parameters, ok := path(argument, "FROM:")
 	if !ok {
-		return replyUnreadable
+		return s.unreadable()
+	}
+	if declaresTooLarge(parameters) {
+		s.server.backend.Refused(DeclaredTooLarge, nil)
+		return replyTooLarge
 	}
 	s.mail = &envelope{sender: sender}
 	return replySenderOK
@@ -170,9 +208,12 @@ func (s *session) addRecipient(argument string) reply {
 	if s.mail == nil {
 		return replyOutOfOrder
 	}
-	address, ok := path(argument, "TO:")
+	address, _, ok := path(argument, "TO:")
 	if !ok {
-		return replyUnreadable
+		return s.unreadable()
+	}
+	if len(s.mail.recipients) == maxRecipients {
+		return replyTooManyRecipients
 	}
 	recipient := localPart(address)
 	if !s.server.backend.Accepts(recipient, s.from) {
@@ -182,11 +223,32 @@ func (s *session) addRecipient(argument string) reply {
 	return replyRecipient
 }
 
+// declaresTooLarge reports whether MAIL's parameters announce a message over
+// the limit. The others change nothing that is stored, so they are ignored. So
+// is a size that can't be read, because the limit applies to the message too.
+func declaresTooLarge(parameters string) bool {
+	for parameter := range strings.FieldsSeq(parameters) {
+		name, value, _ := strings.Cut(parameter, "=")
+		if !strings.EqualFold(name, "SIZE") {
+			continue
+		}
+		size, err := strconv.ParseUint(value, 10, 64)
+		if errors.Is(err, strconv.ErrRange) || err == nil && size > maxMessage {
+			return true
+		}
+	}
+	return false
+}
+
 // receive answers DATA. A message whose connection ends early gets no reply.
 func (s *session) receive() bool {
 	if s.mail == nil || len(s.mail.recipients) == 0 {
 		return s.reply(replyOutOfOrder)
 	}
+	if !s.timed.startMessage() {
+		return s.end(replyShuttingDown)
+	}
+	defer s.timed.endMessage()
 	if !s.reply(replySendData) {
 		return false
 	}
@@ -205,28 +267,34 @@ func (s *session) receive() bool {
 		return s.reply(replyArchived)
 	case NotAccepted:
 		return s.reply(replyNotAccepted)
+	case TooLarge:
+		return s.reply(replyTooLarge)
+	case Empty:
+		return s.reply(replyEmpty)
+	case StorageFull:
+		return s.reply(replyStorageFull)
 	default:
 		return s.reply(replyNotStored)
 	}
 }
 
-// path returns what stands between < and > after prefix, such as FROM:. It
-// takes anything there, because refusing an unusual sender would lose the
-// message.
-func path(argument, prefix string) (string, bool) {
+// path returns what stands between < and > after prefix, such as FROM:, and
+// the parameters behind it. It takes anything as the address, because refusing
+// an unusual sender would lose the message.
+func path(argument, prefix string) (address, parameters string, ok bool) {
 	if len(argument) < len(prefix) || !strings.EqualFold(argument[:len(prefix)], prefix) {
-		return "", false
+		return "", "", false
 	}
 	// Some senders put a space after the colon.
-	address, ok := strings.CutPrefix(strings.TrimLeft(argument[len(prefix):], " "), "<")
+	rest, ok := strings.CutPrefix(strings.TrimLeft(argument[len(prefix):], " "), "<")
 	if !ok {
-		return "", false
+		return "", "", false
 	}
-	end := closingBracket(address)
+	end := closingBracket(rest)
 	if end < 0 {
-		return "", false
+		return "", "", false
 	}
-	return address[:end], true
+	return rest[:end], rest[end+1:], true
 }
 
 // closingBracket finds the > that ends an address. A quoted part can hold

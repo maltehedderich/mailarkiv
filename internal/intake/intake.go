@@ -26,14 +26,19 @@ type Deps struct {
 	// Listening is set when serve has an SMTP listen address. Without one,
 	// sources can be listed but not added.
 	Listening bool
+	// CertFile and KeyFile hold the certificate for the SMTP port and its key
+	// in PEM. Both are empty for a temporary certificate.
+	CertFile, KeyFile string
 }
 
 // Intake holds the sources that may deliver now. It is safe for concurrent
 // use.
 type Intake struct {
 	deps Deps
-	// certificate is nil when the intake isn't listening.
-	certificate *tls.Certificate
+	// files or temporary is the certificate. Both are nil when the intake
+	// isn't listening.
+	files     *certificateFiles
+	temporary *tls.Certificate
 
 	// changes is held for writing while a source changes, and for reading from
 	// the last check of a delivery's recipients until the message is stored.
@@ -51,7 +56,8 @@ type activeSource struct {
 	networks []netip.Prefix
 }
 
-// Open loads the sources that weren't removed.
+// Open loads the sources that weren't removed. It returns ErrCertificate when
+// the certificate files can't be used.
 func Open(ctx context.Context, deps Deps) (*Intake, error) {
 	i := &Intake{deps: deps}
 	err := sqlitedb.InTx(ctx, deps.DB.Reader, func(tx *sql.Tx) error {
@@ -62,10 +68,15 @@ func Open(ctx context.Context, deps Deps) (*Intake, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load the SMTP sources: %w", err)
 	}
-	if deps.Listening {
-		if i.certificate, err = temporaryCertificate(deps.Now()); err != nil {
-			return nil, err
-		}
+	switch {
+	case !deps.Listening:
+	case deps.CertFile != "":
+		i.files, err = openCertificateFiles(deps.CertFile, deps.KeyFile, deps.Logger, deps.Now)
+	default:
+		i.temporary, err = temporaryCertificate(deps.Now())
+	}
+	if err != nil {
+		return nil, err
 	}
 	return i, nil
 }

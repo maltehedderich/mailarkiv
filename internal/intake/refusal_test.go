@@ -63,7 +63,7 @@ func (f *fixture) serve(t *testing.T) *fromAnywhere {
 	served := make(chan struct{})
 	go func() { defer close(served); server.Serve(from) }()
 	t.Cleanup(func() {
-		server.Stop()
+		server.Stop(0)
 		<-served
 	})
 	return from

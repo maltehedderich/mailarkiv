@@ -18,16 +18,30 @@ const (
 
 	// A sender keeps the message after a 4xx and tries again. A 5xx would
 	// make it give up, so 502 refuses only commands that no message needs.
-	replyTurnedAway   reply = "421 4.7.1 Not accepted from this network. Try again later."
 	replyNoEncryption reply = "451 4.7.0 Encryption is required. Use STARTTLS."
 	// The same for a wrong address and a wrong network, so it doesn't tell a
 	// stranger which addresses exist.
 	replyNotAccepted  reply = "451 4.7.1 Address not accepted. Try again later."
 	replyNotStored    reply = "451 4.3.0 The message wasn't stored. Try again later."
+	replyStorageFull  reply = "452 4.3.1 Not enough storage. Try again later."
 	replyOutOfOrder   reply = "451 4.5.1 Out of order. Try again later."
 	replyUnreadable   reply = "451 4.5.2 Can't read the command. Try again later."
-	replyLineTooLong  reply = "421 4.5.2 Line too long. Try again later."
 	replyNotSupported reply = "502 5.5.1 Not supported."
+	// The sender delivers to the recipients so far, and to the rest with
+	// another MAIL.
+	replyTooManyRecipients reply = "452 4.5.3 Too many recipients."
+
+	// The connection closes after each of these.
+	replyTurnedAway         reply = "421 4.7.1 Not accepted from this network. Try again later."
+	replyTooManyConnections reply = "421 4.3.2 Too many connections. Try again later."
+	replyLineTooLong        reply = "421 4.5.2 Line too long. Try again later."
+	replyTimedOut           reply = "421 4.4.2 Timed out. Try again later."
+	replyShuttingDown       reply = "421 4.3.2 Shutting down. Try again later."
+
+	// The only two that make a sender give up on a message, because a retry
+	// can't deliver it.
+	replyTooLarge reply = "552 5.3.4 The message is too large."
+	replyEmpty    reply = "554 5.6.0 The message is empty."
 
 	// The name is never the host's. Postfix refuses to deliver to a server
 	// that greets it with Postfix's own name, as one on the same host would.

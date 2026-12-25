@@ -81,6 +81,13 @@ type traceStep struct {
 // directory and the calls the import traced, with the server stopped.
 func traceImport(t *testing.T, content []byte, seed func(dataDir string)) (string, []traceCall) {
 	t.Helper()
+	return traceServer(t, seed, nil, func(server *serverProcess, token string) { server.importMail(token, content) })
+}
+
+// traceServer is traceImport for anything done to the server. args are extra
+// flags for serve.
+func traceServer(t *testing.T, seed func(dataDir string), args []string, act func(server *serverProcess, token string)) (string, []traceCall) {
+	t.Helper()
 	stracePath, err := exec.LookPath("strace")
 	if err != nil {
 		t.Fatalf("this test needs strace: %v", err)
@@ -97,15 +104,14 @@ func traceImport(t *testing.T, content []byte, seed func(dataDir string)) (strin
 	}
 
 	// -s 256 prints the rename's whole blob path and the response's status line.
-	cmd := exec.Command(stracePath, "-f", "-y", "-s", "256",
+	cmd := exec.Command(stracePath, append([]string{"-f", "-y", "-s", "256",
 		"-e", "trace=fsync,fdatasync,rename,renameat,renameat2,write",
 		"-o", traceFile,
-		serverBinary, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
+		serverBinary, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0"}, args...)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	server := startProcess(t, cmd)
 
-	cookie := signInOverHTTP(t, server.baseURL, adminAddress)
-	server.importMail(cookie, content)
+	act(server, signInOverHTTP(t, server.baseURL, adminAddress))
 	stopServer(t, server)
 
 	read, err := os.ReadFile(traceFile)
@@ -152,9 +158,25 @@ func tempFileSync(dataDir string) traceStep {
 	}, true}
 }
 
+// httpCreated is the answer that confirms an import.
+var httpCreated = traceStep{"write of HTTP/1.1 201 on the socket", func(c traceCall) bool {
+	return isSocketWrite(c) && strings.HasPrefix(c.data, "HTTP/1.1 201 ")
+}, true}
+
+// smtpStored is the reply that confirms a delivery. It is encrypted, so only
+// its length tells it apart: a TLS 1.3 record of 37 bytes holds the 20 bytes
+// of "250 2.0.0 Archived" with CR LF, and no other reply is as long.
+var smtpStored = traceStep{"write of 250 2.0.0 Archived on the socket", func(c traceCall) bool {
+	return isSocketWrite(c) && strings.HasPrefix(c.data, `\27\3\3\0%`)
+}, true}
+
+func isSocketWrite(c traceCall) bool {
+	return c.name == "write" && (strings.HasPrefix(c.path, "socket:") || strings.HasPrefix(c.path, "TCP"))
+}
+
 // durableAfterBlob is what every path shares once the blob is in place: its
-// directories, then the catalog, then the answer.
-func durableAfterBlob(dataDir, hash string) []traceStep {
+// directories, then the catalog, then the confirmation.
+func durableAfterBlob(dataDir, hash string, confirmation traceStep) []traceStep {
 	leaf := filepath.Dir(blobPath(dataDir, hash))
 	return []traceStep{
 		{"fsync of blobs/ab/cd", syncOf(leaf), true},
@@ -163,15 +185,12 @@ func durableAfterBlob(dataDir, hash string) []traceStep {
 		{"fsync of the data dir", syncOf(dataDir), false},
 		// Sign-in committed a session earlier, so this one isn't the first.
 		{"fsync of catalog.db-wal", syncOf(filepath.Join(dataDir, "catalog.db-wal")), false},
-		{"write of HTTP/1.1 201 on the socket", func(c traceCall) bool {
-			return c.name == "write" && (strings.HasPrefix(c.path, "socket:") || strings.HasPrefix(c.path, "TCP")) &&
-				strings.HasPrefix(c.data, "HTTP/1.1 201 ")
-		}, true},
+		confirmation,
 	}
 }
 
-// The 201 response leaves only after the bytes, their directory entries, and
-// the catalog commit are on disk.
+// The confirmation of an import and of a delivery leaves only after the bytes,
+// their directory entries, and the catalog commit are on disk.
 func TestCaptureSyscallOrder(t *testing.T) {
 	t.Run("new bytes", func(t *testing.T) {
 		content := []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Traced\r\n\r\nBody.\r\n")
@@ -184,7 +203,27 @@ func TestCaptureSyscallOrder(t *testing.T) {
 			tempFileSync(dataDir),
 			{"rename to blobs/ab/cd/<hash>", func(c traceCall) bool { return isRename(c) && c.path == blob }, true},
 		}
-		assertTraceOrder(t, calls, append(steps, durableAfterBlob(dataDir, hash)...))
+		assertTraceOrder(t, calls, append(steps, durableAfterBlob(dataDir, hash, httpCreated)...))
+	})
+
+	t.Run("a delivery", func(t *testing.T) {
+		content := []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: Traced delivery\r\n\r\nBody.\r\n")
+		hash := testutil.SHA256Hex(content)
+
+		dataDir, calls := traceServer(t, nil, []string{"--smtp-listen", "127.0.0.1:0"}, func(server *serverProcess, token string) {
+			source := server.addSMTPSource(token, "Postfix")
+			replies := testutil.DeliverSMTP(t, smtpAddress(t, server, "temporary"), "", []string{testutil.SMTPAddress(source.Address)}, content)
+			if replies.Message != smtpArchived {
+				t.Fatalf("the delivery got %q, want %q", replies.Message, smtpArchived)
+			}
+		})
+
+		blob := blobPath(dataDir, hash)
+		steps := []traceStep{
+			tempFileSync(dataDir),
+			{"rename to blobs/ab/cd/<hash>", func(c traceCall) bool { return isRename(c) && c.path == blob }, true},
+		}
+		assertTraceOrder(t, calls, append(steps, durableAfterBlob(dataDir, hash, smtpStored)...))
 	})
 
 	// A crash can leave a blob visible but not yet durable. Before the catalog
@@ -200,7 +239,7 @@ func TestCaptureSyscallOrder(t *testing.T) {
 			tempFileSync(dataDir),
 			{"fsync of the stored blob", syncOf(blob), true},
 		}
-		assertTraceOrder(t, calls, append(steps, durableAfterBlob(dataDir, hash)...))
+		assertTraceOrder(t, calls, append(steps, durableAfterBlob(dataDir, hash, httpCreated)...))
 		for _, c := range calls {
 			if isRename(c) && c.path == blob {
 				t.Errorf("trace line %d renames over a blob that already matched", c.line)

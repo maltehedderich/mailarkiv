@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/smtpserver"
 )
 
@@ -112,13 +113,35 @@ func (i *Intake) Store(delivery smtpserver.Delivery) smtpserver.Outcome {
 		return smtpserver.NotAccepted
 	}
 	if err != nil {
-		i.deps.Logger.Error("delivery not stored", "error", err.Error())
+		i.deps.Logger.Error("delivery not stored",
+			"category", opstatus.CatalogWriteFailed.String(), "error", err.Error())
 		return smtpserver.NotStored
 	}
-	if _, ok := result.(archive.Stored); !ok {
-		return smtpserver.NotStored
+	switch result := result.(type) {
+	case archive.Stored:
+		return smtpserver.Stored
+	case archive.Refused:
+		switch result.Reason {
+		case archive.TooLarge:
+			i.recordForEach(sourceIDs, tooLarge, nil)
+			return smtpserver.TooLarge
+		case archive.EmptyFile:
+			i.recordForEach(sourceIDs, empty, nil)
+			return smtpserver.Empty
+		}
+	case archive.Dropped:
+		if !errors.Is(body.broken, smtpserver.ErrStopping) {
+			i.recordForEach(sourceIDs, interrupted, body.broken)
+		}
+	case archive.Failed:
+		// The archive has logged it.
+		if result.Category == opstatus.StorageFull {
+			return smtpserver.StorageFull
+		}
 	}
-	return smtpserver.Stored
+	// Only the two refusals above are permanent. After any other result the
+	// sender keeps its copy and tries again.
+	return smtpserver.NotStored
 }
 
 // errNotAccepted ends a message that its recipients no longer accept, so the
@@ -133,11 +156,17 @@ type recheckedBody struct {
 	recheck func() bool
 	ended   bool
 	end     error
+	// broken is the error that ended the message early.
+	broken error
 }
 
 func (b *recheckedBody) Read(p []byte) (int, error) {
 	n, err := b.body.Read(p)
+	if err == nil {
+		return n, nil
+	}
 	if !errors.Is(err, io.EOF) {
+		b.broken = err
 		return n, err
 	}
 	if !b.ended {

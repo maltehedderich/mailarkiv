@@ -21,7 +21,8 @@ const (
 	exitPartial = 3
 
 	usage = `Usage:
-  mailarkiv serve --data-dir DIR [--listen ADDR] [--smtp-listen ADDR] [--key-file PATH]
+  mailarkiv serve --data-dir DIR [--listen ADDR] [--key-file PATH]
+                  [--smtp-listen ADDR [--smtp-cert PATH --smtp-key PATH]]
   mailarkiv account create --data-dir DIR EMAIL
   mailarkiv account set-password --data-dir DIR EMAIL
   mailarkiv key create --data-dir DIR PATH
@@ -36,6 +37,8 @@ Options:
   --data-dir DIR      Directory that holds the archive. Required.
   --listen ADDR       Address to listen on. Default: ` + defaultListen + `
   --smtp-listen ADDR  Address to receive mail on over SMTP. Without it, no SMTP port opens.
+  --smtp-cert PATH    Certificate chain for the SMTP port, in PEM. Without it, a temporary one is made at each start.
+  --smtp-key PATH     Private key of that certificate, in PEM.
   --key-file PATH     Key file for stored IMAP passwords (or MAILARKIV_KEY_FILE). Required for collection.
   --stdout            Write a new key, or a backup, to standard output instead of a file.
   --source LABEL      Label for an import's history entries, such as the archiver's name.

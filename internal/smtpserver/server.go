@@ -32,16 +32,28 @@ type Backend interface {
 	// promises that the message survives a power loss, because the sender
 	// deletes its copy.
 	Store(Delivery) Outcome
-	// Refused is told of each delivery from an allowed address that the
-	// server refused without asking.
-	Refused(Refusal)
+	// Refused is told of everything from an allowed address that the server
+	// refused without asking. cause is set only for TLSFailed.
+	Refused(refusal Refusal, cause error)
 }
 
-// Refusal is why the server itself refused a delivery.
+// Refusal is why the server itself refused a sender.
 type Refusal struct{ name string }
 
-// NoEncryption is a delivery without STARTTLS.
-var NoEncryption = Refusal{"no_encryption"}
+var (
+	// NoEncryption is a delivery without STARTTLS.
+	NoEncryption = Refusal{"no_encryption"}
+	// TLSFailed is a TLS handshake that failed or took too long.
+	TLSFailed = Refusal{"tls_failed"}
+	// DeclaredTooLarge is a message whose sender announced a size over the
+	// limit, so nothing of it arrived.
+	DeclaredTooLarge = Refusal{"too_large"}
+	// UnreadableCommand is a command that doesn't follow the protocol, or is
+	// too long.
+	UnreadableCommand = Refusal{"unreadable_command"}
+	// TooManyConnections is a connection beyond the limit.
+	TooManyConnections = Refusal{"too_many_connections"}
+)
 
 func (r Refusal) String() string { return r.name }
 
@@ -57,7 +69,7 @@ type Delivery struct {
 	// least one. A sender can name the same one twice.
 	Recipients []string
 	// Body is the message. It ends with io.EOF only when the whole message
-	// has arrived.
+	// has arrived, and with ErrStopping when Stop cut it.
 	Body io.Reader
 }
 
@@ -69,6 +81,12 @@ var (
 	// NotAccepted means a recipient stopped accepting mail from the sender's
 	// address after the server had asked.
 	NotAccepted = Outcome{"not_accepted"}
+	// TooLarge and Empty are messages that no retry can deliver. The sender
+	// gives up on them, so nothing else may end this way.
+	TooLarge = Outcome{"too_large"}
+	Empty    = Outcome{"empty"}
+	// StorageFull and NotStored are failures that a retry can get past.
+	StorageFull = Outcome{"storage_full"}
 	NotStored   = Outcome{"not_stored"}
 )
 
@@ -85,13 +103,15 @@ type Server struct {
 	tls     *tls.Config
 	logger  *slog.Logger
 
-	// sessions counts the connections being served.
+	// sessions counts the open connections.
 	sessions sync.WaitGroup
+	// slots holds one value for each connection from an allowed address.
+	slots chan struct{}
 
 	mu       sync.Mutex
-	stopped  bool
+	stopping bool
 	listener net.Listener
-	conns    map[net.Conn]struct{}
+	conns    map[*timedConn]struct{}
 }
 
 func New(config Config) *Server {
@@ -111,7 +131,8 @@ func New(config Config) *Server {
 			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return config.Certificate() },
 		},
 		logger: config.Logger,
-		conns:  map[net.Conn]struct{}{},
+		slots:  make(chan struct{}, maxConnections),
+		conns:  map[*timedConn]struct{}{},
 	}
 }
 
@@ -145,65 +166,88 @@ func (s *Server) Serve(listener net.Listener) {
 	}
 }
 
-// Stop closes the port and every connection, and returns after every delivery
-// has returned. One that was already being committed can still be stored. Its
-// sender gets no answer and tries again, which adds nothing.
-func (s *Server) Stop() {
+// Stop closes the port and tells every sender that waits between commands. A
+// message in progress has the grace period to arrive and be stored, and then
+// its connection is cut. Stop returns after every delivery has returned. One
+// that was already being committed can still be stored then. Its sender gets no
+// answer and tries again, which adds nothing.
+func (s *Server) Stop(grace time.Duration) {
 	s.mu.Lock()
-	s.stopped = true
+	s.stopping = true
 	if s.listener != nil {
 		s.listener.Close()
 	}
 	for conn := range s.conns {
-		conn.Close()
+		conn.stop()
 	}
 	s.mu.Unlock()
-	s.sessions.Wait()
+
+	finished := make(chan struct{})
+	go func() { defer close(finished); s.sessions.Wait() }()
+	select {
+	case <-finished:
+		return
+	case <-time.After(grace):
+	}
+	s.mu.Lock()
+	for conn := range s.conns {
+		conn.cut()
+	}
+	s.mu.Unlock()
+	<-finished
 }
 
 func (s *Server) listen(listener net.Listener) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.listener = listener
-	return !s.stopped
+	return !s.stopping
 }
 
-// turnAwayTime is how long a connection that no recipient takes mail from may
-// need to receive the reply.
-const turnAwayTime = 5 * time.Second
-
-// start serves conn on its own goroutine. Under the lock, so Stop either sees
-// the connection or keeps it from starting.
-func (s *Server) start(conn net.Conn) {
+// start serves accepted on its own goroutine. Under the lock, so Stop either
+// sees the connection or keeps it from starting.
+func (s *Server) start(accepted net.Conn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopped {
-		conn.Close()
+	if s.stopping {
+		accepted.Close()
 		return
 	}
+	conn := newTimedConn(accepted)
 	s.conns[conn] = struct{}{}
 	s.sessions.Go(func() {
 		defer s.finish(conn)
-		from := remoteAddr(conn)
-		if !s.backend.Allows(from) {
-			turnAway(conn)
-			return
-		}
-		newSession(s, conn, from).serve()
+		s.serve(conn)
 	})
 }
 
-// turnAway answers a stranger without reading anything from it. Nothing logs
-// this, because scanners try every open mail port on the internet.
-func turnAway(conn net.Conn) {
-	if err := conn.SetWriteDeadline(time.Now().Add(turnAwayTime)); err != nil {
+// serve talks to a sender that may connect, and answers any other without
+// reading anything from it.
+func (s *Server) serve(conn *timedConn) {
+	from := remoteAddr(conn)
+	if !s.backend.Allows(from) {
+		// Nothing logs this, because scanners try every open mail port on the
+		// internet.
+		turnAway(conn, replyTurnedAway)
 		return
 	}
-	// A failed write means the stranger left.
-	_, _ = io.WriteString(conn, string(replyTurnedAway)+"\r\n")
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		s.backend.Refused(TooManyConnections, nil)
+		turnAway(conn, replyTooManyConnections)
+		return
+	}
+	newSession(s, conn, from).serve()
 }
 
-func (s *Server) finish(conn net.Conn) {
+func turnAway(conn *timedConn, r reply) {
+	// A failed write means the sender left.
+	_, _ = io.WriteString(conn, string(r)+"\r\n")
+}
+
+func (s *Server) finish(conn *timedConn) {
 	conn.Close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
