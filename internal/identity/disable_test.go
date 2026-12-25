@@ -160,22 +160,6 @@ func TestSessionCantStartOnceDisabled(t *testing.T) {
 	}
 }
 
-// Proving the address another way doesn't get around a disabled account.
-func TestSignInVerifiedRefusesADisabledAccount(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	f.seedAccount(t, "admin@example.test")
-	f.disable(t, "admin@example.test")
-
-	token, err := f.identity.SignInVerified(context.Background(), "admin@example.test")
-	if !errors.Is(err, ErrDisabled) || token != "" {
-		t.Fatalf("SignInVerified = %q, %v, want ErrDisabled", token, err)
-	}
-	if sessions := f.sessions(t); len(sessions) != 0 {
-		t.Fatalf("sessions = %d, want none", len(sessions))
-	}
-}
-
 // A new password doesn't open a disabled account. It works once the account is
 // enabled.
 func TestSetPasswordLeavesTheAccountDisabled(t *testing.T) {

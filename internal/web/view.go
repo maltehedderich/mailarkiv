@@ -240,7 +240,7 @@ func setPreviewHeaders(w http.ResponseWriter, r *http.Request) {
 // previewWithoutSession answers the preview for a caller without a valid
 // session. Opened as a page, it goes to sign-in as a download does. In the
 // frame, a JSON error would show as the message, so the 401 is empty.
-func previewWithoutSession(w http.ResponseWriter, r *http.Request) {
+func previewWithoutSession(_ *server, w http.ResponseWriter, r *http.Request) {
 	setPreviewHeaders(w, r)
 	if r.Header.Get("Sec-Fetch-Dest") == "document" {
 		seeSignIn(w, r)

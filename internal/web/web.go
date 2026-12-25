@@ -44,7 +44,7 @@ type route struct {
 	handler func(*server, http.ResponseWriter, *http.Request)
 	// noSession replaces a signedIn route's 401 answer for a caller without a
 	// valid session. Nil means the 401. It never runs when the lookup failed.
-	noSession func(http.ResponseWriter, *http.Request)
+	noSession func(*server, http.ResponseWriter, *http.Request)
 }
 
 func (r route) pattern() string {
@@ -59,7 +59,7 @@ func (r route) pattern() string {
 func routes() []route {
 	return []route{
 		{method: http.MethodPost, path: "/api/session", access: public, handler: signIn},
-		{method: http.MethodGet, path: "/api/session", access: signedIn, handler: readSession},
+		{method: http.MethodGet, path: "/api/session", access: signedIn, handler: readSession, noSession: answerNoSessionWithOffer},
 		{method: http.MethodDelete, path: "/api/session", access: signedIn, handler: signOut},
 		{method: http.MethodPost, path: "/api/imports", access: signedIn, handler: importFile},
 		{method: http.MethodGet, path: "/api/messages", access: signedIn, handler: listMessages},
@@ -120,9 +120,9 @@ type Deps struct {
 	// Processing reads originals for the message view.
 	Processing *processing.Viewer
 	Export     *export.Module
-	// PublicRoutes are the routes a program built outside this repository
-	// adds. The public program has none.
-	PublicRoutes []PublicRoute
+	// Provider is how a program built outside this repository signs people in.
+	// Nil in the public program, where passwords are the only way.
+	Provider *ProviderSignIn
 	// selectLimit, if set, replaces the export's limit as the most messages
 	// Select all takes. Only tests set it.
 	selectLimit int
@@ -139,6 +139,7 @@ type server struct {
 	search     *search.Module
 	processing *processing.Viewer
 	exports    *export.Module
+	provider   *ProviderSignIn
 	// selectLimit is the most messages Select all takes, so a selection
 	// never holds more than one export can.
 	selectLimit int
@@ -155,13 +156,16 @@ type PublicRoute struct {
 
 // New returns the server's handler.
 func New(deps Deps) http.Handler {
-	return newHandler(deps, append(routes(), added(deps.PublicRoutes)...))
+	return newHandler(deps, append(routes(), added(deps.Provider)...))
 }
 
-// added returns the table entries for the routes from outside.
-func added(outside []PublicRoute) []route {
+// added returns the table entries for the provider's routes.
+func added(provider *ProviderSignIn) []route {
+	if provider == nil {
+		return nil
+	}
 	var table []route
-	for _, r := range outside {
+	for _, r := range provider.Routes {
 		table = append(table, route{
 			method: http.MethodGet, path: r.Path, access: public,
 			handler: func(_ *server, w http.ResponseWriter, req *http.Request) { r.Handler.ServeHTTP(w, req) },
@@ -195,6 +199,7 @@ func newServer(deps Deps) *server {
 		search:      deps.Search,
 		processing:  deps.Processing,
 		exports:     deps.Export,
+		provider:    deps.Provider,
 		selectLimit: cmp.Or(deps.selectLimit, export.MaxMessages),
 	}
 }
@@ -228,22 +233,22 @@ func (s *server) guard(rt route) http.Handler {
 const sessionCookieName = "__Host-mailarkiv_session"
 
 // answerNoSession is the answer to a caller without a valid session.
-func answerNoSession(w http.ResponseWriter, _ *http.Request) {
+func answerNoSession(_ *server, w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusUnauthorized, "no_session")
 }
 
 // checkSession finds the request's session. When it returns false, it has
 // already answered: through noSession for no valid session, or 500 when the
 // lookup failed, because the session may still be valid.
-func (s *server) checkSession(w http.ResponseWriter, r *http.Request, noSession func(http.ResponseWriter, *http.Request)) (identity.Session, bool) {
+func (s *server) checkSession(w http.ResponseWriter, r *http.Request, noSession func(*server, http.ResponseWriter, *http.Request)) (identity.Session, bool) {
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		noSession(w, r)
+		noSession(s, w, r)
 		return identity.Session{}, false
 	}
 	session, err := s.identity.LookupSession(r.Context(), cookie.Value)
 	if errors.Is(err, identity.ErrNoSession) {
-		noSession(w, r)
+		noSession(s, w, r)
 		return identity.Session{}, false
 	}
 	if err != nil {

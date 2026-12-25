@@ -66,6 +66,9 @@ const (
 	causeSMTPCertificate = "smtp_certificate"
 	causeKey             = "key"
 	causeWorkers         = "workers"
+	// causeSignIn is an error from a program built outside this repository
+	// about the identity provider it signs people in through.
+	causeSignIn = "sign_in"
 )
 
 // serveOptions are serve's settings besides the data directory.
@@ -281,9 +284,11 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Logger:   logger,
 		Now:      time.Now,
 	})
-	var added []web.PublicRoute
+	var added Additions
 	if options.extend != nil {
-		added = options.extend(logger, accounts)
+		if added, err = options.extend(logger, accounts); err != nil {
+			return startupFailed(logger, causeSignIn, err)
+		}
 	}
 	if options.smtpListen != "" {
 		listener, err := net.Listen("tcp", options.smtpListen)
@@ -300,17 +305,17 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		tasks = append(tasks, receiveMail(logger, listener, receiver))
 	}
 	return listenAndServe(logger, options.listen, web.New(web.Deps{
-		Files:        files,
-		Logger:       logger,
-		Identity:     accounts,
-		Archive:      originals,
-		Status:       status,
-		Collect:      collector,
-		Intake:       receiver,
-		Search:       searcher,
-		Processing:   processing.NewViewer(originals, interactive, logger),
-		Export:       exports,
-		PublicRoutes: added,
+		Files:      files,
+		Logger:     logger,
+		Identity:   accounts,
+		Archive:    originals,
+		Status:     status,
+		Collect:    collector,
+		Intake:     receiver,
+		Search:     searcher,
+		Processing: processing.NewViewer(originals, interactive, logger),
+		Export:     exports,
+		Provider:   added.Provider,
 	}), collector, tasks, exports.Stop)
 }
 

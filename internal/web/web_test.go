@@ -103,11 +103,20 @@ type harnessOptions struct {
 	// client that stops reading holds the server's writes after little data.
 	// smallBufferClient is the client side.
 	smallBuffers bool
+	// provider, if set, signs people in as a program built outside this
+	// repository would.
+	provider *ProviderSignIn
 }
 
 func newHarness(t *testing.T, table []route) *harness {
 	t.Helper()
 	return newHarnessWith(t, table, harnessOptions{})
+}
+
+// newProviderHarness serves the routes New would with this provider.
+func newProviderHarness(t *testing.T, provider *ProviderSignIn) *harness {
+	t.Helper()
+	return newHarnessWith(t, append(routes(), added(provider)...), harnessOptions{provider: provider})
 }
 
 func newHarnessWith(t *testing.T, table []route, options harnessOptions) *harness {
@@ -298,6 +307,7 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 		Collect:  collector,
 		Intake:   h.intake,
 		Export:   h.exports,
+		Provider: options.provider,
 	}
 }
 
