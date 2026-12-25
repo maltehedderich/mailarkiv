@@ -130,6 +130,38 @@ func TestQuietSources(t *testing.T) {
 	assertQuiet(t, "after the next delivery", f.intake, nil)
 }
 
+// A clock that was ahead leaves times in the future. They must not hide a
+// silence until the real time reaches them.
+func TestQuietSourcesAfterAClockThatWasAhead(t *testing.T) {
+	const day = 24 * time.Hour
+	f := newFixture(t)
+	deliver := func(subject string, source SourceDetails) {
+		t.Helper()
+		if outcome := f.store(subject, source); outcome != smtpserver.Stored {
+			t.Fatalf("the delivery ended as %v, want stored", outcome)
+		}
+	}
+	postfix := f.add(t, "Postfix", "192.0.2.1")
+	ahead := testNow.Add(365 * day)
+	f.clock.Set(ahead)
+	exchange := f.add(t, "Exchange", "192.0.2.1")
+	deliver("ahead", postfix)
+	assertQuiet(t, "while the clock is ahead", f.intake, nil)
+
+	// When mail last arrived isn't known now, so silence can't be ruled out.
+	corrected := testNow.Add(time.Hour)
+	f.clock.Set(corrected)
+	assertQuiet(t, "once the clock is right", f.intake, map[string]time.Time{"Postfix": ahead, "Exchange": ahead})
+
+	deliver("corrected", postfix)
+	deliver("corrected", exchange)
+	assertQuiet(t, "after the next deliveries", f.intake, nil)
+	f.clock.Set(corrected.Add(day - time.Millisecond))
+	assertQuiet(t, "just before a day after them", f.intake, nil)
+	f.clock.Set(corrected.Add(day))
+	assertQuiet(t, "a day after them", f.intake, map[string]time.Time{"Postfix": corrected, "Exchange": corrected})
+}
+
 // describe writes each refusal as its reason, source, count, and latest time
 // since the start of the test.
 func describe(refused []RefusedDeliveries) []string {

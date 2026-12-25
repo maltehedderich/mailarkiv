@@ -391,7 +391,7 @@ MailArkiv answers "archived" only once a message is on disk. While it's down, or
 
 **After a long outage,** Postfix can wait more than an hour before it tries again. `sudo postqueue -f` makes it try at once, and `postqueue -p` shows what is still queued. If messages stay there, run it again after a minute: a try that was already under way when MailArkiv came back can fail and hold up the rest. A copy that is delivered twice is stored once.
 
-**Quiet:** MailArkiv can't see mail that never reaches it. A source without a delivery for 24 hours, or without any since it was added a day ago, shows **Quiet** and adds 1 to the problem count. That can be normal, such as on a weekend. If mail should have arrived, check the mail server's queue and log well before the times in the table run out. Sources also turn quiet while intake is off, until you remove them.
+**Quiet:** MailArkiv can't see mail that never reaches it. A source without a delivery for 24 hours, or without any since it was added a day ago, shows **Quiet** and adds 1 to the problem count. That can be normal, such as on a weekend. If mail should have arrived, check the mail server's queue and log well before the times in the table run out. Sources also turn quiet while intake is off, until you remove them. If the server's clock was ahead and you correct it, a source can show **Quiet** until its next delivery.
 
 ### Real addresses in a container
 

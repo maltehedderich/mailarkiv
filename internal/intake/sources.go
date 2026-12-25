@@ -207,13 +207,15 @@ ORDER BY s.name, s.id`, args...)
 // message after a day.
 const quietAfter = 24 * time.Hour
 
-// quietSince works from stored times, so a restart doesn't hide a silence.
+// quietSince works from stored times, so a restart doesn't hide a silence. A
+// time in the future comes from a clock that was ahead and says nothing about
+// when mail last arrived, so the source is quiet until its next delivery.
 func quietSince(createdAt time.Time, lastDeliveryAt *time.Time, now time.Time) *time.Time {
 	since := createdAt
-	if lastDeliveryAt != nil && lastDeliveryAt.After(since) {
+	if lastDeliveryAt != nil {
 		since = *lastDeliveryAt
 	}
-	if now.Sub(since) < quietAfter {
+	if age := now.Sub(since); age >= 0 && age < quietAfter {
 		return nil
 	}
 	return &since

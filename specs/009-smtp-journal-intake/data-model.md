@@ -90,7 +90,7 @@ These start empty at each start. No stored fact depends on them.
 
 ## States of a source
 
-A source is active or removed. Removal can't be undone. While it's active, it is quiet when `now − max(created_at, last_delivery_at) ≥ 24 hours`. The next confirmed delivery ends that.
+A source is active or removed. Removal can't be undone. While it's active, it is quiet when 24 hours have passed since `last_delivery_at`, or since `created_at` if it has none. It is also quiet when that time is in the future, because it comes from a clock that was ahead. The next confirmed delivery ends that.
 
 ## States of a delivery
 

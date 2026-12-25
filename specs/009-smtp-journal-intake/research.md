@@ -136,7 +136,7 @@ A failed TLS handshake counts as `tls_failed`. Otherwise a sender with an old TL
 
 A message that breaks off counts as `interrupted`, whichever side ended it. A large message on a slow or faulty connection can fail at every try, while smaller ones still arrive. The source is then never quiet, so nothing else would show the loss.
 
-A source is quiet when 24 hours have passed since its last delivery, or since it was added. That is computed on each read from stored times, so a restart changes nothing.
+A source is quiet when 24 hours have passed since its last delivery, or since it was added. That is computed on each read from stored times, so a restart changes nothing. A stored time in the future comes from a clock that was ahead, so it doesn't count as recent.
 
 ## 13. Stopping
 

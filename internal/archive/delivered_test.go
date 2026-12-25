@@ -139,12 +139,14 @@ func TestStoreDeliveredAgain(t *testing.T) {
 	f.assertArchiveTimes(t, first.Message.ID, testNow)
 	f.assertDeliveries(t, sourcePostfix, 1, later)
 
-	// The clock was set back.
-	f.archive.now = func() time.Time { return testNow.Add(-time.Hour) }
+	// The clock was ahead until now, so the time it gave is wrong.
+	corrected := testNow.Add(-time.Hour)
+	f.archive.now = func() time.Time { return corrected }
 	f.deliver(t, body, nil, sourcePostfix)
-	f.assertDeliveries(t, sourcePostfix, 1, later)
+	f.assertDeliveries(t, sourcePostfix, 1, corrected)
+	corrected = corrected.Add(time.Minute)
 	f.deliver(t, []byte("Subject: another\r\n\r\nbody\r\n"), nil, sourcePostfix)
-	f.assertDeliveries(t, sourcePostfix, 2, later)
+	f.assertDeliveries(t, sourcePostfix, 2, corrected)
 }
 
 // One delivery can name the addresses of several sources.

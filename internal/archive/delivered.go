@@ -83,12 +83,12 @@ func recordDelivery(ctx context.Context, tx *sql.Tx, messageID, observedAt, sour
 			return err
 		}
 	}
-	// The time never goes back, also when the clock does, or a source could
-	// look quiet right after a delivery.
+	// The time follows the clock, also back. Keeping a later one from a clock
+	// that was ahead would hide a silence until the real time reaches it.
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO smtp_source_delivery (smtp_source_id, messages, last_delivery_at) VALUES (?, ?, ?)
 		 ON CONFLICT (smtp_source_id) DO UPDATE SET messages = messages + excluded.messages,
-		  last_delivery_at = MAX(last_delivery_at, excluded.last_delivery_at)`,
+		  last_delivery_at = excluded.last_delivery_at`,
 		sourceID, added, observedAt)
 	return err
 }
