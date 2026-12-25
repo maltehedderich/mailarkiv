@@ -25,7 +25,7 @@ The constitution's rules for modules apply. `internal/testkit/archtest` checks t
 ## Non-negotiable data model concepts
 
 - **Raw message:** The exact RFC 5322/MIME bytes as received, with a content hash. Do not rewrite the source file to normalize headers or encodings.
-- **Source observation:** Where and when that message was seen (SMTP envelope sender and recipients, mailbox and source ID, or import). One raw blob may have multiple observations.
+- **Source observation:** Where and when that message was seen (the source and envelope sender of an SMTP delivery, mailbox and source ID, or import). One raw blob may have multiple observations.
 - **Derived content:** Parsed fields, extracted text, previews, and search documents. For a journal report, also the message inside it and the report's envelope. Safe to regenerate.
 - **Processing status:** Explicit, typed capture and processing states with defined transitions. Record retry attempts separately so retry history does not obscure the current state.
 
@@ -87,12 +87,12 @@ The [architecture decision records](adr/) explain why each dependency was adopte
 - Require authentication for archived content. Enforce authorization server-side on every operation and deny by default, including direct API requests. Limit administration and source ingestion separately, and give credentials only the permissions they need.
 - The first release has local administrator accounts only, and each one sees the whole archive. Source observations already record the source, so per-source access can come later with an index rebuild.
 - Parse untrusted API and protocol input into precise types at the boundary. Treat email headers, HTML, attachments, and filenames as untrusted content. Preserve raw bytes even when content parsing fails.
-- Unwrap a journal report only when it came from an import, SMTP journal capture, or an IMAP source an administrator marked as a journal mailbox. An ordinary mailbox receives mail from anyone, and the message attached to a crafted report never passed the SPF, DKIM, and DMARC checks the receiving server ran, while its envelope can list invented Bcc recipients.
+- Unwrap a journal report only when it came from an import, or from an IMAP or SMTP source that an administrator marked as sending journal reports ([ADR 0019](adr/0019-journal-report-trust.md)). An ordinary mailbox receives mail from anyone, a mail server that sends plain copies passes it on, and the message attached to a crafted report never passed the SPF, DKIM, and DMARC checks the receiving server ran, while its envelope can list invented Bcc recipients.
 - Serve HTML previews from their own endpoint with CSP `sandbox` and `default-src 'none'`, and show them in a sandboxed iframe. The browser then blocks scripts and remote content, so the first release needs no HTML sanitizer library. The CSP may allow three more things and nothing else:
   - Inline styles.
   - `data:` images, so the server can replace `cid:` references with the message's own embedded images. The CSP, not that rewrite, keeps the preview off the network, so a rewrite bug can hide an image but can't cause a request.
   - `https:` images, only in a preview requested after an administrator chooses to load images for that one message.
 - Send previews with `Referrer-Policy: no-referrer`, so loaded images don't reveal the preview's address. The browser loads remote images directly. The server never fetches addresses found in mail, because that would let mail reach hosts on the server's network.
-- Limit SMTP acceptance to configured upstreams/authentication, and cap message size/concurrency.
+- Accept SMTP deliveries only over TLS, from the networks an administrator allowed for a source, and to that source's secret address. Drop every other network before reading from it. Serve at most 50 connections at once, each for at most 1 hour and 5 minutes of silence, and take at most 150,000,000 bytes per message and 100 recipients per delivery.
 - Keep secrets and personal data out of the repository, logs, error reports, and analytics. This includes message bodies, subjects, addresses, and attachment filenames containing personal data. Use synthetic mail fixtures and diagnostics that explain failures without copying private content.
 - Disk encryption is the operator's job, and the documentation says so. The app encrypts only IMAP passwords, with a key kept outside the data directory, so a stolen backup alone doesn't expose them. Operators back up that key separately.

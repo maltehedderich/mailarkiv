@@ -1,6 +1,6 @@
 # ADR 0020: Receive SMTP journals inside the server
 
-**Status:** Adopted, 2026-12-23. Amended 2026-12-25: our own SMTP server replaces `go-smtp`.
+**Status:** Adopted, 2026-12-23. Amended 2026-12-25: our own SMTP server replaces `go-smtp`, and journal reports are trusted only from a source marked as sending them.
 
 ## Context
 
@@ -14,7 +14,7 @@ The endpoint's network needs differ from the archive's. The archive listens only
 
 **A site that can't expose the archive puts a mail relay in front.** Postfix on a small public host accepts the journal address and forwards over a VPN. SMTP is already the interface between the two, so MailArkiv ships no gateway of its own.
 
-**A source is identified by its address and its sender's network.** Each journal source gets a long random recipient address and a list of allowed sender networks, and a delivery must match both. The address is a credential, so it stays out of logs, and an administrator can replace it. The network list alone isn't enough, because Microsoft 365 sends every tenant's mail from the same addresses. Another tenant could otherwise deliver a forged journal report, and MailArkiv would show the message inside it as archived mail, because [SMTP journal captures are trusted](../ARCHITECTURE.md#security-and-privacy-from-the-first-slice). The rule in [ADR 0019](0019-journal-report-trust.md) gains that case when intake is built.
+**A source is identified by its address and its sender's network.** Each journal source gets a long random recipient address and a list of allowed sender networks, and a delivery must match both. The address is a credential, so it stays out of logs, and an administrator can replace it. The network list alone isn't enough, because Microsoft 365 sends every tenant's mail from the same addresses. Another tenant could otherwise deliver a forged journal report, and MailArkiv would show the message inside it as archived mail, because it trusts the reports of a source marked as sending them. A source that isn't marked isn't trusted, because a plain copy can be mail from anyone ([ADR 0019](0019-journal-report-trust.md)).
 
 **Allowed senders get transient refusals, and everyone else is turned away at connection.** When an allowed sender uses an unknown address or no encryption, or storage fails, a `4xx` reply keeps its copies queued.
 
