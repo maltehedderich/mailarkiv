@@ -1,7 +1,20 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
-import { getSession, signIn, signOut } from "./session";
-import { answer, failing, timeout } from "./testing";
+import { getSession, getSignInState, signIn, signOut } from "./session";
+import { answer, failing, networkError, timeout } from "./testing";
+
+const START = "https://archive.example.test/api/oidc/start";
+
+/** What a server with a provider adds to its answer, as JSON. */
+const wireOffer = (startUrl: unknown = START) => ({
+  passwords: false,
+  provider: { name: "Example ID", start_url: startUrl, automatic: true },
+});
+
+const offer = {
+  passwords: false,
+  provider: { name: "Example ID", startUrl: START, automatic: true },
+};
 
 describe("getSession", () => {
   test("reads the problem count and the time left", async () => {
@@ -33,6 +46,108 @@ describe("getSession", () => {
     ],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await getSession(fetch)).toEqual({ kind: "unavailable" });
+  });
+
+  test("carries what the sign-in page offers", async () => {
+    const { fetch } = answer(200, {
+      problem_count: 0,
+      expires_in: 60,
+      sign_in: wireOffer(),
+    });
+    expect(await getSession(fetch)).toEqual({
+      kind: "ok",
+      value: { problemCount: 0, expiresIn: 60, signIn: offer },
+    });
+  });
+});
+
+describe("getSignInState", () => {
+  const session = { problem_count: 0, expires_in: 60 };
+  const none = { error: "no_session" };
+
+  test.each([
+    ["a session", 200, session, { kind: "session", offer: null }],
+    [
+      "a session and an offer",
+      200,
+      { ...session, sign_in: wireOffer() },
+      { kind: "session", offer },
+    ],
+    ["no session", 401, none, { kind: "no_session", offer: null }],
+    [
+      "no session and an offer",
+      401,
+      { ...none, sign_in: wireOffer() },
+      { kind: "no_session", offer },
+    ],
+    [
+      "a provider that can't be used",
+      401,
+      { ...none, sign_in: { passwords: true, provider: null } },
+      { kind: "no_session", offer: { passwords: true, provider: null } },
+    ],
+  ])("tells %s", async (_name, status, body, want) => {
+    const { fetch, calls } = answer(status, body);
+    expect(await getSignInState(fetch)).toEqual(want);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/session");
+    expect(calls[0].init?.method).toBe("GET");
+  });
+
+  // The page then shows the password form alone. A malformed offer mustn't
+  // read as a server without a provider, or the page would claim to know.
+  test.each([
+    ["an unmarked 401", answer(401, none, { marked: false }).fetch],
+    ["a marked 500", answer(500, { error: "internal_error" }).fetch],
+    ["another error with 401", answer(401, { error: "cross_origin" }).fetch],
+    ["a session's body with 401", answer(401, session).fetch],
+    ["a 200 without a session", answer(200, none).fetch],
+    ["a body that isn't JSON", answer(401, "<html>").fetch],
+    ["a network error", failing(networkError)],
+    ["a timeout", failing(timeout)],
+    [
+      "an offer without passwords",
+      answer(401, { ...none, sign_in: { provider: null } }).fetch,
+    ],
+    [
+      "an offer without a provider",
+      answer(401, { ...none, sign_in: { passwords: true } }).fetch,
+    ],
+    [
+      "an offer without a name",
+      answer(401, {
+        ...none,
+        sign_in: {
+          passwords: true,
+          provider: { start_url: START, automatic: false },
+        },
+      }).fetch,
+    ],
+    ["an offer that is null", answer(401, { ...none, sign_in: null }).fetch],
+  ])("%s is unavailable", async (_name, fetch) => {
+    expect(await getSignInState(fetch)).toEqual({ kind: "unavailable" });
+  });
+
+  // The page links to this address.
+  test.each([
+    "/api/oidc/start",
+    "//archive.example.test/api/oidc/start",
+    "javascript:alert(1)",
+    "data:text/html,start",
+    "",
+    7,
+  ])("a start address of %j is unavailable", async (startUrl) => {
+    const { fetch } = answer(401, { ...none, sign_in: wireOffer(startUrl) });
+    expect(await getSignInState(fetch)).toEqual({ kind: "unavailable" });
+  });
+
+  test("gives up after 5 seconds", async () => {
+    const timeouts = vi.spyOn(AbortSignal, "timeout");
+    const { fetch, calls } = answer(401, none);
+    await getSignInState(fetch);
+    expect(timeouts).toHaveBeenCalledExactlyOnceWith(5_000);
+    expect(calls[0].init?.signal).toBe(timeouts.mock.results[0].value);
+    timeouts.mockRestore();
   });
 });
 

@@ -6,6 +6,11 @@
   import Logo from "#lib/components/Logo.svelte";
   import { safeNext, showsSessionEnded } from "#lib/session.js";
 
+  import type { PageProps } from "./$types";
+
+  let { data }: PageProps = $props();
+  const { passwords, provider, notKept } = $derived(data.plan);
+
   type Problem = Exclude<SignInResult["kind"], "ok">;
 
   const PROBLEMS: Record<Problem, string> = {
@@ -67,10 +72,16 @@
       <h1 class="visually-hidden">Sign in</h1>
     </div>
 
-    {#if ended || !secure}
+    {#if ended || notKept || !secure}
       <div class="notices">
         {#if ended}
           <p class="notice">Your session ended. Sign in again to continue.</p>
+        {/if}
+        {#if notKept && provider}
+          <p class="notice problem">
+            You signed in at {provider.name}, but this browser didn't keep the
+            sign-in. Allow cookies for this site, then try again.
+          </p>
         {/if}
         {#if !secure}
           <p class="notice problem">
@@ -81,42 +92,62 @@
       </div>
     {/if}
 
-    <form onsubmit={submit} novalidate>
-      <label class="field">
-        <span>Email address</span>
-        <input
-          type="email"
-          name="email"
-          autocomplete="username"
-          spellcheck="false"
-          aria-invalid={invalid}
-          aria-describedby={invalid ? "sign-in-problem" : undefined}
-          bind:value={email}
-        />
-      </label>
-      <label class="field">
-        <span>Password</span>
-        <input
-          type="password"
-          name="password"
-          autocomplete="current-password"
-          aria-invalid={invalid}
-          aria-describedby={invalid ? "sign-in-problem" : undefined}
-          bind:value={password}
-        />
-      </label>
-      <!-- aria-disabled, not disabled, so focus stays on the button. -->
-      <button
-        class="button large primary"
-        type="submit"
-        aria-disabled={busy ? "true" : undefined}
+    {#if provider}
+      <!-- A link, because form-action 'self' blocks the redirect to the
+           provider after a form. It reloads, or the app would look for a page
+           of its own at that address. -->
+      <a
+        class="button large primary provider"
+        href={provider.href}
+        data-sveltekit-reload
       >
-        {busy ? "Signing in…" : "Sign in"}
-      </button>
-      <p id="sign-in-problem" class="problem" role="status">
-        {problem === null ? "" : PROBLEMS[problem]}
-      </p>
-    </form>
+        Sign in with {provider.name}
+      </a>
+    {/if}
+
+    {#if provider && passwords}
+      <p class="or">or</p>
+    {/if}
+
+    {#if passwords}
+      <form onsubmit={submit} novalidate>
+        <label class="field">
+          <span>Email address</span>
+          <input
+            type="email"
+            name="email"
+            autocomplete="username"
+            spellcheck="false"
+            aria-invalid={invalid}
+            aria-describedby={invalid ? "sign-in-problem" : undefined}
+            bind:value={email}
+          />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input
+            type="password"
+            name="password"
+            autocomplete="current-password"
+            aria-invalid={invalid}
+            aria-describedby={invalid ? "sign-in-problem" : undefined}
+            bind:value={password}
+          />
+        </label>
+        <!-- aria-disabled, not disabled, so focus stays on the button. -->
+        <button
+          class="button large"
+          class:primary={!provider}
+          type="submit"
+          aria-disabled={busy ? "true" : undefined}
+        >
+          {busy ? "Signing in…" : "Sign in"}
+        </button>
+        <p id="sign-in-problem" class="problem" role="status">
+          {problem === null ? "" : PROBLEMS[problem]}
+        </p>
+      </form>
+    {/if}
   </div>
 </main>
 
@@ -166,8 +197,11 @@
     gap: var(--space-8);
   }
 
+  /* The operator picks the provider's name, so here and on its button a long
+     one breaks instead of widening the page. */
   .notice {
     padding: var(--space-8) var(--space-12);
+    overflow-wrap: anywhere;
     text-wrap: pretty;
   }
 
@@ -179,5 +213,37 @@
   form .button {
     width: 100%;
     margin-top: var(--space-4);
+  }
+
+  .button.provider {
+    height: auto;
+    min-height: var(--control-height-large);
+    padding-block: var(--space-4);
+    overflow-wrap: anywhere;
+    text-align: center;
+    text-wrap: balance;
+    white-space: normal;
+  }
+
+  @media (max-width: 720px) {
+    .button.provider {
+      min-height: var(--control-height-touch);
+    }
+  }
+
+  .or {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: var(--space-12);
+    color: var(--text-3);
+    font-size: var(--size-label);
+    line-height: var(--leading-label);
+  }
+
+  .or::before,
+  .or::after {
+    border-top: 1px solid var(--line);
+    content: "";
   }
 </style>

@@ -1,12 +1,13 @@
-// Where the browser goes when a session ends, where it returns after sign-in,
-// and how an open page notices that its session ended.
+// Where the browser goes when a session ends, what the sign-in page then shows,
+// where it returns after sign-in, and how an open page notices that its session
+// ended.
 //
 // The sign-in page says the session ended only if this tab has loaded a
 // signed-in page since its last sign-out. A first visit with no session opens
 // sign-in without that message. The server's download redirect always sends
 // ended=1, because it can't know the tab, so the page checks this tab's flag.
 
-import type { ApiResult, SessionInfo } from "#lib/api.js";
+import type { ApiResult, SessionInfo, SignInState } from "#lib/api.js";
 
 /** Set in sessionStorage while this tab has a signed-in page open. */
 const SIGNED_IN = "mailarkiv:signed-in";
@@ -126,6 +127,58 @@ export function showsSessionEnded(url: {
   readonly searchParams: Pick<URLSearchParams, "get">;
 }): boolean {
   return url.searchParams.get("ended") === "1" && wasSignedIn();
+}
+
+/** What the sign-in page does once it knows the session and what is on offer. */
+export type SignInPlan =
+  | { kind: "open"; path: string }
+  | {
+      kind: "show";
+      passwords: boolean;
+      /** The provider's name, and the address that starts a sign-in there. */
+      provider: { name: string; href: string } | null;
+      /** Whether a sign-in at the provider ended without a session here. */
+      notKept: boolean;
+    };
+
+/**
+ * Decides what the sign-in page at `url` does. The provider's answer leads the
+ * browser here with `show=returned`, not to the page the person wanted: a
+ * browser that didn't keep the session would find none there and be sent round
+ * again.
+ */
+export function planSignIn(
+  url: {
+    readonly origin: string;
+    readonly searchParams: Pick<URLSearchParams, "get">;
+  },
+  state: SignInState,
+): SignInPlan {
+  // The server still refuses passwords while they're off.
+  if (state.kind === "unavailable") {
+    return { kind: "show", passwords: true, provider: null, notKept: false };
+  }
+  const next = safeNext(url.searchParams.get("next"), url.origin);
+  const returned = url.searchParams.get("show") === "returned";
+  if (returned && state.kind === "session") return { kind: "open", path: next };
+
+  const provider = state.offer?.provider ?? null;
+  return {
+    kind: "show",
+    passwords: state.offer?.passwords ?? true,
+    provider: provider && {
+      name: provider.name,
+      href: startAddress(provider.startUrl, next),
+    },
+    notKept: returned && provider !== null,
+  };
+}
+
+/** The address that starts a sign-in at the provider and comes back to `next`. */
+function startAddress(startUrl: string, next: string): string {
+  const address = new URL(startUrl);
+  address.searchParams.set("next", next);
+  return address.href;
 }
 
 /**

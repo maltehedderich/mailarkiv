@@ -42,7 +42,8 @@ interface RequestOptions {
   /**
    * When true (default), a marked 401 returns `session_ended` and disposes the
    * body. Sign-in sets this to false because a marked 401 means wrong
-   * credentials there.
+   * credentials there, and so does its page, because that 401 says how to sign
+   * in.
    */
   authenticated?: boolean;
 }
@@ -124,7 +125,7 @@ export async function sendJSON(
   fetch: Fetch,
   method: Method,
   path: string,
-  options: Omit<RequestOptions, "authenticated"> = {},
+  options: RequestOptions = {},
 ): Promise<JSONReply> {
   const reply = await request(fetch, method, path, options);
   if (reply.kind !== "response") return reply;

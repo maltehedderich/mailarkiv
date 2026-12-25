@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { ApiResult, SessionInfo } from "./api";
+import type { ApiResult, SessionInfo, SignInOffer, SignInState } from "./api";
 import {
   clearSignedIn,
   markSignedIn,
+  planSignIn,
   safeNext,
   showsSessionEnded,
   signInPath,
@@ -148,6 +149,128 @@ describe("showsSessionEnded", () => {
     vi.stubGlobal("sessionStorage", blockedStorage());
     expect(showsSessionEnded(at("/sign-in?ended=1"))).toBe(false);
   });
+});
+
+describe("planSignIn", () => {
+  const START = "https://archive.example.test/api/oidc/start";
+  const provider = { name: "Example ID", startUrl: START, automatic: false };
+
+  const offers = (offer: SignInOffer | null): SignInState => ({
+    kind: "no_session",
+    offer,
+  });
+  const signedIn = (offer: SignInOffer | null): SignInState => ({
+    kind: "session",
+    offer,
+  });
+
+  /** The link to the provider that comes back to `next`. */
+  const linkTo = (next: string) => ({
+    name: "Example ID",
+    href: `${START}?next=${encodeURIComponent(next)}`,
+  });
+  const show = (
+    passwords: boolean,
+    link: ReturnType<typeof linkTo> | null,
+    notKept = false,
+  ) => ({ kind: "show", passwords, provider: link, notKept });
+
+  // Every address that isn't a return shows the same ways to sign in, also one
+  // whose `show` nobody knows.
+  test.each([
+    "/sign-in",
+    "/sign-in?show=password",
+    "/sign-in?show=",
+    "/sign-in?show=anything",
+    "/sign-in?show=Returned",
+    "/sign-in?ended=1",
+  ])("%s shows the ways to sign in that are on", (path) => {
+    for (const passwords of [true, false]) {
+      const offer = { passwords, provider };
+      const want = show(passwords, linkTo("/"));
+      expect(planSignIn(at(path), offers(offer))).toEqual(want);
+      expect(planSignIn(at(path), signedIn(offer))).toEqual(want);
+    }
+  });
+
+  test("a return with a session opens the page the person wanted", () => {
+    const state = signedIn({ passwords: false, provider });
+    expect(planSignIn(at("/sign-in?show=returned"), state)).toEqual({
+      kind: "open",
+      path: "/",
+    });
+    expect(
+      planSignIn(at("/sign-in?show=returned&next=%2F%3Fopen%3D7%23top"), state),
+    ).toEqual({ kind: "open", path: "/?open=7#top" });
+  });
+
+  test("a return never opens another site", () => {
+    expect(
+      planSignIn(
+        at("/sign-in?show=returned&next=https%3A%2F%2Fevil.test%2F"),
+        signedIn({ passwords: false, provider }),
+      ),
+    ).toEqual({ kind: "open", path: "/" });
+  });
+
+  test("a return without a session says the browser didn't keep it", () => {
+    for (const passwords of [true, false]) {
+      expect(
+        planSignIn(
+          at("/sign-in?show=returned&next=%2Fstatus"),
+          offers({ passwords, provider }),
+        ),
+      ).toEqual(show(passwords, linkTo("/status"), true));
+    }
+  });
+
+  test("the link to the provider carries only a page of this site", () => {
+    const state = offers({ passwords: true, provider });
+    expect(
+      planSignIn(at("/sign-in?next=%2F%3Fopen%3D7%26message%3D7%23a"), state),
+    ).toEqual(show(true, linkTo("/?open=7&message=7#a")));
+    expect(planSignIn(at("/sign-in?next=%2F%2Fevil.test"), state)).toEqual(
+      show(true, linkTo("/")),
+    );
+  });
+
+  // Without a provider the page looks as it did before there was one to
+  // connect, whatever its address says.
+  test.each(["/sign-in", "/sign-in?show=password", "/sign-in?show=returned"])(
+    "%s shows only the password form without a provider",
+    (path) => {
+      const want = show(true, null);
+      expect(planSignIn(at(path), offers(null))).toEqual(want);
+      expect(
+        planSignIn(at(path), offers({ passwords: true, provider: null })),
+      ).toEqual(want);
+    },
+  );
+
+  test("a return opens its page even if the provider went away since", () => {
+    const want = { kind: "open", path: "/status" };
+    const url = at("/sign-in?show=returned&next=%2Fstatus");
+    expect(planSignIn(url, signedIn(null))).toEqual(want);
+    expect(
+      planSignIn(url, signedIn({ passwords: false, provider: null })),
+    ).toEqual(want);
+  });
+
+  test("passwords stay off the page while they're off and no provider is offered", () => {
+    expect(
+      planSignIn(at("/sign-in"), offers({ passwords: false, provider: null })),
+    ).toEqual(show(false, null));
+  });
+
+  // It can't know whether there is a session, so it doesn't say there is none.
+  test.each(["/sign-in", "/sign-in?show=password", "/sign-in?show=returned"])(
+    "%s shows the password form alone without a usable answer",
+    (path) => {
+      expect(planSignIn(at(path), { kind: "unavailable" })).toEqual(
+        show(true, null),
+      );
+    },
+  );
 });
 
 describe("safeNext", () => {
