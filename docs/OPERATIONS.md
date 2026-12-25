@@ -64,7 +64,7 @@ Releases up to `2026.12.2` have no `compose.yaml`. For those, copy [`deploy/comp
 - **The key:** `MAILARKIV_KEY_FILE` names the mounted secret path without replacing the image's default `serve` command. Docker Compose bind-mounts `file:` secrets read-only at `/run/secrets/<name>` and ignores `uid` and `mode` attributes on them, so `/etc/mailarkiv/mailarkiv.key` on the host must belong to user 65532 (mode `0600` or `0400`). Compose `environment:` secrets don't work with `read_only: true`. Back up `/etc/mailarkiv/mailarkiv.key` apart from `/data`.
 - **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to `/data` and needs no capabilities.
 - **Restarting:** Docker starts the server again after a crash, and collection carries on. After `docker compose stop` it stays stopped, also when Docker itself restarts. `docker kill` counts as a stop too. While the server can't start, Docker keeps trying, with waits that double up to a minute, and `docker compose logs mailarkiv` shows a `startup failed` line with its [cause](#startup) for each try.
-- **Accounts:** while the server runs, `docker compose exec mailarkiv mailarkiv account set-password --data-dir /data EMAIL` sets a password, and `account create` works the same way. See [Accounts and passwords](#accounts-and-passwords).
+- **Accounts:** while the server runs, `docker compose exec mailarkiv mailarkiv account set-password --data-dir /data EMAIL` sets a password, and the other `account` commands work the same way. See [Accounts and passwords](#accounts-and-passwords).
 - **Archive files:** `docker compose exec` also runs [an archive file import](#in-the-container), with the file in a mounted directory.
 - **Directories instead of volumes:** a host directory mounted at `/data` must belong to user 65532: `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/data`. With another owner, `serve` exits with `startup failed`, cause `lock`, and `permission denied` in `error`, because it can't create its lock file. `account create` refuses with "Run this as the user that owns the data directory."
 - **Stopping:** `docker compose stop` sends SIGTERM, and the server stops [as described below](#run-it-as-a-service) within Docker's 10 seconds.
@@ -204,16 +204,19 @@ Accounts are managed only on the server. The web interface can't create an accou
 ```sh
 sudo -u mailarkiv mailarkiv account create --data-dir /var/lib/mailarkiv EMAIL
 sudo -u mailarkiv mailarkiv account set-password --data-dir /var/lib/mailarkiv EMAIL
+sudo -u mailarkiv mailarkiv account disable --data-dir /var/lib/mailarkiv EMAIL
+sudo -u mailarkiv mailarkiv account enable --data-dir /var/lib/mailarkiv EMAIL
 ```
 
-- **Which user:** run both as the user that owns the data directory, the same one that runs `serve`. Run as anyone else, including root, they refuse with "Run this as the user that owns the data directory." A root-run command could leave catalog files that the server's user can't open.
-- **Passwords:** at least 12 characters, never given as an argument. On a terminal, the command asks twice with echo off. Without a terminal, it reads one line from stdin, so a script can pipe the password in.
+- **Which user:** run them as the user that owns the data directory, the same one that runs `serve`. Run as anyone else, including root, they refuse with "Run this as the user that owns the data directory." A root-run command could leave catalog files that the server's user can't open.
+- **Passwords:** at least 12 characters, never given as an argument. On a terminal, `create` and `set-password` ask twice with echo off. Without a terminal, they read one line from stdin, so a script can pipe the password in. `disable` and `enable` ask for nothing.
 - **Addresses:** stored in lowercase. `Admin@example.test` creates and signs in as `admin@example.test`. An address can't be changed later.
-- **While the server runs:** both commands work without stopping it. `set-password` ends all of that account's sessions and lifts any sign-in block on the address.
-- **Sign-in limit:** 10 failed sign-ins for one address within 15 minutes block that address for 15 minutes, whether or not the account exists. Setting a new password lifts the block.
-- **Sessions:** a session ends at sign-out, 12 hours after sign-in, or when the account's password is set.
-- **Removing someone:** accounts can't be removed. To shut someone out, set a password they don't know. Their address stays in the import history of the mail they imported.
-- **A mistyped address:** create a new account with the right address, then set an unknown password on the wrong one.
+- **While the server runs:** all four commands work without stopping it. `set-password` and `disable` end all of that account's sessions. `set-password` and `enable` lift any sign-in block on the address.
+- **Sign-in limit:** 10 failed sign-ins for one address within 15 minutes block that address for 15 minutes, whether or not the account exists.
+- **Sessions:** a session ends at sign-out, 12 hours after sign-in, when the account's password is set, or when the account is disabled.
+- **Someone leaves:** accounts can't be removed, so disable theirs. Their open pages stop working at the next request, and signing in answers as it does for a wrong password. `account enable` undoes it, and the old password works again. Setting a new password doesn't: the account stays disabled, and the command says so. Their address stays in the import history of the mail they imported.
+- **A mistyped address:** create a new account with the right address, then disable the wrong one.
+- **Accounts closed off before `disable` existed:** this guide used to recommend setting a password that nobody knows. Disable each of those accounts too. Otherwise the next `set-password` opens it again.
 
 Every account sees the whole archive. There are no roles.
 
@@ -1357,6 +1360,7 @@ The restored archive holds what the catalog held at the backup's start:
 - SMTP sources have the addresses they had at the backup. If you replaced one since then, the old address works again, so replace it again and enter the new one in the mail server.
 - Messages deleted after the backup are back. Delete them again.
 - Passwords are the ones the accounts had at the backup. Passwords set since then don't work.
+- Accounts disabled since the backup are enabled again, and their passwords work. [Disable](#accounts-and-passwords) each of them again, best before you start the server on the restored archive.
 - Older backups keep deleted messages until your rotation removes them.
 
 ### An unfinished restore

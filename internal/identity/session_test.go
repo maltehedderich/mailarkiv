@@ -101,7 +101,7 @@ func TestSetPassword(t *testing.T) {
 			t.Fatalf("SignIn before the new password = %v, want ErrSignInBlocked", err)
 		}
 
-		if err := f.identity.SetPassword(context.Background(), "ADMIN@Example.test", newPassword); err != nil {
+		if _, err := f.identity.SetPassword(context.Background(), "ADMIN@Example.test", newPassword); err != nil {
 			t.Fatalf("SetPassword = %v", err)
 		}
 
@@ -131,7 +131,7 @@ func TestSetPassword(t *testing.T) {
 		f.create(t, "admin@example.test", goodPassword)
 		f.seedFailures(t, "admin@example.test", 3, f.clock.Now())
 
-		if err := f.identity.SetPassword(context.Background(), "Admin@example.test", newPassword); err != nil {
+		if _, err := f.identity.SetPassword(context.Background(), "Admin@example.test", newPassword); err != nil {
 			t.Fatalf("SetPassword = %v", err)
 		}
 		if got := f.failureCount(t, "admin@example.test"); got != 0 {
@@ -146,7 +146,7 @@ func TestSetPassword(t *testing.T) {
 		session := f.startSession(t, "admin@example.test", goodPassword)
 		before := f.storedAccounts(t)
 
-		err := f.identity.SetPassword(context.Background(), "admin@example.test", "elevenchars")
+		_, err := f.identity.SetPassword(context.Background(), "admin@example.test", "elevenchars")
 		if !errors.Is(err, ErrPasswordTooShort) {
 			t.Fatalf("SetPassword = %v, want ErrPasswordTooShort", err)
 		}
@@ -163,7 +163,7 @@ func TestSetPassword(t *testing.T) {
 		session := f.startSession(t, "admin@example.test", goodPassword)
 		f.seedFailures(t, "nobody@example.test", 1, f.clock.Now())
 
-		err := f.identity.SetPassword(context.Background(), "nobody@example.test", newPassword)
+		_, err := f.identity.SetPassword(context.Background(), "nobody@example.test", newPassword)
 		if !errors.Is(err, ErrNoAccount) {
 			t.Fatalf("SetPassword = %v, want ErrNoAccount", err)
 		}
@@ -190,7 +190,7 @@ func TestSessionCantStartFromAReplacedPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.identity.SetPassword(context.Background(), "admin@example.test", newPassword); err != nil {
+	if _, err := f.identity.SetPassword(context.Background(), "admin@example.test", newPassword); err != nil {
 		t.Fatalf("SetPassword = %v", err)
 	}
 
@@ -261,7 +261,7 @@ func TestSessionActive(t *testing.T) {
 		key := f.keyOfToken(t, f.startSession(t, "admin@example.test", goodPassword))
 		other := f.keyOfToken(t, f.startSession(t, "other@example.test", goodPassword))
 
-		if err := f.identity.SetPassword(context.Background(), "admin@example.test", newPassword); err != nil {
+		if _, err := f.identity.SetPassword(context.Background(), "admin@example.test", newPassword); err != nil {
 			t.Fatalf("SetPassword = %v", err)
 		}
 		f.assertActive(t, key, false, "after a new password")

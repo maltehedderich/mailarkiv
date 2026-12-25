@@ -189,7 +189,7 @@ func TestEveryRouteDeniesWithoutSession(t *testing.T) {
 	}
 
 	passwordChanged := h.signInToken(t, "second@example.test")
-	if err := h.identity.SetPassword(context.Background(), "second@example.test", "a brand new password"); err != nil {
+	if _, err := h.identity.SetPassword(context.Background(), "second@example.test", "a brand new password"); err != nil {
 		t.Fatal(err)
 	}
 

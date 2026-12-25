@@ -25,6 +25,8 @@ const (
                   [--smtp-listen ADDR [--smtp-cert PATH --smtp-key PATH]]
   mailarkiv account create --data-dir DIR EMAIL
   mailarkiv account set-password --data-dir DIR EMAIL
+  mailarkiv account disable --data-dir DIR EMAIL
+  mailarkiv account enable --data-dir DIR EMAIL
   mailarkiv key create --data-dir DIR PATH
   mailarkiv key create --stdout
   mailarkiv import --data-dir DIR --source LABEL FILE
@@ -46,8 +48,8 @@ Options:
   --input FILE        Backup file to restore.
   --stdin             Read a backup from standard input.
 
-The account commands ask for the password. Without a terminal, they read one
-line from stdin. The password is never an argument.
+account create and account set-password ask for the password. Without a
+terminal, they read one line from stdin. The password is never an argument.
 
 restore fills a new or empty data directory. A backup holds no IMAP password
 key: keep the key file apart, and pass it to serve after a restore.

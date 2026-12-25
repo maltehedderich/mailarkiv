@@ -297,7 +297,7 @@ func rebuildAccount(ctx context.Context, db *sqlitedb.DB) (int64, error) {
 	password := rand.Text()
 	err := accounts.CreateAccount(ctx, importer, password)
 	if errors.Is(err, identity.ErrAccountExists) {
-		err = accounts.SetPassword(ctx, importer, password)
+		_, err = accounts.SetPassword(ctx, importer, password)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("prepare the account that starts the rebuild: %w", err)
