@@ -239,7 +239,7 @@ For development, `mise run dev` uses `.data/dev` for the archive and `.data/mail
 
 A mail server can send MailArkiv a copy of every message it handles, so no mailbox has to hold those copies. It takes five steps:
 
-1. [Turn intake on](#turn-intake-on), and choose a [certificate](#the-certificate) if your mail server checks one.
+1. [Turn intake on](#turn-intake-on), and set up [a certificate](#the-certificate) if the copies cross a network you don't control.
 2. [Add the mail server](#add-the-mail-server) as a source. MailArkiv makes up a secret address for it.
 3. Have the mail server send its copies there. See [Postfix](#postfix) and [Exchange Server](#exchange-server).
 4. Send yourself a message, and look for it in **Messages**. If it doesn't arrive, look at **Problems** and **SMTP intake** on [the status screen](#status-screen-and-log), then at the mail server's queue and log.
@@ -282,28 +282,36 @@ The startup log then has a line `smtp listening` with the address in `addr`. Mai
 
 Mail servers must connect with `STARTTLS` and TLS 1.2 or 1.3. MailArkiv refuses a delivery without encryption.
 
-By default, MailArkiv makes a temporary certificate at each start. It encrypts the connection, and the settings below for Postfix and Exchange Server accept it.
+By default, MailArkiv makes a temporary certificate at each start. It encrypts the connection, and the settings below for Postfix and Exchange Server accept it. It doesn't prove who answers, so someone who can redirect the connection can take the copies.
 
-If your mail server checks certificates, use your own and name its two PEM files. `--smtp-cert` is the certificate followed by its chain, and `--smtp-key` its private key:
+If the copies cross a network you don't control, use your own certificate:
 
-```sh
---smtp-cert /etc/mailarkiv/smtp/fullchain.pem --smtp-key /etc/mailarkiv/smtp/privkey.pem
-```
+1. Get one for the host name that the mail server connects to, such as `mail.archive.example.test`, from an authority that the mail server trusts. Have it renewed automatically, for example by Certbot.
+2. Name its two PEM files. `--smtp-cert` is the certificate followed by its chain, and `--smtp-key` its private key:
+
+   ```sh
+   --smtp-cert /etc/mailarkiv/smtp/fullchain.pem --smtp-key /etc/mailarkiv/smtp/privkey.pem
+   ```
+
+3. Have [Postfix](#postfix) or [Exchange Server](#exchange-server) check it. Unless they do, your own certificate protects no better than the temporary one.
+
+What to know about the files:
 
 - **Permissions:** the server's user must be able to read both: `mailarkiv` with the systemd unit, 65532 in the container. Nobody else should be able to read the key.
 - **Renewal:** MailArkiv looks at both files at each connection and picks up new ones without a restart. While they can't be used, for example because only one has been replaced, it keeps the earlier certificate, logs `certificate not loaded`, and shows **Certificate not loaded** on the status screen. At startup there's no earlier one, so the server exits with cause `smtp_certificate`.
-- **Certbot:** only root can read its `live` and `archive` directories, so copy each renewed certificate with a [deploy hook](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates). Save this as `/etc/letsencrypt/renewal-hooks/deploy/mailarkiv` and make it executable:
+- **Expiry:** the status screen shows **Certificate expires soon** when less than a quarter of the certificate's lifetime is left, and never more than 30 days ahead. Certbot renews earlier than that, so look for a renewal or a copy that failed. An expired certificate stays in use, and only mail servers that check it stop delivering.
+- **Certbot:** it can't use port 25 to prove that the host name is yours. Use a [DNS plugin](https://eff-certbot.readthedocs.io/en/stable/using.html#dns-plugins), which works without any open port, or port 80. Only root can read its `live` and `archive` directories, so copy each renewed certificate with a [deploy hook](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates). Save this as `/etc/letsencrypt/renewal-hooks/deploy/mailarkiv` and make it executable:
 
   ```sh
   #!/bin/sh
   set -e
-  [ "$RENEWED_LINEAGE" = /etc/letsencrypt/live/archive.example.test ] || exit 0
+  [ "$RENEWED_LINEAGE" = /etc/letsencrypt/live/mail.archive.example.test ] || exit 0
   install -d -o mailarkiv -g mailarkiv -m 0700 /etc/mailarkiv/smtp
   install -o mailarkiv -g mailarkiv -m 0400 \
     "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem" /etc/mailarkiv/smtp/
   ```
 
-  Run it once by hand for the certificate you have: `sudo RENEWED_LINEAGE=/etc/letsencrypt/live/archive.example.test /etc/letsencrypt/renewal-hooks/deploy/mailarkiv`. For the container, write `65532` instead of `mailarkiv` after `-o` and `-g`.
+  Run it once by hand for the certificate you have: `sudo RENEWED_LINEAGE=/etc/letsencrypt/live/mail.archive.example.test /etc/letsencrypt/renewal-hooks/deploy/mailarkiv`. For the container, write `65532` instead of `mailarkiv` after `-o` and `-g`.
 
 **In a container, mount the directory that holds the files,** never the files themselves. A file mounted alone, as the shipped Compose file mounts the key, keeps its old content after a renewal replaces it on the host, and MailArkiv can't notice. If the files are symbolic links, as in Certbot's `live` directory, mount the directories they lead to as well. With the copies from the hook, `compose.override.yaml` becomes:
 
@@ -354,13 +362,27 @@ sudo postfix reload
 ```
 
 - **Earlier settings:** look at `postconf transport_maps smtp_tls_security_level always_bcc` first, because these commands replace them. If you have a transport table, add the line there. If `postconf -m` doesn't list `hash`, use `lmdb` instead.
-- **Encryption:** Postfix before 3.11 [doesn't encrypt by default](https://www.postfix.org/postconf.5.html#smtp_tls_security_level), and MailArkiv then refuses every copy with `Encryption is required`. Some packages, such as Ubuntu's, set `may` themselves. `may` encrypts wherever the other side can. To set it for MailArkiv alone, or if your level checks certificates, use a [policy table](https://www.postfix.org/postconf.5.html#smtp_tls_policy_maps) instead. Its key is the destination exactly as in the transport table:
+- **Encryption:** Postfix before 3.11 [doesn't encrypt by default](https://www.postfix.org/postconf.5.html#smtp_tls_security_level), and MailArkiv then refuses every copy with `Encryption is required`. Some packages, such as Ubuntu's, set `may` themselves. `may` encrypts wherever the other side can. To set it for MailArkiv alone, use a [policy table](https://www.postfix.org/postconf.5.html#smtp_tls_policy_maps) instead. Its key is the destination exactly as in the transport table:
 
   ```text
   [192.0.2.20]:25  encrypt
   ```
 
   Save that line as `/etc/postfix/tls_policy`, run `sudo postmap hash:/etc/postfix/tls_policy`, and set `smtp_tls_policy_maps = hash:/etc/postfix/tls_policy`.
+
+- **Checking the certificate:** once MailArkiv uses [your own certificate](#the-certificate), put its host name in the transport table instead of the IP address:
+
+  ```text
+  archive.example.test  smtp:[mail.archive.example.test]:25
+  ```
+
+  In the policy table, use [`secure`](https://www.postfix.org/TLS_README.html#client_tls_secure) for that name:
+
+  ```text
+  [mail.archive.example.test]:25  secure
+  ```
+
+  Run `postmap` for both tables, and name the authorities that Postfix trusts. On Debian and Ubuntu, that is `sudo postconf -e 'smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt'`. For an authority of your own, name the file with its root certificate. Then run `sudo postfix reload`. If the check fails, the copies wait in the queue, and `postqueue -p` shows `Server certificate not verified`. MailArkiv can't tell that Postfix hung up for this reason, so there the source only turns [quiet](#when-copies-cant-be-delivered) after 24 hours.
 
 - **Content filters:** a filter that hands mail back to Postfix makes it copy each message twice, and both copies are archived. Set [`receive_override_options = no_address_mappings`](https://www.postfix.org/postconf.5.html#receive_override_options) on the service that takes mail before the filter.
 
@@ -381,6 +403,7 @@ New-JournalRule -Name "MailArkiv" -JournalEmailAddress "MailArkiv journal" -Scop
 ```
 
 - **The connector** sends mail for the made-up domain to MailArkiv, encrypted and without checking the certificate. Name your own Mailbox servers in `-SourceTransportServers`, and allow their addresses in the source. The size limit is 25 MB by default, and a report is larger than the message in it.
+- **Checking the certificate:** once MailArkiv uses [your own certificate](#the-certificate), run `Set-SendConnector "MailArkiv" -TlsAuthLevel DomainValidation -TlsDomain "mail.archive.example.test"` with its host name. Exchange then also checks whether the certificate was revoked, so the Mailbox servers must be able to download the authority's revocation list.
 - **The rule** journals every message. A rule is premium journaling, which needs Enterprise client access licenses. Without them, journal each mailbox database: `Set-MailboxDatabase "Mailbox Database 01" -JournalRecipient "MailArkiv journal"`.
 - **`-JournalingReportNdrTo`** names the alternate journaling mailbox, which you need. See the next section.
 
@@ -1450,8 +1473,9 @@ What goes wrong with SMTP is listed under **Problems**, with what to do about it
 - **Refused deliveries,** one entry for each reason and source, with a count and the last time: Unknown address, Network not allowed, No encryption, Encryption failed, Delivery interrupted, Storage full, Storage write failed, or Catalog write failed. The mail server keeps such a message and [tries again](#when-copies-cant-be-delivered). A restart clears these entries.
 - **Quiet:** each source without a delivery [for 24 hours](#when-copies-cant-be-delivered), until its next delivery or its removal.
 - **Certificate not loaded:** [your certificate's files](#the-certificate) changed and can't be used. MailArkiv keeps the earlier certificate until they can.
+- **Certificate expires soon** or **Certificate expired:** [your certificate](#the-certificate) wasn't renewed in time, or the new files didn't reach MailArkiv.
 
-The problem count adds each failure, each missing, damaged, or unreferenced original, a damaged catalog, each source with a problem, each quiet SMTP source, and each entry of refused deliveries, plus 1 while your certificate's files can't be used, 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. A message whose original is missing or damaged counts once, however often that was noticed. Above 999, the count beside Status reads `999+`, and the status screen has the exact totals. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
+The problem count adds each failure, each missing, damaged, or unreferenced original, a damaged catalog, each source with a problem, each quiet SMTP source, and each entry of refused deliveries, plus 1 while your certificate's files can't be used, 1 while it expires soon or has expired, 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. A message whose original is missing or damaged counts once, however often that was noticed. Above 999, the count beside Status reads `999+`, and the status screen has the exact totals. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
 
 The log is JSON lines on stderr, one object per event, with `time`, `level`, and `msg`. Failures have `"msg":"failure"` and a `category`:
 

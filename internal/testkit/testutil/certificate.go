@@ -13,13 +13,13 @@ import (
 
 // WriteCertificate writes a new certificate and its key to two files, as a
 // renewal does, and returns the certificate.
-func WriteCertificate(t testing.TB, certPath, keyPath string) *x509.Certificate {
+func WriteCertificate(t testing.TB, certPath, keyPath string, notBefore, notAfter time.Time) *x509.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{DNSNames: []string{"archive.example.test"}, NotAfter: time.Now().Add(24 * time.Hour)}
+	template := &x509.Certificate{DNSNames: []string{"archive.example.test"}, NotBefore: notBefore, NotAfter: notAfter}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)

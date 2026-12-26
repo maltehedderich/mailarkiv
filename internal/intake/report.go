@@ -21,6 +21,10 @@ type Report struct {
 	// CertificateProblemSince is since when the operator's certificate files
 	// can't be used, or nil while they can.
 	CertificateProblemSince *time.Time
+	// CertificateExpiry is nil until the renewal of the operator's certificate
+	// is overdue. It can be set together with CertificateProblemSince, because
+	// connections then still get the earlier certificate.
+	CertificateExpiry *CertificateExpiry
 }
 
 // RefusedDeliveries counts the deliveries that failed for one reason.
@@ -45,6 +49,9 @@ type RefusedSource struct {
 func (r Report) Problems() int {
 	n := len(r.Quiet) + len(r.Refused)
 	if r.CertificateProblemSince != nil {
+		n++
+	}
+	if r.CertificateExpiry != nil {
 		n++
 	}
 	return n
@@ -90,7 +97,7 @@ func (i *Intake) Report(ctx context.Context) (Report, error) {
 	}
 
 	if i.files != nil {
-		report.CertificateProblemSince = i.files.problemSince()
+		report.CertificateProblemSince, report.CertificateExpiry = i.files.report()
 	}
 	return report, nil
 }

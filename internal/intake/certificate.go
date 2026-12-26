@@ -101,13 +101,36 @@ func (f *certificateFiles) certificate() *tls.Certificate {
 	return f.current
 }
 
-// problemSince looks at the files and returns since when they can't be used,
-// or nil while they can.
-func (f *certificateFiles) problemSince() *time.Time {
+// report looks at the files and returns since when they can't be used, or nil
+// while they can, and the expiry of the certificate that connections get, or
+// nil while its renewal isn't overdue.
+func (f *certificateFiles) report() (problemSince *time.Time, expiry *CertificateExpiry) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refresh()
-	return f.failingSince
+	return f.failingSince, overdueExpiry(f.current.Leaf, f.now())
+}
+
+// CertificateExpiry is when the operator's certificate expires or expired.
+type CertificateExpiry struct {
+	At      time.Time
+	Expired bool
+}
+
+// maxExpiryNotice is enough to renew a certificate of a year or more by hand.
+const maxExpiryNotice = 30 * 24 * time.Hour
+
+// overdueExpiry returns nil while more than a quarter of the certificate's
+// lifetime is left, or more than maxExpiryNotice. Programs that renew
+// certificates do it when a third is left or earlier, so less than a quarter
+// means that a renewal failed. A fixed number of days would always warn about
+// certificates that are valid for only a few.
+func overdueExpiry(certificate *x509.Certificate, now time.Time) *CertificateExpiry {
+	notice := min(certificate.NotAfter.Sub(certificate.NotBefore)/4, maxExpiryNotice)
+	if now.Before(certificate.NotAfter.Add(-notice)) {
+		return nil
+	}
+	return &CertificateExpiry{At: certificate.NotAfter, Expired: now.After(certificate.NotAfter)}
 }
 
 // refresh loads the files again if they changed or failed. The caller holds

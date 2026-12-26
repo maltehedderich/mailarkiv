@@ -158,7 +158,7 @@ An administrator with Microsoft 365 has Exchange Online deliver journal reports 
 - **FR-001**: MailArkiv MUST open an SMTP port only when the operator sets an SMTP listen address. Without one, Sources MUST say that SMTP intake is off, existing SMTP sources MUST stay listed, and none can be added.
 - **FR-002**: When the SMTP listen address or the operator's certificate files can't be used at startup, the server MUST refuse to start and log the cause, as it does for its other settings.
 - **FR-003**: MailArkiv MUST accept mail only over an encrypted connection (STARTTLS).
-- **FR-004**: The operator MUST be able to supply a certificate and its key as files. MailArkiv MUST use renewed files for new connections without a restart. If the renewed files can't be used, it MUST keep the earlier certificate and list the problem on Status. Without files, it MUST use a temporary certificate that it creates at each start.
+- **FR-004**: The operator MUST be able to supply a certificate and its key as files. MailArkiv MUST use renewed files for new connections without a restart. If the renewed files can't be used, it MUST keep the earlier certificate and list the problem on Status. Status MUST also list the certificate in use, and count it as a problem, once less than a quarter of its lifetime is left, but at most 30 days before it expires, and after it has expired. Without files, it MUST use a temporary certificate that it creates at each start.
 
 #### Sources
 

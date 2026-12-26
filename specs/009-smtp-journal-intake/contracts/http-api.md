@@ -96,15 +96,16 @@ A removed or unknown ID gets 404 `not_found`. Changing, replacing, and removing 
       }
     ],
     "turned_away": { "count": 841, "last_at": "2026-12-23T15:04:05.000Z", "last_address": "198.51.100.7" },
-    "certificate_problem": { "since": "2026-12-23T03:00:00.000Z" }
+    "certificate_problem": { "since": "2026-12-23T03:00:00.000Z" },
+    "certificate_expiry": { "expires_at": "2027-01-02T03:00:00.000Z", "expired": false }
   }
 }
 ```
 
 - `since` of a quiet source is its last delivery, or when it was added.
 - `source_id` and `source_name` are `null` when the source isn't known.
-- `turned_away` and `certificate_problem` are `null` when there is nothing to show.
-- The problem count adds each `quiet` and each `refused` entry once, plus 1 for `certificate_problem`. `turned_away` never counts.
+- `turned_away`, `certificate_problem`, and `certificate_expiry` are `null` when there is nothing to show.
+- The problem count adds each `quiet` and each `refused` entry once, plus 1 each for `certificate_problem` and `certificate_expiry`. `turned_away` never counts.
 
 ## Export manifest
 

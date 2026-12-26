@@ -85,6 +85,22 @@ export const CERTIFICATE_WORDS: CategoryWords = {
     "Check that both files are there, belong together, and can be read by the server. The server log has the exact error.",
 };
 
+export const EXPIRES_SOON_WORDS: CategoryWords = {
+  name: "Certificate expires soon",
+  meaning:
+    "Less than a quarter of its lifetime is left, so its renewal may have failed. Once it expires, mail servers that check it stop delivering.",
+  nextStep:
+    "Check that the certificate is renewed, and that both new files are copied to where MailArkiv reads them.",
+};
+
+export const EXPIRED_WORDS: CategoryWords = {
+  name: "Certificate expired",
+  meaning:
+    "Mail servers that check the certificate don't deliver, and keep their copies only for a limited time.",
+  nextStep:
+    "Renew the certificate, and copy both new files to where MailArkiv reads them. It uses them without a restart.",
+};
+
 export const TURNED_AWAY_NOTE =
   "No source allows the network they came from. Scanners try every open mail port, so these aren't counted as problems. If the latest address is your mail server's, add it to its source.";
 
