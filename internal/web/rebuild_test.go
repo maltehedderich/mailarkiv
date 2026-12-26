@@ -75,6 +75,10 @@ func TestRebuildRoute(t *testing.T) {
 	// The next message makes indexing read free space again.
 	disk.set(3*gib, 3*gib)
 	h.send(t, http.MethodPost, "/api/imports", bytes.NewReader(plainFixture(t, "html-only.eml")), session)
+	// Wait for both, so the index doesn't grow while its size is compared.
+	// Indexing can be up to date with the first message alone, and search finds
+	// the second before the first build is active.
+	h.waitUntilFound(t, session, "bericht")
 	waitFor(t, "indexing up to date", func() bool { return h.search.State().Indexing == search.IndexingUpToDate })
 	needed := 2*gib + activeIndexSize(t, h)
 	disk.set(needed, needed)
