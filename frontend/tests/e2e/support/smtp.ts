@@ -84,9 +84,9 @@ export async function expectTurnedAway(server: TestServer): Promise<void> {
 
 /**
  * Answers the page's reads of Status as if every mail server were quiet, and
- * the certificate files couldn't be used, with a refusal of each kind that a
- * source is known for. A quiet source needs 24 hours, and a certificate needs
- * files that this server doesn't have.
+ * the certificate files couldn't be used, and the certificate had expired, with
+ * a refusal of each kind that a source is known for. A quiet source needs 24
+ * hours, and a certificate needs files that this server doesn't have.
  */
 export async function answerWithSmtpProblems(route: Route): Promise<void> {
   const response = await route.fetch();
@@ -123,6 +123,7 @@ export async function answerWithSmtpProblems(route: Route): Promise<void> {
       last_address: "2001:db8:1234:5678:9abc:def0:1234:5678",
     },
     certificate_problem: { since: at },
+    certificate_expiry: { expires_at: at, expired: true },
   };
   await route.fulfill({ response, json: status });
 }

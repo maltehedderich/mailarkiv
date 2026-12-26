@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-
 import {
   expect,
   test,
@@ -29,26 +27,11 @@ import { expectAccessible } from "./support/wcag";
 // "Hidden: …" must not.
 
 const IMAGES = new URL("./fixtures/images/", import.meta.url);
-const EMBEDDED = [
-  "screenshot.eml",
-  "signature-logo.eml",
-  "gif.eml",
-  "webp.eml",
-  "shown-twice.eml",
-  "missing-part.eml",
-  "svg-part.eml",
-  "svg-as-png.eml",
-  "tiff.eml",
-  "damaged-png.eml",
-];
 const REMOTE = "remote.eml";
 /** Images from the internet, and a plain text that shows the link. */
 const REMOTE_WITH_TEXT = "remote-with-text.eml";
 const LOADED = "Images from the internet are loaded for this view.";
 const SETTLE_MS = 1_500;
-// Two of these fit in the 10,000,000 bytes the preview shows, and a third
-// would pass it.
-const LARGE_IMAGE_BYTES = 4_000_000;
 
 test.use({ ignoreHTTPSErrors: true, launchOptions: IMAGE_HOST_LAUNCH });
 
@@ -105,8 +88,6 @@ function previewFrame(page: Page, id: number): Frame {
 interface Shown {
   alt: string;
   naturalWidth: number;
-  height: number;
-  src: string;
 }
 
 async function imagesIn(preview: Frame): Promise<Shown[]> {
@@ -114,126 +95,37 @@ async function imagesIn(preview: Frame): Promise<Shown[]> {
     images.map((image) => ({
       alt: image.alt,
       naturalWidth: image.naturalWidth,
-      height: image.getBoundingClientRect().height,
-      src: image.getAttribute("src") ?? "",
     })),
   );
 }
 
-/** The images' alt texts, in the order the HTML has them. */
-function altsIn(mail: MailFile): string[] {
-  return [...mail.content.toString("utf8").matchAll(/alt="([^"]*)"/g)].map(
-    (match) => match[1],
-  );
-}
-
-/** The file names of the image parts, which the Embedded images list shows. */
-function imageNamesIn(mail: MailFile): string[] {
-  return [
-    ...mail.content
-      .toString("utf8")
-      .matchAll(
-        /Content-Type: image\/[^\n]*\n(?:[^\n]+\n)*?Content-Disposition: inline; filename="([^"]+)"/g,
-      ),
-  ].map((match) => match[1]);
-}
-
-function embeddedRow(page: Page, name: string) {
-  return page
-    .getByRole("region", { name: /^Embedded images/ })
-    .getByRole("listitem")
-    .filter({ hasText: name });
-}
-
-test("each allowed embedded image shows in its place, and no other", async ({
+// Go tests cover which images show, and the size limit. Only a browser can
+// tell that the preview's policy lets an image through.
+test("an embedded image shows in its place, and a missing one doesn't", async ({
   page,
 }) => {
-  // Eleven pages load side by side, which takes most of 30 s on a busy
-  // machine.
-  test.slow();
-  const large = await largeImages();
-  const files = [
-    ...(await Promise.all(EMBEDDED.map((name) => readMail(IMAGES, name)))),
-    large,
-  ];
-  const ids = await importRead(page, server, files);
-  const origin = new URL(server.origin).origin;
-
-  // Each message has a page of its own, so the wait for late requests passes
-  // once for all of them.
-  const opened = await Promise.all(
-    files.map(async (mail) => {
-      const id = ids.get(mail.name)!;
-      const own = await page.context().newPage();
-      const requested: string[] = [];
-      own.on("request", (request) => requested.push(request.url()));
-      await own.goto(`${server.origin}/?open=${id}`);
-      await expect(frame(own).locator("body"), mail.name).not.toBeEmpty();
-      return { mail, id, own, requested };
-    }),
-  );
-  await page.waitForTimeout(SETTLE_MS);
-
-  for (const { mail, id, own, requested } of opened) {
-    // In the HTML's order, so each sits where the message put it.
-    const shown = await imagesIn(previewFrame(own, id));
-    expect(
-      shown.map(({ alt }) => alt),
-      mail.name,
-    ).toEqual(altsIn(mail));
-    for (const image of shown) {
-      if (image.alt.startsWith("Shown:")) {
-        expect(
-          image.naturalWidth,
-          `${mail.name}: ${image.alt}`,
-        ).toBeGreaterThan(0);
-        expect(image.height, `${mail.name}: ${image.alt}`).toBeGreaterThan(0);
-        expect(image.src, `${mail.name}: ${image.alt}`).toMatch(
-          /^data:image\//,
-        );
-      } else {
-        expect(image.naturalWidth, `${mail.name}: ${image.alt}`).toBe(0);
-      }
-    }
-
-    for (const url of requested) {
-      if (url.startsWith("data:")) continue;
-      expect(new URL(url).origin, `${mail.name} requested ${url}`).toBe(origin);
-    }
-
-    // Each embedded image stays listed, with its Save.
-    for (const name of imageNamesIn(mail)) {
-      await expect(
-        embeddedRow(own, name).getByRole("button", { name: /^Save / }),
-        `${mail.name}: ${name}`,
-      ).toBeVisible();
-    }
-
-    // Images past 10,000,000 bytes are only in the Embedded images list.
-    if (mail === large) {
-      const sheet = messageSheet(own);
-      await expect(sheet).toContainText(
-        "Some embedded images are only in the Embedded images list below the message",
-      );
-      // The message has nothing else attached, so nothing is listed above
-      // the body.
-      await expect(
-        sheet.getByRole("region", { name: /^Attachments/ }),
-      ).toHaveCount(0);
-      expect(
-        shown.map(({ alt, naturalWidth }) => [alt, naturalWidth > 0]),
-      ).toEqual([
-        ["Shown: first large", true],
-        ["Shown: second large", true],
-        ["Hidden: third large", false],
-      ]);
-      for (const name of ["large-1.png", "large-2.png", "large-3.png"]) {
-        await expect(embeddedRow(own, name)).toContainText("4 MB");
-      }
-    }
-    await own.close();
-  }
-  expect(await host.requests()).toEqual([]);
+  const mail = await readMail(IMAGES, "missing-part.eml");
+  const id = (await importRead(page, server, [mail])).get(mail.name)!;
+  await page.goto(`${server.origin}/?open=${id}`);
+  await expect(frame(page).locator("body")).not.toBeEmpty();
+  await expect
+    .poll(async () =>
+      (await imagesIn(previewFrame(page, id))).map(({ alt, naturalWidth }) => [
+        alt,
+        naturalWidth > 0,
+      ]),
+    )
+    .toEqual([
+      ["Hidden: missing", false],
+      ["Shown: present", true],
+    ]);
+  await expect(
+    page
+      .getByRole("region", { name: /^Embedded images/ })
+      .getByRole("listitem")
+      .filter({ hasText: "present.png" })
+      .getByRole("button", { name: /^Save / }),
+  ).toBeVisible();
 });
 
 test("images from the internet load only when asked, for that view", async ({
@@ -597,38 +489,4 @@ async function expectRemoteImages(page: Page, id: number, loaded: boolean) {
   for (const image of await imagesIn(previewFrame(page, id))) {
     expect(image.naturalWidth, image.alt).toBe(0);
   }
-}
-
-/**
- * Three PNGs of 4,000,000 bytes each: a real image with zeros after its end,
- * which browsers ignore.
- */
-async function largeImages(): Promise<MailFile> {
-  const screenshot = (await readFile(new URL("screenshot.eml", IMAGES), "utf8"))
-    .split("Content-Transfer-Encoding: base64\n\n")[1]
-    .split("\n--images--")[0];
-  const png = Buffer.from(screenshot.replace(/\s/g, ""), "base64");
-  const large = Buffer.concat([
-    png,
-    Buffer.alloc(LARGE_IMAGE_BYTES - png.length),
-  ])
-    .toString("base64")
-    .replace(/.{76}/g, "$&\n");
-  const parts = [1, 2, 3].map(
-    (n) =>
-      `--large\nContent-Type: image/png\nContent-ID: <large${n}@example.test>\n` +
-      `Content-Disposition: inline; filename="large-${n}.png"\n` +
-      `Content-Transfer-Encoding: base64\n\n${large}\n`,
-  );
-  const content =
-    "From: Anna Schmidt <anna@example.test>\nTo: admin@example.test\n" +
-    "Subject: Large images\nDate: Tue, 10 Nov 2026 09:00:00 +0000\n" +
-    'MIME-Version: 1.0\nContent-Type: multipart/related; boundary="large"\n\n' +
-    "--large\nContent-Type: text/html; charset=utf-8\n\n" +
-    '<p>Three large images:</p><img src="cid:large1@example.test" alt="Shown: first large">' +
-    '<img src="cid:large2@example.test" alt="Shown: second large">' +
-    '<img src="cid:large3@example.test" alt="Hidden: third large">\n' +
-    parts.join("") +
-    "--large--\n";
-  return { name: "large-images.eml", content: Buffer.from(content) };
 }

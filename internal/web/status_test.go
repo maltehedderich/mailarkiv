@@ -51,7 +51,8 @@ const noFindings = `"integrity": ` + notChecked + `, "unreferenced_total": 0, "u
 
 // noDeliveries is the smtp object while intake listens and nothing went wrong.
 const noDeliveries = `"smtp": {
-	"intake": "listening", "quiet": [], "refused": [], "turned_away": null, "certificate_problem": null
+	"intake": "listening", "quiet": [], "refused": [], "turned_away": null,
+	"certificate_problem": null, "certificate_expiry": null
 }`
 
 // noMessages are the keys that count messages in the status of an empty
@@ -602,13 +603,16 @@ func TestProblemCountAddsProblemSources(t *testing.T) {
 }
 
 // Contract: the status lists the quiet sources, the refusals by reason and
-// source, the connections turned away, and a certificate that can't be used.
-// The problem count adds each of them once, except connections turned away.
+// source, the connections turned away, a certificate that can't be used, and
+// one that expires soon. The problem count adds each of them once, except
+// connections turned away.
 func TestStatusSMTP(t *testing.T) {
 	t.Parallel()
 	const day = 24 * time.Hour
 	certFile, keyFile := filepath.Join(t.TempDir(), "cert.pem"), filepath.Join(t.TempDir(), "key.pem")
-	testutil.WriteCertificate(t, certFile, keyFile)
+	// A certificate holds whole seconds.
+	expiresAt := testNow.Add(30 * time.Hour).Truncate(time.Second)
+	testutil.WriteCertificate(t, certFile, keyFile, testNow, expiresAt)
 	h := newHarnessWith(t, routes(), harnessOptions{smtpCertFile: certFile, smtpKeyFile: keyFile})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
@@ -651,18 +655,19 @@ func TestStatusSMTP(t *testing.T) {
 			{"reason": "network_not_allowed", "source_id": %[6]d, "source_name": "Branch <b>", "count": 1, "last_at": %[7]q}
 		],
 		"turned_away": {"count": 2, "last_at": %[5]q, "last_address": "2001:db8::9"},
-		"certificate_problem": {"since": %[5]q}
+		"certificate_problem": {"since": %[5]q},
+		"certificate_expiry": {"expires_at": %[8]q, "expired": false}
 	}`, exchange.ID, formatTime(testNow.Add(time.Hour)), silent.ID, testTime,
-		formatTime(testNow.Add(day+time.Hour+time.Minute)), branch.ID, formatTime(testNow.Add(day+time.Hour))))
+		formatTime(testNow.Add(day+time.Hour+time.Minute)), branch.ID, formatTime(testNow.Add(day+time.Hour)), formatTime(expiresAt)))
 	for _, source := range []smtpSource{silent, exchange, branch} {
 		if strings.Contains(body, source.Address) {
 			t.Errorf("the status holds the address of source %d", source.ID)
 		}
 	}
-	// Two quiet sources, two refusals, the certificate, and search, which
-	// never started. The session is a minute old.
+	// Two quiet sources, two refusals, the certificate's files and its expiry,
+	// and search, which never started. The session is a minute old.
 	response, body = h.do(t, http.MethodGet, "/api/session", session)
-	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":6,"expires_in":43140}`)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":7,"expires_in":43140}`)
 }
 
 // Mail stops while intake is off too, so its sources still turn quiet.
@@ -682,7 +687,7 @@ func TestStatusSMTPWhileOff(t *testing.T) {
 		"smtp": {
 			"intake": "off",
 			"quiet": [{"id": 4, "name": "Postfix", "last_delivery_at": null, "since": %q}],
-			"refused": [], "turned_away": null, "certificate_problem": null
+			"refused": [], "turned_away": null, "certificate_problem": null, "certificate_expiry": null
 		},
 		`+noFindings+`, "failures": []
 	}`, testTime, noMessages, idleSearch, formatTime(testNow.Add(-24*time.Hour))))

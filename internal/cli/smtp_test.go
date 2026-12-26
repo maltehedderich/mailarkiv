@@ -347,7 +347,8 @@ func TestDeliverWithTheOperatorsCertificate(t *testing.T) {
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	certPath, keyPath := filepath.Join(dataDir, "smtp-cert.pem"), filepath.Join(dataDir, "smtp-key.pem")
-	first := testutil.WriteCertificate(t, certPath, keyPath)
+	notBefore, notAfter := time.Now(), time.Now().AddDate(0, 0, 90)
+	first := testutil.WriteCertificate(t, certPath, keyPath, notBefore, notAfter)
 	server, addr := startSMTPServerWith(t, serverOpts{
 		dataDir: dataDir, args: []string{"--smtp-cert", certPath, "--smtp-key", keyPath},
 	}, "files")
@@ -357,7 +358,7 @@ func TestDeliverWithTheOperatorsCertificate(t *testing.T) {
 	if got := testutil.OpenSMTP(t, addr).Certificate(); !got.Equal(first) {
 		t.Error("the server shows another certificate than the operator's")
 	}
-	second := testutil.WriteCertificate(t, certPath, keyPath)
+	second := testutil.WriteCertificate(t, certPath, keyPath, notBefore, notAfter)
 	// Two writes in a test can fall within one tick of the file system's clock.
 	for _, path := range []string{certPath, keyPath} {
 		renewed := time.Now().Add(time.Minute)

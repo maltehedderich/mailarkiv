@@ -323,6 +323,13 @@ const SmtpStatusSchema = v.pipe(
     ),
     /** Set while the certificate files can't be used. */
     certificate_problem: v.nullable(v.object({ since: time })),
+    /** Set once the renewal of the certificate in use is overdue. */
+    certificate_expiry: v.nullable(
+      v.pipe(
+        v.object({ expires_at: time, expired: v.boolean() }),
+        v.transform(camel),
+      ),
+    ),
   }),
   v.transform(camel),
 );

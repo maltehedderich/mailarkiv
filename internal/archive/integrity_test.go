@@ -644,8 +644,10 @@ func TestStartIntegrityCheckTwice(t *testing.T) {
 	if again, started := f.archive.StartIntegrityCheck(t.Context()); started || again != check {
 		t.Fatalf("the second start = %+v, %t; want the running check", again, started)
 	}
-	f.runChecks(t)
+	stop := f.runChecks(t)
 	assertFinished(t, f.awaitCheck(t), opstatus.IntegrityCounts{})
+	// The status shows the finish before the log does.
+	stop()
 	if n := strings.Count(f.log.String(), "integrity check finished"); n != 1 {
 		t.Errorf("%d checks finished, want 1", n)
 	}

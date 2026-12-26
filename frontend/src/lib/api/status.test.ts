@@ -156,6 +156,10 @@ const SMTP = {
     last_address: "198.51.100.7",
   },
   certificate_problem: { since: "2026-12-23T03:00:00.000Z" },
+  certificate_expiry: {
+    expires_at: "2027-01-02T03:00:00.000Z",
+    expired: false,
+  },
 };
 
 const PARSED_SMTP = {
@@ -188,6 +192,7 @@ const PARSED_SMTP = {
     lastAddress: "198.51.100.7",
   },
   certificateProblem: { since: "2026-12-23T03:00:00.000Z" },
+  certificateExpiry: { expiresAt: "2027-01-02T03:00:00.000Z", expired: false },
 };
 
 describe("getStatus", () => {
@@ -315,6 +320,7 @@ describe("getStatus", () => {
         refused: [],
         turned_away: null,
         certificate_problem: null,
+        certificate_expiry: null,
       },
     });
     const status = await getStatus(fetch);
@@ -326,6 +332,7 @@ describe("getStatus", () => {
       refused: [],
       turnedAway: null,
       certificateProblem: null,
+      certificateExpiry: null,
     });
   });
 
@@ -369,6 +376,10 @@ describe("getStatus", () => {
     [
       "a certificate problem without its time",
       { ...SMTP, certificate_problem: {} },
+    ],
+    [
+      "a certificate's expiry without its time",
+      { ...SMTP, certificate_expiry: { expired: true } },
     ],
   ])("%s makes the status unavailable", async (_, smtp) => {
     const { fetch } = answer(200, { ...STATUS, smtp });

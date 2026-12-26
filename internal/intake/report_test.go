@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/smtpserver"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 func reportOf(t *testing.T, intake *Intake) Report {
@@ -184,7 +186,7 @@ func TestReportRefusals(t *testing.T) {
 	exchange := f.add(t, "Exchange", "192.0.2.1")
 	elsewhere := f.add(t, "Elsewhere", "198.51.100.7")
 	if report := reportOf(t, f.intake); report.Refused != nil || report.TurnedAway != nil ||
-		report.CertificateProblemSince != nil || report.Problems() != 0 {
+		report.CertificateProblemSince != nil || report.CertificateExpiry != nil || report.Problems() != 0 {
 		t.Errorf("before the first delivery the report is %+v, want it empty", report)
 	}
 	deliver := func(body io.Reader, want smtpserver.Outcome, sources ...SourceDetails) {
@@ -351,4 +353,89 @@ func TestReportCertificateProblem(t *testing.T) {
 	}
 	replace(t, files.keyPath, second.key, testNow.Add(2*time.Hour))
 	assert("after its repair", nil)
+}
+
+// A certificate is reported once a renewal is overdue, however long it is
+// valid, and until a renewed one is in place.
+func TestReportCertificateExpiry(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, tt := range []struct {
+		name             string
+		lifetime, notice time.Duration
+	}{
+		{"90 days", 90 * day, 22*day + 12*time.Hour},
+		{"45 days", 45 * day, 11*day + 6*time.Hour},
+		{"6 days", 6 * day, 36 * time.Hour},
+		{"a year", 365 * day, 30 * day},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			files := newCertificateOnDisk(t)
+			expiresAt := testNow.Add(tt.lifetime)
+			testutil.WriteCertificate(t, files.certPath, files.keyPath, testNow, expiresAt)
+			intake, err := f.openWithFiles(files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assert := func(when string, now time.Time, want *CertificateExpiry) {
+				t.Helper()
+				f.clock.Set(now)
+				report := reportOf(t, intake)
+				got, problems := report.CertificateExpiry, 0
+				if want != nil {
+					problems = 1
+				}
+				if (got == nil) != (want == nil) || got != nil && (!got.At.Equal(want.At) || got.Expired != want.Expired) || report.Problems() != problems {
+					t.Errorf("%s, the report has the expiry %+v and counts %d, want %+v and %d", when, got, report.Problems(), want, problems)
+				}
+			}
+
+			assert("while new", testNow, nil)
+			assert("just before a renewal is overdue", expiresAt.Add(-tt.notice-time.Second), nil)
+			assert("once it is", expiresAt.Add(-tt.notice), &CertificateExpiry{At: expiresAt})
+			assert("in its last second", expiresAt, &CertificateExpiry{At: expiresAt})
+			expired := expiresAt.Add(time.Second)
+			assert("afterwards", expired, &CertificateExpiry{At: expiresAt, Expired: true})
+
+			// The renewed certificate has another size or time than the first.
+			testutil.WriteCertificate(t, files.certPath, files.keyPath, expired, expired.Add(tt.lifetime))
+			for _, path := range []string{files.certPath, files.keyPath} {
+				if err := os.Chtimes(path, expired, expired); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assert("after the renewal", expired, nil)
+		})
+	}
+}
+
+// The files of a failed renewal can be broken while the certificate that
+// connections still get runs out.
+func TestReportCertificateExpiryWithBrokenFiles(t *testing.T) {
+	f := newFixture(t)
+	files := newCertificateOnDisk(t)
+	expiresAt := testNow.Add(90 * 24 * time.Hour)
+	testutil.WriteCertificate(t, files.certPath, files.keyPath, testNow, expiresAt)
+	intake, err := f.openWithFiles(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(files.certPath); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Set(expiresAt.Add(-time.Hour))
+
+	report := reportOf(t, intake)
+	if report.CertificateProblemSince == nil || report.CertificateExpiry == nil || !report.CertificateExpiry.At.Equal(expiresAt) || report.Problems() != 2 {
+		t.Errorf("the report is %+v and counts %d, want both certificate problems", report, report.Problems())
+	}
+}
+
+// Nobody has to renew the temporary certificate, whatever its age.
+func TestReportNoExpiryOfTheTemporaryCertificate(t *testing.T) {
+	f := newFixture(t)
+	f.clock.Set(testNow.AddDate(20, 0, 0))
+	if report := reportOf(t, f.intake); report.CertificateExpiry != nil {
+		t.Errorf("the report has the expiry %+v, want none", report.CertificateExpiry)
+	}
 }

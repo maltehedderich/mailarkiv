@@ -690,6 +690,9 @@ async function visitEveryScreen(
   await expect(
     page.getByRole("heading", { name: "Certificate not loaded" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Certificate expired" }),
+  ).toBeVisible();
   await expect(page.getByRole("heading", { name: /^Quiet/ })).toBeVisible();
   await check("status with the problems of SMTP intake");
   await page.unroute("**/api/status");

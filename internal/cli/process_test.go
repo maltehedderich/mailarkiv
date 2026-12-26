@@ -899,6 +899,7 @@ type smtpStatusEntry struct {
 	Quiet              []json.RawMessage `json:"quiet"`
 	Refused            []refusedEntry    `json:"refused"`
 	CertificateProblem *json.RawMessage  `json:"certificate_problem"`
+	CertificateExpiry  *json.RawMessage  `json:"certificate_expiry"`
 }
 
 type refusedEntry struct {
@@ -922,8 +923,9 @@ type integrityCounts struct {
 // problems is the problem count the status implies: each missing, damaged,
 // and unreferenced original once, every other failure with its repeats, the
 // problem sources, each quiet SMTP source, and each entry of refused
-// deliveries once, plus one for a certificate that can't be used, one while
-// search is Unavailable or Needs rebuild, and one while indexing is Paused.
+// deliveries once, plus one for a certificate that can't be used, one for a
+// certificate whose renewal is overdue, one while search is Unavailable or
+// Needs rebuild, and one while indexing is Paused.
 func (s statusAnswer) problems() int {
 	n := s.MissingOriginalTotal + s.DamagedOriginalTotal + s.UnreferencedTotal + len(s.Sources)
 	for _, failure := range s.Failures {
@@ -934,6 +936,9 @@ func (s statusAnswer) problems() int {
 	}
 	n += len(s.SMTP.Quiet) + len(s.SMTP.Refused)
 	if s.SMTP.CertificateProblem != nil {
+		n++
+	}
+	if s.SMTP.CertificateExpiry != nil {
 		n++
 	}
 	if s.Search.State != "available" {

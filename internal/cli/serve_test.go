@@ -149,9 +149,10 @@ func TestServeStartup(t *testing.T) {
 	t.Run("an SMTP certificate that can't be used exits 1 and the log names it", func(t *testing.T) {
 		dir := t.TempDir()
 		cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
-		testutil.WriteCertificate(t, cert, key)
+		notBefore, notAfter := time.Now(), time.Now().AddDate(0, 0, 90)
+		testutil.WriteCertificate(t, cert, key, notBefore, notAfter)
 		otherKey := filepath.Join(dir, "other-key.pem")
-		testutil.WriteCertificate(t, filepath.Join(dir, "other-cert.pem"), otherKey)
+		testutil.WriteCertificate(t, filepath.Join(dir, "other-cert.pem"), otherKey, notBefore, notAfter)
 		for _, tt := range []struct{ name, cert, key string }{
 			{"a missing certificate", filepath.Join(dir, "none.pem"), key},
 			{"a missing key", cert, filepath.Join(dir, "none.pem")},

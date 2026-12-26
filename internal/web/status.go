@@ -176,6 +176,7 @@ type smtpStatusJSON struct {
 	Refused            []refusedDeliveriesJSON `json:"refused"`
 	TurnedAway         *turnedAwayJSON         `json:"turned_away"`
 	CertificateProblem *certificateProblemJSON `json:"certificate_problem"`
+	CertificateExpiry  *certificateExpiryJSON  `json:"certificate_expiry"`
 }
 
 type quietSourceJSON struct {
@@ -201,6 +202,11 @@ type turnedAwayJSON struct {
 
 type certificateProblemJSON struct {
 	Since string `json:"since"`
+}
+
+type certificateExpiryJSON struct {
+	ExpiresAt string `json:"expires_at"`
+	Expired   bool   `json:"expired"`
 }
 
 func newSMTPStatusJSON(state string, report intake.Report) smtpStatusJSON {
@@ -236,6 +242,9 @@ func newSMTPStatusJSON(state string, report intake.Report) smtpStatusJSON {
 	}
 	if since := report.CertificateProblemSince; since != nil {
 		status.CertificateProblem = &certificateProblemJSON{Since: formatTime(*since)}
+	}
+	if expiry := report.CertificateExpiry; expiry != nil {
+		status.CertificateExpiry = &certificateExpiryJSON{ExpiresAt: formatTime(expiry.At), Expired: expiry.Expired}
 	}
 	return status
 }

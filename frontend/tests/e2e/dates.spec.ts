@@ -26,7 +26,9 @@ function rowOf(page: Page, subject: string): Locator {
   return page
     .getByRole("list", { name: "Messages" })
     .getByRole("listitem")
-    .filter({ has: page.getByRole("link", { name: `Open ${subject}` }) });
+    .filter({
+      has: page.getByRole("link", { name: `Open ${subject}`, exact: true }),
+    });
 }
 
 /** Imports a message and waits until processing has read it. */
@@ -38,7 +40,8 @@ async function importMessage(page: Page, subject: string, headers = "") {
     ),
   });
   expect(response.status()).toBe(201);
-  // A row names its message by the subject once processing has read it.
+  // A row names its message by the subject once processing has read it, and by
+  // the file name, which starts with the subject here, until then.
   await expect(async () => {
     await page.reload();
     await expect(rowOf(page, subject)).toHaveCount(1, { timeout: 1_000 });

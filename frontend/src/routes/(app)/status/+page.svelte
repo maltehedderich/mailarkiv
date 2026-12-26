@@ -24,6 +24,8 @@
   import { findingsNote } from "#lib/status/integrity.js";
   import {
     CERTIFICATE_WORDS,
+    EXPIRED_WORDS,
+    EXPIRES_SOON_WORDS,
     groupRefusals,
     QUIET_WORDS,
     REFUSAL_WORDS,
@@ -118,7 +120,7 @@
       <section aria-labelledby="problems">
         <h2 id="problems">Problems</h2>
         <div class="content">
-          {#if groups.length > 0 || unreferencedTotal > 0 || sources.length > 0 || smtp.quiet.length > 0 || refusals.length > 0 || smtp.certificateProblem !== null}
+          {#if groups.length > 0 || unreferencedTotal > 0 || sources.length > 0 || smtp.quiet.length > 0 || refusals.length > 0 || smtp.certificateProblem !== null || smtp.certificateExpiry !== null}
             <ul class="groups">
               <!-- A source's problem lasts until a sync clears it, so these
                    come before what happened since the start. The name links
@@ -198,6 +200,24 @@
                   <p class="when">
                     <span>
                       Since <time datetime={since}>{formatTime(since)}</time>
+                    </span>
+                  </p>
+                </li>
+              {/if}
+              {#if smtp.certificateExpiry !== null}
+                {@const { expiresAt, expired } = smtp.certificateExpiry}
+                {@const words = expired ? EXPIRED_WORDS : EXPIRES_SOON_WORDS}
+                <li class="group">
+                  <h3 class="state">
+                    <span class="dot" class:warn={!expired}></span>
+                    <span class="name">{words.name}</span>
+                  </h3>
+                  <p class="what">{words.meaning}</p>
+                  <p class="next">{words.nextStep}</p>
+                  <p class="when">
+                    <span>
+                      {expired ? "Expired" : "Expires"}
+                      <time datetime={expiresAt}>{formatTime(expiresAt)}</time>
                     </span>
                   </p>
                 </li>
