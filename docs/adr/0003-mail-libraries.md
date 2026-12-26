@@ -67,4 +67,4 @@ Go's `net/mail` rejects whitespace after a domain in `Anna Schmidt <anna@example
 
 ## Existing archives
 
-The catalog stores broad problem kinds. Only rereading the original can distinguish these cases from damage. A catalog migration queues a [one-time recheck](../OPERATIONS.md#processing) through the existing workers. This includes whole-message header warnings where the saved sender has a name but no address. A recovered sender triggers the same search update as a changed attachment mark.
+The catalog stores broad problem kinds. Only rereading the original can distinguish these cases from damage. A catalog migration queues a [one-time recheck](../operator/processing.md) through the existing workers. This includes whole-message header warnings where the saved sender has a name but no address. A recovered sender triggers the same search update as a changed attachment mark.

@@ -1,0 +1,67 @@
+# The log
+
+The log is JSON lines on stderr, one object per event, with `time`, `level`, and `msg`. Failures have `"msg":"failure"` and a `category`:
+
+| `category`                | Next step                                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------------------- |
+| `storage_full`            | Free disk space, then import the file again                                                       |
+| `storage_write_failed`    | Fix the storage location, such as its permissions, then import the file again                     |
+| `catalog_write_failed`    | Import the same file again. If this repeats, check the rest of the log                            |
+| `stored_original_missing` | Import the original again, or delete the message. See [Check integrity](integrity.md)         |
+| `stored_original_damaged` | Import the original again, or delete the message. See [Check integrity](integrity.md)         |
+| `temp_file_not_removed`   | Check the permissions on `tmp/`. The file is harmless, and recovery tries again at the next start |
+
+Where they apply, entries carry `message_id` and `content_hash`. Recovery logs `recovery finished` with its counts and `duration_ms`, and one `unreferenced original` line for each.
+
+An integrity check logs:
+
+| `level`       | `msg`                      | Fields                                                                                                                                                    | When                                                                         |
+| ------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| INFO          | `integrity check started`  | `total`                                                                                                                                                   | Someone started a check                                                      |
+| INFO          | `integrity check finished` | `missing_original`, `damaged_original`, `unreferenced_original`, `catalog_damaged`, `duration_ms`, and `omitted_findings` when there were more than 1,000 | It ended, with exact counts                                                  |
+| ERROR or WARN | `integrity finding`        | `category`. For an original also `content_hash` and `size`, and for a message's original `message_id` and `captured_at`                                   | Once for each of the first 1,000 findings. WARN for an unreferenced original |
+| ERROR         | `integrity check stopped`  | `cause`: `permission_denied`, `storage_unreadable`, or `storage_error`                                                                                    | It couldn't read the catalog or the stored originals                         |
+
+A check that a shutdown cuts short logs no end and reports nothing.
+
+Search and index failures have `"msg":"search failure"`, a `category`, and the internal IDs and closed causes in the third column. Each repeat logs its own line.
+
+| `category`                      | What happened                                                                                                                                                                        | Next step                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `search_process_stopped`        | The search process exited or crashed. `exit_status` or `signal`                                                                                                                      | None if it passes. If it repeats, check the rest of the log                                 |
+| `search_process_did_not_start`  | It couldn't be started. `cause` is `missing`, `not_executable`, or `bad_hello`, the last when it gave no valid first answer within 10 seconds, as a program from another build would | Install `mailarkiv-search` from the same build beside `mailarkiv`                           |
+| `search_process_did_not_answer` | A call passed its time limit. `operation` names it. Indexing sends the batch again                                                                                                   | If it repeats, check the rest of the log and the host's free memory                         |
+| `index_write_failed`            | A batch couldn't be saved. `generation_id`, `first_message_id`, `last_message_id`, and `cause`: `no_space`, `permission_denied`, or `other`                                          | Fix the index location, such as its permissions. The batch is sent again with growing waits |
+| `index_maintenance_failed`      | Merging index files failed. `generation_id`                                                                                                                                          | If search shows Needs rebuild, start a rebuild                                              |
+| `index_needs_rebuild`           | The index was marked Needs rebuild. `cause`: `search_process_stopped`, `index_maintenance_failed`, or `index_damaged`                                                                | Start a rebuild on the status screen                                                        |
+| `low_disk_space`                | Free space where the index lives fell below 2 GiB. `free_bytes`                                                                                                                      | Free disk space                                                                             |
+| `rebuild_failed`                | A rebuild stopped with an error other than low disk space or a restart. `rebuild_id`, `generation_id`. The old index keeps answering                                                 | Start the rebuild again. If it repeats, check the rest of the log                           |
+
+SMTP intake logs:
+
+| `level` | `msg`                          | Fields                                                                                                                                                                                                                                               | When                                                                                 |
+| ------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| INFO    | `smtp listening`               | `addr`, and `certificate`: `files` or `temporary`                                                                                                                                                                                                    | The SMTP port is open                                                                |
+| WARN    | `delivery refused`             | `reason`: `unknown_address`, `network_not_allowed`, `no_encryption`, `tls_failed`, `interrupted`, `too_large`, `empty`, `too_many_connections`, or `unreadable_command`. `source_id` when it's known, and `error` for `tls_failed` and `interrupted` | Each refused delivery. The last four reasons are only in the log                     |
+| ERROR   | `delivery not stored`          | `category`: `storage_full`, `storage_write_failed`, or `catalog_write_failed`, and `error`                                                                                                                                                           | A message arrived and couldn't be stored. The mail server tries again                |
+| ERROR   | `certificate not loaded`       | `error`                                                                                                                                                                                                                                              | Your certificate's files changed and can't be used. Once for each change             |
+| ERROR   | `smtp connection not accepted` | `error`                                                                                                                                                                                                                                              | The system couldn't hand over a new connection, for example with too many files open |
+
+A connection from a network that no source allows has no log line. The status screen counts it.
+
+Other lines about search and processing:
+
+| `level` | `msg`                           | Fields                                    | When                                                                    |
+| ------- | ------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------- |
+| INFO    | `search process started`        | `restarts`                                | Each start of the search process                                        |
+| INFO    | `search state`                  | `state`, `indexing`                       | Each change of the search or indexing state                             |
+| INFO    | `rebuild started`               | `rebuild_id`, `generation_id`             | An administrator started a rebuild                                      |
+| INFO    | `rebuild finished`              | `rebuild_id`, `generation_id`, `messages` | The new index replaced the old one                                      |
+| WARN    | `search process log`            | `log_level`, `target`                     | The search process reported a warning or error, without its text        |
+| ERROR   | `search process panic`          | `location`                                | The search process panicked, at that source file and line               |
+| WARN    | `search process output ignored` | `lines`                                   | It wrote other lines to its standard error, which aren't logged         |
+| ERROR   | `processing_worker_stopped`     | `message_id`, `exit`                      | A parse worker died or passed 60 seconds                                |
+| WARN    | `processing skipped`            | `message_id`, `category`                  | A stored original was missing or damaged. Its failure is logged as well |
+| WARN    | `reread skipped`                | `message_id`, `category`                  | A worker stopped on a message read again. Its earlier result stays      |
+
+Neither the log nor the status screen contains subjects, mail addresses, the secret addresses of SMTP sources, names, message text, attachment or file names, search words or filters, passwords, session tokens, or account addresses. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Sign-in attempts and successful requests aren't logged.

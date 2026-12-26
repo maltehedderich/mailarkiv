@@ -217,7 +217,7 @@ func TestSupportedCredentialsSignInOverHTTP(t *testing.T) {
 			}
 			for _, password := range []string{tt.password, strings.Repeat("\x02", 4096)} {
 				if password != tt.password {
-					if err := h.identity.SetPassword(context.Background(), tt.address, password); err != nil {
+					if _, err := h.identity.SetPassword(context.Background(), tt.address, password); err != nil {
 						t.Fatalf("replace supported password: %v", err)
 					}
 				}
@@ -310,6 +310,42 @@ func TestSignInLimitAnswersAlike(t *testing.T) {
 	}
 	if want := (answer{http.StatusTooManyRequests, `{"error":"sign_in_blocked"}`, ""}); blocked[known] != want || blocked[unknown] != want {
 		t.Errorf("blocked: known %+v, unknown %+v, want both %+v", blocked[known], blocked[unknown], want)
+	}
+}
+
+// Disabling an account ends its open session. After that, the right password
+// gets the answers a wrong one gets, up to the block after ten, so a guesser
+// learns neither that the account is disabled nor that the password is right.
+func TestDisabledAccountAnswersLikeAWrongPassword(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	response, read := h.do(t, http.MethodGet, "/api/session", session)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/session = %d %s, want 200", response.StatusCode, read)
+	}
+
+	if err := h.identity.Disable(context.Background(), "admin@example.test"); err != nil {
+		t.Fatal(err)
+	}
+
+	response, read = h.do(t, http.MethodGet, "/api/session", session)
+	assertJSONResponse(t, response, read, http.StatusUnauthorized, `{"error":"no_session"}`)
+
+	attempt := func() answer {
+		t.Helper()
+		body := `{"email":"admin@example.test","password":` + quote(goodPassword) + `}`
+		response, read := h.send(t, http.MethodPost, "/api/session", strings.NewReader(body), nil)
+		return answer{response.StatusCode, read, response.Header.Get("Set-Cookie")}
+	}
+	for i := 1; i <= 10; i++ {
+		if got, want := attempt(), (answer{http.StatusUnauthorized, invalidCredentials, ""}); got != want {
+			t.Fatalf("sign-in %d = %+v, want %+v", i, got, want)
+		}
+	}
+	if got, want := attempt(), (answer{http.StatusTooManyRequests, `{"error":"sign_in_blocked"}`, ""}); got != want {
+		t.Errorf("sign-in 11 = %+v, want %+v", got, want)
 	}
 }
 

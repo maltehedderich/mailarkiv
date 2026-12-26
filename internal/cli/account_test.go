@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -289,6 +290,125 @@ func TestAccountSetPassword(t *testing.T) {
 
 	if status, _ := attemptSignIn(server, "admin@example.test", "a third password here"); status != http.StatusNoContent {
 		t.Errorf("sign in after the refusals = %d, want 204: a refusal changed the password", status)
+	}
+}
+
+// disable and enable work while the server runs, and a new password in between
+// opens nothing.
+func TestAccountDisableAndEnable(t *testing.T) {
+	const newPassword = "a brand new password"
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	server := startServer(t, dataDir)
+	status, token := attemptSignIn(server, adminAddress, accountPassword)
+	if status != http.StatusNoContent || token == "" {
+		t.Fatalf("sign in = %d, want 204 with a session", status)
+	}
+	if response, body := server.request(http.MethodGet, "/api/session", "", token); response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/session = %d %s, want 200", response.StatusCode, body)
+	}
+	run := func(command, address, stdin string) cliResult {
+		t.Helper()
+		return runCLI(t, cliOpts{stdin: stdin, args: []string{"account", command, "--data-dir", dataDir, address}})
+	}
+	assertSignIn := func(password string, want int) {
+		t.Helper()
+		if status, _ := attemptSignIn(server, adminAddress, password); status != want {
+			t.Errorf("sign in = %d, want %d", status, want)
+		}
+	}
+	const (
+		disabled    = "Disabled the account " + adminAddress + ". Its sessions have ended.\n"
+		enabled     = "Enabled the account " + adminAddress + ".\n"
+		notDisabled = "That account isn't disabled. Nothing changed.\n"
+		noAccount   = "No account has that email address.\n"
+		passwordSet = "Set a new password for " + adminAddress + ".\n"
+		stillClosed = "The account is still disabled. To undo that, run mailarkiv account enable.\n"
+	)
+
+	run("enable", adminAddress, "").assertEnded(t, 1, "", notDisabled)
+	run("disable", "nobody@example.test", "").assertEnded(t, 1, "", noAccount)
+	run("enable", "nobody@example.test", "").assertEnded(t, 1, "", noAccount)
+	if response, body := server.request(http.MethodGet, "/api/session", "", token); response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/session after the refusals = %d %s, want 200", response.StatusCode, body)
+	}
+
+	run("disable", "Admin@Example.test", "").assertEnded(t, 0, disabled, "")
+	response, body := server.request(http.MethodGet, "/api/session", "", token)
+	if response.StatusCode != http.StatusUnauthorized || body != `{"error":"no_session"}` {
+		t.Errorf("GET /api/session after disable = %d %q, want 401 no_session", response.StatusCode, body)
+	}
+	assertSignIn(accountPassword, http.StatusUnauthorized)
+	run("disable", adminAddress, "").assertEnded(t, 0, disabled, "")
+
+	run("set-password", adminAddress, newPassword+"\n").assertEnded(t, 0, passwordSet+stillClosed, "")
+	assertSignIn(newPassword, http.StatusUnauthorized)
+
+	run("enable", "Admin@Example.test", "").assertEnded(t, 0, enabled, "")
+	assertSignIn(newPassword, http.StatusNoContent)
+	run("set-password", adminAddress, accountPassword+"\n").assertEnded(t, 0, passwordSet, "")
+}
+
+// disable and enable ask for nothing, so they end even when stdin stays open
+// and silent.
+func TestAccountDisableAndEnableReadNoInput(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	silent, held, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	defer held.Close()
+
+	for _, command := range []string{"disable", "enable"} {
+		ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, serverBinary, "account", command, "--data-dir", dataDir, adminAddress)
+		// A file goes to the process as it is, so nothing here reads from it.
+		cmd.Stdin = silent
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("account %s with a silent stdin: %v\n%s", command, err, output)
+		}
+	}
+}
+
+// Each of these ends before the catalog opens, so none creates one.
+func TestAccountDisableAndEnableRefusals(t *testing.T) {
+	for _, command := range []string{"disable", "enable"} {
+		t.Run(command, func(t *testing.T) {
+			dataDir := t.TempDir()
+			missing := filepath.Join(dataDir, "missing")
+			for _, tt := range []struct {
+				name string
+				args []string
+			}{
+				{"password as an extra argument", []string{"--data-dir", dataDir, adminAddress, accountPassword}},
+				{"no address", []string{"--data-dir", dataDir}},
+				{"no data directory", []string{adminAddress}},
+				{"unknown flag", []string{"--force", "--data-dir", dataDir, adminAddress}},
+			} {
+				res := runCLI(t, cliOpts{args: append([]string{"account", command}, tt.args...)})
+				if res.code != 2 || res.stdout != "" {
+					t.Errorf("%s: exit = %d with stdout %q, want 2 and nothing", tt.name, res.code, res.stdout)
+				}
+				if !strings.Contains(res.stderr, "mailarkiv account "+command+" --data-dir DIR EMAIL") {
+					t.Errorf("%s: stderr = %q, want the usage text", tt.name, res.stderr)
+				}
+			}
+
+			run := func(dir, address string) cliResult {
+				return runCLI(t, cliOpts{args: []string{"account", command, "--data-dir", dir, address}})
+			}
+			run(dataDir, "admin.example.test").assertEnded(t, 1, "", "That email address isn't valid.\n")
+			run(otherUsersDir(t), adminAddress).assertEnded(t, 1, "", msgNotOwner+"\n")
+			if res := run(missing, adminAddress); res.code != 1 || res.stdout != "" {
+				t.Errorf("a missing data directory: exit = %d with stdout %q, want 1 and nothing", res.code, res.stdout)
+			}
+			if entries, err := os.ReadDir(dataDir); err != nil || len(entries) != 0 {
+				t.Errorf("the refusals left %v, %v in the data directory, want nothing", entries, err)
+			}
+		})
 	}
 }
 

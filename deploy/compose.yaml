@@ -1,5 +1,5 @@
 # Create the mailarkiv-data volume, the first account, and the key first: see
-# docs/OPERATIONS.md, "Run the container image".
+# docs/operator/container.md.
 
 services:
   mailarkiv:

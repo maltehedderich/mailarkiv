@@ -34,7 +34,7 @@ manifest.json             always last
 | `SHA256SUMS` | One line per `.eml`, in the same order: the hash, two spaces, the path, and a line feed. `sha256sum -c` and `shasum -a 256 -c` read it |
 | `manifest.json` | UTF-8 JSON, indented with two spaces, ending in a line feed. `format` is `mailarkiv-export` and `format_version` is `1`. It holds the MailArkiv build version, the export ID, the start time, the exporting administrator, `result` (`complete` or `incomplete`), the counts, and one entry per selected message with its path or null, hash, size, ID, first archive time, status, and history, oldest first. Times are RFC 3339 in UTC with milliseconds. Strings are the recorded values exactly, with `<`, `>`, and `&` unescaped |
 
-[The operator guide](../OPERATIONS.md#manifestjson) lists every field.
+[The operator guide](../operator/export-file.md#manifestjson) lists every field.
 
 **Version rule:** a change keeps every version 1 field readable as written, or raises `format_version`. Readers ignore fields they don't know and skip history entries whose `kind` they don't know, so adding a field or a history kind, such as `archive_import`, doesn't raise the version.
 

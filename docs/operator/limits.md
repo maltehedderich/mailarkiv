@@ -1,0 +1,6 @@
+# Limits
+
+- **Access to the files:** originals are plain files, and the catalog is a plain SQLite database. Anyone who can write to the data directory can change or delete them. A download or an [integrity check](integrity.md) finds a changed original.
+- **Encryption:** MailArkiv encrypts the saved IMAP passwords with [the key](key.md). For the archived mail, use disk encryption.
+- **Retention:** mail stays until an administrator [deletes it](delete.md), and a deletion is permanent. There are no retention rules.
+- **Senders:** rows show the From address as the message gives it, and anyone can forge one. MailArkiv doesn't read SPF, DKIM, or DMARC results.

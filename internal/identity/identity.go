@@ -1,6 +1,6 @@
 // Package identity owns accounts, passwords, and sessions, and the account,
-// session, sign_in_failure, and sign_in_block tables. The web server and the
-// command line both call it, so they share one set of rules.
+// account_link, session, sign_in_failure, and sign_in_block tables. The web
+// server and the command line both call it, so they share one set of rules.
 package identity
 
 import (
@@ -43,7 +43,8 @@ var (
 	ErrAccountExists    = errors.New("an account with that email address already exists")
 
 	// ErrInvalidCredentials is the one answer to a wrong password, an unknown
-	// address, and a malformed address, so a caller can't tell which.
+	// address, a malformed address, and an account that is disabled or has no
+	// password, so a caller can't tell which.
 	ErrInvalidCredentials = errors.New("that email address and password don't match")
 
 	// ErrSignInBlocked means the address had 10 failed sign-ins within 15
@@ -201,20 +202,25 @@ func (id *Identity) SignIn(ctx context.Context, address, password string) (strin
 	}
 
 	var accountID int64
-	stored := dummyHash
+	var hash sql.NullString
+	var disabled bool
 	err := id.db.Reader.QueryRowContext(ctx,
-		"SELECT id, password_hash FROM account WHERE email = ?", email).Scan(&accountID, &stored)
-	known := err == nil
+		"SELECT id, password_hash, disabled FROM account WHERE email = ?", email).Scan(&accountID, &hash, &disabled)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("read the account: %w", err)
 	}
 
-	// An unknown address still pays for a full check against dummyHash.
+	// An unknown address and an account without a password still pay for a full
+	// check against dummyHash, and a disabled account for one of its own hash.
+	stored := dummyHash
+	if hash.Valid {
+		stored = hash.String
+	}
 	match, err := id.passwords.verify(stored, password)
 	if err != nil {
 		return "", err
 	}
-	if !known || !match {
+	if !hash.Valid || !match || disabled {
 		if err := id.recordFailure(ctx, key); err != nil {
 			return "", err
 		}
@@ -226,7 +232,7 @@ func (id *Identity) SignIn(ctx context.Context, address, password string) (strin
 // SignInVerified starts a session for an address the caller has already proved,
 // such as through an identity provider. It checks no password, and a block on
 // password sign-ins doesn't stop it. It never creates an account: an address
-// without one gives ErrNoAccount.
+// without one gives ErrNoAccount. A disabled account gives ErrDisabled.
 func (id *Identity) SignInVerified(ctx context.Context, address string) (string, error) {
 	email, err := ParseAddress(address)
 	if err != nil {
@@ -234,13 +240,17 @@ func (id *Identity) SignInVerified(ctx context.Context, address string) (string,
 	}
 	var accountID int64
 	var stored string
+	var disabled bool
 	err = id.db.Reader.QueryRowContext(ctx,
-		"SELECT id, password_hash FROM account WHERE email = ?", email).Scan(&accountID, &stored)
+		"SELECT id, password_hash, disabled FROM account WHERE email = ?", email).Scan(&accountID, &stored, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoAccount
 	}
 	if err != nil {
 		return "", fmt.Errorf("read the account: %w", err)
+	}
+	if disabled {
+		return "", ErrDisabled
 	}
 	return id.startSession(ctx, accountID, stored, addressKey(email))
 }
@@ -250,8 +260,8 @@ func (id *Identity) SignInVerified(ctx context.Context, address string) (string,
 // sessions go in the same transaction, so the table can't grow without limit.
 //
 // checkedHash is the hash the sign-in read. If the account's password changed
-// since, the session isn't stored and the answer is
-// ErrInvalidCredentials, because setting a password ends every session.
+// or the account was disabled since, the session isn't stored and the answer is
+// ErrInvalidCredentials, because both end every session.
 func (id *Identity) startSession(ctx context.Context, accountID int64, checkedHash string, key []byte) (string, error) {
 	random := make([]byte, tokenLength)
 	// crypto/rand.Read never returns an error. It crashes the program instead.
@@ -269,7 +279,7 @@ func (id *Identity) startSession(ctx context.Context, accountID int64, checkedHa
 		}
 		result, err := tx.ExecContext(ctx,
 			`INSERT INTO session (token_hash, account_id, created_at, expires_at)
-			 SELECT ?, id, ?, ? FROM account WHERE id = ? AND password_hash = ?`,
+			 SELECT ?, id, ?, ? FROM account WHERE id = ? AND password_hash = ? AND disabled = 0`,
 			tokenHash[:], now.UnixMilli(), now.Add(sessionLifetime).UnixMilli(), accountID, checkedHash)
 		if err != nil {
 			return err

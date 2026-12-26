@@ -136,6 +136,7 @@ var allowedImports = map[string][]string{
 // Each table has one owning module; only that module may write to it.
 var tableOwners = map[string]string{
 	"account":                 "internal/identity",
+	"account_link":            "internal/identity",
 	"session":                 "internal/identity",
 	"sign_in_failure":         "internal/identity",
 	"sign_in_block":           "internal/identity",

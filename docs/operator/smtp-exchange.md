@@ -1,0 +1,16 @@
+# Send journal reports from Exchange Server
+
+These steps follow Microsoft's documentation on [journaling](https://learn.microsoft.com/en-us/exchange/policy-and-compliance/journaling/journaling) and [send connectors](https://learn.microsoft.com/en-us/powershell/module/exchange/new-sendconnector). Add the source with **Sends journal reports** checked, then run this in the Exchange Management Shell:
+
+```powershell
+New-SendConnector -Name "MailArkiv" -Custom -AddressSpaces "archive.example.test" -DNSRoutingEnabled $false -SmartHosts "192.0.2.20" -SmartHostAuthMechanism None -RequireTLS $true -TlsAuthLevel EncryptionOnly -MaxMessageSize 140MB -SourceTransportServers "MAILBOX01"
+New-MailContact -Name "MailArkiv journal" -ExternalEmailAddress "ADDRESS@archive.example.test"
+Set-MailContact "MailArkiv journal" -HiddenFromAddressListsEnabled $true
+Set-TransportConfig -JournalingReportNdrTo "journal-failures@example.test"
+New-JournalRule -Name "MailArkiv" -JournalEmailAddress "MailArkiv journal" -Scope Global -Enabled $true
+```
+
+- **The connector** sends mail for the made-up domain to MailArkiv, encrypted and without checking the certificate. Name your own Mailbox servers in `-SourceTransportServers`, and allow their addresses in the source. The size limit is 25 MB by default, and a report is larger than the message in it.
+- **Checking the certificate:** once MailArkiv uses [your own certificate](smtp-certificate.md), run `Set-SendConnector "MailArkiv" -TlsAuthLevel DomainValidation -TlsDomain "mail.archive.example.test"` with its host name. Exchange then also checks whether the certificate was revoked, so the Mailbox servers must be able to download the authority's revocation list.
+- **The rule** journals every message. A rule is premium journaling, which needs Enterprise client access licenses. Without them, journal each mailbox database: `Set-MailboxDatabase "Mailbox Database 01" -JournalRecipient "MailArkiv journal"`.
+- **`-JournalingReportNdrTo`** names the alternate journaling mailbox, which you need. See [When copies can't be delivered](smtp-outages.md).

@@ -422,7 +422,7 @@ func TestDeleteAndRecapture(t *testing.T) {
 	f := newFixture(t)
 	f.addSources(t)
 	ctx := t.Context()
-	if _, err := f.db.Writer.Exec("INSERT INTO account VALUES (1,'admin@example.test','unused',0)"); err != nil {
+	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
 	}
 	body := []byte("Subject: recapture\r\n\r\nbody")

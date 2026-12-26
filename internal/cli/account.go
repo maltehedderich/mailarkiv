@@ -25,6 +25,7 @@ const (
 	msgAddressLong      = "Email addresses must be at most 1024 bytes."
 	msgAccountExists    = "An account with that email address already exists."
 	msgNoAccount        = "No account has that email address."
+	msgNotDisabled      = "That account isn't disabled. Nothing changed."
 	msgPasswordShort    = "Passwords must have at least 12 characters."
 	msgPasswordLong     = "Passwords must be at most 4096 bytes."
 	msgPasswordEncoding = "Passwords must contain valid UTF-8 text."
@@ -37,93 +38,169 @@ var (
 	errPasswordsDiffer = errors.New("the passwords differ")
 )
 
-// accountCommand is what differs between the account commands.
-type accountCommand struct {
-	// makeDataDir creates a missing data directory, because a first account can
-	// start an archive. A new password can't, so it never makes a second, empty
-	// archive from a mistyped path.
-	makeDataDir bool
-	run         func(id *identity.Identity, address, password string) error
-	// done is the confirmation line, with the address in it.
-	done string
-	// failed starts the line for an error the contract doesn't name.
-	failed string
-}
-
 func account(args []string) int {
 	if len(args) == 0 {
 		return badArgs()
 	}
 	switch args[0] {
 	case "create":
-		return runAccountCommand(args[1:], accountCommand{
-			makeDataDir: true,
-			run: func(id *identity.Identity, address, password string) error {
-				return id.CreateAccount(context.Background(), address, password)
-			},
-			done:   "Created the account %s.\n",
-			failed: "The account wasn't created",
-		})
+		return accountCreate(args[1:])
 	case "set-password":
-		return runAccountCommand(args[1:], accountCommand{
-			run: func(id *identity.Identity, address, password string) error {
-				return id.SetPassword(context.Background(), address, password)
-			},
-			done:   "Set a new password for %s.\n",
-			failed: "The password wasn't set",
-		})
+		return accountSetPassword(args[1:])
+	case "disable":
+		return accountDisable(args[1:])
+	case "enable":
+		return accountEnable(args[1:])
 	default:
 		return badArgs()
 	}
 }
 
-func runAccountCommand(args []string, command accountCommand) int {
+func accountCreate(args []string) int {
+	target, code := parseAccountTarget(args, true)
+	if code != 0 {
+		return code
+	}
+	password, code := askPassword()
+	if code != 0 {
+		return code
+	}
+	code = target.change("The account wasn't created", func(id *identity.Identity) error {
+		return id.CreateAccount(context.Background(), target.address, password)
+	})
+	if code != 0 {
+		return code
+	}
+	fmt.Printf("Created the account %s.\n", target.address)
+	return 0
+}
+
+func accountSetPassword(args []string) int {
+	target, code := parseAccountTarget(args, false)
+	if code != 0 {
+		return code
+	}
+	password, code := askPassword()
+	if code != 0 {
+		return code
+	}
+	var disabled bool
+	code = target.change("The password wasn't set", func(id *identity.Identity) (err error) {
+		disabled, err = id.SetPassword(context.Background(), target.address, password)
+		return err
+	})
+	if code != 0 {
+		return code
+	}
+	fmt.Printf("Set a new password for %s.\n", target.address)
+	if disabled {
+		fmt.Println("The account is still disabled. To undo that, run mailarkiv account enable.")
+	}
+	return 0
+}
+
+func accountDisable(args []string) int {
+	target, code := parseAccountTarget(args, false)
+	if code != 0 {
+		return code
+	}
+	code = target.change("The account wasn't disabled", func(id *identity.Identity) error {
+		return id.Disable(context.Background(), target.address)
+	})
+	if code != 0 {
+		return code
+	}
+	fmt.Printf("Disabled the account %s. Its sessions have ended.\n", target.address)
+	return 0
+}
+
+func accountEnable(args []string) int {
+	target, code := parseAccountTarget(args, false)
+	if code != 0 {
+		return code
+	}
+	code = target.change("The account wasn't enabled", func(id *identity.Identity) error {
+		return id.Enable(context.Background(), target.address)
+	})
+	if code != 0 {
+		return code
+	}
+	fmt.Printf("Enabled the account %s.\n", target.address)
+	return 0
+}
+
+// accountTarget is the account a command names and the data directory that
+// holds it.
+type accountTarget struct {
+	dataDir string
+	address string
+}
+
+// parseAccountTarget reads the arguments every account command takes, and
+// checks that the command may use the data directory. A code other than 0 ends
+// the command, which has then said why.
+//
+// makeDataDir creates a missing data directory, because a first account can
+// start an archive. The other commands can't, so they never make a second,
+// empty archive from a mistyped path.
+func parseAccountTarget(args []string, makeDataDir bool) (target accountTarget, code int) {
 	flags := newFlagSet("account")
 	dataDir := flags.String("data-dir", "", "")
 	if err := flags.Parse(args); err != nil {
-		return badArgs()
+		return accountTarget{}, badArgs()
 	}
 	// The password is never an argument, so a second one is a usage error.
 	if *dataDir == "" || flags.NArg() != 1 {
-		return badArgs()
+		return accountTarget{}, badArgs()
 	}
 	address, err := identity.ParseAddress(flags.Arg(0))
 	if errors.Is(err, identity.ErrAddressTooLong) {
-		return refuse(msgAddressLong)
+		return accountTarget{}, refuse(msgAddressLong)
 	}
 	if err != nil {
-		return refuse(msgInvalidAddress)
+		return accountTarget{}, refuse(msgInvalidAddress)
 	}
 
-	if command.makeDataDir {
+	if makeDataDir {
 		if err := os.MkdirAll(*dataDir, 0o700); err != nil {
-			return refuse(fmt.Sprintf("The data directory couldn't be created: %v", err))
+			return accountTarget{}, refuse(fmt.Sprintf("The data directory couldn't be created: %v", err))
 		}
 	}
 	info, err := os.Stat(*dataDir)
 	if err != nil {
-		return refuse(fmt.Sprintf("The data directory couldn't be read: %v", err))
+		return accountTarget{}, refuse(fmt.Sprintf("The data directory couldn't be read: %v", err))
 	}
 	if refusal := ownerRefusal(info); refusal != "" {
-		return refuse(refusal)
+		return accountTarget{}, refuse(refusal)
 	}
 	if refusal := restoreRefusalFor(*dataDir); refusal != "" {
-		return refuse(refusal)
+		return accountTarget{}, refuse(refusal)
 	}
+	return accountTarget{dataDir: *dataDir, address: address}, 0
+}
 
+// askPassword reads the new password. A code other than 0 ends the command,
+// which has then said why.
+func askPassword() (password string, code int) {
 	password, err := readPassword()
 	if errors.Is(err, errPasswordsDiffer) {
-		return refuse(msgNoMatch)
+		return "", refuse(msgNoMatch)
 	}
 	if err != nil {
-		return refuse(fmt.Sprintf("The password couldn't be read: %v", err))
+		return "", refuse(fmt.Sprintf("The password couldn't be read: %v", err))
 	}
+	return password, 0
+}
 
-	db, err := sqlitedb.Open(filepath.Join(*dataDir, "catalog.db"))
+// change runs fn on the archive's accounts and returns the exit code. It says
+// why fn failed. failed starts the line for an error without a message of its
+// own.
+func (target accountTarget) change(failed string, fn func(id *identity.Identity) error) int {
+	db, err := sqlitedb.Open(filepath.Join(target.dataDir, "catalog.db"))
 	if err != nil {
 		return refuse(fmt.Sprintf("The catalog couldn't be opened: %v", err))
 	}
-	err = command.run(identity.New(db, time.Now), address, password)
+	err = fn(identity.New(db, time.Now))
 	if closeErr := db.Close(); err == nil && closeErr != nil {
 		err = fmt.Errorf("close the catalog: %w", closeErr)
 	}
@@ -132,6 +209,8 @@ func runAccountCommand(args []string, command accountCommand) int {
 		return refuse(msgAccountExists)
 	case errors.Is(err, identity.ErrNoAccount):
 		return refuse(msgNoAccount)
+	case errors.Is(err, identity.ErrNotDisabled):
+		return refuse(msgNotDisabled)
 	case errors.Is(err, identity.ErrPasswordTooShort):
 		return refuse(msgPasswordShort)
 	case errors.Is(err, identity.ErrPasswordTooLong):
@@ -139,9 +218,8 @@ func runAccountCommand(args []string, command accountCommand) int {
 	case errors.Is(err, identity.ErrPasswordEncoding):
 		return refuse(msgPasswordEncoding)
 	case err != nil:
-		return refuse(fmt.Sprintf("%s: %v", command.failed, err))
+		return refuse(fmt.Sprintf("%s: %v", failed, err))
 	}
-	fmt.Printf(command.done, address)
 	return 0
 }
 

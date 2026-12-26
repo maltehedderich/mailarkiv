@@ -38,7 +38,7 @@ An import can't be taken back, but a source can be unmarked, so a message can lo
 
 `archive` can't start that reading when the setting changes, because `collect` or `intake` commits the transaction. Processing finds the queue at its next poll, within 5 seconds when it is idle.
 
-A marked source is trusted whole, like an import. MailArkiv can't check that only the mail server writes to the mailbox, or that only it can send from the networks an SMTP source allows. So the forms and the operator guide say when to mark [a mailbox](../OPERATIONS.md#collecting-from-a-journal-mailbox) and [a mail server](../OPERATIONS.md#add-the-mail-server).
+A marked source is trusted whole, like an import. MailArkiv can't check that only the mail server writes to the mailbox, or that only it can send from the networks an SMTP source allows. So the forms and the operator guide say when to mark [a mailbox](../operator/journal-reports.md#collecting-from-a-journal-mailbox) and [a mail server](../operator/smtp.md#add-the-mail-server).
 
 Imports are trusted whole. If an imported mailbox export holds a crafted report, MailArkiv shows the message inside it.
 

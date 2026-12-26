@@ -544,6 +544,8 @@ func TestUnfinishedRestoreRefusesEveryCommand(t *testing.T) {
 	}{
 		{"account create", func(dir string) []string { return []string{"account", "create", "--data-dir", dir, adminAddress} }, accountPassword + "\n"},
 		{"account set-password", func(dir string) []string { return []string{"account", "set-password", "--data-dir", dir, adminAddress} }, accountPassword + "\n"},
+		{"account disable", func(dir string) []string { return []string{"account", "disable", "--data-dir", dir, adminAddress} }, ""},
+		{"account enable", func(dir string) []string { return []string{"account", "enable", "--data-dir", dir, adminAddress} }, ""},
 		{"import", func(dir string) []string {
 			return []string{"import", "--data-dir", dir, "--source", importLabel, tarFile}
 		}, ""},
