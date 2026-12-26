@@ -1,8 +1,11 @@
 <script lang="ts">
   import { page } from "$app/state";
+  import Search from "#lib/Search.svelte";
 
   let { data, children } = $props();
 </script>
+
+<Search />
 
 <nav aria-label="Operator guide">
   <a href="/" aria-current={page.url.pathname === "/" ? "page" : undefined}>
@@ -25,6 +28,7 @@
   {/each}
 </nav>
 
-<main>
+<!-- Pagefind indexes only this element. -->
+<main data-pagefind-body>
   {@render children()}
 </main>

@@ -35,7 +35,7 @@ Open `http://localhost:5173`. Local data lives in `.data/dev`, and `mise run dev
 mise run docs:dev
 ```
 
-Open `http://localhost:5173`. The dev server doesn't check links between pages. `mise run docs:build` does, and stops at a broken one. `mise run docs:preview` builds the site and serves the result at `http://localhost:4173`.
+Open `http://localhost:5173`. The dev server has no search and doesn't check links between pages. `mise run docs:build` does check them, and stops at a broken one. `mise run docs:preview` builds the site and serves the result, with search, at `http://localhost:4173`.
 
 ## Git hooks
 

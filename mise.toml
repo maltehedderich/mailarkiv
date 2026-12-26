@@ -116,7 +116,7 @@ usage = 'arg "<email>" help="Email address to sign in with"'
 run = 'go run ./cmd/mailarkiv account create --data-dir .data/dev "$usage_email"'
 
 [tasks."docs:build"]
-description = "Build the docs site from docs/operator/, and check its menu and links"
+description = "Build the docs site and its search index from docs/operator/, and check the menu and links"
 dir = "docs/site"
 run = "bun run build"
 
@@ -129,7 +129,7 @@ run = "bun run dev"
 description = "Build the docs site and serve the result"
 depends = ["docs:build"]
 dir = "docs/site"
-run = "bunx vite preview"
+run = "bunx vite preview --config vite.preview.config.ts"
 
 [tasks.lint]
 description = "Run read-only static checks"
