@@ -42,6 +42,25 @@ export async function setOffer(
   expect(response.status).toBe(204);
 }
 
+/** The license a server shows, in the server's own field names. */
+export interface License {
+  State: "none" | "rejected" | "valid" | "expiring" | "expired";
+  Expires?: string;
+  DaysLeft?: number;
+}
+
+/** Changes the license a running server shows, from its next answer on. */
+export async function setLicense(
+  server: TestServer,
+  license: License,
+): Promise<void> {
+  const response = await fetch(`${server.providerOrigin()}/license`, {
+    method: "PUT",
+    body: JSON.stringify(license),
+  });
+  expect(response.status).toBe(204);
+}
+
 /** The sign-in page's link to the provider. */
 export function providerLink(page: Page, name = PROVIDER_NAME): Locator {
   return page.getByRole("link", { name: `Sign in with ${name}`, exact: true });

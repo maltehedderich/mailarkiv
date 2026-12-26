@@ -1,7 +1,7 @@
 // Command providertest is the MailArkiv server with a stand-in identity
-// provider added through the hook, for the browser tests. It signs in whoever
-// the provider's page names, and checks nothing, so it must never run anywhere
-// else.
+// provider and a made-up license added through the hook, for the browser tests.
+// It signs in whoever the provider's page names, and checks nothing, so it must
+// never run anywhere else.
 //
 // The provider is served on 127.0.0.1. The server's public address is on
 // localhost, which browsers treat as another site, as they would a real
@@ -60,8 +60,9 @@ type provider struct {
 	// origin is the provider's own address, and the issuer of its identities.
 	origin string
 
-	mu    sync.Mutex
-	offer offer
+	mu      sync.Mutex
+	offer   offer
+	license web.LicenseStatus
 }
 
 func extend(logger *slog.Logger, accounts *identity.Identity) (cli.Additions, error) {
@@ -78,24 +79,50 @@ func extend(logger *slog.Logger, accounts *identity.Identity) (cli.Additions, er
 		publicURL: publicURL,
 		origin:    "http://" + listener.Addr().String(),
 		offer:     offer{Offered: true, Name: "Example ID"},
+		license:   web.LicenseStatus{State: web.LicenseNone},
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /authorize", p.authorize)
 	mux.HandleFunc("PUT /control", p.replaceOffer)
+	mux.HandleFunc("PUT /license", p.replaceLicense)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	// It ends with the process.
 	go func() { _ = server.Serve(listener) }()
 	logger.Info("provider listening", "addr", listener.Addr().String())
 
-	return cli.Additions{Provider: &web.ProviderSignIn{
-		Passwords: os.Getenv("PROVIDERTEST_PASSWORDS") == "true",
-		Offer:     p.currentOffer,
-		Routes: []web.PublicRoute{
-			{Path: startPath, Handler: http.HandlerFunc(p.start)},
-			{Path: callbackPath, Handler: http.HandlerFunc(p.callback)},
+	return cli.Additions{
+		Provider: &web.ProviderSignIn{
+			Passwords: os.Getenv("PROVIDERTEST_PASSWORDS") == "true",
+			Offer:     p.currentOffer,
+			Routes: []web.PublicRoute{
+				{Path: startPath, Handler: http.HandlerFunc(p.start)},
+				{Path: callbackPath, Handler: http.HandlerFunc(p.callback)},
+			},
 		},
-	}}, nil
+		License: p.currentLicense,
+	}, nil
+}
+
+func (p *provider) currentLicense() web.LicenseStatus {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.license
+}
+
+// replaceLicense makes the server show the license in the body, whose keys are
+// the fields of web.LicenseStatus. It changes nothing else: a test that wants
+// the provider gone as well says so at the control address.
+func (p *provider) replaceLicense(w http.ResponseWriter, r *http.Request) {
+	var next web.LicenseStatus
+	if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.license = next
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (p *provider) currentOffer() (web.ProviderOffer, bool) {
