@@ -1,6 +1,6 @@
 # ADR 0016: Update dependencies with Dependabot
 
-**Status:** Adopted, 2026-12-11 (amended 2026-12-19: renumbered from duplicate ADR 0014; docker updater moved to root `Dockerfile`)
+**Status:** Adopted, 2026-12-11 (amended 2026-12-19: renumbered from duplicate ADR 0014; docker updater moved to root `Dockerfile`; amended 2026-12-26: the docs site has its own `bun` entry)
 
 ## Context
 
@@ -8,9 +8,9 @@
 
 ## Decision
 
-**Alerts and security updates** are on in the repository settings. An alert arrives on the day an advisory is published for a dependency on `main`. A security update opens a pull request with the fixed version, one per advisory, with no cooldown. The repository is public, so the dependency graph they need is always on. That graph reads every module in `go.mod`, every crate in `Cargo.lock`, and the workflow's actions. From the frontend it reads only the packages `package.json` names, not the indirect ones in `bun.lock`, so only `bun audit` in `mise run audit` checks those.
+**Alerts and security updates** are on in the repository settings. An alert arrives on the day an advisory is published for a dependency on `main`. A security update opens a pull request with the fixed version, one per advisory, with no cooldown. The repository is public, so the dependency graph they need is always on. That graph reads every module in `go.mod`, every crate in `Cargo.lock`, and the workflow's actions. From the frontend and the docs site it reads only the packages `package.json` names, not the indirect ones in `bun.lock`, so only `bun audit` in `mise run audit` checks those.
 
-**Weekly audit:** `.github/workflows/audit.yml` runs `mise run audit` on `main` every Monday at 05:17 UTC, against that week's advisories. It catches what alerts miss: indirect frontend packages, and the Go standard library, which the dependency graph doesn't list. It can also be started from the Actions tab, and it runs on pull requests that change the workflow, because scheduled runs use only the copy on `main`. GitHub emails a failed scheduled run to whoever last changed its `cron` line.
+**Weekly audit:** `.github/workflows/audit.yml` runs `mise run audit` on `main` every Monday at 05:17 UTC, against that week's advisories. It catches what alerts miss: indirect packages of the frontend and the docs site, and the Go standard library, which the dependency graph doesn't list. It can also be started from the Actions tab, and it runs on pull requests that change the workflow, because scheduled runs use only the copy on `main`. GitHub emails a failed scheduled run to whoever last changed its `cron` line.
 
 **Version updates** come from `.github/dependabot.yml`:
 
@@ -19,12 +19,13 @@
 | `gomod` | `/` | weekly | `go`: minor and patch |
 | `cargo` | `/mailarkiv-search` | weekly | `cargo`: minor and patch, without `tantivy` |
 | `bun` | `/frontend` | weekly | `frontend`: minor and patch |
+| `bun` | `/docs/site` | weekly | `docs-site`: minor and patch |
 | `github-actions` | `/` | weekly | `actions`: every update |
 | `docker` | `/` | monthly | none |
 
-- **Groups:** each pull request runs all of CI, including the image build on both architectures, so minor and patch updates share one pull request per ecosystem. Major updates come one per pull request, because they are the ones that break.
+- **Groups:** each pull request runs all of CI, including the image build on both architectures, so minor and patch updates share one pull request per row of the table. Major updates come one per pull request, because they are the ones that break.
 - **Cooldown:** 7 days for every ecosystem, instead of Dependabot's default of 3. A hijacked release is usually caught and pulled within that time, before Dependabot proposes it. Security updates ignore the cooldown.
-- **Commit messages:** `build(deps): …`, `build(deps-dev): …` for the frontend's development dependencies, and `ci(deps): …` for actions, so they follow Conventional Commits with a scope.
+- **Commit messages:** `build(deps): …`, `build(deps-dev): …` for the development dependencies of the frontend and the docs site, and `ci(deps): …` for actions, so they follow Conventional Commits with a scope.
 
 **Exceptions:**
 
@@ -52,7 +53,7 @@ Dependabot runs its own Go, Rust, and Bun, not the versions mise pins. If its Bu
 
 Dependabot alerts match versions, while `govulncheck` reports only vulnerable code that MailArkiv calls. Some Go alerts will concern code MailArkiv never calls. Dismiss those with that reason.
 
-An advisory for an indirect frontend package or the Go standard library raises no alert. It surfaces in the next Monday audit, or sooner if a pull request runs `audit` first.
+An advisory for an indirect package of the frontend or the docs site, or for the Go standard library, raises no alert. It surfaces in the next Monday audit, or sooner if a pull request runs `audit` first.
 
 GitHub turns off scheduled workflows in a public repository after 60 days without activity. If `main` stays that quiet, turn `audit` back on in the Actions tab. Failure emails then go to whoever turned it back on.
 

@@ -2,7 +2,7 @@
 #
 # Every ecosystem waits 7 days after a release before proposing it, so a
 # hijacked release is usually caught first. Minor and patch updates share one
-# pull request per ecosystem, so they start CI's nine jobs once; major updates
+# pull request per entry, so they start CI's nine jobs once; major updates
 # come one per pull request. Security updates are on in the repository
 # settings: they open when an advisory is published, one per advisory, and
 # skip the cooldown.
@@ -56,6 +56,23 @@ updates:
         update-types: [minor, patch]
     ignore:
       # mise pins Node 26. Move the types with Node, by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: bun
+    directory: /docs/site
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      docs-site:
+        update-types: [minor, patch]
+    ignore:
+      # As in /frontend.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 

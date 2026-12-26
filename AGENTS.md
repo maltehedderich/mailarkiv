@@ -17,10 +17,11 @@ Read [the design guide](frontend/DESIGN.md) before you build or change a screen.
 | Rust, in `mailarkiv-search/` | `mise run search:test` and `mise run server:test` |
 | Frontend | `mise run typecheck` and `mise run frontend:test` |
 | A user journey, or the API behind one | `mise run test:e2e` |
+| `docs/operator/` or `docs/site/` | `mise run docs:build`, and for the site's code also `mise run lint` and `mise run typecheck` |
 | Dependencies | `mise run audit` |
 | `internal/smtpserver/` | `mise run server:test`, then `mise run image:build` and `mise run postfix:test` |
 | `Dockerfile`, `deploy/`, or `scripts/` | `mise run image:build`, `mise run image:test`, and `mise run postfix:test`, which need Docker and aren't part of `check` |
-| Documentation only | No task. Check local links, and that scope and behavior agree across documents |
+| Other documentation | No task. Check local links, and that scope and behavior agree across documents |
 
 To run a single test without its task:
 

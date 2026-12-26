@@ -13,10 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # No check reads the Markdown in docs/, specs/, or the top folder, so a pull
-  # request that changes nothing else skips them. The rest of docs/ counts as
-  # code, because a frontend test reads docs/brand/. A push to main always runs
-  # everything: it cancels the run before it, whose code would stay unchecked.
+  # No check reads most of the Markdown in docs/, specs/, or the top folder, so
+  # a pull request that changes nothing else skips them. Two kinds of Markdown
+  # change count as code, because docs:build checks them: any in docs/operator/,
+  # and a file deleted elsewhere, which an operator page may link to. The rest
+  # of docs/ counts as code too: a frontend test reads docs/brand/. A push to
+  # main always runs everything: it cancels the run before it, whose code would
+  # stay unchecked.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -35,9 +38,12 @@ jobs:
         run: |
           docs_only=false
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            other=$(git diff --name-only --no-renames HEAD^1 HEAD -- . \
+            changed() { git diff --name-only --no-renames "$@"; }
+            other=$(changed HEAD^1 HEAD -- . \
               ':(exclude,glob)docs/**/*.md' ':(exclude,glob)specs/**/*.md' ':(exclude,glob)*.md')
-            if [ -z "$other" ]; then docs_only=true; fi
+            operator=$(changed HEAD^1 HEAD -- docs/operator)
+            deleted=$(changed --diff-filter=D HEAD^1 HEAD)
+            if [ -z "$other$operator$deleted" ]; then docs_only=true; fi
           fi
           echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
 
@@ -60,7 +66,7 @@ jobs:
           - part: static
             arch: amd64
             runner: ubuntu-24.04
-            tasks: "lint ::: typecheck ::: audit"
+            tasks: "lint ::: typecheck ::: audit ::: docs:build"
           - part: unit
             arch: amd64
             runner: ubuntu-24.04
