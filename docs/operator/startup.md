@@ -28,6 +28,7 @@ If a step fails, the server exits with code 1 and logs `startup failed` with a `
 | `smtp_port`        | The SMTP listen address is taken or not valid, or the server isn't allowed to use its port. Ports below 1024 need [a capability](smtp.md#turn-intake-on) |
 | `smtp_certificate` | The files of [your own certificate](smtp-certificate.md) are missing, unreadable, or don't belong together                                               |
 | `key`              | The key file can't be used. `reason` says why: `missing`, `unreadable`, `invalid`, or `inside_data_dir`                                                  |
+| `sign_in`          | Enterprise edition only: [a setting for the identity provider](identity-provider-settings.md) is missing or wrong. `error` names it                      |
 | `workers`          | The server couldn't start its own program again as a [parse worker](processing.md#parse-workers). `error` has the system's reason                        |
 
 Code 2 means the arguments were wrong, and the usage text follows.

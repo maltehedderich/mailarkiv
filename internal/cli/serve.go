@@ -106,7 +106,8 @@ func serve(args []string, extend Extend) int {
 	}
 
 	// JSON lines on stderr, for the journal or a container runtime to collect.
-	// Nothing logs sign-in attempts or successful requests.
+	// Password sign-ins and successful requests aren't logged. A program with
+	// provider sign-in logs the ones that fail there.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 
 	// The umask set in Main makes this 0700 too. MkdirAll leaves an existing

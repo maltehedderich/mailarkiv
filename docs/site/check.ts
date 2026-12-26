@@ -58,12 +58,13 @@ const loggedNames = [
 /** Table columns that quote MailArkiv word for word. */
 const quotingColumns = new Set(["What you see", "category", "cause", "msg"]);
 
-/** What those columns quote from Linux, systemd, and Postfix. */
+/** What those columns quote from Linux, systemd, Postfix, and the enterprise edition. */
 const fromOtherPrograms = new Set([
   "permission denied",
   "status=217/USER",
   "status=226/NAMESPACE",
   "Server certificate not verified",
+  "provider sign-in failed",
 ]);
 
 /** The page that lists every command and option of the usage text. */

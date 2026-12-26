@@ -65,6 +65,18 @@ SMTP intake logs:
 
 A connection from a network that no source allows has no log line. The status screen counts it.
 
+## Sign-in through an identity provider
+
+The enterprise edition also logs:
+
+| `level`       | `msg`                     | Fields                                                                                                                                                                                               | When                                                                                                        |
+| ------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| INFO          | `license`                 | `state`: `none`, or `valid` with `id` and `expires`                                                                                                                                                  | At start                                                                                                    |
+| WARN          | `license`                 | `state`: `expiring` or `expired`, with `id` and `expires`, and for `expiring` also `days_left`                                                                                                       | At start, and once a day from 30 days before the last day                                                   |
+| ERROR         | `license`                 | `state`: `rejected`, with `error` and `reason`: `missing`, `unreadable`, `invalid`, or `no_public_key`                                                                                               | At start. See [Put the new license in place](enterprise-license.md#put-the-new-license-in-place)            |
+| INFO or WARN  | `provider sign-in`        | `state` and `passwords`, each `on` or `off`. While `state` is `off` also `reason`: `license_none`, `license_expired`, or `license_rejected`                                                          | At start when a provider is connected, and when the license changes it. With both `off`, nobody can sign in |
+| WARN or ERROR | `provider sign-in failed` | `reason`: see [Why a provider sign-in failed](identity-provider-problems.md#why-a-provider-sign-in-failed). `provider_code` when the provider sent a standard error code, and `error` for `internal` | Each sign-in through the provider that MailArkiv refused or that didn't finish                              |
+
 ## Other lines about search and processing
 
 | `level` | `msg`                           | Fields                                    | When                                                                    |
@@ -82,4 +94,4 @@ A connection from a network that no source allows has no log line. The status sc
 
 ## What the log leaves out
 
-Neither the log nor the status screen contains subjects, mail addresses, the secret addresses of SMTP sources, names, message text, attachment or file names, search words or filters, passwords, session tokens, or account addresses. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Sign-in attempts and successful requests aren't logged.
+Neither the log nor the status screen contains subjects, mail addresses, the secret addresses of SMTP sources, names, message text, attachment or file names, search words or filters, passwords, session tokens, account addresses, or an identity provider's user IDs, tokens, and client secret. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Attempts to sign in with a password, successful sign-ins, and successful requests aren't logged.
