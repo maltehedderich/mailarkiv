@@ -3,6 +3,10 @@ import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  // The policy below refuses images and fonts written into the CSS or HTML.
+  build: { assetsInlineLimit: 0 },
+  // For the dev server. The logo, the icons, and the colours aren't copied.
+  server: { fs: { allow: ["../brand", "../../frontend/src/lib/styles"] } },
   // Kit's defaults for prerendering stay as they are: they stop the build at a
   // link to a page or a heading that doesn't exist.
   plugins: [

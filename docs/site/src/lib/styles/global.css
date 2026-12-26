@@ -1,0 +1,139 @@
+/* Global rules. docs/site/DESIGN.md says which token to use where. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body,
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+pre {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font: inherit;
+  text-wrap: balance;
+}
+
+button,
+input {
+  color: inherit;
+  font: inherit;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: var(--space-24);
+  background: var(--ground);
+  color: var(--text-1);
+  font-family: var(--font-sans);
+  font-synthesis: none;
+  line-height: var(--leading-body);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  font-size: var(--size-body);
+}
+
+::selection {
+  background: var(--selection);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+/* Centres a band's or the page's content on the same edges. */
+.page {
+  width: 100%;
+  max-width: calc(var(--page-width) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-height);
+  padding: 0 var(--space-16);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-medium);
+  background: transparent;
+  color: var(--text-1);
+  font-size: var(--size-small);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-fade);
+}
+
+.button.small {
+  height: var(--control-height-small);
+  padding: 0 var(--space-12);
+  font-size: var(--size-caption);
+}
+
+.button:hover {
+  background: var(--fill-2);
+  transition: none;
+}
+
+.button:active {
+  background: var(--fill-3);
+}
+
+@media (width < 800px) {
+  /* Clears the bar with the menu and the search, which stays at the top. */
+  html {
+    scroll-padding-top: calc(var(--control-height) + var(--space-40));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}

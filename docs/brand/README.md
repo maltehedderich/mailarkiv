@@ -7,7 +7,7 @@
 
 Use these files as they are: a solid tile with a drawer grip cut out of it, next to the name set in Archivo. The SVGs in `logo/` are the masters. Everything else here is exported from them, so re-export after any change to the drawing.
 
-The app uses copies of these: the 18 px horizontal lockup and the stacked lockup in `frontend/src/lib/components/Logo.svelte`, and the favicons, touch icon, and PWA icons in `frontend/static/`. Update the copies when a drawing here changes. `frontend/src/lib/components/Logo.test.ts` fails until you do.
+The app uses copies of these: the 18 px horizontal lockup and the stacked lockup in `frontend/src/lib/components/Logo.svelte`, and the favicons, touch icon, and PWA icons in `frontend/static/`. Update the copies when a drawing here changes. `frontend/src/lib/components/Logo.test.ts` fails until you do. The docs site in `docs/site/` uses the files here directly.
 
 ## Pick a logo file
 
@@ -79,7 +79,7 @@ The wordmark is Archivo at width 110: "Mail" at weight 400, "Arkiv" at weight 64
 
 In the horizontal lockup, caps are half the tile's height and the cap line sits on the grip's top edge. The gap between tile and word is 10 units on the 24 grid and 8 on the 18 grid. The stacked lockup makes the word 49.78 units wide under a 24-unit tile, with a gap of 9: 15 px at a 40 px tile, on whole pixels. The first drawing used gaps of 7, 6, and 6, which crowded the name against the tile. In the stacked lockup the gap was smaller than the name's cap height.
 
-Archivo appears only in the logo, as outlines, so no font file ships. It is copyright 2020 The Archivo Project Authors and licensed under the SIL Open Font License 1.1. The interface stays in Inter and hashes in Geist Mono.
+In the app, Archivo appears only in the logo, as outlines, so the app ships no font file for it. Its interface stays in Inter and hashes in Geist Mono. The docs site ships the font and sets its headings in it. Archivo is copyright 2020 The Archivo Project Authors and licensed under the SIL Open Font License 1.1.
 
 ## App icons
 

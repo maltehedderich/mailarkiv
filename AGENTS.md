@@ -2,7 +2,7 @@
 
 Read [the engineering constitution](.specify/memory/constitution.md) before planning or implementing changes. It overrides conflicting guidance here. Record exceptions in the plan's Complexity Tracking section.
 
-Read [the design guide](frontend/DESIGN.md) before you build or change a screen.
+Read [the design guide](frontend/DESIGN.md) before you build or change a screen. For the docs site, also read [what differs there](docs/site/DESIGN.md).
 
 ## Checks
 

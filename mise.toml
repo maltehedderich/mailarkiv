@@ -115,6 +115,8 @@ interactive = true
 usage = 'arg "<email>" help="Email address to sign in with"'
 run = 'go run ./cmd/mailarkiv account create --data-dir .data/dev "$usage_email"'
 
+# MAILARKIV_VERSION names the release the pages describe; without it, they say
+# that they describe unreleased changes.
 [tasks."docs:build"]
 description = "Build the docs site and its search index from docs/operator/, and check the menu and links"
 dir = "docs/site"

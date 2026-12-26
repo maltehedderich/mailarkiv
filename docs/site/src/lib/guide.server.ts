@@ -2,12 +2,30 @@ import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import GithubSlugger from "github-slugger";
-import { Marked } from "marked";
+import {
+  Marked,
+  Parser,
+  Renderer,
+  TextRenderer,
+  type Token,
+  type Tokens,
+} from "marked";
 import index from "../../../operator/index.md?raw";
 
 export interface Page {
+  id: string;
   title: string;
+  /** Everything after the title. */
   html: string;
+  sections: Section[];
+  /** The page's Markdown on GitHub, at the commit the site is built from. */
+  source: string;
+}
+
+/** A part of a page under a `##` heading. */
+export interface Section {
+  id: string;
+  title: string;
 }
 
 export interface MenuGroup {
@@ -27,6 +45,9 @@ const sources = new Map(
 
 const repositoryRoot = git("rev-parse", "--show-toplevel");
 const commit = git("rev-parse", "HEAD");
+
+/** The release the pages describe, or undefined for unreleased changes. */
+export const release = process.env.MAILARKIV_VERSION || undefined;
 
 function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -80,18 +101,7 @@ export function readPage(name: string): Page | undefined {
     throw new Error(`${file} starts with front matter, which GitHub shows`);
   }
 
-  const slugger = new GithubSlugger();
-  let title: string | undefined;
-  const marked = new Marked({
-    renderer: {
-      heading({ tokens, depth }) {
-        const text = this.parser.parseInline(tokens, this.parser.textRenderer);
-        if (depth === 1) title ??= text;
-        const id = slugger.slug(text);
-        return `<h${depth} id="${id}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
-      },
-    },
-  });
+  const marked = new Marked();
   // Not marked.parse(), which adds a request to report the error to marked's
   // authors to every error thrown inside it.
   const tokens = marked.lexer(source);
@@ -103,9 +113,67 @@ export function readPage(name: string): Page | undefined {
     }
     if (token.type === "link") token.href = resolveLink(token.href, file);
   });
-  const html = marked.parser(tokens);
-  if (title === undefined) throw new Error(`${file} has no "# " heading`);
-  return { title, html };
+
+  const [heading, ...body] = tokens;
+  if (heading?.type !== "heading" || heading.depth !== 1) {
+    throw new Error(`${file} must start with a "# " heading`);
+  }
+  const title = plainText(heading.tokens ?? []);
+  const renderer = new PageRenderer(title);
+  const html = Parser.parse(body, { renderer });
+  const { id, sections } = renderer;
+  return { id, title, html, sections, source: onGitHub(`/${file}`) };
+}
+
+/** Adds what the plain HTML of a page lacks: anchors, scroll boxes, and Copy. */
+class PageRenderer extends Renderer {
+  readonly id: string;
+  readonly sections: Section[] = [];
+  readonly #slugger = new GithubSlugger();
+  /** The last heading, which names the boxes below it for screen readers. */
+  #heading: string;
+
+  constructor(title: string) {
+    super();
+    this.id = this.#slugger.slug(title);
+    this.#heading = this.id;
+  }
+
+  override heading({ tokens, depth }: Tokens.Heading): string {
+    const title = plainText(tokens);
+    const id = this.#slugger.slug(title);
+    this.#heading = id;
+    if (depth === 2) this.sections.push({ id, title });
+    return `<h${depth} id="${id}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
+  }
+
+  override table(token: Tokens.Table): string {
+    return this.#scrollBox(super.table(token));
+  }
+
+  // Content.svelte makes the button work, and content.css hides it when
+  // scripts are off.
+  override code(token: Tokens.Code): string {
+    return `<div class="code">${this.#scrollBox(super.code(token))}<button class="button small copy" type="button" data-pagefind-ignore>Copy</button></div>\n`;
+  }
+
+  // An option or a path stays on one line, because a break after a hyphen
+  // reads as a space. Longer code has to wrap, or it would leave a phone.
+  override codespan(token: Tokens.Codespan): string {
+    const html = super.codespan(token);
+    return token.text.length > 30
+      ? html.replace("<code>", '<code class="wrap">')
+      : html;
+  }
+
+  /** A box that scrolls sideways when its content is wider than the page. */
+  #scrollBox(html: string): string {
+    return `<div class="scroll" role="group" aria-labelledby="${this.#heading}" tabindex="0">${html}</div>\n`;
+  }
+}
+
+function plainText(tokens: Token[]): string {
+  return new Parser().parseInline(tokens, new TextRenderer());
 }
 
 function address(page: string): string {
@@ -130,5 +198,9 @@ function resolveLink(href: string, file: string): string {
       `${file} links to ${href}, but the repository has no such file`,
     );
   }
-  return `https://github.com/maltehedderich/mailarkiv/blob/${commit}${url.pathname}${url.hash}`;
+  return onGitHub(url.pathname) + url.hash;
+}
+
+function onGitHub(path: string): string {
+  return `https://github.com/maltehedderich/mailarkiv/blob/${commit}${path}`;
 }
