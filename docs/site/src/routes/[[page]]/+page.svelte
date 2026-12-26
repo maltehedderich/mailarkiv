@@ -6,6 +6,8 @@
 
 <svelte:head>
   <title>{data.title} · MailArkiv</title>
+  <meta name="description" content={data.description} />
+  <link rel="canonical" href={data.canonical} />
 </svelte:head>
 
 <div class="layout">

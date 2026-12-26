@@ -29,7 +29,7 @@ Open `http://localhost:5173`. Local data lives in `.data/dev`, and `mise run dev
 
 ## Preview the operator guide
 
-`docs/site/` turns the pages in `docs/operator/` into a static website. To see your changes as you write, run:
+`docs/site/` turns the pages in `docs/operator/` into a static website ([ADR 0023](adr/0023-docs-site.md)). To see your changes as you write, run:
 
 ```sh
 mise run docs:dev

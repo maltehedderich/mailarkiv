@@ -15,11 +15,15 @@ import index from "../../../operator/index.md?raw";
 export interface Page {
   id: string;
   title: string;
+  /** The first paragraph without its formatting, for search engines. */
+  description: string;
   /** Everything after the title. */
   html: string;
   sections: Section[];
   /** The page's Markdown on GitHub, at the commit the site is built from. */
   source: string;
+  /** The page's address on the published site. */
+  canonical: string;
 }
 
 /** A part of a page under a `##` heading. */
@@ -43,6 +47,12 @@ const sources = new Map(
   ).map(([path, source]) => [basename(path, ".md"), source]),
 );
 
+/** The names of all pages, which are their file names without `.md`. */
+export const pages = [...sources.keys()];
+
+/** Where the site is published. */
+const origin = "https://docs.mailarkiv.com";
+
 const repositoryRoot = git("rev-parse", "--show-toplevel");
 const commit = git("rev-parse", "HEAD");
 
@@ -55,7 +65,8 @@ function git(...args: string[]): string {
 
 /**
  * Reads the menu from index.md, where each `##` is a group of page links.
- * Every page must be in it once. Kit reports an entry whose page doesn't exist.
+ * Every page must be in it once. An entry whose page doesn't exist fails as a
+ * broken link when index.md is rendered.
  */
 export function readMenu(): MenuGroup[] {
   const groups: MenuGroup[] = [];
@@ -81,7 +92,7 @@ export function readMenu(): MenuGroup[] {
     listed.add(page);
     group.entries.push({ title, href: address(page) });
   }
-  for (const page of sources.keys()) {
+  for (const page of pages) {
     if (page !== "index" && !listed.has(page)) {
       throw new Error(
         `docs/operator/${page}.md isn't listed under a "## " heading in docs/operator/index.md`,
@@ -111,7 +122,11 @@ export function readPage(name: string): Page | undefined {
         `${file} contains raw HTML: ${token.raw.trim()}\nWrite plain Markdown, and put text such as <name> in backticks.`,
       );
     }
-    if (token.type === "link") token.href = resolveLink(token.href, file);
+    if (token.type === "link") {
+      const target = resolveLink(token.href, file);
+      token.href =
+        "page" in target ? address(target.page) + target.hash : target.url;
+    }
   });
 
   const [heading, ...body] = tokens;
@@ -119,10 +134,51 @@ export function readPage(name: string): Page | undefined {
     throw new Error(`${file} must start with a "# " heading`);
   }
   const title = plainText(heading.tokens ?? []);
+  const opening = body.find((token) => token.type !== "space");
+  if (opening?.type !== "paragraph") {
+    throw new Error(
+      `${file} must open with a paragraph, which search engines show`,
+    );
+  }
+  const description = plainText(opening.tokens ?? []);
   const renderer = new PageRenderer(title);
   const html = Parser.parse(body, { renderer });
   const { id, sections } = renderer;
-  return { id, title, html, sections, source: onGitHub(`/${file}`) };
+  return {
+    id,
+    title,
+    description,
+    html,
+    sections,
+    source: onGitHub(`/${file}`),
+    canonical: canonicalAddress(name),
+  };
+}
+
+/**
+ * Returns a page's Markdown, or undefined if docs/operator/ has none by that
+ * name. Links between pages work on the site as they are.
+ */
+export function readMarkdown(name: string): string | undefined {
+  const source = sources.get(name);
+  if (source === undefined) return undefined;
+  return replaceLinks(source, `docs/operator/${name}.md`, (target, href) =>
+    "page" in target ? href : target.url,
+  );
+}
+
+/**
+ * Returns index.md in the format of https://llmstxt.org, which wants the
+ * site's name as the title and a summary in a quote below it.
+ */
+export function readLlmsTxt(): string {
+  return replaceLinks(index, "docs/operator/index.md", (target) =>
+    "page" in target ? `${origin}/${target.page}.md${target.hash}` : target.url,
+  ).replace(/^# (.+)\n+/, "# $1 · MailArkiv\n\n> ");
+}
+
+export function canonicalAddress(page: string): string {
+  return origin + address(page);
 }
 
 /** Adds what the plain HTML of a page lacks: anchors, scroll boxes, and Copy. */
@@ -180,17 +236,17 @@ function address(page: string): string {
   return page === "index" ? "/" : `/${page}`;
 }
 
-/**
- * Turns a link that works on GitHub into one that works on the site. Links
- * between pages become site addresses, which Kit checks while it prerenders.
- * Links to other files in the repository go to GitHub.
- */
-function resolveLink(href: string, file: string): string {
-  const url = new URL(href, `file:///${file}`);
-  if (url.protocol !== "file:") return href;
+/** Where a link leads: to a page of the site, or to an address outside it. */
+type Target = { page: string; hash: string } | { url: string };
 
-  const page = /^\/docs\/operator\/([^/]+)\.md$/.exec(url.pathname);
-  if (page) return address(page[1]) + url.hash;
+/**
+ * Finds where a link that works on GitHub leads. Kit checks the headings of
+ * links between pages while it prerenders. Links to other files in the
+ * repository go to GitHub.
+ */
+function resolveLink(href: string, file: string): Target {
+  const url = new URL(href, `file:///${file}`);
+  if (url.protocol !== "file:") return { url: href };
 
   const target = join(repositoryRoot, decodeURIComponent(url.pathname));
   if (!statSync(target, { throwIfNoEntry: false })?.isFile()) {
@@ -198,7 +254,33 @@ function resolveLink(href: string, file: string): string {
       `${file} links to ${href}, but the repository has no such file`,
     );
   }
-  return onGitHub(url.pathname) + url.hash;
+  const page = /^\/docs\/operator\/([^/]+)\.md$/.exec(url.pathname);
+  if (page) return { page: page[1], hash: url.hash };
+  return { url: onGitHub(url.pathname) + url.hash };
+}
+
+/** Gives the links in Markdown new addresses and leaves the rest as it is. */
+function replaceLinks(
+  source: string,
+  file: string,
+  replace: (target: Target, href: string) => string,
+): string {
+  const hrefs = new Set<string>();
+  const marked = new Marked();
+  marked.walkTokens(marked.lexer(source), (token) => {
+    if (token.type === "link") hrefs.add(token.href);
+  });
+
+  let replaced = source;
+  for (const href of hrefs) {
+    const changed = replace(resolveLink(href, file), href);
+    if (changed === href) continue;
+    if (!source.includes(`](${href})`)) {
+      throw new Error(`${file} must write its link as [text](${href})`);
+    }
+    replaced = replaced.replaceAll(`](${href})`, `](${changed})`);
+  }
+  return replaced;
 }
 
 function onGitHub(path: string): string {
