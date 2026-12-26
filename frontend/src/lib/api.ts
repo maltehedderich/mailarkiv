@@ -89,6 +89,7 @@ export {
   type IntegrityCheck,
   type IntegrityCounts,
   type IntegrityStopCause,
+  type LicenseStatus,
   type NeedsRebuildCause,
   type RefusalReason,
   type RefusedDeliveries,

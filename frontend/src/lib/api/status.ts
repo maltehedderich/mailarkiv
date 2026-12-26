@@ -336,10 +336,37 @@ const SmtpStatusSchema = v.pipe(
 
 export type SmtpStatus = v.InferOutput<typeof SmtpStatusSchema>;
 
+/** A calendar day in UTC, such as 2027-12-31. */
+const day = v.pipe(v.string(), v.isoDate());
+
+/** Each state with the fields the contract sets in it. */
+const LicenseSchema = v.pipe(
+  v.variant("state", [
+    /** No license file is set. */
+    v.object({ state: v.literal("none") }),
+    /** The file is missing, or isn't a license this program accepts. */
+    v.object({ state: v.literal("rejected") }),
+    /** `expires` is the last day the license is valid. */
+    v.object({ state: v.literal("valid"), expires: day }),
+    v.object({
+      state: v.literal("expiring"),
+      expires: day,
+      /** 0 on the last day. */
+      days_left: count,
+    }),
+    v.object({ state: v.literal("expired"), expires: day }),
+  ]),
+  v.transform(camel),
+);
+
+export type LicenseStatus = v.InferOutput<typeof LicenseSchema>;
+
 const StatusSchema = v.pipe(
   v.object({
     /** RFC 3339 in UTC. */
     started_at: time,
+    /** Null in a program that needs no license. */
+    license: v.nullable(LicenseSchema),
     archive: v.object({
       /** Messages in the archive, without pending deletions. */
       captured: count,
