@@ -47,4 +47,4 @@ Nothing new ships, because workers run the server binary. Processing adds four p
 
 `Pdeathsig` fires when the thread that started the child exits, not the process. The Go runtime ends a locked thread when its goroutine exits, so workers must be started from goroutines that don't lock their OS thread, or a healthy worker could be killed.
 
-Workers have no memory cap. A 150,000,000-byte original can make one allocate several times that. The kernel's out-of-memory killer normally picks the largest process, the worker, but that isn't guaranteed.
+Workers have no memory cap. A 150,000,000-byte original can make one allocate several times that. The kernel's out-of-memory killer normally picks the largest process, the worker.

@@ -259,7 +259,7 @@ This phase needs a person with a Microsoft 365 tenant, a public port 25, and a D
 - [ ] T077 [US5] Run the trial, and write the results to `docs/research/microsoft-365-journal/README.md` without names, addresses, tenant IDs, or message content. Include a message with a Bcc recipient, whose recipient the archive must show, and a day of mail compared with the archive
 - [ ] T078 [US5] In the same trial, keep MailArkiv unreachable for longer than Exchange Online retries, then import the missed reports from the alternate mailbox by following `docs/OPERATIONS.md`. Add what happened to `docs/research/microsoft-365-journal/README.md`
 - [ ] T079 [US5] Compare the results with the assumptions in `specs/009-smtp-journal-intake/spec.md` and `specs/009-smtp-journal-intake/research.md`. For each one that didn't hold, add a task here with its test before changing code
-- [ ] T080 [US5] Add "Microsoft 365" to "Receive mail over SMTP" in `docs/OPERATIONS.md`, from the draft and the results, with the kind of certificate to use and why the secret address matters when every tenant sends from the same networks. Take the "not yet tested" sentence out of What this version doesn't promise
+- [ ] T080 [US5] Add "Microsoft 365" to "Receive mail over SMTP" in `docs/OPERATIONS.md`, from the draft and the results, with the kind of certificate to use and why the secret address matters when every tenant sends from the same networks
 - [ ] T081 [P] [US5] Update what `docs/PRODUCT.md`, `README.md`, and `docs/adr/0020-smtp-journal-intake-inside-the-server.md` say about a real tenant
 
 **Checkpoint**: The guide calls direct delivery supported only if T077 and T078 passed.

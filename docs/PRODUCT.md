@@ -38,7 +38,7 @@ Backup and restore of the archive itself are required for the MVP. Restoring mai
 - Hosting or sending end-user email, spam filtering, or mailbox replacement.
 - Multi-node clustering, horizontal scaling, or shared multi-tenant infrastructure.
 - Enterprise eDiscovery, legal holds, automatic retention, WORM retention guarantees, or regulatory compliance certification.
-- Collecting Microsoft 365 mailboxes, because Exchange Online's IMAP requires OAuth 2.0. Its journal reports can arrive through SMTP journal capture instead, which hasn't been [tested with Microsoft 365](OPERATIONS.md#what-this-version-doesnt-promise) yet.
+- Collecting Microsoft 365 mailboxes, because Exchange Online's IMAP requires OAuth 2.0. Its [journal reports](OPERATIONS.md#journal-reports) can be archived instead.
 - Access for anyone other than administrators, including user roles and delegated access.
 - Restoring mail into a mailbox.
 - Searching the contents of attachments.

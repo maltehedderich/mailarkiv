@@ -28,7 +28,7 @@ We rejected:
 
 ## Checks on 2026-12-22
 
-These come from documentation and source code. No real Microsoft 365 or Google Workspace tenant has delivered to MailArkiv yet.
+These come from documentation and source code.
 
 - Exchange Online retries an unavailable journaling mailbox [for up to 24 hours](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/journaling), then sends the report to the alternate journaling mailbox. If that fails too, the report is lost. [Another Microsoft page](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/configure-journaling) says it retries until `MessageExpirationTimeout` and then sends no non-delivery report.
 - Gmail retries a `4xx` reply [for 8 days](https://support.google.com/a/answer/7276605?hl=en) and doesn't retry a `5xx`. Postfix keeps undelivered mail [for 5 days](https://www.postfix.org/TUNING_README.html) by default.

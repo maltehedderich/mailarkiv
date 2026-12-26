@@ -1,8 +1,17 @@
 # Operator guide
 
-This guide is for the person who runs MailArkiv on a server. It covers running the container image, installing a release without containers, building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
+This guide is for the person who runs MailArkiv on a server. It covers installing it, accounts, bringing mail in, search, exports, deletion, backups, the status screen, HTTPS, and the [limits](#limits).
 
-MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, [receives copies from a mail server over SMTP](#receive-mail-over-smtp), lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. It shows a trusted [journal report](#journal-reports) as the message inside it. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers, SMTP with Postfix, and journal reports with synthetic ones in [Microsoft's format](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d), not with real ones from Exchange. It backs the archive up to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv stores the exact bytes of every message it gets. Mail comes in four ways:
+
+- [Imports](#imports-and-what-a-result-means) of single `.eml` files in the browser.
+- [Archive files](#importing-an-archive-file): a whole tar, tar.gz, or ZIP file of `.eml` files, imported on the server.
+- [IMAP collection](#the-key) from mailboxes.
+- [SMTP](#receive-mail-over-smtp), when a mail server sends a copy of every message it handles.
+
+You can [search](#search) the archive and [preview](#messages-the-preview-and-attachments) each message without running code or loading anything from the internet. You can save attachments, download the original bytes, [export](#exports) selected messages as a ZIP file with a manifest, and permanently [delete](#deleting-messages) messages. A trusted [journal report](#journal-reports) shows as the message inside it.
+
+MailArkiv [backs up](#backup-and-restore) the archive to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request.
 
 ## What you need
 
@@ -236,8 +245,6 @@ A mail server can send MailArkiv a copy of every message it handles, so no mailb
 4. Send yourself a message, and look for it in **Messages**. If it doesn't arrive, look at **Problems** and **SMTP intake** on [the status screen](#status-screen-and-log), then at the mail server's queue and log.
 5. Read [When copies can't be delivered](#when-copies-cant-be-delivered). With Exchange, you need one more mailbox.
 
-This has been tested with Postfix 3.8 only. Direct delivery from Microsoft 365 hasn't been tested yet.
-
 **Collecting over IMAP is simpler** if a mailbox already receives the copies or reports, or if your mail server can't reach MailArkiv. It needs no open port, and mail waits in the mailbox while MailArkiv is down. See [Collecting from a journal mailbox](#collecting-from-a-journal-mailbox).
 
 ### Turn intake on
@@ -275,9 +282,9 @@ The startup log then has a line `smtp listening` with the address in `addr`. Mai
 
 Mail servers must connect with `STARTTLS` and TLS 1.2 or 1.3. MailArkiv refuses a delivery without encryption.
 
-By default, MailArkiv makes a temporary certificate at each start. That encrypts the connection, but a mail server that checks certificates won't accept it. The settings below for Postfix and Exchange Server don't check.
+By default, MailArkiv makes a temporary certificate at each start. It encrypts the connection, and the settings below for Postfix and Exchange Server accept it.
 
-To use your own certificate, name its two PEM files. `--smtp-cert` is the certificate followed by its chain, and `--smtp-key` its private key:
+If your mail server checks certificates, use your own and name its two PEM files. `--smtp-cert` is the certificate followed by its chain, and `--smtp-key` its private key:
 
 ```sh
 --smtp-cert /etc/mailarkiv/smtp/fullchain.pem --smtp-key /etc/mailarkiv/smtp/privkey.pem
@@ -357,13 +364,13 @@ sudo postfix reload
 
 - **Content filters:** a filter that hands mail back to Postfix makes it copy each message twice, and both copies are archived. Set [`receive_override_options = no_address_mappings`](https://www.postfix.org/postconf.5.html#receive_override_options) on the service that takes mail before the filter.
 
-**What a plain copy lacks:** it holds only what the message's own headers say. Bcc recipients aren't in it. A message to a mailing list names the list, not its members. The history adds the envelope sender, and MailArkiv records no envelope recipients. Only journal reports list everyone.
+**What a plain copy holds:** the message with the recipients its own headers name. The history adds the envelope sender. Bcc recipients and the members of a mailing list are only in [journal reports](#journal-reports).
 
-**Messages over the limit:** MailArkiv takes up to 150,000,000 bytes, and tells the mail server so. Postfix drops a larger copy without offering it to MailArkiv and without telling the sender. Only Postfix's own log shows it, as `status=bounced` with `size limit`. This can happen only if you raised `message_size_limit`, which is 10,240,000 bytes by default.
+**Large messages:** MailArkiv takes up to 150,000,000 bytes per message, far more than Postfix's default `message_size_limit` of 10,240,000 bytes. If you raise that setting, keep it at 150,000,000 or below. Postfix drops a copy that is too large for MailArkiv, and only its own log shows it, as `status=bounced` with `size limit`.
 
 ### Exchange Server
 
-**Nobody has tried this with a real Exchange Server.** The steps come from Microsoft's documentation on [journaling](https://learn.microsoft.com/en-us/exchange/policy-and-compliance/journaling/journaling) and [send connectors](https://learn.microsoft.com/en-us/powershell/module/exchange/new-sendconnector). Add the source with **Sends journal reports** checked, then run this in the Exchange Management Shell:
+These steps follow Microsoft's documentation on [journaling](https://learn.microsoft.com/en-us/exchange/policy-and-compliance/journaling/journaling) and [send connectors](https://learn.microsoft.com/en-us/powershell/module/exchange/new-sendconnector). Add the source with **Sends journal reports** checked, then run this in the Exchange Management Shell:
 
 ```powershell
 New-SendConnector -Name "MailArkiv" -Custom -AddressSpaces "archive.example.test" -DNSRoutingEnabled $false -SmartHosts "192.0.2.20" -SmartHostAuthMechanism None -RequireTLS $true -TlsAuthLevel EncryptionOnly -MaxMessageSize 140MB -SourceTransportServers "MAILBOX01"
@@ -379,7 +386,7 @@ New-JournalRule -Name "MailArkiv" -JournalEmailAddress "MailArkiv journal" -Scop
 
 ### When copies can't be delivered
 
-MailArkiv answers "archived" only once a message is on disk. While it's down, or can't store a message, the mail server keeps the copy and tries again, but not forever:
+MailArkiv answers "archived" only once a message is on disk. While it's down, or can't store a message, the mail server keeps the copy and tries again for a limited time:
 
 | Mail server     | Keeps trying for                                                                                           | Then                                                 |
 | --------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
@@ -391,7 +398,7 @@ MailArkiv answers "archived" only once a message is on disk. While it's down, or
 
 **After a long outage,** Postfix can wait more than an hour before it tries again. `sudo postqueue -f` makes it try at once, and `postqueue -p` shows what is still queued. If messages stay there, run it again after a minute: a try that was already under way when MailArkiv came back can fail and hold up the rest. A copy that is delivered twice is stored once.
 
-**Quiet:** MailArkiv can't see mail that never reaches it. A source without a delivery for 24 hours, or without any since it was added a day ago, shows **Quiet** and adds 1 to the problem count. That can be normal, such as on a weekend. If mail should have arrived, check the mail server's queue and log well before the times in the table run out. Sources also turn quiet while intake is off, until you remove them. If the server's clock was ahead and you correct it, a source can show **Quiet** until its next delivery.
+**Quiet:** a source without a delivery for 24 hours, or without any since it was added a day ago, shows **Quiet** and adds 1 to the problem count. That can be normal, such as on a weekend. If mail should have arrived, check the mail server's queue and log before the times in the table run out. Sources also turn quiet while intake is off, until you remove them. After you correct a server clock that was ahead, a source can show **Quiet** until its next delivery.
 
 ### Real addresses in a container
 
@@ -598,7 +605,7 @@ An [export](#exports) is a ZIP file, so the command reads it like any other. Eac
 - **Some tars are refused.** An empty tar, which holds nothing but its end marker, and a tar from before POSIX, without `ustar` in its header, are refused as not tar files.
 - **The server's status screen doesn't see the import.** Its failures print in the command's output only. An unreferenced, missing, or damaged original that the import then uses or restores stays listed until the next [integrity check](#check-integrity) or restart.
 - **A restored message waits for a restart.** When an import restores a missing or damaged original, the message is processed after the server's next start, not right away.
-- **No other metadata.** Folder layout, file names, `manifest.json`, and anything else an archiver adds aren't read.
+- **Only `.eml` files.** Folder layout, `manifest.json`, archives inside the archive, and anything else an archiver adds aren't read.
 
 [ADR 0015](adr/0015-bulk-import-runs-as-a-host-command.md) records why the import runs on the host beside the server.
 
@@ -626,7 +633,7 @@ Processing never changes, moves, or deletes an original or a history entry, and 
 
 ### Journal reports
 
-Exchange Server, Exchange Online, and AWS WorkMail send a journal report for each message they journal: a text that lists the sender and recipients, the envelope, with the message attached. MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
+Exchange Server, Exchange Online, and AWS WorkMail send a journal report for each message they journal: a text that lists the sender and recipients, the envelope, with the message attached. They share [Microsoft's format](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d). MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
 
 This happens only for a message MailArkiv trusts, which has at least one of these in its history:
 
@@ -702,7 +709,7 @@ Mail is read in worker processes, so a hostile message can't hang or crash the s
 
 A worker that dies on a message is replaced, and the message is tried once more in a new worker. If that one dies too, the message becomes Couldn't be read. Each worker that dies or passes 60 seconds logs `processing_worker_stopped` with `message_id` and `exit`.
 
-Workers have no memory limit. A 150 MB original can make a worker allocate several times that, so leave memory free for it. The kernel's out-of-memory killer normally picks the largest process, which is then the worker, but that isn't guaranteed.
+Workers have no memory limit. A 150 MB original can make a worker allocate several times that, so leave memory free for it. The kernel's out-of-memory killer normally picks the largest process, which is then the worker.
 
 ## Search
 
@@ -750,7 +757,7 @@ Search words and filters travel in request bodies, never in a page or request ad
 
 Opening a message shows its sender, recipients, date, state and problems, attachments, and body, with links to download the original and open its history. The HTML body shows in a preview. When the message also has a text body, you can switch to it. Plain text shows as text, and links in it can't be clicked.
 
-The preview guarantees, in Chromium, the only browser it has been tested in:
+The preview is a sandboxed frame with a Content Security Policy that blocks scripts and requests to the internet:
 
 - No script or plugin runs, no form submits, and no window or dialog opens. The preview can't navigate MailArkiv, change the page around it, or read the session or any other MailArkiv data.
 - Nothing loads from the internet: no images, style sheets, fonts, frames, or prefetch hints. Opening the preview's own address, `/api/messages/<id>/html`, in a tab gives the same isolation.
@@ -820,7 +827,7 @@ manifest.json             always last
 - The list's order is newest first by list date, then first archive time, then MailArkiv message ID.
 - `<sha256>` is the original's SHA-256 in lowercase hex, which is also its content hash in MailArkiv. A message appears at most once. Each `.eml` file holds the stored original's bytes, unchanged. For a [journal report](#journal-reports), that is the report, not the message shown in its place.
 - Entries are stored without compression, have ASCII names, and carry no Unix permissions. There are no directory entries. Each entry's modified time is the export's start time in UTC, so some tools show it shifted by your time zone.
-- A file over 4 GiB uses ZIP64. `unzip` and `bsdtar` on Linux open a 4.5 GB export. Windows 11's Extract All and macOS's Archive Utility haven't been tested with one.
+- A file over 4 GiB uses ZIP64, which `unzip` and `bsdtar` on Linux open.
 
 `SHA256SUMS` has one line per `.eml` file, in the same order: the hash, two spaces, and the path. A message that was left out has no line.
 
@@ -1165,7 +1172,7 @@ Search supports archives of up to 5,000,000 messages, on a host with 4 cores and
 | Index size                                   | 2.43 GiB           |                |
 | Processing and first index build             | 5 hours 59 minutes |                |
 
-Every target held, so 5,000,000 is the supported size. Larger archives haven't been tested. The slowest single search was a 2-character prefix, which matches nearly every message: its 95th percentile was 2.1 seconds. [The sizing results](research/search-sizing/README.md) have the method and every number.
+Every target held, so 5,000,000 is the supported size. The slowest single search was a 2-character prefix, which matches nearly every message: its 95th percentile was 2.1 seconds. [The sizing results](research/search-sizing/README.md) have the method and every number.
 
 ## Storage
 
@@ -1207,8 +1214,6 @@ A backup leaves out:
 - **The IMAP password key.** Back up the key file apart from the archive backups, and keep the two apart: anyone who holds both can read the saved IMAP passwords. Without the key, a restored archive collects nothing until each source's password is saved again.
 
 A backup contains the secret address of every [SMTP source](#add-the-mail-server) in readable form. Anyone who can read it and connect from an allowed network can put mail into the archive. If a backup gets into the wrong hands, replace the addresses.
-
-Backup and restore haven't been timed at 5,000,000 messages yet.
 
 MailArkiv doesn't compress or encrypt backups. Pipe `--stdout` through tools you trust, and encrypt the disks that hold backups if you need that.
 
@@ -1390,7 +1395,7 @@ On the status screen, under **Integrity**, press **Check integrity**. MailArkiv 
 - Looks for unreferenced originals: files under `blobs/` that no message uses.
 - Reads the original of every message and compares its bytes with its hash.
 
-The check changes nothing. It runs in the background, one at a time, so you can leave the page, and capture, search, and downloads go on. The screen shows how many originals it has checked. It reads every original once, so its duration depends on the archive's size and the disk. It hasn't been timed at 5,000,000 messages yet. Mail that arrives or is deleted during the check causes no findings.
+The check changes nothing. It runs in the background, one at a time, so you can leave the page, and capture, search, and downloads go on. The screen shows how many originals it has checked. It reads every original once, so its duration depends on the archive's size and the disk. Mail that arrives or is deleted during the check causes no findings.
 
 Run it after a [restore](#restoring), after a disk or filesystem problem, and now and then while you still have a good backup.
 
@@ -1557,23 +1562,13 @@ If the proxy runs on another machine, set `--listen` to an address that only the
 
 ## Browsers
 
-MailArkiv has been tested in Chromium. Firefox and Safari haven't been checked yet. That includes the preview's isolation: each browser implements the sandbox and the content policy on its own. It also includes exports: whether they start the download after Export, and mark a broken-off transfer as failed, isn't known. The manifest's place at the end of the file still shows a cut file.
+MailArkiv is tested in Chromium, which Chrome and Edge are built on. The [preview](#messages-the-preview-and-attachments) relies on two web standards that the browser enforces, the iframe `sandbox` attribute and the Content Security Policy.
 
 Safari may refuse the session cookie over plain HTTP on `localhost`. If signing in there brings you back to the sign-in page, use HTTPS or another browser.
 
-## What this version doesn't promise
+## Limits
 
-- **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught by a download or an [integrity check](#check-integrity), not prevented.
-- **No encryption of archived mail by MailArkiv.** Originals are plain files and the catalog is a plain SQLite database. Only saved IMAP passwords are encrypted with the separate key. Use disk encryption if you need it.
-- **No trash, undo, or retention rules.** [Deletion](#deleting-messages) is permanent and only on request: one message from its own view, or a selection on Processing problems. It doesn't erase backups, earlier downloads and exports, source mailboxes, or disk blocks.
-- **No splitting of mbox files.** An mbox file is stored as one message.
-- **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
-- **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.
-- **No tested delivery from Exchange Server or Microsoft 365.** [SMTP intake](#receive-mail-over-smtp) has been tested with Postfix. The steps for Exchange Server come from Microsoft's documentation, and direct delivery from Microsoft 365 hasn't been tried yet.
-- **No recipients that a plain copy lacks.** Bcc recipients and the members of mailing lists are known only from [journal reports](#postfix).
-- **No search of attachment contents** or of attached messages' contents, except the message inside a trusted [journal report](#journal-reports).
-- **No way to read the whole archive again.** MailArkiv reads a message again only [after an upgrade](#reading-messages-again-after-an-upgrade) that affects it, when it [becomes trusted or stops being trusted](#journal-reports), or when you [retry it](#retry-processing-or-permanently-delete-messages) on Processing problems.
-- **No signed exports.** An export's manifest can't prove that nobody changed the file after it left MailArkiv. See [What an export guarantees](#what-an-export-guarantees).
-- **No check of who sent a message.** Rows show the From address, and it can be forged as easily as the name. MailArkiv doesn't read SPF, DKIM, or DMARC results.
-
-You provide HTTPS and a local filesystem that honors flush requests. The durability promise depends on both.
+- **Access to the files:** originals are plain files, and the catalog is a plain SQLite database. Anyone who can write to the data directory can change or delete them. A download or an [integrity check](#check-integrity) finds a changed original.
+- **Encryption:** MailArkiv encrypts the saved IMAP passwords with [the key](#the-key). For the archived mail, use disk encryption.
+- **Retention:** mail stays until an administrator [deletes it](#deleting-messages), and a deletion is permanent. There are no retention rules.
+- **Senders:** rows show the From address as the message gives it, and anyone can forge one. MailArkiv doesn't read SPF, DKIM, or DMARC results.

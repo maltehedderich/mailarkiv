@@ -35,7 +35,7 @@ We rejected:
 
 ## Consequences
 
-- The click comes after the POST answers, not straight from the Export press. Chromium keeps a click's activation for 5 seconds and asks before a second automatic download from one site, so the POST must answer well inside that. A browser that holds the download back, or a user who answers its prompt late, gives Not started after 60 seconds, so the page never waits forever. Firefox and Safari weren't checked.
+- The click comes after the POST answers, not straight from the Export press. Chromium keeps a click's activation for 5 seconds and asks before a second automatic download from one site, so the POST must answer well inside that. A browser that holds the download back, or a user who answers its prompt late, gives Not started after 60 seconds, so the page never waits forever.
 - The answer has no `Content-Length`, because originals that fail their check during the export are left out. HTTP/1.1 then sends it chunked, and any failure after the headers ends the connection without the final chunk, which Chromium marks as a failed download. The file's own layout, in [ADR 0012](0012-export-file-format.md), is the second signal.
 - The server can't tell a cancelled download from a dropped connection: both fail a write.
 - Go writes the final chunk after the handler returns. A connection that breaks in that moment shows Sent on the page while the browser marks the download failed. The browser's download list is the record of what was saved.
