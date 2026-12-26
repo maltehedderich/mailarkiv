@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { EMAIL, importFile, PASSWORD, signIn } from "./support/app";
 import {
@@ -216,4 +216,111 @@ test("a form left open while passwords were turned off says so and goes away", a
   await expect(providerLink(page)).toBeFocused();
   await signInThroughProvider(page, server);
   await expect(page).toHaveURL(`${server.origin}/status`);
+});
+
+const NOBODY =
+  "Nobody can sign in right now. The person who runs this server can change that.";
+
+/** Opens Status with the session a browser already has. */
+async function expectSignedIn(page: Page) {
+  await page.goto(`${server.origin}/status`);
+  await expect(page).toHaveURL(`${server.origin}/status`);
+  await expect(
+    page.getByRole("heading", { name: "Status", level: 1 }),
+  ).toBeVisible();
+}
+
+test("a provider that can't be reached says so once, and works when it's back", async ({
+  browser,
+  page,
+}) => {
+  const signedIn = await browser.newPage();
+  await signIn(signedIn, server);
+  await setOffer(server, { automatic: true, unreachable: true });
+  const trips = countTrips(page);
+
+  await page.goto(`${server.origin}/status`);
+  await expect(
+    page.getByText(`MailArkiv couldn't reach ${PROVIDER_NAME}.`),
+  ).toBeVisible();
+  await expect(providerLink(page)).toBeVisible();
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  // Long enough for another trip to have started.
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveURL(
+    `${server.origin}/sign-in?show=unreachable&next=%2Fstatus`,
+  );
+  expect(trips()).toBe(1);
+  await expectAccessible(page, "sign-in with a provider out of reach");
+  await expectSignedIn(signedIn);
+  await signedIn.close();
+
+  await setOffer(server, { automatic: true });
+  await signInThroughProvider(page, server);
+  await expect(page).toHaveURL(`${server.origin}/status`);
+});
+
+test("without passwords and a provider, the page says that nobody can sign in", async ({
+  browser,
+  page,
+}) => {
+  await server.restart({ passwords: false });
+  const signedIn = await browser.newPage();
+  await signedIn.goto(server.origin);
+  await signInThroughProvider(signedIn, server);
+  await expect(
+    signedIn.getByRole("heading", { name: "Messages" }),
+  ).toBeVisible();
+
+  // A page opened before the provider went away still has its button.
+  await page.goto(`${server.origin}/status`);
+  await expect(providerLink(page)).toBeVisible();
+  await setOffer(server, { offered: false, automatic: true });
+  await providerLink(page).click();
+  await expect(page.getByText(NOBODY)).toBeVisible();
+  await expect(page).toHaveURL(`${server.origin}/sign-in`);
+  const trips = countTrips(page);
+
+  await page.goto(`${server.origin}/status`);
+  await expect(page.getByText(NOBODY)).toBeVisible();
+  await expect(page.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByRole("button")).toHaveCount(0);
+  // Whoever opens the page can do nothing about the license.
+  await expect(page.getByRole("main")).not.toContainText(/license/i);
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveURL(`${server.origin}/sign-in?next=%2Fstatus`);
+  expect(trips()).toBe(0);
+  await expectAccessible(page, "sign-in while nobody can");
+
+  await expectSignedIn(signedIn);
+  // Only this tab knows that it had a session.
+  await signedIn.context().clearCookies();
+  await signedIn.reload();
+  await expect(signedIn.getByText(NOBODY)).toBeVisible();
+  await expect(
+    signedIn.getByText("Your session ended.", { exact: true }),
+  ).toBeVisible();
+  await signedIn.close();
+});
+
+test("with passwords on, a provider that goes away leaves only the form", async ({
+  browser,
+  page,
+}) => {
+  const signedIn = await browser.newPage();
+  await signedIn.goto(server.origin);
+  await signInThroughProvider(signedIn, server);
+  await expect(
+    signedIn.getByRole("heading", { name: "Messages" }),
+  ).toBeVisible();
+  await setOffer(server, { offered: false, automatic: true });
+  await expectSignedIn(signedIn);
+  await signedIn.close();
+
+  await page.goto(server.origin);
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await expect(page.getByRole("link")).toHaveCount(0);
+  await expect(page.getByText(NOBODY)).toHaveCount(0);
+  await signIn(page, server);
 });

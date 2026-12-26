@@ -20,6 +20,8 @@ export interface Offer {
   offered: boolean;
   name: string;
   automatic: boolean;
+  /** True for a provider that is on offer and doesn't answer. */
+  unreachable: boolean;
 }
 
 /** Changes what a running server offers, from its next answer on. */
@@ -33,6 +35,7 @@ export async function setOffer(
       offered: true,
       name: PROVIDER_NAME,
       automatic: false,
+      unreachable: false,
       ...offer,
     } satisfies Offer),
   });

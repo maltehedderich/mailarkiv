@@ -50,6 +50,8 @@ type offer struct {
 	Offered   bool   `json:"offered"`
 	Name      string `json:"name"`
 	Automatic bool   `json:"automatic"`
+	// Unreachable is true for a provider that is on offer and doesn't answer.
+	Unreachable bool `json:"unreachable"`
 }
 
 type provider struct {
@@ -119,10 +121,21 @@ func (p *provider) replaceOffer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// start sends the browser to the provider's page.
+// start sends the browser to the provider's page, or back to the sign-in page if
+// that can't work.
 func (p *provider) start(w http.ResponseWriter, r *http.Request) {
-	query := url.Values{"next": {r.URL.Query().Get("next")}}
-	http.Redirect(w, r, p.origin+"/authorize?"+query.Encode(), http.StatusSeeOther)
+	p.mu.Lock()
+	current := p.offer
+	p.mu.Unlock()
+	next := r.URL.Query().Get("next")
+	address := p.origin + "/authorize?" + url.Values{"next": {next}}.Encode()
+	switch {
+	case !current.Offered:
+		address = "/sign-in"
+	case current.Unreachable:
+		address = web.SignInPage(web.OutcomeUnreachable, next)
+	}
+	http.Redirect(w, r, address, http.StatusSeeOther)
 }
 
 // page lets a test choose who comes back, and how the trip ends. A real
