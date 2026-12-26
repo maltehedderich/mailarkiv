@@ -32,9 +32,13 @@ function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 }
 
-/** Reads the menu from index.md, where each `##` is a group of page links. */
+/**
+ * Reads the menu from index.md, where each `##` is a group of page links.
+ * Every page must be in it once. Kit reports an entry whose page doesn't exist.
+ */
 export function readMenu(): MenuGroup[] {
   const groups: MenuGroup[] = [];
+  const listed = new Set<string>();
   for (const line of index.split("\n")) {
     if (line.startsWith("## ")) {
       groups.push({ title: line.slice(3), entries: [] });
@@ -49,7 +53,19 @@ export function readMenu(): MenuGroup[] {
         `docs/operator/index.md: a menu entry must read "- [Title](page.md): text", not "${line}"`,
       );
     }
-    group.entries.push({ title: entry[1], href: address(entry[2]) });
+    const [, title, page] = entry;
+    if (listed.has(page)) {
+      throw new Error(`docs/operator/index.md lists ${page}.md twice`);
+    }
+    listed.add(page);
+    group.entries.push({ title, href: address(page) });
+  }
+  for (const page of sources.keys()) {
+    if (page !== "index" && !listed.has(page)) {
+      throw new Error(
+        `docs/operator/${page}.md isn't listed under a "## " heading in docs/operator/index.md`,
+      );
+    }
   }
   return groups;
 }
@@ -60,6 +76,10 @@ export function readPage(name: string): Page | undefined {
   if (source === undefined) return undefined;
 
   const file = `docs/operator/${name}.md`;
+  if (/^---\r?\n/.test(source)) {
+    throw new Error(`${file} starts with front matter, which GitHub shows`);
+  }
+
   const slugger = new GithubSlugger();
   let title: string | undefined;
   const marked = new Marked({
@@ -76,6 +96,11 @@ export function readPage(name: string): Page | undefined {
   // authors to every error thrown inside it.
   const tokens = marked.lexer(source);
   marked.walkTokens(tokens, (token) => {
+    if (token.type === "html") {
+      throw new Error(
+        `${file} contains raw HTML: ${token.raw.trim()}\nWrite plain Markdown, and put text such as <name> in backticks.`,
+      );
+    }
     if (token.type === "link") token.href = resolveLink(token.href, file);
   });
   const html = marked.parser(tokens);
