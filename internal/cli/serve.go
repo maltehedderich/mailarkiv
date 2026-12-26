@@ -290,6 +290,9 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 			return startupFailed(logger, causeSignIn, err)
 		}
 	}
+	if added.Background != nil {
+		tasks = append(tasks, added.Background)
+	}
 	if options.smtpListen != "" {
 		listener, err := net.Listen("tcp", options.smtpListen)
 		if err != nil {
@@ -316,6 +319,7 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Processing: processing.NewViewer(originals, interactive, logger),
 		Export:     exports,
 		Provider:   added.Provider,
+		License:    added.License,
 	}), collector, tasks, exports.Stop)
 }
 

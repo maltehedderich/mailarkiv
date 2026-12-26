@@ -106,6 +106,8 @@ type harnessOptions struct {
 	// provider, if set, signs people in as a program built outside this
 	// repository would.
 	provider *ProviderSignIn
+	// license, if set, is what such a program says about its license.
+	license func() LicenseStatus
 }
 
 func newHarness(t *testing.T, table []route) *harness {
@@ -308,6 +310,7 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 		Intake:   h.intake,
 		Export:   h.exports,
 		Provider: options.provider,
+		License:  options.license,
 	}
 }
 

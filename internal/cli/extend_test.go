@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/web"
@@ -36,25 +38,43 @@ func extendForTest(logger *slog.Logger, accounts *identity.Identity) (Additions,
 		}
 		web.SetSessionCookie(w, token)
 	}
-	return Additions{Provider: &web.ProviderSignIn{
-		Passwords: true,
-		Offer:     func() (web.ProviderOffer, bool) { return web.ProviderOffer{}, false },
-		Routes:    []web.PublicRoute{{Path: "/api/test-sign-in", Handler: http.HandlerFunc(signIn)}},
-	}}, nil
+	return Additions{
+		Provider: &web.ProviderSignIn{
+			Passwords: true,
+			Offer:     func() (web.ProviderOffer, bool) { return web.ProviderOffer{}, false },
+			Routes:    []web.PublicRoute{{Path: "/api/test-sign-in", Handler: http.HandlerFunc(signIn)}},
+		},
+		License: func() web.LicenseStatus {
+			return web.LicenseStatus{State: web.LicenseValid, Expires: "2027-12-31"}
+		},
+		Background: func(ctx context.Context) {
+			logger.Info("background started")
+			<-ctx.Done()
+			// Long enough for a server that doesn't wait to be gone by then.
+			time.Sleep(100 * time.Millisecond)
+			logger.Info("background ended")
+		},
+	}, nil
 }
 
-// An extension's route signs someone in without a password, and the session it
-// starts opens the archive.
-func TestExtensionSignsIn(t *testing.T) {
-	dataDir := t.TempDir()
-	createAdmin(t, dataDir)
+// startExtendedServer runs the server with extendForTest.
+func startExtendedServer(t *testing.T, dataDir string) *serverProcess {
+	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(executable, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
 	cmd.Env = append(os.Environ(), extendedEnv+"=1")
-	server := startProcess(t, cmd)
+	return startProcess(t, cmd)
+}
+
+// An extension's route signs someone in without a password, and the session it
+// starts opens the archive and shows the extension's license.
+func TestExtensionSignsIn(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	server := startExtendedServer(t, dataDir)
 	server.waitForLogLine("extended")
 
 	response, body := server.get("/api/test-sign-in")
@@ -68,6 +88,29 @@ func TestExtensionSignsIn(t *testing.T) {
 	}
 	if response, _ := server.get("/api/messages"); response.StatusCode != http.StatusUnauthorized {
 		t.Errorf("GET /api/messages without a session = %d, want 401", response.StatusCode)
+	}
+
+	response, body = server.request(http.MethodGet, "/api/status", "", token)
+	var status struct{ License map[string]any }
+	if err := json.Unmarshal([]byte(body), &status); err != nil {
+		t.Fatalf("GET /api/status = %d %s: %v", response.StatusCode, body, err)
+	}
+	if want := map[string]any{"state": "valid", "expires": "2027-12-31"}; !maps.Equal(status.License, want) {
+		t.Errorf("license = %v, want %v", status.License, want)
+	}
+}
+
+// The background task runs as long as the server, which waits for it to end.
+// Otherwise its last line could be lost.
+func TestExtensionRunsInTheBackground(t *testing.T) {
+	server := startExtendedServer(t, t.TempDir())
+	server.waitForLogLine("background started")
+	if lines := server.logLines("background ended"); len(lines) != 0 {
+		t.Fatalf("the task ended while the server runs: %v", lines)
+	}
+	stopServer(t, server)
+	if lines := server.logLines("background ended"); len(lines) != 1 {
+		t.Errorf("the server ended before the task did:\n%s", server.stderr())
 	}
 }
 

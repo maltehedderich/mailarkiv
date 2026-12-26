@@ -123,6 +123,10 @@ type Deps struct {
 	// Provider is how a program built outside this repository signs people in.
 	// Nil in the public program, where passwords are the only way.
 	Provider *ProviderSignIn
+	// License is asked at each status read and for the problem count of each
+	// signed-in page, so it answers from memory. Nil in the public program,
+	// which needs no license.
+	License func() LicenseStatus
 	// selectLimit, if set, replaces the export's limit as the most messages
 	// Select all takes. Only tests set it.
 	selectLimit int
@@ -140,6 +144,7 @@ type server struct {
 	processing *processing.Viewer
 	exports    *export.Module
 	provider   *ProviderSignIn
+	license    func() LicenseStatus
 	// selectLimit is the most messages Select all takes, so a selection
 	// never holds more than one export can.
 	selectLimit int
@@ -200,6 +205,7 @@ func newServer(deps Deps) *server {
 		processing:  deps.Processing,
 		exports:     deps.Export,
 		provider:    deps.Provider,
+		license:     deps.License,
 		selectLimit: cmp.Or(deps.selectLimit, export.MaxMessages),
 	}
 }
