@@ -13,9 +13,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # No check reads the Markdown in docs/, specs/, or the top folder, so a pull
+  # request that changes nothing else skips them. The rest of docs/ counts as
+  # code, because a frontend test reads docs/brand/. A push to main always runs
+  # everything: it cancels the run before it, whose code would stay unchecked.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.files.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A pull request's merge commit and its first parent, the base branch.
+          fetch-depth: 2
+          persist-credentials: false
+      # --no-renames lists both paths of a moved file, so code that moves into
+      # docs/ still counts as code.
+      - name: Look for changes outside the documentation
+        id: files
+        run: |
+          docs_only=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            other=$(git diff --name-only --no-renames HEAD^1 HEAD -- . \
+              ':(exclude,glob)docs/**/*.md' ':(exclude,glob)specs/**/*.md' ':(exclude,glob)*.md')
+            if [ -z "$other" ]; then docs_only=true; fi
+          fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
   # Each part runs on its own runner. On one 4-core runner the suites slowed
   # each other down until timing-bound tests failed.
   part:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     name: ${{ matrix.part }} (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -103,6 +133,8 @@ jobs:
   # from Postfix, so main stays releasable. The version is a placeholder the
   # smoke test must find.
   image:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     name: image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -142,12 +174,17 @@ jobs:
 
   # The main branch ruleset requires a check named check.
   check:
-    needs: [part, image]
+    needs: [changes, part, image]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every part and both images to pass
+      - name: Require every part and both images to pass, or to be skipped for documentation
         env:
+          CHANGES: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           PART: ${{ needs.part.result }}
           IMAGE: ${{ needs.image.result }}
-        run: test "$PART" = success && test "$IMAGE" = success
+        run: |
+          expected=success
+          if [ "$DOCS_ONLY" = true ]; then expected=skipped; fi
+          test "$CHANGES" = success && test "$PART" = "$expected" && test "$IMAGE" = "$expected"

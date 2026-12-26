@@ -12,7 +12,7 @@ mise run e2e:setup
 mise run hooks:setup
 ```
 
-Run `mise run check` to execute every check CI gates on, except the container image. `mise tasks` lists all tasks, and [AGENTS.md](../AGENTS.md) says which checks a change needs.
+Run `mise run check` to execute every check CI gates on, except the container image. CI skips them all for a pull request that changes only Markdown in `docs/`, `specs/`, or the top folder. `mise tasks` lists all tasks, and [AGENTS.md](../AGENTS.md) says which checks a change needs.
 
 MailArkiv runs on Linux and is developed on macOS. Tests that need Linux run only there, so on a Mac they count as not run until CI passes ([ADR 0010](adr/0010-platforms.md)).
 
