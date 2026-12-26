@@ -262,6 +262,22 @@ func TestSyncNow(t *testing.T) {
 		}
 	})
 
+	// The source's page stops refreshing once a sync ended, so it would go on
+	// showing an older success.
+	t.Run("an ended sync shows its own success", func(t *testing.T) {
+		for range 50 {
+			m.clock.Advance(time.Second)
+			syncNow(t)
+			source := m.get(t, m.collector, id)
+			for source.State == Syncing {
+				source = m.get(t, m.collector, id)
+			}
+			if !source.LastSuccess.At.Equal(m.clock.Now()) {
+				t.Fatalf("%v with the success of %v, want %v", source.State, source.LastSuccess.At, m.clock.Now())
+			}
+		}
+	})
+
 	t.Run("retrying", func(t *testing.T) {
 		double.SetHook(func(command imaptest.Command) error {
 			if command.Name == "EXAMINE" {

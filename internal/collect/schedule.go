@@ -91,12 +91,12 @@ func (c *Collector) sync(ctx context.Context, r *runner) bool {
 		logger.Warn("password unreadable", "category", PasswordUnreadable.String())
 		return false
 	case err == nil:
-		// The state leaves syncing before the success is recorded, so a
-		// reader never sees the new success beside the syncing state.
-		c.finish(r, 0, ended.Add(successWait))
+		// The success is recorded while the state is still syncing, so a
+		// reader never sees an ended sync beside an older success.
 		if err := c.recordSuccess(record, r.id, archived, ended); err != nil {
 			logger.Error("sync failed", "category", CatalogWriteFailed.String(), "error", err.Error())
 		}
+		c.finish(r, 0, ended.Add(successWait))
 		return true
 	default:
 		var ok bool

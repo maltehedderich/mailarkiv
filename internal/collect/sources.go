@@ -257,6 +257,10 @@ func (c *Collector) Get(ctx context.Context, id int64) (Source, error) {
 
 // load reads the sources that match filter, a condition on imap_source s.
 func (c *Collector) load(ctx context.Context, filter string, args []any) ([]Source, error) {
+	// Held from before the rows are read, so no sync ends between a source's
+	// row and its state.
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	sources := []Source{}
 	rows := map[int64]*stateRow{}
 	err := sqlitedb.InTx(ctx, c.deps.DB.Reader, func(tx *sql.Tx) error {
@@ -320,8 +324,6 @@ ORDER BY s.name, s.id`, args...)
 		return nil, err
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	for i := range sources {
 		source := &sources[i]
 		source.Collected = counts[source.ID]
