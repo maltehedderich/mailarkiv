@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Delivers mail from a real Postfix to the release image, both on one Docker
-# network, with the settings that docs/OPERATIONS.md gives for Postfix. Checks
+# network, with the settings that docs/operator/smtp-postfix.md gives. Checks
 # that a copy arrives byte for byte below the headers Postfix adds. Then stops
 # MailArkiv, lets messages pile up in Postfix's queue, starts it again, and
 # checks that all of them arrive, each once.

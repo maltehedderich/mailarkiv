@@ -8,7 +8,7 @@ This guide says how the interface should feel, which token plays which role, and
 | Shared classes, such as buttons, fields, notices, and drawers | [`src/lib/styles/global.css`](src/lib/styles/global.css) |
 | Shared components and how they behave | [`src/lib/components/`](src/lib/components/) |
 | One screen's layout, measurements, and copy | Its route under [`src/routes/`](src/routes/), with a comment where the reason isn't obvious |
-| What a feature does | [The operator guide](../docs/OPERATIONS.md), or the active spec under `specs/` |
+| What a feature does | [The operator guide](../docs/operator/index.md), or the active spec under `specs/` |
 
 If this guide conflicts with a spec or [the constitution](../.specify/memory/constitution.md), they win.
 

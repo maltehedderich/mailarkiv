@@ -240,7 +240,7 @@ This phase already requires encryption, a correct address, and an allowed networ
 - [X] T072 [P] In `internal/cli/markers_test.go`, add a run with SMTP deliveries, each kind of refusal, a replaced address, a storage failure, and an export. Neither the current nor the replaced address, an envelope address, or message content is in the log or Status, and no source address or network is in the manifest. The answers of `GET /api/sources` don't hold an address either
 - [X] T082 Read `internal/smtpserver/`, `internal/intake/`, and the changed parts of `internal/archive/` and `frontend/src/` once more for unused code, stale comments, and requirement or story numbers in comments
 - [X] T073 Run these tasks from `mise.toml`: `mise run check`, `mise run image:build`, `mise run image:test`, and `mise run postfix:test`, and compare every row of the plan's [risk table](plan.md#risks-and-checks) with the test that covers it. Add any test that is missing
-- [ ] T074 On a Linux host with systemd and Docker, which an agent on macOS can't stand in for, follow only `docs/OPERATIONS.md`, once with the shipped `deploy/mailarkiv.service` and once with the shipped `deploy/compose.yaml`. With Postfix on the same network, the first message shows within 15 minutes. With 1,000 messages in the archive, `kill -9` the server process by its ID on the host, and deliveries work again within 1 minute. In the container, with a certificate set up from the guide, replace its files with new ones by renaming, and see a new connection get the new certificate without a restart. Correct the guide wherever it wasn't enough
+- [ ] T074 On a Linux host with systemd and Docker, which an agent on macOS can't stand in for, follow only the pages in `docs/operator/`, once with the shipped `deploy/mailarkiv.service` and once with the shipped `deploy/compose.yaml`. With Postfix on the same network, the first message shows within 15 minutes. With 1,000 messages in the archive, `kill -9` the server process by its ID on the host, and deliveries work again within 1 minute. In the container, with a certificate set up from the guide, replace its files with new ones by renaming, and see a new connection get the new certificate without a restart. Correct the guide wherever it wasn't enough
 - [X] T075 Run `mise run postfix:test 5000` from `mise.toml` once, and record the time in the pull request. It must stay under 1 hour
 
 **Checkpoint**: Stories 1 to 4 are ready to merge. CI has run the Linux tests and the Postfix test on both platforms.
@@ -257,9 +257,9 @@ This phase needs a person with a Microsoft 365 tenant, a public port 25, and a D
 
 - [X] T076 [US5] Draft the setup in `specs/009-smtp-journal-intake/trial.md`: DNS, port 25, the allowed networks of Exchange Online, the journal rule, the alternate journaling mailbox, and a list of what to record: the envelope, the headers including `X-OriginatorOrg`, the TLS behavior with an RSA and with an ECDSA certificate, the report sizes, and what happens after a temporary refusal
 - [ ] T077 [US5] Run the trial, and write the results to `docs/research/microsoft-365-journal/README.md` without names, addresses, tenant IDs, or message content. Include a message with a Bcc recipient, whose recipient the archive must show, and a day of mail compared with the archive
-- [ ] T078 [US5] In the same trial, keep MailArkiv unreachable for longer than Exchange Online retries, then import the missed reports from the alternate mailbox by following `docs/OPERATIONS.md`. Add what happened to `docs/research/microsoft-365-journal/README.md`
+- [ ] T078 [US5] In the same trial, keep MailArkiv unreachable for longer than Exchange Online retries, then import the missed reports from the alternate mailbox by following `docs/operator/smtp-outages.md`. Add what happened to `docs/research/microsoft-365-journal/README.md`
 - [ ] T079 [US5] Compare the results with the assumptions in `specs/009-smtp-journal-intake/spec.md` and `specs/009-smtp-journal-intake/research.md`. For each one that didn't hold, add a task here with its test before changing code
-- [ ] T080 [US5] Add "Microsoft 365" to "Receive mail over SMTP" in `docs/OPERATIONS.md`, from the draft and the results, with the kind of certificate to use and why the secret address matters when every tenant sends from the same networks
+- [ ] T080 [US5] Add a page about Microsoft 365 to `docs/operator/` and its `index.md`, beside the ones for Postfix and Exchange Server, from the draft and the results, with the kind of certificate to use and why the secret address matters when every tenant sends from the same networks
 - [ ] T081 [P] [US5] Update what `docs/PRODUCT.md`, `README.md`, and `docs/adr/0020-smtp-journal-intake-inside-the-server.md` say about a real tenant
 
 **Checkpoint**: The guide calls direct delivery supported only if T077 and T078 passed.
@@ -270,7 +270,7 @@ This phase needs a person with a Microsoft 365 tenant, a public port 25, and a D
 
 **Purpose**: Leave only what lasts
 
-- [ ] T083 Check that everything lasting from `specs/009-smtp-journal-intake/` is in an ADR, `docs/ARCHITECTURE.md`, or `docs/OPERATIONS.md`, then delete the folder and any link to it
+- [ ] T083 Check that everything lasting from `specs/009-smtp-journal-intake/` is in an ADR, `docs/ARCHITECTURE.md`, or `docs/operator/`, then delete the folder and any link to it
 - [ ] T084 Run `mise run check`, and check the local links in `docs/` and `README.md`
 
 ---
@@ -303,7 +303,7 @@ Each story is tested on its own, but none is independent of story 1. Stories 1 t
 
 ### Files that several tasks share
 
-`internal/testkit/archtest/archtest_test.go` (T004, T005, T009, T010, T020, T022, T025), `internal/cli/serve.go` (T020, T022, T025, T050, T051), `internal/web/web_test.go` (T023, T025), `internal/intake/deliver.go` (T018, T036, T038, T046, T048), `internal/smtpserver/server.go` (T007, T036, T048, T050), and `docs/OPERATIONS.md` (T032, T033, T066, T067, T080). Do these one after another, also when the tasks around them run at once.
+`internal/testkit/archtest/archtest_test.go` (T004, T005, T009, T010, T020, T022, T025), `internal/cli/serve.go` (T020, T022, T025, T050, T051), `internal/web/web_test.go` (T023, T025), `internal/intake/deliver.go` (T018, T036, T038, T046, T048), `internal/smtpserver/server.go` (T007, T036, T048, T050), and `docs/OPERATIONS.md` (T032, T033, T066, T067). Do these one after another, also when the tasks around them run at once.
 
 ---
 

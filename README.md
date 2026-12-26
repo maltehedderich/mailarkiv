@@ -6,11 +6,11 @@ MailArkiv is for individuals, small businesses, and IT teams who want a searchab
 
 > **Status:** MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, receives copies from a mail server over SMTP, searches and previews it, exports selected messages, and backs up and restores the archive. It is tested with Dovecot 2.4.2 for IMAP, Postfix 3.8 for SMTP, Chromium, and an archive of 5,000,000 messages for search.
 
-To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a mailbox**. To have a mail server send a copy of every message, follow [Receive mail over SMTP](docs/OPERATIONS.md#receive-mail-over-smtp).
+To collect from IMAP, start the server with its [password key](docs/operator/key.md), then choose **Sources → Add a mailbox**. To have a mail server send a copy of every message, follow [Receive mail over SMTP](docs/operator/smtp.md).
 
 ## Start here
 
-- To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, [backup and restore](docs/OPERATIONS.md#backup-and-restore), the [integrity check](docs/OPERATIONS.md#check-integrity), and the [limits](docs/OPERATIONS.md#limits).
+- To run MailArkiv, follow the [operator guide](docs/operator/index.md). It covers the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, [backup](docs/operator/backup.md) and [restore](docs/operator/restore.md), the [integrity check](docs/operator/integrity.md), and the [limits](docs/operator/limits.md).
 - To work on it, follow the [development guide](docs/DEVELOPMENT.md). It covers setup, running MailArkiv locally, and a local IMAP source. [AGENTS.md](AGENTS.md) says which checks a change needs.
 - Read the [product scope](docs/PRODUCT.md) for user journeys, first-release requirements, and candidates for later releases.
 - Read the [architecture principles](docs/ARCHITECTURE.md) for the design, storage model, and reliability rules.
@@ -22,17 +22,17 @@ MailArkiv runs as a single application container, `ghcr.io/maltehedderich/mailar
 
 Each [release](https://github.com/maltehedderich/mailarkiv/releases) after `2026.12.2` comes with:
 
-- `compose.yaml`, which [runs that release's image](docs/OPERATIONS.md#run-the-container-image).
-- A Linux archive for amd64 and one for arm64, with the same two programs as the image and a systemd unit, to [run without containers](docs/OPERATIONS.md#install-a-release-without-containers).
+- `compose.yaml`, which [runs that release's image](docs/operator/container.md).
+- A Linux archive for amd64 and one for arm64, with the same two programs as the image and a systemd unit, to [run without containers](docs/operator/linux-service.md#install-a-release-without-containers).
 - `mailarkiv.service`, the systemd unit on its own.
 
-You can also [build from source](docs/OPERATIONS.md#build-from-source).
+You can also [build from source](docs/operator/build-from-source.md).
 
 ## Scope
 
 MailArkiv stores archive copies alongside your existing mail service. Sending email, spam filtering, and everyday mailbox management remain with your mail server and email client.
 
-The first release does not collect Microsoft 365 mailboxes, restore messages into a mailbox, or give access to anyone other than administrators. These may follow if users need them. Mail from Microsoft 365 can be archived from its [journal reports](docs/OPERATIONS.md#journal-reports) instead. Legal holds, guaranteed immutable retention, and regulatory compliance certification are also outside the first release.
+The first release does not collect Microsoft 365 mailboxes, restore messages into a mailbox, or give access to anyone other than administrators. These may follow if users need them. Mail from Microsoft 365 can be archived from its [journal reports](docs/operator/journal-reports.md) instead. Legal holds, guaranteed immutable retention, and regulatory compliance certification are also outside the first release.
 
 ## Contributing
 

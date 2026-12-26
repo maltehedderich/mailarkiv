@@ -31,14 +31,14 @@ A self-hosted, searchable **archive of email**, not another mail server or a rep
 
 Backup and restore of the archive itself are required for the MVP. Restoring mail into a mailbox is a later candidate.
 
-**Target size:** 5 million messages in one installation, or about 4 years of mail for 50 people at 100 messages per working day. The 4 years are our estimate. The sizing test on 2026-11-26 confirmed the 5 million, so it is the [supported size](OPERATIONS.md#supported-size).
+**Target size:** 5 million messages in one installation, or about 4 years of mail for 50 people at 100 messages per working day. The 4 years are our estimate. The sizing test on 2026-11-26 confirmed the 5 million, so it is the [supported size](operator/supported-size.md).
 
 ## Not in the initial release
 
 - Hosting or sending end-user email, spam filtering, or mailbox replacement.
 - Multi-node clustering, horizontal scaling, or shared multi-tenant infrastructure.
 - Enterprise eDiscovery, legal holds, automatic retention, WORM retention guarantees, or regulatory compliance certification.
-- Collecting Microsoft 365 mailboxes, because Exchange Online's IMAP requires OAuth 2.0. Its [journal reports](OPERATIONS.md#journal-reports) can be archived instead.
+- Collecting Microsoft 365 mailboxes, because Exchange Online's IMAP requires OAuth 2.0. Its [journal reports](operator/journal-reports.md) can be archived instead.
 - Access for anyone other than administrators, including user roles and delegated access.
 - Restoring mail into a mailbox.
 - Searching the contents of attachments.

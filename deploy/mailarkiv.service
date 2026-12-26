@@ -1,7 +1,7 @@
 # Install as /etc/systemd/system/mailarkiv.service. The mailarkiv user, the
-# data directory, and the key must exist first: see docs/OPERATIONS.md, "Set up
-# the server". Change settings with `systemctl edit mailarkiv`, so that a new
-# copy of this file doesn't undo them.
+# data directory, and the key must exist first: see "Set up the server" in
+# docs/operator/linux-service.md. Change settings with `systemctl edit
+# mailarkiv`, so that a new copy of this file doesn't undo them.
 
 [Unit]
 Description=MailArkiv email archive

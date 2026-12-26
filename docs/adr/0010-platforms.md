@@ -22,7 +22,7 @@ MailArkiv is deployed on Linux servers, on amd64 and on arm64. It is developed o
 - **On macOS, the search program builds for the Mac.** Go code that needs a Linux feature puts it in a `_linux.go` file, beside a `//go:build !linux` file that does without it. The only such feature so far is `Pdeathsig`. Without it, a worker stuck on a message can outlive the server.
 - **Tests of Linux guarantees run only on Linux.** They sit in `_linux_test.go` files or skip on other systems. On Linux they still fail when a tool they need, such as `strace`, is missing.
 - **Linux-only checks run in CI.** CI's Ubuntu 24.04 amd64 and arm64 runners run the full check suite, including `_linux_test.go` files and container image smoke tests. On macOS, `mise run check` runs everything else; Linux-only tests count as not run until CI passes. The local `dev/linux/` container and `linux:check`/`linux:shell` tasks were removed on 2026-12-19 because the second Dockerfile drifted from the root `Dockerfile` and duplicated CI's runner setup.
-- **Measurements name their architecture.** ADR 0007 doesn't say which one its figures come from. The Slice 3 sizing run and every limit in `docs/OPERATIONS.md` name the architecture they were measured on. A limit holds for arm64 only once it has been measured there.
+- **Measurements name their architecture.** ADR 0007 doesn't say which one its figures come from. The Slice 3 sizing run and every limit in [the operator guide](../operator/index.md) name the architecture they were measured on. A limit holds for arm64 only once it has been measured there.
 
 We rejected:
 

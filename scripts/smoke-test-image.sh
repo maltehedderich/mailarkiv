@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the release image the way docs/OPERATIONS.md tells operators to: an
-# account on a fresh data volume and a read-only mounted secret key file, then
+# Runs the release image the way docs/operator/container.md tells operators to:
+# an account on a fresh data volume and a read-only mounted secret key file, then
 # serve with a read-only root file system and no capabilities. Checks that the
 # server reports the expected version, loads the key file, starts the search
 # program, serves the interface and a sign-in, and stops cleanly on SIGTERM.
@@ -134,7 +134,7 @@ sources=$(curl --silent --fail --header "Cookie: $session_cookie" "http://$addre
 grep -qF '"collection":"available"' <<<"$sources" ||
   fail "GET /api/sources didn't report collection available: $sources"
 
-# A backup beside the running server, the way docs/OPERATIONS.md shows it.
+# A backup beside the running server, the way docs/operator/backup.md shows it.
 backup_file="$key_dir/backup.tar"
 docker exec "$name" /usr/local/bin/mailarkiv backup --data-dir /data --stdout >"$backup_file" ||
   fail "backup --stdout through docker exec failed"

@@ -7,7 +7,7 @@ Nothing here has been tried with a tenant. The steps come from Microsoft's docum
 ## What you need
 
 - **A tenant that you may change,** with at least two mailboxes, the Exchange Administrator role, and permission from the people whose mail is journaled. It must send from its own domain: mail from an `onmicrosoft.com` domain is [limited to 100 external recipients a day](https://learn.microsoft.com/en-us/office365/servicedescriptions/exchange-online-service-description/exchange-online-limits), and we found nothing on whether journal reports count.
-- **A Linux host with a public IPv4 address** that takes connections on port 25, running this branch from [the operator guide](../../docs/OPERATIONS.md#build-from-source) with an empty archive.
+- **A Linux host with a public IPv4 address** that takes connections on port 25, running this branch from [the operator guide](../../docs/operator/build-from-source.md) with an empty archive.
 - **A domain whose DNS you control.** This page uses `archive.example.test`.
 - **A mailbox outside Exchange Online** for reports that can't be delivered.
 - **`jq`, `tshark`, and Python 3** on the host.
@@ -34,13 +34,13 @@ mail.archive.example.test.  A   192.0.2.20
 archive.example.test.       MX  10 mail.archive.example.test.
 ```
 
-- Add an `AAAA` record only if MailArkiv sees real IPv6 addresses. [In a container](../../docs/OPERATIONS.md#real-addresses-in-a-container) it may not.
+- Add an `AAAA` record only if MailArkiv sees real IPv6 addresses. [In a container](../../docs/operator/smtp.md#real-addresses-in-a-container) it may not.
 - Don't add the domain to Microsoft 365. Exchange Online keeps mail for its own domains instead of sending it out.
 - Publish no `TLSA` record and no MTA-STS policy for it. They tell the sender to [check the certificate](https://learn.microsoft.com/en-us/exchange/security-and-compliance/how-dane-secures-email).
 
 ### 2. Port 25
 
-Exchange Online connects to port 25, and its connectors have no setting for another one. [Turn intake on](../../docs/OPERATIONS.md#turn-intake-on) on that port, without certificate files at first.
+Exchange Online connects to port 25, and its connectors have no setting for another one. [Turn intake on](../../docs/operator/smtp.md#turn-intake-on) on that port, without certificate files at first.
 
 For the trial, open port 25 to everyone. MailArkiv turns strangers away before it reads anything, and a firewall that lets in only Microsoft's published networks would hide a report that comes from another one. Afterwards, limit it to the networks of step 3.
 
@@ -165,7 +165,7 @@ sudo certbot certonly --standalone --cert-name mailarkiv-rsa --key-type rsa -d m
 sudo certbot certonly --standalone --cert-name mailarkiv-ecdsa --key-type ecdsa -d mail.archive.example.test
 ```
 
-[The guide](../../docs/OPERATIONS.md#the-certificate) says how to copy the files and set them. MailArkiv picks up the second pair without a restart.
+[The guide](../../docs/operator/smtp-certificate.md) says how to copy the files and set them. MailArkiv picks up the second pair without a restart.
 
 ### C. Temporary refusals
 
@@ -246,7 +246,7 @@ Do this last. Stop MailArkiv for 30 hours, and send ten messages: some in the fi
 
 1. Note when reports arrive in the alternate mailbox, counted from when each message was sent.
 2. Start MailArkiv, and note when the later reports arrive without any help.
-3. Import the reports from the alternate mailbox by following [the guide](../../docs/OPERATIONS.md#when-copies-cant-be-delivered), with several mail programs if you can. The guide says to save the attached report as an `.eml` file. Check that this works, and that **Messages** then shows the message inside.
+3. Import the reports from the alternate mailbox by following [the guide](../../docs/operator/smtp-outages.md), with several mail programs if you can. The guide says to save the attached report as an `.eml` file. Check that this works, and that **Messages** then shows the message inside.
 4. Check that all ten messages are in the archive, that `Get-JournalRule` still shows the rule as enabled, and that **Quiet** showed on Sources and went away.
 
 Save one of the non-delivery messages as well, and list its parts:
