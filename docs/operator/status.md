@@ -1,6 +1,8 @@
 # The status screen
 
-The status screen shows the latest start, what recovery and the latest [integrity check](integrity.md) found, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
+The status screen shows whether MailArkiv works and what went wrong since the server started. Read this page to learn what each section means, and what the number beside **Status** counts.
+
+It shows the latest start, what recovery and the latest [integrity check](integrity.md) found, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
 
 It opens with three counts under **Archive**:
 

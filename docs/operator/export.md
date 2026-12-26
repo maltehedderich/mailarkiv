@@ -1,6 +1,6 @@
 # Exports
 
-An export saves selected messages as one ZIP file, with each original's exact bytes, a checksum file, and a manifest of where each message came from.
+An export saves selected messages as one ZIP file, with each original's exact bytes, a checksum file, and a manifest of where each message came from. Read this page to make an export, to check that a file is complete and unchanged, or to find out why an export stopped.
 
 ## Exporting
 

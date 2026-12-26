@@ -1,6 +1,8 @@
 # HTTPS and the reverse proxy
 
-The session cookie is marked `Secure`, so browsers keep it only over HTTPS or on `localhost`. Over plain HTTP at any other address, the sign-in page says HTTPS is required.
+MailArkiv serves plain HTTP, and browsers stay signed in only over HTTPS or on `localhost`. This page shows how to reach it from other machines, through an SSH tunnel or a reverse proxy such as nginx. You need it unless people use MailArkiv only on the server itself.
+
+The session cookie is marked `Secure`, so browsers keep it only over HTTPS or on `localhost`. Over plain HTTP at any other address, the sign-in page says "This address uses plain HTTP, so the browser won't keep the sign-in."
 
 MailArkiv doesn't serve HTTPS itself. Choose one:
 

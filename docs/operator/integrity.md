@@ -1,5 +1,7 @@
 # Check integrity
 
+**Check integrity** reads every stored original and compares it with its hash, so you learn about lost or changed files while you still have a good backup. Run it after a [restore](restore.md), after a disk or filesystem problem, and now and then. This page also says what to do about a missing, damaged, or unreferenced original.
+
 On the status screen, under **Integrity**, press **Check integrity**. MailArkiv then:
 
 - Checks that the catalog is consistent in itself.
@@ -7,8 +9,6 @@ On the status screen, under **Integrity**, press **Check integrity**. MailArkiv 
 - Reads the original of every message and compares its bytes with its hash.
 
 The check changes nothing. It runs in the background, one at a time, so you can leave the page, and capture, search, and downloads go on. The screen shows how many originals it has checked. It reads every original once, so its duration depends on the archive's size and the disk. Mail that arrives or is deleted during the check causes no findings.
-
-Run it after a [restore](restore.md), after a disk or filesystem problem, and now and then while you still have a good backup.
 
 What it finds joins **Problems** on the status screen:
 

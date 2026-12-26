@@ -1,6 +1,8 @@
 # Journal reports
 
-Exchange Server, Exchange Online, and AWS WorkMail send a journal report for each message they journal: a text that lists the sender and recipients, the envelope, with the message attached. They share [Microsoft's format](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d). MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
+A journal report is a message that a mail server sends about another one: a text that lists the sender and every recipient, the envelope, with the message attached. This page explains when MailArkiv shows the attached message in the report's place, and how to collect reports from a mailbox. Read it if you archive mail from Exchange Server, Exchange Online, or AWS WorkMail.
+
+Those three share [Microsoft's format](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d). MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
 
 This happens only for a message MailArkiv trusts, which has at least one of these in its history:
 

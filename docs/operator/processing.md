@@ -1,5 +1,7 @@
 # Processing
 
+MailArkiv stores a message first and reads it afterwards, in the background. This page explains the states Not processed yet, Processed with problems, and Couldn't be read, what to do about them, and why messages are read again after an upgrade.
+
 After each capture, MailArkiv reads the message in the background: sender, recipients, subject, date, bodies, and attachments. Messages that [the import command](import-archive.md) stores are found within 5 seconds while processing is idle. After an upgrade, messages archived by an earlier version are read the same way. Until a message is read, its row shows the capture data and Not processed yet. At 5,000,000 messages, reading everything and building the first index took 6 hours on the [sizing host](supported-size.md).
 
 After processing, each message has one of three states.

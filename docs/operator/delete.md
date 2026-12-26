@@ -1,6 +1,8 @@
 # Deleting messages
 
-Deletion removes a message for good: its stored original, its attachments, its search entry, and its history across every source. There is no trash or undo. If you need a copy, export the message first and wait for the export to finish.
+Deletion removes a message for good: its stored original, its attachments, its search entry, and its history across every source. There is no trash or undo. Read this page before you delete, when MailArkiv refuses a deletion or doesn't finish it, or to find out who deleted a message.
+
+If you need a copy, export the message first and wait for the export to finish.
 
 - **One message, in any state.** Open it from Messages, search results, Processing problems, or a link, and press **Delete**. This works before and after processing, with processing problems, for mail that couldn't be read, and when the stored original is missing or damaged. The confirmation names the message by subject, sender, date, and size. When the message can't be shown, it names it from its history instead: the file name, or the source and folder, with the archive time. **Cancel** has focus first, and Cancel or Escape changes nothing. Press **Permanently delete** to confirm.
 - **A selection on Processing problems.** See [Retry processing or permanently delete messages](processing.md#retry-processing-or-permanently-delete-messages). Messages and search results have no Delete for a selection.

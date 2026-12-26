@@ -1,5 +1,7 @@
 # The certificate for SMTP
 
+MailArkiv receives mail over SMTP only on encrypted connections, with a certificate that it makes itself or with yours. Read this page when copies cross a network you don't control, or when the status screen says that your certificate wasn't loaded or expires soon.
+
 Mail servers must connect with `STARTTLS` and TLS 1.2 or 1.3. MailArkiv refuses a delivery without encryption.
 
 By default, MailArkiv makes a temporary certificate at each start. It encrypts the connection, and the settings for [Postfix](smtp-postfix.md) and [Exchange Server](smtp-exchange.md) accept it. It doesn't prove who answers, so someone who can redirect the connection can take the copies.

@@ -1,5 +1,7 @@
 # Supported size
 
+MailArkiv is tested with 5,000,000 messages. This page has the measured search times, rebuild time, memory, and index size. Read it to choose a server, or to judge whether your archive will fit on the one you have.
+
 Search supports archives of up to 5,000,000 messages, on a host with 4 cores and 8 GiB of memory. The sizing test on 2026-11-26 ran MailArkiv's own import, processing, indexing, and search on 5,000,000 synthetic messages averaging 7.9 KB, on such a host, with 7.25 GiB of its memory visible to Linux:
 
 | Measure                                      | Result             | Target         |

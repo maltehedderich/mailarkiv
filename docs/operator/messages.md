@@ -1,5 +1,7 @@
 # Messages, the preview, and attachments
 
+This page explains what you see when you open a message: the preview, the attachments, and the original. Read it to find out why links and images in a preview don't load, or how to save an attachment or the exact original.
+
 Opening a message shows its sender, recipients, date, state and problems, attachments, and body, with links to download the original and open its history. The HTML body shows in a preview. When the message also has a text body, you can switch to it. Plain text shows as text, and links in it can't be clicked.
 
 The preview is a sandboxed frame with a Content Security Policy that blocks scripts and requests to the internet:
