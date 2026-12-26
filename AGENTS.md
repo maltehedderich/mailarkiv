@@ -17,11 +17,12 @@ Read [the design guide](frontend/DESIGN.md) before you build or change a screen.
 | Rust, in `mailarkiv-search/` | `mise run search:test` and `mise run server:test` |
 | Frontend | `mise run typecheck` and `mise run frontend:test` |
 | A user journey, or the API behind one | `mise run test:e2e` |
-| `docs/operator/` or `docs/site/` | `mise run docs:build`, and for the site's code also `mise run lint` and `mise run typecheck` |
+| A command, an option, an error message, or a log line | `mise run docs:check`, which compares the operator guide with the code |
+| `docs/operator/` or `docs/site/` | `mise run docs:build` and `mise run docs:check`, and for the site's code also `mise run lint` and `mise run typecheck` |
 | Dependencies | `mise run audit` |
 | `internal/smtpserver/` | `mise run server:test`, then `mise run image:build` and `mise run postfix:test` |
 | `Dockerfile`, `deploy/`, or `scripts/` | `mise run image:build`, `mise run image:test`, and `mise run postfix:test`, which need Docker and aren't part of `check` |
-| Other documentation | No task. Check local links, and that scope and behavior agree across documents |
+| Other documentation | `mise run docs:check`, which checks the links. Check yourself that scope and behavior agree across documents |
 
 To run a single test without its task:
 
@@ -36,15 +37,7 @@ A spec under `specs/` lives until its feature merges. Then move what lasts into 
 
 ## Operator guide
 
-`docs/operator/` is the operator guide. The code and the ADRs are the source of truth.
-
-- When a change alters what an operator sees or does, update the pages in the same pull request.
-- Start from `index.md`. Change the page that has the topic before you add a new one. A new page needs a line in `index.md`.
-- Open each page with what it covers and when to read it. A page must make sense alone, so never point to another page with "above" or "below".
-- State each fact on one page and link to it. `troubleshooting.md` only links.
-- Write plain GitHub Markdown: no front matter, raw HTML, or syntax that only the site understands. Link to other pages with a relative path and `.md`.
-- Describe what `main` does. When a release doesn't have it yet, say so, as in "after 2026.12.3".
-- Released versions link to headings in `docs/OPERATIONS.md`. Don't rename or remove them.
+`docs/operator/` is the operator guide. When a change alters what an operator sees or does, update the pages in the same pull request. Read [how to maintain the docs](docs/AGENTS.md) before you do.
 
 ## Code comments
 

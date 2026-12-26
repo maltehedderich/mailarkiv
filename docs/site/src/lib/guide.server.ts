@@ -50,6 +50,10 @@ const sources = new Map(
 /** The names of all pages, which are their file names without `.md`. */
 export const pages = [...sources.keys()];
 
+/** Headings that don't tell an operator what the section holds. */
+const emptyHeading =
+  /^(introduction|overview|configuration|usage|validation|troubleshooting)$/i;
+
 /** Where the site is published. */
 const origin = "https://docs.mailarkiv.com";
 
@@ -121,6 +125,19 @@ export function readPage(name: string): Page | undefined {
       throw new Error(
         `${file} contains raw HTML: ${token.raw.trim()}\nWrite plain Markdown, and put text such as <name> in backticks.`,
       );
+    }
+    if (token.type === "code" && !token.lang) {
+      throw new Error(
+        `${file} has a code block without a language. Use sh for commands and text for output:\n${token.text}`,
+      );
+    }
+    if (token.type === "heading") {
+      const title = plainText(token.tokens ?? []);
+      if (emptyHeading.test(title)) {
+        throw new Error(
+          `${file} has the heading "${title}". Say what the section holds, such as "Configure nginx".`,
+        );
+      }
     }
     if (token.type === "link") {
       const target = resolveLink(token.href, file);

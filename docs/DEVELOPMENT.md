@@ -12,7 +12,7 @@ mise run e2e:setup
 mise run hooks:setup
 ```
 
-Run `mise run check` to execute every check CI gates on, except the container image. CI skips them all for a pull request that changes only Markdown in `docs/`, `specs/`, or the top folder, unless it changes a page in `docs/operator/` or deletes or renames a file. `mise tasks` lists all tasks, and [AGENTS.md](../AGENTS.md) says which checks a change needs.
+Run `mise run check` to execute every check CI gates on, except the container image. CI skips all but `docs:check` for a pull request that changes only Markdown in `docs/`, `specs/`, or the top folder, unless it changes a page in `docs/operator/` or deletes or renames a file. `mise tasks` lists all tasks, and [AGENTS.md](../AGENTS.md) says which checks a change needs.
 
 MailArkiv runs on Linux and is developed on macOS. Tests that need Linux run only there, so on a Mac they count as not run until CI passes ([ADR 0010](adr/0010-platforms.md)).
 
@@ -36,6 +36,8 @@ mise run docs:dev
 ```
 
 Open `http://localhost:5173`. The dev server has no search and doesn't check links between pages. `mise run docs:build` does check them, and stops at a broken one. `mise run docs:preview` builds the site and serves the result, with search, at `http://localhost:4173`.
+
+`mise run docs:check` compares the pages with the code and checks the links in all Markdown. [How to maintain the docs](AGENTS.md) says how to write a page.
 
 ## Git hooks
 

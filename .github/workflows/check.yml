@@ -13,13 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # No check reads most of the Markdown in docs/, specs/, or the top folder, so
-  # a pull request that changes nothing else skips them. Two kinds of Markdown
-  # change count as code, because docs:build checks them: any in docs/operator/,
-  # and a file deleted elsewhere, which an operator page may link to. The rest
-  # of docs/ counts as code too: a frontend test reads docs/brand/. A push to
-  # main always runs everything: it cancels the run before it, whose code would
-  # stay unchecked.
+  # Only the docs job reads most of the Markdown in docs/, specs/, or the top
+  # folder, so a pull request that changes nothing else skips the other checks.
+  # Two kinds of Markdown change count as code, because docs:build checks them:
+  # any in docs/operator/, and a file deleted elsewhere, which an operator page
+  # may link to. The rest of docs/ counts as code too: a frontend test reads
+  # docs/brand/. A push to main always runs everything: it cancels the run
+  # before it, whose code would stay unchecked.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -47,6 +47,24 @@ jobs:
           fi
           echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
 
+  # Always runs, because it reads all Markdown.
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      # The check needs only bun.
+      MISE_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: bun
+      - run: bun install --frozen-lockfile
+        working-directory: docs/site
+      - run: mise run docs:check
+
   # Each part runs on its own runner. On one 4-core runner the suites slowed
   # each other down until timing-bound tests failed.
   part:
@@ -58,10 +76,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Together the amd64 parts are the tasks of `mise run check`. unit and
-        # server also run on arm64, because the SQLite driver and the search
-        # program compile to different code there. Ubuntu 24.04 is also what
-        # Dockerfile uses.
+        # Together the amd64 parts and the docs job are the tasks of `mise run
+        # check`. unit and server also run on arm64, because the SQLite driver
+        # and the search program compile to different code there. Ubuntu 24.04 is
+        # also what Dockerfile uses.
         include:
           - part: static
             arch: amd64
@@ -180,17 +198,18 @@ jobs:
 
   # The main branch ruleset requires a check named check.
   check:
-    needs: [changes, part, image]
+    needs: [changes, docs, part, image]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every part and both images to pass, or to be skipped for documentation
+      - name: Require the docs check, every part, and both images to pass, or the last two to be skipped for documentation
         env:
           CHANGES: ${{ needs.changes.result }}
+          DOCS: ${{ needs.docs.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           PART: ${{ needs.part.result }}
           IMAGE: ${{ needs.image.result }}
         run: |
           expected=success
           if [ "$DOCS_ONLY" = true ]; then expected=skipped; fi
-          test "$CHANGES" = success && test "$PART" = "$expected" && test "$IMAGE" = "$expected"
+          test "$CHANGES" = success && test "$DOCS" = success && test "$PART" = "$expected" && test "$IMAGE" = "$expected"

@@ -122,6 +122,11 @@ description = "Build the docs site and its search index from docs/operator/, and
 dir = "docs/site"
 run = "bun run build"
 
+[tasks."docs:check"]
+description = "Check the links in all Markdown, and the operator pages' commands, options, and messages against the code"
+dir = "docs/site"
+run = "bun check.ts"
+
 [tasks."docs:dev"]
 description = "Run the docs site's dev server with reload"
 dir = "docs/site"
@@ -221,10 +226,10 @@ description = "Run the full test suite"
 depends = ["search:test", "server:test", "frontend:test", "test:e2e"]
 
 # CI splits these tasks across runners in .github/workflows/check.yml. A task
-# added here must be added to a part there too.
+# added here must be added there too.
 [tasks.check]
 description = "Run everything CI gates on"
-depends = ["lint", "typecheck", "test", "audit", "docs:build"]
+depends = ["lint", "typecheck", "test", "audit", "docs:build", "docs:check"]
 
 # Outside check, because Linux development needs no Docker. CI builds and
 # tests the image in its own job, and the release workflow publishes it.
