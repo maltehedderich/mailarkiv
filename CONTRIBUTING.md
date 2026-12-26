@@ -8,7 +8,7 @@ MailArkiv has one maintainer, Malte Hedderich. A review can take a while, and a 
 
 [Open an issue](https://github.com/maltehedderich/mailarkiv/issues). For a bug, include the MailArkiv version, how you installed it, what you did, what you expected, and what happened instead.
 
-Reports from mail servers we haven't tested help most. The [README](README.md) says which ones we have.
+Reports from mail servers other than Dovecot and Postfix, which we [test with](README.md), help most.
 
 Never attach real mail, passwords, or logs that contain personal data. Rebuild the problem with a made-up message, or describe it.
 

@@ -34,10 +34,12 @@ var allowedImports = map[string][]string{
 		"internal/export",
 		"internal/fault",
 		"internal/identity",
+		"internal/intake",
 		"internal/opstatus",
 		"internal/passwordkey",
 		"internal/processing",
 		"internal/search",
+		"internal/smtpserver",
 		"internal/sqlitedb",
 		"internal/web",
 	},
@@ -46,6 +48,7 @@ var allowedImports = map[string][]string{
 		"internal/collect",
 		"internal/export",
 		"internal/identity",
+		"internal/intake",
 		"internal/opstatus",
 		"internal/fault",
 		"internal/processing",
@@ -72,13 +75,23 @@ var allowedImports = map[string][]string{
 		"internal/fault",
 		"internal/passwordkey",
 	},
+	// Decides who may deliver over SMTP, and stores deliveries through
+	// archive's capture.
+	"internal/intake": {
+		"internal/archive",
+		"internal/opstatus",
+		"internal/smtpserver",
+		"internal/sqlitedb",
+	},
 	"internal/processing": {"internal/archive", "internal/mailparse", "internal/fault"},
-	// The manifest needs history from archive and labels from collect.
+	// The manifest needs history from archive, and labels from collect and
+	// intake.
 	"internal/export": {
 		"internal/archive",
 		"internal/buildinfo",
 		"internal/collect",
 		"internal/identity",
+		"internal/intake",
 		"internal/fault",
 	},
 	"internal/search": {
@@ -88,8 +101,9 @@ var allowedImports = map[string][]string{
 		"internal/sqlitedb",
 		"internal/fault",
 	},
-	// Reads untrusted bytes, so it imports no other module.
+	// These read untrusted bytes, so they import no other module.
 	"internal/mailparse":   {},
+	"internal/smtpserver":  {},
 	"internal/identity":    {"internal/sqlitedb"},
 	"internal/opstatus":    {},
 	"internal/sqlitedb":    {},
@@ -133,7 +147,11 @@ var tableOwners = map[string]string{
 	"imap_message_problem":    "internal/collect",
 	"message_summary":         "internal/archive",
 	"message_problem":         "internal/archive",
-	"journal_source":          "internal/archive",
+	"imap_journal_source":     "internal/archive",
+	"smtp_source":             "internal/intake",
+	"smtp_source_network":     "internal/intake",
+	"smtp_journal_source":     "internal/archive",
+	"smtp_source_delivery":    "internal/archive",
 	"reread":                  "internal/archive",
 	"index_update":            "internal/archive",
 	"processing_counter":      "internal/archive",

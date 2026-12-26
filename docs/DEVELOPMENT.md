@@ -37,6 +37,7 @@ Open `http://localhost:5173`. Local data lives in `.data/dev`, and `mise run dev
 | ---- | ------------ | ----- |
 | `mise run image:build` | Builds the release image as `mailarkiv:dev` | Docker |
 | `mise run image:test [image]` | Runs that image, or the one given, the way the operator guide does | Docker and curl |
+| `mise run postfix:test [messages]` | Delivers mail from a real Postfix to `mailarkiv:dev`, then stops MailArkiv, queues 200 messages, or the number given, and checks that all of them arrive after a start | Docker and curl |
 | `mise run sizing` | [Measures search](research/search-sizing/README.md) with 5,000,000 synthetic messages | A host with 4 cores and 8 GiB of memory, about 80 GB of disk, and most of a day |
 | `mise run sizing:recovery` | Times an integrity check, a backup, and a restore of the archive that `sizing` left | The same host, with about 120 GB free beside that archive |
 
@@ -158,7 +159,7 @@ Run the loop again with `folder='Entwürfe' prefix=drafts count=10` to seed a se
 
 When `.data/ca.pem` exists, `mise run dev` sets `SSL_CERT_FILE` to it so MailArkiv trusts the test CA. An existing `SSL_CERT_FILE` takes precedence. Restart `mise run dev` after creating or replacing `.data/ca.pem`.
 
-In **Sources → Add a source**, enter:
+In **Sources → Add a mailbox**, enter:
 
 | Field               | Value                                    |
 | ------------------- | ---------------------------------------- |

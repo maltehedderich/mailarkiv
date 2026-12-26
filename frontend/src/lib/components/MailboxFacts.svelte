@@ -1,12 +1,12 @@
 <script lang="ts">
-  import type { Source } from "#lib/api.js";
+  import type { ImapSource } from "#lib/api.js";
   import Facts from "#lib/components/Facts.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { problemSummary, SECURITY_WORDS } from "#lib/sources/describe.js";
 
-  // The facts the list and a source's page share. The page lists folders in
+  // The facts the list and a mailbox's page share. The page lists folders in
   // their own section, so it passes none. The list names the mailbox under
   // the source's name, so it leaves out Server and User name, and with them
   // Journal mailbox, which only the page needs.
@@ -18,7 +18,7 @@
     mailbox = true,
     format = formatTime,
   }: {
-    source: Omit<Source, "folders">;
+    source: Omit<ImapSource, "folders">;
     folders?: string[] | null;
     /** Add a row naming the problem counts, if any. */
     problems?: boolean;

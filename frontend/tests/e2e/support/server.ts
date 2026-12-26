@@ -30,6 +30,8 @@ export interface ServerOptions {
    * `MAILARKIV_SEARCH_FAULTS` list.
    */
   search?: "missing" | { faults: string };
+  /** Opens an SMTP port that the system picks. */
+  smtp?: boolean;
 }
 
 export interface TestServer {
@@ -37,6 +39,8 @@ export interface TestServer {
   origin: string;
   /** The server's data directory, removed by stop. */
   dataDir: string;
+  /** The SMTP port, which each start picks again, or null without one. */
+  smtpPort(): number | null;
   /** Creates an account through the CLI, as an operator would. */
   createAccount(email: string, password: string): Promise<void>;
   /** Sets a new password through the CLI, which ends the account's sessions. */
@@ -45,9 +49,10 @@ export interface TestServer {
    * Stops the server with SIGTERM and starts it again on the same port and
    * data directory, so the origin and the session cookie stay the same.
    * A server started with search faults can get a new fault list, which the
-   * next start's first search process gets.
+   * next start's first search process gets. `smtp` turns the SMTP port on or
+   * off, which otherwise stays as it was.
    */
-  restart(options?: { searchFaults?: string }): Promise<void>;
+  restart(options?: { searchFaults?: string; smtp?: boolean }): Promise<void>;
   /** Kills the server's search process with SIGKILL, as a crash would. */
   killSearch(): Promise<void>;
   stop(): Promise<void>;
@@ -76,14 +81,20 @@ export async function startServer(
     );
 
   let collection: Collection | null = null;
-  let program: Program = { binary: BINARY, env: {}, search: true };
-  let child: ChildProcess;
+  let program: Program = {
+    binary: BINARY,
+    env: {},
+    search: true,
+    smtp: options.smtp ?? false,
+  };
+  let running: Running;
   try {
     if (options.search !== undefined && binDir !== null) {
       program = {
         binary: join(binDir, "mailarkiv"),
         env: {},
         search: options.search !== "missing",
+        smtp: program.smtp,
       };
       await copyFile(
         options.search === "missing" ? BINARY : FAULTS_BINARY,
@@ -99,7 +110,7 @@ export async function startServer(
       await runCommand(["key", "create", "--data-dir", dataDir, keyFile]);
       collection = { keyFile, caFile: options.collection.caFile };
     }
-    child = await launch(program, dataDir, port, origin, collection);
+    running = await launch(program, dataDir, port, origin, collection);
   } catch (error) {
     await removeDirs();
     throw error;
@@ -108,26 +119,28 @@ export async function startServer(
   return {
     origin,
     dataDir,
+    smtpPort: () => running.smtpPort,
     createAccount: (email, password) =>
       runAccountCommand("create", dataDir, email, password),
     setPassword: (email, password) =>
       runAccountCommand("set-password", dataDir, email, password),
-    restart: async ({ searchFaults } = {}) => {
-      await stopProcess(child);
+    restart: async ({ searchFaults, smtp } = {}) => {
+      await stopProcess(running.child);
+      if (smtp !== undefined) program.smtp = smtp;
       if (searchFaults !== undefined) {
         if (program.env.MAILARKIV_SEARCH_FAULTS === undefined) {
           throw new Error("search faults need a server started with them");
         }
         program.env.MAILARKIV_SEARCH_FAULTS = searchFaults;
       }
-      child = await launch(program, dataDir, port, origin, collection);
+      running = await launch(program, dataDir, port, origin, collection);
     },
     killSearch: async () => {
-      const pid = await searchProcess(child);
+      const pid = await searchProcess(running.child);
       process.kill(pid, "SIGKILL");
     },
     stop: async () => {
-      await stopProcess(child);
+      await stopProcess(running.child);
       await removeDirs();
     },
   };
@@ -139,6 +152,14 @@ interface Program {
   env: Record<string, string>;
   /** Whether a search program sits beside the binary. */
   search: boolean;
+  /** Whether it opens an SMTP port. */
+  smtp: boolean;
+}
+
+/** One run of the server. */
+interface Running {
+  child: ChildProcess;
+  smtpPort: number | null;
 }
 
 /** What the server needs to collect mail. */
@@ -154,7 +175,7 @@ async function launch(
   port: number,
   origin: string,
   collection: Collection | null,
-): Promise<ChildProcess> {
+): Promise<Running> {
   const args = [
     "serve",
     "--data-dir",
@@ -170,6 +191,7 @@ async function launch(
     args.push("--key-file", collection.keyFile);
     env.SSL_CERT_FILE = collection.caFile;
   }
+  if (program.smtp) args.push("--smtp-listen", "127.0.0.1:0");
   const child = spawn(program.binary, args, {
     env,
     stdio: ["ignore", "ignore", "pipe"],
@@ -178,27 +200,47 @@ async function launch(
   let stderr = "";
   child.stderr?.on("data", (chunk) => (stderr += chunk));
 
+  let smtpPort: number | null = null;
   try {
     await waitUntilAnswering(origin, child);
     // Search counts as a problem until its process has started, so the
     // problem count a test reads right after the start would depend on
-    // timing.
-    if (program.search) await waitUntilSearchStarted(() => stderr, child);
+    // timing. The first state line that isn't Unavailable says Available, or
+    // Needs rebuild when the index can't be used.
+    if (program.search) {
+      await waitForLogLine(
+        () => stderr,
+        child,
+        ({ msg, state }) => msg === "search state" && state !== "unavailable",
+      );
+    }
+    if (program.smtp) {
+      const { addr = "" } = await waitForLogLine(
+        () => stderr,
+        child,
+        ({ msg }) => msg === "smtp listening",
+      );
+      smtpPort = Number(addr.slice(addr.lastIndexOf(":") + 1));
+    }
   } catch (error) {
     await stopProcess(child);
     throw new Error(`The server didn't start: ${String(error)}\n${stderr}`);
   }
-  return child;
+  return { child, smtpPort };
 }
 
-/**
- * Waits for the first search state line that isn't Unavailable: Available,
- * or Needs rebuild when the index can't be used.
- */
-async function waitUntilSearchStarted(
+interface LogEntry {
+  msg?: string;
+  state?: string;
+  addr?: string;
+}
+
+/** Waits for the first log line that matches. */
+async function waitForLogLine(
   stderr: () => string,
   child: ChildProcess,
-): Promise<void> {
+  matches: (entry: LogEntry) => boolean,
+): Promise<LogEntry> {
   const deadline = Date.now() + START_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
@@ -206,14 +248,12 @@ async function waitUntilSearchStarted(
     }
     // The last element is a line still being written, or empty.
     for (const line of stderr().split("\n").slice(0, -1)) {
-      const entry = JSON.parse(line) as { msg?: string; state?: string };
-      if (entry.msg === "search state" && entry.state !== "unavailable") {
-        return;
-      }
+      const entry = JSON.parse(line) as LogEntry;
+      if (matches(entry)) return entry;
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
-  throw new Error(`search didn't start within ${START_TIMEOUT_MS} ms`);
+  throw new Error(`no expected log line within ${START_TIMEOUT_MS} ms`);
 }
 
 /** The server's search process, read from its children in /proc. */

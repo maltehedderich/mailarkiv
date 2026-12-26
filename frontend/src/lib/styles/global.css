@@ -24,7 +24,8 @@ h3 {
 }
 
 button,
-input {
+input,
+textarea {
   color: inherit;
   font: inherit;
 }
@@ -207,7 +208,7 @@ a {
 }
 
 /* A border, not an inset shadow, so the edge survives forced colours. */
-.field > input {
+.field > :is(input, textarea) {
   height: var(--control-height-large);
   padding: 0 var(--space-10);
   border: 1px solid var(--text-4);
@@ -215,14 +216,31 @@ a {
   background: var(--fill-1);
 }
 
+/* As tall as what it holds, from its rows up to half the screen, so no line
+   hides. A browser without field-sizing keeps the rows. The padding puts its
+   first line where an input's sits, and it only grows downward, so it never
+   leaves its column. */
+.field > textarea {
+  height: auto;
+  min-height: calc(
+    (var(--rows) - 1) * var(--leading-body) + var(--control-height-large)
+  );
+  max-height: 50dvh;
+  field-sizing: content;
+  padding-block: calc(
+    (var(--control-height-large) - var(--leading-body)) / 2 - 1px
+  );
+  resize: vertical;
+}
+
 /* Set with aria-describedby on the line that says what's wrong. */
-.field > input[aria-invalid="true"] {
+.field > :is(input, textarea)[aria-invalid="true"] {
   border-color: var(--state-bad);
 }
 
 /* Focus wins over an error, or the focused field wouldn't change. The
    transparent outline shows only in forced colours, where shadows go. */
-.field > input:focus {
+.field > :is(input, textarea):focus {
   outline: 2px solid transparent;
   outline-offset: 1px;
   border-color: var(--focus);
@@ -345,6 +363,7 @@ dialog.confirm .confirm-body {
 
 dialog.confirm p {
   color: var(--text-2);
+  text-wrap: pretty;
 }
 
 dialog.confirm .buttons {
@@ -477,7 +496,7 @@ dialog:is(.drawer, .sheet)[open]::backdrop {
     width: var(--control-height-touch);
   }
 
-  .field > input {
+  .field > :is(input, textarea) {
     font-size: var(--size-input-touch);
   }
 

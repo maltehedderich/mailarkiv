@@ -1,14 +1,16 @@
 import type {
-  NewSourceResult,
+  NewImapSourceResult,
   Security,
   ServerFolder,
-  SourceChange,
-  SourceField,
+  SmtpSourceField,
+  SmtpSourceInput,
+  ImapSourceChange,
+  ImapSourceField,
   SyncFailure,
 } from "#lib/api.js";
 
-// The add and edit forms' rules for the port, the folder choice, and what an
-// edit sends.
+// The add and edit forms' rules for the port, the folder choice, a mail
+// server's networks, and what an edit sends.
 
 export const DEFAULT_PORTS: Record<Security, number> = {
   tls: 993,
@@ -135,12 +137,12 @@ export function chosenNames(options: FolderOption[]): string[] {
 export function journalMailboxChange(
   before: boolean,
   now: boolean,
-): Pick<SourceChange, "journalMailbox"> {
+): Pick<ImapSourceChange, "journalMailbox"> {
   return now === before ? {} : { journalMailbox: now };
 }
 
 /** The line under a field the server refused, from its input rules. */
-export const FIELD_PROBLEMS: Record<SourceField, string> = {
+export const IMAP_FIELD_PROBLEMS: Record<ImapSourceField, string> = {
   name: "Enter a name of 1 to 100 characters.",
   host: "Enter the server's name or address.",
   port: "Enter a port from 1 to 65535.",
@@ -149,6 +151,40 @@ export const FIELD_PROBLEMS: Record<SourceField, string> = {
   password: "Enter the mailbox's password, up to 1,024 bytes.",
   folders: "Choose at least one folder.",
 };
+
+/** The line under a mail server's field that was refused. */
+export const SMTP_FIELD_PROBLEMS: Record<SmtpSourceField, string> = {
+  name: IMAP_FIELD_PROBLEMS.name,
+  networks:
+    "Enter 1 to 100 IP addresses or ranges, each only once. A range can't cover every address.",
+};
+
+/**
+ * The networks typed into the field, one per line. Neither an address nor a
+ * range holds a space or a comma, so a pasted list may use those too.
+ */
+export function splitNetworks(text: string): string[] {
+  return text.split(/[\s,]+/).filter((entry) => entry !== "");
+}
+
+/**
+ * What an edit of a mail server sends: only the fields that differ. An edit of
+ * one then can't undo a change made to another since the form opened.
+ */
+export function mailServerChange(
+  before: SmtpSourceInput,
+  now: SmtpSourceInput,
+): Partial<SmtpSourceInput> {
+  const change: Partial<SmtpSourceInput> = {};
+  if (now.name !== before.name) change.name = now.name;
+  if (now.networks.join("\n") !== before.networks.join("\n")) {
+    change.networks = now.networks;
+  }
+  if (now.journalReports !== before.journalReports) {
+    change.journalReports = now.journalReports;
+  }
+  return change;
+}
 
 /**
  * Whether a name keeps the server's rule: 1 to 100 code points after
@@ -161,6 +197,6 @@ export function isValidName(name: string): boolean {
 
 /** What a form shows below its button after an attempt that didn't succeed. */
 export type FormOutcome = Exclude<
-  NewSourceResult<never>,
+  NewImapSourceResult<never>,
   { kind: "ok" | "session_ended" | "invalid_fields" }
 >;

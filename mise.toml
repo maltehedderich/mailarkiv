@@ -154,13 +154,15 @@ run = [
 
 # Go tests start the search program from bin/ and bin/faults/.
 [tasks."server:test"]
-description = "Run the Go tests with the race detector, then fuzz the boundary scanner for 10 seconds"
+description = "Run the Go tests with the race detector, then fuzz the boundary scanner and the SMTP message reader for 10 seconds each"
 depends = ["frontend:build", "search:build", "search:build:faults"]
 run = [
   # Export tests extract every export file with both tools. macOS has both.
   "{% if os() == 'linux' %}command -v unzip >/dev/null && command -v bsdtar >/dev/null || { echo 'Install unzip and bsdtar: sudo apt-get install unzip libarchive-tools' >&2; exit 1; }{% endif %}",
   "go test -race ./...",
   "go test -run '^$' -fuzz FuzzBoundaryScanner -fuzztime 10s ./internal/mailparse",
+  # Go would spend nearly all 10 seconds shrinking inputs that reach new code.
+  "go test -run '^$' -fuzz FuzzDataReader -fuzztime 10s -fuzzminimizetime 1x ./internal/smtpserver",
 ]
 
 [tasks."search:test"]
@@ -211,6 +213,12 @@ run = 'docker build --tag mailarkiv:dev --build-arg VERSION="${MAILARKIV_VERSION
 description = "Run the container image the way the operator guide does, and check that it starts, serves, and stops"
 usage = 'arg "[image]" default="mailarkiv:dev" help="Image to test"'
 run = 'scripts/smoke-test-image.sh "$usage_image" "${MAILARKIV_VERSION:-(devel)}"'
+
+# Outside check, because it needs Docker. CI runs it after image:test.
+[tasks."postfix:test"]
+description = "Deliver mail from a real Postfix to the container image, and check that a backlog arrives after an outage"
+usage = 'arg "[messages]" default="200" help="How many messages to queue while MailArkiv is stopped"'
+run = 'scripts/postfix-test.sh mailarkiv:dev "$usage_messages"'
 
 # Outside check: it takes most of a day and about 80 GB of disk. A built
 # binary, because measure starts itself as its parse workers and records the

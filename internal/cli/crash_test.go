@@ -656,6 +656,94 @@ func TestCollectCrashMatrix(t *testing.T) {
 	}
 }
 
+// The server is killed at each step of a delivery to two sources. Whatever got
+// a confirmation before is there, and once the sender has tried again,
+// everything is there once, with one entry for each source.
+func TestDeliverCrashMatrix(t *testing.T) {
+	for _, tt := range []struct {
+		point string
+		// listed is whether the message is listed after the crash, and
+		// unreferenced whether only its original is there.
+		listed, unreferenced bool
+	}{
+		{point: "before-temp-create"},
+		{point: "mid-temp-write"},
+		{point: "after-temp-fsync"},
+		{point: "after-rename", unreferenced: true},
+		{point: "after-dir-fsync", unreferenced: true},
+		{point: "before-commit", unreferenced: true},
+		{point: "after-commit", listed: true},
+	} {
+		t.Run(tt.point, func(t *testing.T) {
+			t.Parallel()
+			dataDir := t.TempDir()
+			createAdmin(t, dataDir)
+			confirmed := append(crashFile("nothing, before "+tt.point), "\r\n"...)
+			content := append(crashFile(tt.point), "\r\n"...)
+
+			first, addr := startSMTPServer(t, dataDir)
+			token := signInOverHTTP(t, first.baseURL, adminAddress)
+			sources := []smtpSourceAnswer{first.addSMTPSource(token, "Postfix"), first.addSMTPSource(token, "Exchange")}
+			recipients := []string{testutil.SMTPAddress(sources[0].Address), testutil.SMTPAddress(sources[1].Address)}
+			delivery := testutil.OpenSMTPDelivery(t, addr, "", recipients...)
+			if err := delivery.SendMessage(confirmed); err != nil {
+				t.Fatal(err)
+			}
+			if reply, err := delivery.Reply(); reply != smtpArchived {
+				t.Fatalf("the first delivery got %q, %v; want %q", reply, err, smtpArchived)
+			}
+			// At once, so nothing written after the confirmation can help.
+			if err := first.signal(syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+			first.waitForKill()
+
+			crashing, addr := startSMTPServerWith(t, serverOpts{dataDir: dataDir, faults: tt.point + "=kill"}, "temporary")
+			delivery = testutil.OpenSMTPDelivery(t, addr, "", recipients...)
+			// The server can be gone before all of it is sent.
+			_ = delivery.SendMessage(content)
+			if reply, err := delivery.Reply(); err == nil {
+				t.Fatalf("the delivery got %q, want no reply, because %s stops the server", reply, tt.point)
+			}
+			crashing.waitForKill()
+
+			recovered := restart(t, dataDir)
+			assertNoTempFiles(t, dataDir)
+			after := [][]byte{confirmed}
+			if tt.listed {
+				after = append(after, content)
+			}
+			recovered.assertDelivered(token, sources, after...)
+			var unreferenced []unreferencedEntry
+			if tt.unreferenced {
+				unreferenced = []unreferencedEntry{{ContentHash: testutil.SHA256Hex(content), Size: int64(len(content))}}
+			}
+			if got := recovered.status(token).Unreferenced; !slices.Equal(got, unreferenced) {
+				t.Errorf("after the crash unreferenced = %+v, want %+v", got, unreferenced)
+			}
+			stopServer(t, recovered)
+
+			server, addr := startSMTPServer(t, dataDir)
+			if got := testutil.DeliverSMTP(t, addr, "", recipients, content).Message; got != smtpArchived {
+				t.Errorf("the retry got %q, want %q", got, smtpArchived)
+			}
+
+			server.assertDelivered(token, sources, confirmed, content)
+			for _, message := range [][]byte{confirmed, content} {
+				stored, err := os.ReadFile(blobPath(dataDir, testutil.SHA256Hex(message)))
+				if err != nil || !bytes.Equal(stored, message) {
+					t.Errorf("a stored original differs from what was sent: %v", err)
+				}
+			}
+			if blobs := blobFiles(t, dataDir); len(blobs) != 2 {
+				t.Errorf("blobs/ holds %v, want two files", blobs)
+			}
+			assertNoTempFiles(t, dataDir)
+			assertNoProblems(t, server.status(token))
+		})
+	}
+}
+
 // importCrashSize is each entry's size, enough for capture to write it in
 // more than one piece.
 const importCrashSize = 256 << 10

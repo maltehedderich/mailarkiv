@@ -12,7 +12,7 @@
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { startDownload } from "#lib/download/start.js";
   import { formatCount } from "#lib/format/count.js";
-  import { entryName } from "#lib/format/row.js";
+  import { entryName, NO_SENDER_GIVEN, REMOVED } from "#lib/format/row.js";
   import { formatBytes, formatSize } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
   import { ModalDrawer } from "#lib/ui/modal-drawer.svelte.js";
@@ -196,6 +196,33 @@
                       <dt>Archive</dt>
                       <dd>
                         <UntrustedText value={observation.archiveName} full />
+                      </dd>
+                    </dl>
+                  {:else if observation.sourceType === "smtp_delivery"}
+                    <p class="name">
+                      <UntrustedText
+                        value={observation.source.name}
+                        full
+                      />{#if observation.source.removed}{" "}<span
+                          class="missing"
+                        >
+                          {REMOVED}
+                        </span>{/if}
+                    </p>
+                    <!-- The time above is when the delivery was stored. -->
+                    <dl class="delivery">
+                      <dt>Delivered over</dt>
+                      <dd>SMTP</dd>
+                      <dt>Envelope sender</dt>
+                      <dd>
+                        {#if observation.envelopeSender === null}<span
+                            class="missing"
+                          >
+                            {NO_SENDER_GIVEN}
+                          </span>{:else}<UntrustedText
+                            value={observation.envelopeSender}
+                            full
+                          />{/if}
                       </dd>
                     </dl>
                   {/if}
@@ -418,6 +445,11 @@
     font-weight: var(--weight-medium);
   }
 
+  .missing {
+    color: var(--text-3);
+    font-weight: var(--weight-regular);
+  }
+
   /* An address that doesn't fit beside "Manual import by" takes the next line
      whole, rather than splitting at its hyphen. One wider than the drawer
      still wraps. */
@@ -428,10 +460,11 @@
   }
 
   /* A collection's source, server, user name, and received time, in a label
-     column under the folder, and an archive import's label and archive name
-     under its entry path. */
+     column under the folder, an archive import's label and archive name under
+     its entry path, and a delivery's sender under the mail server's name. */
   .collection,
-  .archive {
+  .archive,
+  .delivery {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     column-gap: var(--space-12);
@@ -441,12 +474,12 @@
     line-height: var(--leading-label);
   }
 
-  :is(.collection, .archive) dt {
+  :is(.collection, .archive, .delivery) dt {
     color: var(--text-3);
     font-weight: var(--weight-regular);
   }
 
-  :is(.collection, .archive) dd {
+  :is(.collection, .archive, .delivery) dd {
     color: var(--text-2);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;

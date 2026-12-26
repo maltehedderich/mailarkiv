@@ -1,10 +1,10 @@
-import type { CollectionCategory, SourceState } from "#lib/api.js";
+import type { CollectionCategory, ImapSourceState } from "#lib/api.js";
 
 // Records over the closed unions make a new state or category fail type
 // checking until it has words. The text has no closing period so screens can
 // join or punctuate it.
 
-export const STATE_WORDS: Record<SourceState, string> = {
+export const STATE_WORDS: Record<ImapSourceState, string> = {
   waiting: "Waiting",
   syncing: "Syncing",
   retrying: "Retrying",

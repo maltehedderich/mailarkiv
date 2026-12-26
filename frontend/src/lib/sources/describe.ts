@@ -2,14 +2,14 @@ import type {
   ProblemCounts,
   Security,
   SourceProblemCategory,
-  SourceState,
+  ImapSourceState,
 } from "#lib/api.js";
 import { formatCount } from "#lib/format/count.js";
 
 /** A state dot's colour role. Neutral uses `--text-4`. */
 export type Tone = "ok" | "warn" | "bad" | "neutral";
 
-const STATE_TONES: Record<SourceState, Tone> = {
+const STATE_TONES: Record<ImapSourceState, Tone> = {
   waiting: "ok",
   syncing: "neutral",
   retrying: "warn",
@@ -17,7 +17,7 @@ const STATE_TONES: Record<SourceState, Tone> = {
   paused: "neutral",
 };
 
-export function stateTone(state: SourceState): Tone {
+export function stateTone(state: ImapSourceState): Tone {
   return STATE_TONES[state];
 }
 
@@ -77,3 +77,10 @@ export const SOURCES_DATA = "app:sources";
  */
 export const KEY_GUIDE_URL =
   "https://github.com/maltehedderich/mailarkiv/blob/main/docs/OPERATIONS.md#the-key";
+
+/**
+ * The operator guide's section on SMTP intake, which the notice links while
+ * intake is off. The anchor comes from its heading `Receive mail over SMTP`.
+ */
+export const INTAKE_GUIDE_URL =
+  "https://github.com/maltehedderich/mailarkiv/blob/main/docs/OPERATIONS.md#receive-mail-over-smtp";

@@ -473,6 +473,8 @@ test.describe("over the message list", () => {
     await test.step("a reload", async () => {
       await rowLink(list, "Message 2").click();
       await expect(sheet).toHaveAccessibleName("Message 2");
+      // A reload right after the click can still load the address before it.
+      await expect(page).toHaveURL(opened);
       await page.reload();
       await expect(page).toHaveURL(opened);
       await expect(sheet).toHaveAccessibleName("Message 2");

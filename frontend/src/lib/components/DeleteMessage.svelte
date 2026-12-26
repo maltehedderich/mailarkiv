@@ -1,7 +1,8 @@
 <script lang="ts">
+  import type { Observation } from "#lib/api.js";
   import { deletionText } from "#lib/deletion/words.js";
   import { formatCount } from "#lib/format/count.js";
-  import { entryName } from "#lib/format/row.js";
+  import { entryName, NO_SENDER_GIVEN, REMOVED } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
   import type { Identity } from "#lib/message/load.js";
@@ -92,14 +93,28 @@
   }
 
   const shown = $derived(target?.identity ?? null);
+
+  /** Labels what names a message processing hasn't read. */
+  const ORIGINS: Record<Observation["sourceType"], string> = {
+    manual_import: "Imported from",
+    imap_collection: "Collected from",
+    archive_import: "Imported from",
+    smtp_delivery: "Delivered by",
+  };
 </script>
 
-{#snippet pair(first: string, second: string)}<span class="pair">
-    <span class="first"><UntrustedText value={first} full /></span><span
-      class="second"
-    >
-      <UntrustedText value={second} full />
-    </span>
+{#snippet pair(first: string, second: string | null, removed = false)}<span
+    class="pair"
+  >
+    <span class="first">
+      <UntrustedText value={first} full />
+    </span>{#if removed}<span class="missing">
+        {REMOVED}
+      </span>{/if}{#if second === null}<span class="missing">
+        {NO_SENDER_GIVEN}
+      </span>{:else}<span class="second">
+        <UntrustedText value={second} full />
+      </span>{/if}
   </span>{/snippet}
 
 <!-- The description names the message, so a screen reader hears which one
@@ -131,20 +146,22 @@
           </div>
         {:else if shown.entry !== null}
           {@const entry = shown.entry}
-          <!-- Labelled as the message's history labels where it came from. -->
           <div>
-            <dt>
-              {entry.sourceType === "imap_collection"
-                ? "Collected from"
-                : "Imported from"}
-            </dt>
+            <dt>{ORIGINS[entry.sourceType]}</dt>
             <dd>
               {#if entry.sourceType === "manual_import"}<span class="value">
                   <FileName name={entry.fileName} full />
                 </span>{:else if entry.sourceType === "imap_collection"}{@render pair(
                   entry.source.name,
                   entry.folder,
-                )}{:else}{@render pair(entry.sourceLabel, entry.entryPath)}{/if}
+                )}{:else if entry.sourceType === "archive_import"}{@render pair(
+                  entry.sourceLabel,
+                  entry.entryPath,
+                )}{:else if entry.sourceType === "smtp_delivery"}{@render pair(
+                  entry.source.name,
+                  entry.envelopeSender,
+                  entry.source.removed,
+                )}{/if}
             </dd>
           </div>
         {/if}

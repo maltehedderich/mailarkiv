@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -19,9 +21,9 @@ const maxSourceBody = 1 << 20
 // collect lets take up to 120 seconds, plus time to answer.
 const signInWriteDeadline = 130 * time.Second
 
-// sourceRequest holds each field undecoded, so a field of the wrong type
+// imapSourceRequest holds each field undecoded, so a field of the wrong type
 // breaks only its own rule.
-type sourceRequest struct {
+type imapSourceRequest struct {
 	Name           json.RawMessage `json:"name"`
 	Host           json.RawMessage `json:"host"`
 	Port           json.RawMessage `json:"port"`
@@ -48,14 +50,14 @@ type changeRequest struct {
 	Password json.RawMessage `json:"password"`
 }
 
-// addSource answers POST /api/sources. It signs in before saving, so a
+// addIMAPSource answers POST /api/sources. It signs in before saving, so a
 // source is saved only if its mailbox accepts the password.
-func addSource(s *server, w http.ResponseWriter, r *http.Request) {
-	request, ok := decodeBody[sourceRequest](w, r, maxSourceBody)
+func addIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
+	request, ok := decodeBody[imapSourceRequest](w, r, maxSourceBody)
 	if !ok {
 		return
 	}
-	journal, ok := decodeJournalMailbox(w, request.JournalMailbox)
+	journal, ok := decodeJournalSetting(w, "journal_mailbox", request.JournalMailbox)
 	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
@@ -70,10 +72,10 @@ func addSource(s *server, w http.ResponseWriter, r *http.Request) {
 		JournalMailbox: journal != nil && *journal,
 	})
 	if err != nil {
-		s.writeSourceError(w, r, err)
+		s.writeIMAPSourceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, newSourceJSON(source))
+	writeJSON(w, http.StatusCreated, newIMAPSourceJSON(source))
 }
 
 // checkMailbox answers POST /api/sources/check: it signs in with new details
@@ -91,15 +93,15 @@ func checkMailbox(s *server, w http.ResponseWriter, r *http.Request) {
 		Password: decodeField[string](request.Password),
 	})
 	if err != nil {
-		s.writeSourceError(w, r, err)
+		s.writeIMAPSourceError(w, r, err)
 		return
 	}
 	writeServerFolders(w, folders)
 }
 
-// checkStoredSource answers POST /api/sources/{id}/check: it signs in with
+// checkIMAPSource answers POST /api/sources/{id}/check: it signs in with
 // the stored details, or the ones the request changes, and lists folders.
-func checkStoredSource(s *server, w http.ResponseWriter, r *http.Request) {
+func checkIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
 	if !ok {
 		return
@@ -114,24 +116,24 @@ func checkStoredSource(s *server, w http.ResponseWriter, r *http.Request) {
 		Password: optionalPassword(request.Password),
 	})
 	if err != nil {
-		s.writeSourceError(w, r, err)
+		s.writeIMAPSourceError(w, r, err)
 		return
 	}
 	writeServerFolders(w, folders)
 }
 
-// editSource answers PATCH /api/sources/{id}. A change of port, security,
+// editIMAPSource answers PATCH /api/sources/{id}. A change of port, security,
 // or password signs in first, so it has the sign-in limits.
-func editSource(s *server, w http.ResponseWriter, r *http.Request) {
+func editIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
-	request, ok := decodeBody[sourceRequest](w, r, maxSourceBody)
+	request, ok := decodeBody[imapSourceRequest](w, r, maxSourceBody)
 	if !ok {
 		return
 	}
-	journal, ok := decodeJournalMailbox(w, request.JournalMailbox)
+	journal, ok := decodeJournalSetting(w, "journal_mailbox", request.JournalMailbox)
 	if !ok || !s.setWriteDeadline(w, r, signInWriteDeadline) {
 		return
 	}
@@ -148,23 +150,23 @@ func editSource(s *server, w http.ResponseWriter, r *http.Request) {
 		JournalMailbox: journal,
 	})
 	if err != nil {
-		s.writeSourceError(w, r, err)
+		s.writeIMAPSourceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newSourceDetailJSON(source))
+	writeJSON(w, http.StatusOK, newIMAPSourceDetailJSON(source))
 }
 
-// pauseSource, resumeSource, and syncSource answer
+// pauseIMAPSource, resumeIMAPSource, and syncIMAPSource answer
 // POST /api/sources/{id}/pause, /resume, and /sync. They take no body.
-func pauseSource(s *server, w http.ResponseWriter, r *http.Request) {
+func pauseIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, s.collect.Pause)
 }
 
-func resumeSource(s *server, w http.ResponseWriter, r *http.Request) {
+func resumeIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, s.collect.Resume)
 }
 
-func syncSource(s *server, w http.ResponseWriter, r *http.Request) {
+func syncIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, s.collect.SyncNow)
 }
 
@@ -177,27 +179,27 @@ func (s *server) act(w http.ResponseWriter, r *http.Request, action func(context
 	}
 	source, err := action(r.Context(), id)
 	if err != nil {
-		s.writeSourceError(w, r, err)
+		s.writeIMAPSourceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newSourceJSON(source))
+	writeJSON(w, http.StatusOK, newIMAPSourceJSON(source))
 }
 
-// removeSource answers DELETE /api/sources/{id}.
-func removeSource(s *server, w http.ResponseWriter, r *http.Request) {
+// removeIMAPSource answers DELETE /api/sources/{id}.
+func removeIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
 	if err := s.collect.Remove(r.Context(), id); err != nil {
-		s.writeSourceError(w, r, err)
+		s.writeIMAPSourceError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// writeSourceError answers an error from a source action.
-func (s *server) writeSourceError(w http.ResponseWriter, r *http.Request, err error) {
+// writeIMAPSourceError answers an error from an action on a mailbox.
+func (s *server) writeIMAPSourceError(w http.ResponseWriter, r *http.Request, err error) {
 	if invalid, ok := errors.AsType[*collect.InvalidFieldsError](err); ok {
 		writeInvalidFields(w, invalid.Fields)
 		return
@@ -297,11 +299,11 @@ func optionalPassword(raw json.RawMessage) *string {
 	return &password
 }
 
-// decodeJournalMailbox decodes the journal mailbox setting, which is nil when
-// the request leaves it out. false, the zero value, is a real choice, so the
-// input rules can't refuse a value of the wrong type. Anything but true or
-// false therefore answers 400 here, naming only this field.
-func decodeJournalMailbox(w http.ResponseWriter, raw json.RawMessage) (*bool, bool) {
+// decodeJournalSetting decodes whether a source gets journal reports, which
+// is nil when the request leaves it out. false, the zero value, is a real
+// choice, so the input rules can't refuse a value of the wrong type. Anything
+// but true or false therefore answers 400 here, naming only this field.
+func decodeJournalSetting(w http.ResponseWriter, field string, raw json.RawMessage) (*bool, bool) {
 	var journal bool
 	switch string(raw) {
 	case "":
@@ -310,7 +312,7 @@ func decodeJournalMailbox(w http.ResponseWriter, raw json.RawMessage) (*bool, bo
 		journal = true
 	case "false":
 	default:
-		writeInvalidFields(w, []string{"journal_mailbox"})
+		writeInvalidFields(w, []string{field})
 		return nil, false
 	}
 	return &journal, true
@@ -333,9 +335,15 @@ func writeCheckFailed(w http.ResponseWriter, failed *collect.CheckFailedError) {
 	}{"check_failed", failed.Category.String(), failed.Reply})
 }
 
-// listSources answers GET /api/sources.
+// listSources answers GET /api/sources with both kinds, by name, then type,
+// then ID. The two kinds have separate IDs.
 func listSources(s *server, w http.ResponseWriter, r *http.Request) {
 	sources, err := s.collect.List(r.Context())
+	if err != nil {
+		s.writeInternalError(w, r, err)
+		return
+	}
+	smtpSources, err := s.intake.Sources(r.Context())
 	if err != nil {
 		s.writeInternalError(w, r, err)
 		return
@@ -344,33 +352,56 @@ func listSources(s *server, w http.ResponseWriter, r *http.Request) {
 	if !s.collect.HasKey() {
 		collection = "no_key"
 	}
-	entries := make([]sourceJSON, len(sources))
-	for i, source := range sources {
-		entries[i] = newSourceJSON(source)
+	// Each module returns its sources by name, then ID. The sort is stable,
+	// and imap comes before smtp.
+	type listed struct {
+		name  string
+		entry any
+	}
+	all := make([]listed, 0, len(sources)+len(smtpSources))
+	for _, source := range sources {
+		all = append(all, listed{source.Name, newIMAPSourceJSON(source)})
+	}
+	for _, source := range smtpSources {
+		all = append(all, listed{source.Name, newSMTPSourceJSON(source)})
+	}
+	slices.SortStableFunc(all, func(a, b listed) int { return strings.Compare(a.name, b.name) })
+	entries := make([]any, len(all))
+	for i, source := range all {
+		entries[i] = source.entry
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Collection string       `json:"collection"`
-		Sources    []sourceJSON `json:"sources"`
-	}{collection, entries})
+		Collection string `json:"collection"`
+		Intake     string `json:"intake"`
+		Sources    []any  `json:"sources"`
+	}{collection, s.intakeState(), entries})
 }
 
-// readSource answers GET /api/sources/{id}, with each folder's state and the
-// messages that need attention.
-func readSource(s *server, w http.ResponseWriter, r *http.Request) {
+// intakeState says whether mail servers can deliver over SMTP.
+func (s *server) intakeState() string {
+	if s.intake.Listening() {
+		return "listening"
+	}
+	return "off"
+}
+
+// readIMAPSource answers GET /api/sources/{id}, with each folder's state and
+// the messages that need attention.
+func readIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
 	source, err := s.collect.Detail(r.Context(), id)
 	if err != nil {
-		s.writeSourceError(w, r, err)
+		s.writeIMAPSourceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newSourceDetailJSON(source))
+	writeJSON(w, http.StatusOK, newIMAPSourceDetailJSON(source))
 }
 
-// newSourceDetailJSON writes a source's page.
-func newSourceDetailJSON(source collect.SourceDetail) sourceDetailJSON {
+// newIMAPSourceDetailJSON writes a mailbox's page.
+func newIMAPSourceDetailJSON(source collect.SourceDetail) imapSourceDetailJSON {
 	folders := make([]folderJSON, len(source.Folders))
 	for i, folder := range source.Folders {
 		folders[i] = folderJSON{
@@ -379,10 +410,10 @@ func newSourceDetailJSON(source collect.SourceDetail) sourceDetailJSON {
 			RenumberedAt:     optionalTime(folder.RenumberedAt),
 		}
 	}
-	entry := newSourceJSON(source.Source)
+	entry := newIMAPSourceJSON(source.Source)
 	entry.Folders = folders
-	return sourceDetailJSON{
-		sourceJSON: entry,
+	return imapSourceDetailJSON{
+		imapSourceJSON: entry,
 		Messages: messagesJSON{
 			WaitingForRetry: newProblemListJSON(source.Messages.WaitingForRetry),
 			NotArchived:     newProblemListJSON(source.Messages.NotArchived),
@@ -404,8 +435,9 @@ func newProblemListJSON(list collect.ProblemList) problemListJSON {
 	return problemListJSON{Total: list.Total, Items: items}
 }
 
-// sourceJSON is a source's list entry.
-type sourceJSON struct {
+// imapSourceJSON is a mailbox's list entry.
+type imapSourceJSON struct {
+	Type           string           `json:"type"`
 	ID             int64            `json:"id"`
 	Name           string           `json:"name"`
 	Host           string           `json:"host"`
@@ -424,8 +456,8 @@ type sourceJSON struct {
 	Problems       problemsJSON     `json:"problems"`
 }
 
-type sourceDetailJSON struct {
-	sourceJSON
+type imapSourceDetailJSON struct {
+	imapSourceJSON
 	Messages messagesJSON `json:"messages"`
 }
 
@@ -477,13 +509,14 @@ type problemMessageJSON struct {
 	Category   string  `json:"category"`
 }
 
-// newSourceJSON writes a source's list entry.
-func newSourceJSON(source collect.Source) sourceJSON {
+// newIMAPSourceJSON writes a mailbox's list entry.
+func newIMAPSourceJSON(source collect.Source) imapSourceJSON {
 	names := make([]string, len(source.Folders))
 	for i, folder := range source.Folders {
 		names[i] = folder.Name
 	}
-	entry := sourceJSON{
+	entry := imapSourceJSON{
+		Type:           "imap",
 		ID:             source.ID,
 		Name:           source.Name,
 		Host:           source.Host,

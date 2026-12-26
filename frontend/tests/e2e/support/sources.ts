@@ -43,10 +43,10 @@ export function folderChoice(page: Page): Locator {
 }
 
 /**
- * Adds a source through the add drawer with the given folders checked, besides
+ * Adds a mailbox through the add drawer with the given folders checked, besides
  * INBOX, and returns once its page is open.
  */
-export async function addSource(
+export async function addMailbox(
   page: Page,
   server: TestServer,
   imap: ImapServer,
@@ -55,7 +55,9 @@ export async function addSource(
 ): Promise<void> {
   await page.goto(`${server.origin}/sources?add`);
   await connect(page, imap, connection);
-  await page.getByLabel("Name", { exact: true }).fill(connection.name);
+  await page
+    .getByRole("textbox", { name: "Name", exact: true })
+    .fill(connection.name);
   for (const folder of folders) {
     await folderChoice(page)
       .getByRole("checkbox", { name: folder, exact: true })

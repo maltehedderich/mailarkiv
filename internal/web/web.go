@@ -17,6 +17,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
+	"github.com/maltehedderich/mailarkiv/internal/intake"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/processing"
 	"github.com/maltehedderich/mailarkiv/internal/search"
@@ -84,15 +85,20 @@ func routes() []route {
 		{method: http.MethodGet, path: "/api/exports/{id}/file", access: signedIn, handler: downloadExport},
 		{method: http.MethodGet, path: "/api/status", access: signedIn, handler: readStatus},
 		{method: http.MethodPost, path: "/api/sources/check", access: signedIn, handler: checkMailbox},
-		{method: http.MethodPost, path: "/api/sources", access: signedIn, handler: addSource},
+		{method: http.MethodPost, path: "/api/sources", access: signedIn, handler: addIMAPSource},
 		{method: http.MethodGet, path: "/api/sources", access: signedIn, handler: listSources},
-		{method: http.MethodGet, path: "/api/sources/{id}", access: signedIn, handler: readSource},
-		{method: http.MethodPatch, path: "/api/sources/{id}", access: signedIn, handler: editSource},
-		{method: http.MethodPost, path: "/api/sources/{id}/check", access: signedIn, handler: checkStoredSource},
-		{method: http.MethodPost, path: "/api/sources/{id}/pause", access: signedIn, handler: pauseSource},
-		{method: http.MethodPost, path: "/api/sources/{id}/resume", access: signedIn, handler: resumeSource},
-		{method: http.MethodPost, path: "/api/sources/{id}/sync", access: signedIn, handler: syncSource},
-		{method: http.MethodDelete, path: "/api/sources/{id}", access: signedIn, handler: removeSource},
+		{method: http.MethodGet, path: "/api/sources/{id}", access: signedIn, handler: readIMAPSource},
+		{method: http.MethodPatch, path: "/api/sources/{id}", access: signedIn, handler: editIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/check", access: signedIn, handler: checkIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/pause", access: signedIn, handler: pauseIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/resume", access: signedIn, handler: resumeIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/sync", access: signedIn, handler: syncIMAPSource},
+		{method: http.MethodDelete, path: "/api/sources/{id}", access: signedIn, handler: removeIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/smtp", access: signedIn, handler: addSMTPSource},
+		{method: http.MethodGet, path: "/api/sources/smtp/{id}", access: signedIn, handler: readSMTPSource},
+		{method: http.MethodPatch, path: "/api/sources/smtp/{id}", access: signedIn, handler: editSMTPSource},
+		{method: http.MethodPost, path: "/api/sources/smtp/{id}/replace-address", access: signedIn, handler: replaceSMTPAddress},
+		{method: http.MethodDelete, path: "/api/sources/smtp/{id}", access: signedIn, handler: removeSMTPSource},
 		{path: "/", access: public, handler: serveStatic},
 	}
 }
@@ -107,6 +113,8 @@ type Deps struct {
 	Status   *opstatus.Status
 	// Collect is required, including when no password key is configured.
 	Collect *collect.Collector
+	// Intake is required, including when no SMTP port is open.
+	Intake *intake.Intake
 	// Search is required, including when the search process can't start.
 	Search *search.Module
 	// Processing reads originals for the message view.
@@ -127,6 +135,7 @@ type server struct {
 	archive    *archive.Archive
 	status     *opstatus.Status
 	collect    *collect.Collector
+	intake     *intake.Intake
 	search     *search.Module
 	processing *processing.Viewer
 	exports    *export.Module
@@ -182,6 +191,7 @@ func newServer(deps Deps) *server {
 		archive:     deps.Archive,
 		status:      deps.Status,
 		collect:     deps.Collect,
+		intake:      deps.Intake,
 		search:      deps.Search,
 		processing:  deps.Processing,
 		exports:     deps.Export,

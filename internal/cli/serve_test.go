@@ -83,6 +83,14 @@ func TestServeStartup(t *testing.T) {
 			{"empty data directory", []string{"serve", "--data-dir", ""}},
 			{"unknown option", []string{"serve", "--data-dir", dataDir, "--nope"}},
 			{"extra argument", []string{"serve", "--data-dir", dataDir, "extra"}},
+			{"an SMTP certificate without its key", []string{
+				"serve", "--data-dir", dataDir, "--smtp-listen", "127.0.0.1:0", "--smtp-cert", "cert.pem"}},
+			{"an SMTP key without its certificate", []string{
+				"serve", "--data-dir", dataDir, "--smtp-listen", "127.0.0.1:0", "--smtp-key", "key.pem"}},
+			{"an SMTP certificate and key without an SMTP address", []string{
+				"serve", "--data-dir", dataDir, "--smtp-cert", "cert.pem", "--smtp-key", "key.pem"}},
+			{"an SMTP certificate alone", []string{"serve", "--data-dir", dataDir, "--smtp-cert", "cert.pem"}},
+			{"an SMTP key alone", []string{"serve", "--data-dir", dataDir, "--smtp-key", "key.pem"}},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -111,6 +119,84 @@ func TestServeStartup(t *testing.T) {
 		}
 		if got := startupFailure(t, res.stderr)["cause"]; got != "port" {
 			t.Errorf("cause = %v, want port", got)
+		}
+	})
+
+	t.Run("a taken SMTP port exits 1 and the log names it", func(t *testing.T) {
+		taken, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer taken.Close()
+
+		res := runCLI(t, cliOpts{args: []string{
+			"serve", "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0", "--smtp-listen", taken.Addr().String(),
+		}})
+
+		if res.code != 1 {
+			t.Errorf("exit code = %d, want 1", res.code)
+		}
+		if got := startupFailure(t, res.stderr)["cause"]; got != "smtp_port" {
+			t.Errorf("cause = %v, want smtp_port", got)
+		}
+		for _, entry := range logEntries(t, res.stderr) {
+			if entry["msg"] == "listening" || entry["msg"] == "smtp listening" {
+				t.Errorf("the server says it listens: %v", entry)
+			}
+		}
+	})
+
+	t.Run("an SMTP certificate that can't be used exits 1 and the log names it", func(t *testing.T) {
+		dir := t.TempDir()
+		cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+		testutil.WriteCertificate(t, cert, key)
+		otherKey := filepath.Join(dir, "other-key.pem")
+		testutil.WriteCertificate(t, filepath.Join(dir, "other-cert.pem"), otherKey)
+		for _, tt := range []struct{ name, cert, key string }{
+			{"a missing certificate", filepath.Join(dir, "none.pem"), key},
+			{"a missing key", cert, filepath.Join(dir, "none.pem")},
+			{"another certificate's key", cert, otherKey},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				res := runCLI(t, cliOpts{args: []string{
+					"serve", "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0",
+					"--smtp-listen", "127.0.0.1:0", "--smtp-cert", tt.cert, "--smtp-key", tt.key,
+				}})
+
+				if got := startupFailure(t, res.stderr)["cause"]; res.code != 1 || got != "smtp_certificate" {
+					t.Errorf("exit code = %d with cause %v, want 1 with smtp_certificate", res.code, got)
+				}
+				if strings.Contains(res.stderr, "listening") {
+					t.Errorf("the server says it listens:\n%s", res.stderr)
+				}
+			})
+		}
+	})
+
+	t.Run("a taken web port with an SMTP port exits 1 and the log names the web port", func(t *testing.T) {
+		taken, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer taken.Close()
+
+		res := runCLI(t, cliOpts{args: []string{
+			"serve", "--data-dir", t.TempDir(), "--listen", taken.Addr().String(), "--smtp-listen", "127.0.0.1:0",
+		}})
+
+		if got := startupFailure(t, res.stderr)["cause"]; res.code != 1 || got != "port" {
+			t.Errorf("exit code = %d with cause %v, want 1 with port", res.code, got)
+		}
+	})
+
+	t.Run("without an SMTP address no SMTP port opens", func(t *testing.T) {
+		server := startServer(t, t.TempDir())
+		stopServer(t, server)
+
+		for _, entry := range logEntries(t, server.stderr()) {
+			if strings.Contains(fmt.Sprint(entry["msg"]), "smtp") {
+				t.Errorf("the log has %v, want nothing about SMTP", entry)
+			}
 		}
 	})
 

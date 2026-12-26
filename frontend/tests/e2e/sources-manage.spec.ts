@@ -4,7 +4,7 @@ import { EMAIL, PASSWORD, signIn } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
 import {
-  addSource,
+  addMailbox,
   connect,
   expectState,
   MAILBOX,
@@ -70,8 +70,8 @@ test("the scrim closes an empty drawer and confirms before discarding edits", as
 }) => {
   await start(page);
   await page.goto(`${server.origin}/sources`);
-  const add = page.getByRole("link", { name: "Add a source" });
-  const drawer = page.getByRole("dialog", { name: /^Add a source/ });
+  const add = page.getByRole("link", { name: "Add a mailbox" });
+  const drawer = page.getByRole("dialog", { name: /^Add a mailbox/ });
   await add.click();
   await expect(page.getByLabel("Server", { exact: true })).toBeFocused();
   await test.step("password managers fill only the mailbox sign-in", async () => {
@@ -121,9 +121,11 @@ test("Back preserves edits until confirmed and Forward opens a fresh drawer", as
 }) => {
   await start(page);
   await page.goto(`${server.origin}/sources`);
-  await page.getByRole("link", { name: "Add a source" }).click();
+  await page.getByRole("link", { name: "Add a mailbox" }).click();
   await connect(page, imap);
-  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Name", exact: true }),
+  ).toBeVisible();
   await page.goBack();
   const confirmation = page.getByRole("dialog", {
     name: "Discard this source?",
@@ -131,15 +133,15 @@ test("Back preserves edits until confirmed and Forward opens a fresh drawer", as
   await expect(confirmation).toBeVisible();
   await expect(page).toHaveURL(`${server.origin}/sources?add`);
   await confirmation.getByRole("button", { name: "Keep editing" }).click();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
-    MAILBOX.user,
-  );
+  await expect(
+    page.getByRole("textbox", { name: "Name", exact: true }),
+  ).toHaveValue(MAILBOX.user);
   await page.goBack();
   await confirmation.getByRole("button", { name: "Discard source" }).click();
   // The address changes before the Back navigation's load ends. Forward in
   // that gap cancels it, so the drawer never closes and nothing resets.
   await expect(
-    page.getByRole("dialog", { name: /^Add a source/ }),
+    page.getByRole("dialog", { name: /^Add a mailbox/ }),
   ).toBeHidden();
   await expect(page).toHaveURL(`${server.origin}/sources`);
   await page.goForward();
@@ -150,11 +152,13 @@ test("Back preserves edits until confirmed and Forward opens a fresh drawer", as
   await test.step("Cancel from the folder step confirms and reopening focuses Server", async () => {
     await page.goto(`${server.origin}/sources?add`);
     await connect(page, imap);
-    await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("textbox", { name: "Name", exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Discard source" }).click();
     await expect(page).toHaveURL(`${server.origin}/sources`);
-    await page.getByRole("link", { name: "Add a source" }).click();
+    await page.getByRole("link", { name: "Add a mailbox" }).click();
     await expect(host).toBeFocused();
   });
 });
@@ -164,9 +168,11 @@ test("a pending save blocks Back, Escape, Close, Cancel, and the scrim", async (
 }) => {
   await start(page);
   await page.goto(`${server.origin}/sources`);
-  await page.getByRole("link", { name: "Add a source" }).click();
+  await page.getByRole("link", { name: "Add a mailbox" }).click();
   await connect(page, imap);
-  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Name", exact: true }),
+  ).toBeVisible();
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   let saves = 0;
@@ -202,7 +208,7 @@ test("a pending save blocks Back, Escape, Close, Cancel, and the scrim", async (
 
 /** Adds Anna with INBOX and waits for the first sync to end. */
 async function addAnna(page: Page) {
-  await addSource(page, server, imap, { name: "Anna" });
+  await addMailbox(page, server, imap, { name: "Anna" });
   await expectState(page, "Waiting", 20_000);
 }
 
@@ -210,7 +216,7 @@ test("Sync now, Pause, and Resume change the state, and a second sync is refused
   page,
 }) => {
   await start(page, 1_500);
-  await addSource(page, server, imap, { name: "Anna" });
+  await addMailbox(page, server, imap, { name: "Anna" });
   const state = stateSection(page);
   const syncNow = state.getByRole("button", { name: "Sync now" });
   await expectState(page, "Syncing");
@@ -258,7 +264,9 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
 
   await test.step("a wrong password while editing shows why and changes nothing", async () => {
     await sourceAction(page, "Edit").click();
-    await page.getByLabel("Name", { exact: true }).fill("Anna Büro");
+    await page
+      .getByRole("textbox", { name: "Name", exact: true })
+      .fill("Anna Büro");
     await page
       .getByLabel("Password", { exact: true })
       .fill("not the mailbox password");
@@ -291,7 +299,7 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
       .filter({ hasText: "1 more folder listed, unchecked." }),
   ).toHaveCount(1);
   await expect(
-    page.getByRole("heading", { name: "Edit source" }),
+    page.getByRole("heading", { name: "Edit mailbox" }),
   ).toBeFocused();
 
   // The edit form's password has no user name beside it, so a manager would
@@ -303,7 +311,7 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
   const password = page.getByLabel("Password", { exact: true });
   await expect(password).toHaveValue("");
   await page
-    .getByLabel("Name", { exact: true })
+    .getByRole("textbox", { name: "Name", exact: true })
     .fill(" \u200BAnna Büro\uFEFF ");
 
   // The stored details sign in as the form opens, so no button is needed.

@@ -123,6 +123,73 @@ const PARSED_RUNNING = {
   counts: PARSED_COUNTS,
 };
 
+// The contract's smtp object, with a refusal whose source isn't known.
+const SMTP = {
+  intake: "listening",
+  quiet: [
+    {
+      id: 3,
+      name: "Office Postfix",
+      last_delivery_at: null,
+      since: "2026-12-22T09:00:00.000Z",
+    },
+  ],
+  refused: [
+    {
+      reason: "network_not_allowed",
+      source_id: 3,
+      source_name: "Office Postfix",
+      count: 12,
+      last_at: "2026-12-23T15:04:05.000Z",
+    },
+    {
+      reason: "tls_failed",
+      source_id: null,
+      source_name: null,
+      count: 1,
+      last_at: "2026-12-23T15:05:00.000Z",
+    },
+  ],
+  turned_away: {
+    count: 841,
+    last_at: "2026-12-23T15:04:05.000Z",
+    last_address: "198.51.100.7",
+  },
+  certificate_problem: { since: "2026-12-23T03:00:00.000Z" },
+};
+
+const PARSED_SMTP = {
+  intake: "listening",
+  quiet: [
+    {
+      id: 3,
+      name: "Office Postfix",
+      lastDeliveryAt: null,
+      since: "2026-12-22T09:00:00.000Z",
+    },
+  ],
+  refused: [
+    {
+      reason: "network_not_allowed",
+      source: { id: 3, name: "Office Postfix" },
+      count: 12,
+      lastAt: "2026-12-23T15:04:05.000Z",
+    },
+    {
+      reason: "tls_failed",
+      source: null,
+      count: 1,
+      lastAt: "2026-12-23T15:05:00.000Z",
+    },
+  ],
+  turnedAway: {
+    count: 841,
+    lastAt: "2026-12-23T15:04:05.000Z",
+    lastAddress: "198.51.100.7",
+  },
+  certificateProblem: { since: "2026-12-23T03:00:00.000Z" },
+};
+
 describe("getStatus", () => {
   const STATUS = {
     started_at: "2026-11-06T15:00:00.000Z",
@@ -141,6 +208,7 @@ describe("getStatus", () => {
     },
     integrity: NOT_RUN,
     sources: [],
+    smtp: SMTP,
     unreferenced_total: 7,
     unreferenced: [{ content_hash: HASH, size: 2048 }],
     missing_original_total: 0,
@@ -188,6 +256,7 @@ describe("getStatus", () => {
         },
         integrity: { state: "not_run", counts: PARSED_COUNTS },
         sources: [],
+        smtp: PARSED_SMTP,
         unreferencedTotal: 7,
         unreferenced: [{ contentHash: HASH, size: 2048 }],
         missingOriginalTotal: 0,
@@ -236,6 +305,75 @@ describe("getStatus", () => {
       expect((await getStatus(fetch)).kind).not.toBe("ok");
     },
   );
+
+  test("reads SMTP intake that is off, with nothing to show", async () => {
+    const { fetch } = answer(200, {
+      ...STATUS,
+      smtp: {
+        intake: "off",
+        quiet: [],
+        refused: [],
+        turned_away: null,
+        certificate_problem: null,
+      },
+    });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.smtp).toEqual({
+      intake: "off",
+      quiet: [],
+      refused: [],
+      turnedAway: null,
+      certificateProblem: null,
+    });
+  });
+
+  test.each([
+    "unknown_address",
+    "network_not_allowed",
+    "no_encryption",
+    "tls_failed",
+    "interrupted",
+    "storage_full",
+    "storage_write_failed",
+    "catalog_write_failed",
+  ])("reads deliveries refused for %s", async (reason) => {
+    const { fetch } = answer(200, {
+      ...STATUS,
+      smtp: { ...SMTP, refused: [{ ...SMTP.refused[0], reason }] },
+    });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.smtp.refused[0].reason).toBe(reason);
+  });
+
+  test.each([
+    ["no smtp object", undefined],
+    ["an unknown intake", { ...SMTP, intake: "maybe" }],
+    [
+      // The server only logs it.
+      "a reason that isn't for Status",
+      { ...SMTP, refused: [{ ...SMTP.refused[0], reason: "too_large" }] },
+    ],
+    [
+      "a refusal with half a source",
+      { ...SMTP, refused: [{ ...SMTP.refused[0], source_name: null }] },
+    ],
+    [
+      "a refusal that never happened",
+      { ...SMTP, refused: [{ ...SMTP.refused[0], count: 0 }] },
+    ],
+    ["no word on connections", { ...SMTP, turned_away: undefined }],
+    [
+      "a certificate problem without its time",
+      { ...SMTP, certificate_problem: {} },
+    ],
+  ])("%s makes the status unavailable", async (_, smtp) => {
+    const { fetch } = answer(200, { ...STATUS, smtp });
+    expect(await getStatus(fetch)).toEqual({ kind: "unavailable" });
+  });
 
   test("reads an unknown number of indexed messages as null", async () => {
     const { fetch } = answer(200, {

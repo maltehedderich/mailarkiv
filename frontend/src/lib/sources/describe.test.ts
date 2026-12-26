@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { SOURCE_STATES, SYNC_CATEGORIES } from "#lib/api.js";
+import { IMAP_SOURCE_STATES, SYNC_CATEGORIES } from "#lib/api.js";
 
 import { problemSummary, problemTone, stateTone } from "./describe";
 
@@ -19,7 +19,8 @@ describe("stateTone", () => {
   });
 
   test("covers every state", () => {
-    for (const state of SOURCE_STATES) expect(stateTone(state)).toBeTruthy();
+    for (const state of IMAP_SOURCE_STATES)
+      expect(stateTone(state)).toBeTruthy();
   });
 });
 

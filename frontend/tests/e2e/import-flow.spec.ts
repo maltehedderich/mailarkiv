@@ -418,7 +418,7 @@ test("an import ending moves focus only if Import had it", async ({ page }) => {
   gate.hold();
   await page.getByLabel("Choose a file").setInputFiles(await largeFile());
   await importButton(page).click();
-  const link = page.getByRole("link", { name: "add a source" });
+  const link = page.getByRole("link", { name: "add it under Sources" });
   await link.focus();
   gate.sendBody();
   gate.answer();

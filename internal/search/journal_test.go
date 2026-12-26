@@ -32,8 +32,11 @@ func TestJournalSearch(t *testing.T) {
 		"To: nora@example.test\n", "To: <postfach@example.test>, Forwarded: <nora@example.test>\n", 1)))
 	collectedReport := []byte(strings.ReplaceAll(string(journalFixture(t, "workmail.eml")), "@example.test", "@untrusted.test"))
 	collected := f.collectBytes(collectedReport)
+	// The SMTP source has the ID of the mailbox, whose setting changes below.
+	delivered := f.deliverBytes(testutil.CRLF([]byte(
+		strings.ReplaceAll(string(journalFixture(t, "exchange.eml")), "@example.test", "@delivered.test"))))
 	f.runProcessing()
-	f.waitForProcessed(2)
+	f.waitForProcessed(3)
 	f.runSearch()
 	f.waitForIndexing(IndexingUpToDate)
 
@@ -69,6 +72,8 @@ func TestJournalSearch(t *testing.T) {
 		expect(tt.what+", in To,", Query{To: tt.address})
 	}
 	expect("the journaling address, in From,", Query{From: "journaling@example.test"})
+	expect("a delivered report's Bcc address, in To,", Query{To: "revision@delivered.test"}, delivered)
+	expect("a delivered report's own sender, in From,", Query{From: "journaling@delivered.test"})
 
 	// As received, the envelope is body text, which Words finds in any mail.
 	expectAsReceived := func(when string) {
@@ -84,7 +89,7 @@ func TestJournalSearch(t *testing.T) {
 	setJournal := func(journal bool) {
 		t.Helper()
 		if err := sqlitedb.InTx(t.Context(), f.db.Writer, func(tx *sql.Tx) error {
-			return f.archive.SetJournalSource(t.Context(), tx, 1, journal)
+			return f.archive.SetIMAPJournalSource(t.Context(), tx, 1, journal)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -104,6 +109,7 @@ func TestJournalSearch(t *testing.T) {
 	setJournal(false)
 	waitForBcc("the unmarked source's report")
 	expectAsReceived("after its source is unmarked")
+	expect("a delivered report's Bcc address, after the mailbox is unmarked, in To,", Query{To: "revision@delivered.test"}, delivered)
 
 	// An import trusts the report whatever its source's setting is.
 	if id := f.importBytes(collectedReport); id != collected {

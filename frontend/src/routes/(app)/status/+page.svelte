@@ -3,6 +3,7 @@
 
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import FullHash from "#lib/components/FullHash.svelte";
+  import IntakeStatus from "#lib/components/IntakeStatus.svelte";
   import IntegrityStatus from "#lib/components/IntegrityStatus.svelte";
   import RebuildConfirm from "#lib/components/RebuildConfirm.svelte";
   import SearchStatus from "#lib/components/SearchStatus.svelte";
@@ -21,6 +22,12 @@
   import { detailFacts } from "#lib/status/detail.js";
   import { groupCount, groupFailures } from "#lib/status/groups.js";
   import { findingsNote } from "#lib/status/integrity.js";
+  import {
+    CERTIFICATE_WORDS,
+    groupRefusals,
+    QUIET_WORDS,
+    REFUSAL_WORDS,
+  } from "#lib/status/smtp.js";
   import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
@@ -76,8 +83,10 @@
         unreferencedTotal,
         failures,
         sources,
+        smtp,
       } = data.status.value}
       {@const groups = groupFailures(failures)}
+      {@const refusals = groupRefusals(smtp.refused)}
       {@const leftOut = findingsNote(data.status.value)}
       <!-- Three counts to compare, and no verdict on them. -->
       <section aria-labelledby="archive">
@@ -109,7 +118,7 @@
       <section aria-labelledby="problems">
         <h2 id="problems">Problems</h2>
         <div class="content">
-          {#if groups.length > 0 || unreferencedTotal > 0 || sources.length > 0}
+          {#if groups.length > 0 || unreferencedTotal > 0 || sources.length > 0 || smtp.quiet.length > 0 || refusals.length > 0 || smtp.certificateProblem !== null}
             <ul class="groups">
               <!-- A source's problem lasts until a sync clears it, so these
                    come before what happened since the start. The name links
@@ -141,6 +150,92 @@
                       </span>
                     {/if}
                   </p>
+                </li>
+              {/each}
+              {#if smtp.quiet.length > 0}
+                <li class="group">
+                  <h3 class="state">
+                    <span class="dot warn"></span>
+                    <span class="name">{QUIET_WORDS.name}</span>
+                    {#if smtp.quiet.length > 1}
+                      <span class="count">
+                        {formatCount(smtp.quiet.length)} sources
+                      </span>
+                    {/if}
+                  </h3>
+                  <p class="what">{QUIET_WORDS.meaning}</p>
+                  <p class="next">{QUIET_WORDS.nextStep}</p>
+                  <ul class="events">
+                    {#each smtp.quiet as source (source.id)}
+                      <li>
+                        <p class="when">
+                          <a class="source" href="/sources/smtp/{source.id}">
+                            <UntrustedText value={source.name} />
+                          </a>
+                          <span>
+                            {source.lastDeliveryAt === null
+                              ? "Nothing delivered yet, added"
+                              : "Last delivery"}
+                            <time datetime={source.since}>
+                              {formatTime(source.since)}
+                            </time>
+                          </span>
+                        </p>
+                      </li>
+                    {/each}
+                  </ul>
+                </li>
+              {/if}
+              {#if smtp.certificateProblem !== null}
+                {@const { since } = smtp.certificateProblem}
+                <li class="group">
+                  <h3 class="state">
+                    <span class="dot warn"></span>
+                    <span class="name">{CERTIFICATE_WORDS.name}</span>
+                  </h3>
+                  <p class="what">{CERTIFICATE_WORDS.meaning}</p>
+                  <p class="next">{CERTIFICATE_WORDS.nextStep}</p>
+                  <p class="when">
+                    <span>
+                      Since <time datetime={since}>{formatTime(since)}</time>
+                    </span>
+                  </p>
+                </li>
+              {/if}
+              {#each refusals as { reason, entries } (reason)}
+                {@const words = REFUSAL_WORDS[reason]}
+                <li class="group">
+                  <h3 class="state">
+                    <span class="dot"></span>
+                    <span class="name">{words.name}</span>
+                  </h3>
+                  <p class="what">{words.meaning}</p>
+                  <p class="next">{words.nextStep}</p>
+                  <ul class="events">
+                    {#each entries as entry (entry.source?.id)}
+                      <li>
+                        <p class="when">
+                          {#if entry.source !== null}
+                            <!-- Not a link, because the source may have been
+                                 removed since. -->
+                            <span class="source">
+                              <span class="visually-hidden">
+                                {"Source "}
+                              </span><UntrustedText value={entry.source.name} />
+                            </span>
+                          {/if}
+                          <span>
+                            {#if entry.count > 1}
+                              {formatCount(entry.count)} times, last
+                            {/if}
+                            <time datetime={entry.lastAt}>
+                              {formatTime(entry.lastAt)}
+                            </time>
+                          </span>
+                        </p>
+                      </li>
+                    {/each}
+                  </ul>
                 </li>
               {/each}
               {#each groups as group (group.key)}
@@ -307,6 +402,13 @@
         </div>
       </section>
 
+      <section aria-labelledby="intake">
+        <h2 id="intake">SMTP intake</h2>
+        <div class="content">
+          <IntakeStatus {smtp} />
+        </div>
+      </section>
+
       <section aria-labelledby="recovery">
         <h2 id="recovery">Recovery</h2>
         <div class="content">
@@ -348,6 +450,9 @@
         {#if sources.length > 0}
           A source stays listed until a sync clears its problem, even one that
           began before the start.
+        {/if}
+        {#if smtp.quiet.length > 0}
+          A quiet source stays listed until its next delivery or its removal.
         {/if}
       </p>
 
@@ -487,12 +592,23 @@
     background: var(--state-warn);
   }
 
+  .what,
+  .next {
+    max-width: 68ch;
+    text-wrap: pretty;
+  }
+
   .what {
     color: var(--text-2);
   }
 
   .next {
     color: var(--text-3);
+  }
+
+  /* As far below the text as a list of events. */
+  .next + .when {
+    margin-top: var(--space-8);
   }
 
   /* Each time it happened, one line each, so a long run of the same failure
@@ -519,6 +635,17 @@
     max-width: 100%;
     color: var(--text-1);
     font-weight: var(--weight-medium);
+  }
+
+  /* A quiet source's name links to its page. */
+  a.source {
+    display: inline-flex;
+    color: var(--accent);
+  }
+
+  /* 24 px from one link to the next, so each can be hit (WCAG 2.5.8). */
+  .events:has(a.source) {
+    gap: var(--space-8);
   }
 
   .when {

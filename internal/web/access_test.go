@@ -44,9 +44,9 @@ func routePath(r route, messageID, sourceID int64, exportID string) string {
 
 // requestBody is what a direct request to the route sends, so a request
 // that got through would change or reveal something: a valid source for the
-// source routes, for the mailbox at addr; an export of messageID; a Select
-// all of every message; a deletion key for the path's message; and new mail
-// for any other route that takes a body.
+// source routes, for the mailbox at addr or a mail server; an export of
+// messageID; a Select all of every message; a deletion key for the path's
+// message; and new mail for any other route that takes a body.
 // The host is localhost, so a source for 127.0.0.1 isn't a duplicate. An
 // empty addr stands for port 993.
 func requestBody(t *testing.T, r route, messageID int64, addr string) io.Reader {
@@ -73,6 +73,10 @@ func requestBody(t *testing.T, r route, messageID int64, addr string) io.Reader 
 		return bytes.NewReader(encode(t, mailbox))
 	case "PATCH /api/sources/{id}":
 		return strings.NewReader(`{"name":"Changed directly","folders":["INBOX","Sent directly"]}`)
+	case "POST /api/sources/smtp":
+		return strings.NewReader(smtpSourceBody)
+	case "PATCH /api/sources/smtp/{id}":
+		return strings.NewReader(`{"name":"Changed directly","networks":["192.0.2.99"],"journal_reports":true}`)
 	case "POST /api/sources/{id}/check":
 		return strings.NewReader(`{}`)
 	case "POST /api/exports":
@@ -88,12 +92,15 @@ func requestBody(t *testing.T, r route, messageID int64, addr string) io.Reader 
 	return nil
 }
 
-// sourceState dumps every source and folder row, sealed passwords included,
-// so a test can tell whether a request changed any.
+// sourceState dumps every source, folder, and network row, sealed passwords
+// and addresses included, so a test can tell whether a request changed any.
 func (h *harness) sourceState(t *testing.T) string {
 	t.Helper()
 	var dump strings.Builder
-	for _, table := range []string{"imap_source", "imap_folder", "imap_message_problem"} {
+	for _, table := range []string{
+		"imap_source", "imap_folder", "imap_message_problem", "imap_journal_source",
+		"smtp_source", "smtp_source_network", "smtp_journal_source", "smtp_source_delivery",
+	} {
 		rows, err := h.db.Reader.Query("SELECT * FROM " + table + " ORDER BY rowid")
 		if err != nil {
 			t.Fatal(err)
@@ -122,8 +129,9 @@ func (h *harness) sourceState(t *testing.T) string {
 }
 
 // withSource is a harness whose collector has a key and trusts a double,
-// with one source for it, saved over the API. The collector doesn't start,
-// so nothing syncs.
+// with one source for it, saved over the API, and one SMTP source. As the
+// first of their kinds, both have the ID it returns. The collector doesn't
+// start, so nothing syncs.
 func withSource(t *testing.T) (*harness, *imaptest.Server, int64) {
 	t.Helper()
 	double := newMailbox(t)
@@ -134,7 +142,11 @@ func withSource(t *testing.T) (*harness, *imaptest.Server, int64) {
 	if response.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /api/sources = %d %s, want 201", response.StatusCode, body)
 	}
-	return h, double, createdID(t, body)
+	id := createdID(t, body)
+	if smtp := h.addSMTPSource(t, owner, smtpSourceBody); smtp.ID != id {
+		t.Fatalf("the SMTP source has ID %d, want %d, so one ID fills every source route", smtp.ID, id)
+	}
+	return h, double, id
 }
 
 // createdID reads the id from a source answer.

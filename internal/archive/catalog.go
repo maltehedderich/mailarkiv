@@ -24,7 +24,8 @@ type Page struct {
 // in its order.
 const entryColumns = `o.source_type, o.observed_at, o.account_email, o.file_name,
        o.imap_source_id, o.imap_folder_id, o.received_at,
-       o.source_label, o.archive_name, o.entry_path`
+       o.source_label, o.archive_name, o.entry_path,
+       o.smtp_source_id, o.envelope_sender`
 
 // messageColumns are the columns scanMessage reads, from messageTables.
 const messageColumns = `m.id, m.content_hash, m.size,
@@ -146,21 +147,23 @@ func scanMessage(row scanner) (Message, error) {
 
 // entryRow holds entryColumns as scanned.
 type entryRow struct {
-	sourceType   string
-	observedAt   int64
-	accountEmail sql.NullString
-	fileName     sql.NullString
-	sourceID     sql.NullInt64
-	folderID     sql.NullInt64
-	receivedAt   sql.NullInt64
-	sourceLabel  sql.NullString
-	archiveName  sql.NullString
-	entryPath    sql.NullString
+	sourceType     string
+	observedAt     int64
+	accountEmail   sql.NullString
+	fileName       sql.NullString
+	sourceID       sql.NullInt64
+	folderID       sql.NullInt64
+	receivedAt     sql.NullInt64
+	sourceLabel    sql.NullString
+	archiveName    sql.NullString
+	entryPath      sql.NullString
+	smtpSourceID   sql.NullInt64
+	envelopeSender sql.NullString
 }
 
 func (r *entryRow) targets() []any {
 	return []any{&r.sourceType, &r.observedAt, &r.accountEmail, &r.fileName, &r.sourceID, &r.folderID, &r.receivedAt,
-		&r.sourceLabel, &r.archiveName, &r.entryPath}
+		&r.sourceLabel, &r.archiveName, &r.entryPath, &r.smtpSourceID, &r.envelopeSender}
 }
 
 // entry builds the entry the row's source type names. The table's CHECK
@@ -188,6 +191,12 @@ func (r *entryRow) entry() (Entry, error) {
 			ArchiveName: r.archiveName.String,
 			EntryPath:   r.entryPath.String,
 		}, nil
+	case "smtp_delivery":
+		entry := DeliveryEntry{ObservedAt: observedAt, SourceID: r.smtpSourceID.Int64}
+		if r.envelopeSender.Valid {
+			entry.EnvelopeSender = &r.envelopeSender.String
+		}
+		return entry, nil
 	default:
 		return nil, fmt.Errorf("an entry has the unknown source type %q", r.sourceType)
 	}

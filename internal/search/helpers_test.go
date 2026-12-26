@@ -533,6 +533,29 @@ func (f *fixture) collectBytes(original []byte) int64 {
 	return stored.Message.ID
 }
 
+// deliverBytes stores original as a mail server marked as sending journal
+// reports delivered it.
+func (f *fixture) deliverBytes(original []byte) int64 {
+	f.t.Helper()
+	for _, statement := range []string{
+		"INSERT OR IGNORE INTO smtp_source (id, name, address_key, created_at) VALUES (1, 'Exchange', 'key', 0)",
+		"INSERT OR IGNORE INTO smtp_journal_source (smtp_source_id) VALUES (1)",
+	} {
+		if _, err := f.db.Writer.Exec(statement); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	result, err := f.archive.StoreDelivered(context.Background(), bytes.NewReader(original), archive.DeliveredMeta{SourceIDs: []int64{1}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	stored, ok := result.(archive.Stored)
+	if !ok {
+		f.t.Fatalf("the delivery gave %#v, want Stored", result)
+	}
+	return stored.Message.ID
+}
+
 func itoa64(n int64) string { return strconv.FormatInt(n, 10) }
 
 // archiveHash reads a message's content hash.

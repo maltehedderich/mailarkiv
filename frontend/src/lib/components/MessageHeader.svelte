@@ -7,6 +7,7 @@
   import FullHash from "#lib/components/FullHash.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
+  import { NO_SENDER_GIVEN, REMOVED } from "#lib/format/row.js";
   import { formatBytes } from "#lib/format/size.js";
   import { formatTime } from "#lib/format/time.js";
   import { foldAddresses } from "#lib/message/view.js";
@@ -96,6 +97,21 @@
           <UntrustedText value={entry.sourceLabel} full /><span class="second">
             <UntrustedText value={entry.entryPath} full />
           </span>
+        </span>
+      {:else if entry.sourceType === "smtp_delivery"}
+        <span class="pair">
+          <UntrustedText
+            value={entry.source.name}
+            full
+          />{#if entry.source.removed}<span class="missing">
+              {REMOVED}
+            </span>{/if}{#if entry.envelopeSender === null}<span
+              class="missing"
+            >
+              {NO_SENDER_GIVEN}
+            </span>{:else}<span class="second">
+              <UntrustedText value={entry.envelopeSender} full />
+            </span>{/if}
         </span>
       {/if}
     {:else if parsed.subject === null}

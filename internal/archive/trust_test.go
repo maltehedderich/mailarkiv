@@ -19,14 +19,41 @@ func (f *fixture) trusted(t *testing.T, id int64) bool {
 	return is
 }
 
-func (f *fixture) setJournalSource(t *testing.T, sourceID int64, journal bool) {
+// journalKind is one kind of source with a journal report setting. Both kinds
+// have the sources 1 and 2.
+type journalKind struct {
+	name string
+	set  func(a *Archive, ctx context.Context, tx *sql.Tx, sourceID int64, journal bool) error
+	read func(a *Archive, ctx context.Context, sourceIDs []int64) (map[int64]bool, error)
+	// first and second add an entry from source 1 and source 2, and again adds
+	// source 1's message in the second way that kind has.
+	first, second, again addEntry
+}
+
+var (
+	imapKind = journalKind{
+		name: "IMAP", set: (*Archive).SetIMAPJournalSource, read: (*Archive).IMAPJournalSources,
+		first: collectedByAnna, second: collectedByOffice, again: collectedFromAnnasArchive,
+	}
+	smtpKind = journalKind{
+		name: "SMTP", set: (*Archive).SetSMTPJournalSource, read: (*Archive).SMTPJournalSources,
+		first: deliveredByPostfix, second: deliveredByExchange, again: deliveredByPostfix,
+	}
+)
+
+func (f *fixture) setJournal(t *testing.T, kind journalKind, sourceID int64, journal bool) {
 	t.Helper()
 	err := sqlitedb.InTx(context.Background(), f.db.Writer, func(tx *sql.Tx) error {
-		return f.archive.SetJournalSource(context.Background(), tx, sourceID, journal)
+		return kind.set(f.archive, context.Background(), tx, sourceID, journal)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (f *fixture) setIMAPJournalSource(t *testing.T, sourceID int64, journal bool) {
+	t.Helper()
+	f.setJournal(t, imapKind, sourceID, journal)
 }
 
 // assertRereads checks which messages wait to be read again, in any order,
@@ -79,16 +106,35 @@ func collectedByOffice(t *testing.T, f *fixture, body []byte) int64 {
 	return storedID(t, f.collectBytes(t, body, CollectedMeta{SourceID: sourceOffice, FolderID: officeInbox}))
 }
 
-// Anyone can send a crafted journal report to a mailbox, so only an import or
-// a collection from a journal mailbox makes a message trusted, whatever else
-// its history holds.
+func collectedFromAnnasArchive(t *testing.T, f *fixture, body []byte) int64 {
+	t.Helper()
+	return storedID(t, f.collectBytes(t, body, CollectedMeta{SourceID: sourceAnna, FolderID: annaArchive}))
+}
+
+func deliveredByPostfix(t *testing.T, f *fixture, body []byte) int64 {
+	t.Helper()
+	return f.deliver(t, body, nil, sourcePostfix).Message.ID
+}
+
+func deliveredByExchange(t *testing.T, f *fixture, body []byte) int64 {
+	t.Helper()
+	return f.deliver(t, body, nil, sourceExchange).Message.ID
+}
+
+// Anyone can send a crafted journal report to a mailbox, and a mail server that
+// sends plain copies passes it on. So only an import, a collection from a
+// journal mailbox, or a delivery from a sender of journal reports makes a
+// message trusted, whatever else its history holds.
 func TestTrust(t *testing.T) {
 	tests := []struct {
 		name    string
 		entries []addEntry
 		// journal holds the sources marked as journal mailboxes.
 		journal []int64
-		// removed is set when Anna's source was removed after it collected.
+		// smtpJournal holds the SMTP sources marked as sending journal reports.
+		smtpJournal []int64
+		// removed is set when sources 1 of both kinds were removed after they
+		// stored their mail.
 		removed bool
 		want    bool
 	}{
@@ -106,6 +152,17 @@ func TestTrust(t *testing.T) {
 		{name: "a journal mailbox, then an ordinary one", entries: []addEntry{collectedByAnna, collectedByOffice}, journal: []int64{sourceAnna}, want: true},
 		{name: "an ordinary mailbox, then a journal mailbox", entries: []addEntry{collectedByOffice, collectedByAnna}, journal: []int64{sourceAnna}, want: true},
 		{name: "an import beside a journal mailbox", entries: []addEntry{imported, collectedByAnna}, journal: []int64{sourceAnna}, want: true},
+		{name: "a delivery", entries: []addEntry{deliveredByPostfix}},
+		{name: "a delivery from a sender of reports", entries: []addEntry{deliveredByPostfix}, smtpJournal: []int64{sourcePostfix}, want: true},
+		{name: "a delivery from a removed sender of reports", entries: []addEntry{deliveredByPostfix}, smtpJournal: []int64{sourcePostfix}, removed: true, want: true},
+		{name: "another SMTP source sends reports", entries: []addEntry{deliveredByPostfix}, smtpJournal: []int64{sourceExchange}},
+		{name: "a delivery and a collection", entries: []addEntry{deliveredByPostfix, collectedByAnna}},
+		{name: "a delivery beside a journal mailbox", entries: []addEntry{deliveredByPostfix, collectedByOffice}, journal: []int64{sourceOffice}, want: true},
+		{name: "a sender of reports beside a collection", entries: []addEntry{deliveredByExchange, collectedByAnna}, smtpJournal: []int64{sourceExchange}, want: true},
+		{name: "an import, then a delivery", entries: []addEntry{imported, deliveredByPostfix}, want: true},
+		{name: "a delivery, then an import", entries: []addEntry{deliveredByPostfix, imported}, want: true},
+		{name: "a delivery, and the mailbox with the same ID is a journal mailbox", entries: []addEntry{deliveredByPostfix}, journal: []int64{sourceAnna}},
+		{name: "a collection, and the SMTP source with the same ID sends reports", entries: []addEntry{collectedByAnna}, smtpJournal: []int64{sourcePostfix}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,15 +171,23 @@ func TestTrust(t *testing.T) {
 			// Another message's import must not count for this one.
 			f.importNew(t, "another message")
 			for _, source := range tt.journal {
-				f.setJournalSource(t, source, true)
+				f.setIMAPJournalSource(t, source, true)
+			}
+			for _, source := range tt.smtpJournal {
+				f.setJournal(t, smtpKind, source, true)
 			}
 			var id int64
 			for _, add := range tt.entries {
 				id = add(t, f, []byte("Subject: Report\r\n\r\nBody\r\n"))
 			}
 			if tt.removed {
-				if _, err := f.db.Writer.Exec("UPDATE imap_source SET removed_at = 1, sealed_password = NULL WHERE id = ?", sourceAnna); err != nil {
-					t.Fatal(err)
+				for _, statement := range []string{
+					"UPDATE imap_source SET removed_at = 1, sealed_password = NULL WHERE id = 1",
+					"UPDATE smtp_source SET removed_at = 1, address_key = NULL WHERE id = 1",
+				} {
+					if _, err := f.db.Writer.Exec(statement); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			if got := f.trusted(t, id); got != tt.want {
@@ -142,6 +207,13 @@ func TestTrust(t *testing.T) {
 // A message whose trust changed must be read again, or it keeps a result that
 // no longer fits. Any other would be read for nothing.
 func TestSetJournalSource(t *testing.T) {
+	for _, kind := range []journalKind{imapKind, smtpKind} {
+		t.Run(kind.name, func(t *testing.T) { testSetJournalSource(t, kind) })
+	}
+}
+
+func testSetJournalSource(t *testing.T, kind journalKind) {
+	const first, second int64 = 1, 2
 	f := newFixture(t)
 	f.addSources(t)
 	add := func(label string, result *ProcessingResult, entries ...addEntry) int64 {
@@ -158,51 +230,49 @@ func TestSetJournalSource(t *testing.T) {
 	processed := &ProcessingResult{State: Processed, ListDate: testNow, Summary: &Summary{}}
 	withProblems, unread := readSummary(testNow), unreadableAt(testNow)
 
-	alone := add("only collected", processed, collectedByAnna)
-	partly := add("collected, with problems", &withProblems, collectedByAnna)
-	unreadable := add("collected, unreadable", &unread, collectedByAnna)
-	both := add("collected from both sources", processed, collectedByOffice, collectedByAnna)
-	waiting := add("collected, not processed", nil, collectedByAnna)
-	add("collected and imported", processed, collectedByAnna, imported)
-	add("collected and imported from a file", processed, archiveImported, collectedByAnna)
-	other := add("only from the other source", processed, collectedByOffice)
+	alone := add("only from this source", processed, kind.first)
+	partly := add("with problems", &withProblems, kind.first)
+	unreadable := add("unreadable", &unread, kind.first)
+	both := add("from both sources", processed, kind.second, kind.first)
+	waiting := add("not processed", nil, kind.first)
+	add("imported too", processed, kind.first, imported)
+	add("imported from a file too", processed, archiveImported, kind.first)
+	other := add("only from the other source", processed, kind.second)
 	add("only imported", processed, imported)
-	// A message in two of the source's folders waits once.
-	add("only collected", nil, func(t *testing.T, f *fixture, body []byte) int64 {
-		return storedID(t, f.collectBytes(t, body, CollectedMeta{SourceID: sourceAnna, FolderID: annaArchive}))
-	})
+	// A message the source stored twice waits once.
+	add("only from this source", nil, kind.again)
 	f.assertRereads(t, "before any source is marked")
 
-	f.setJournalSource(t, sourceAnna, false)
+	f.setJournal(t, kind, first, false)
 	f.assertRereads(t, "leaving the source unmarked")
-	f.setJournalSource(t, sourceAnna, true)
+	f.setJournal(t, kind, first, true)
 	f.assertRereads(t, "marking the source", alone, partly, unreadable, both)
-	f.setJournalSource(t, sourceAnna, true)
+	f.setJournal(t, kind, first, true)
 	f.assertRereads(t, "marking it again")
 	if !f.trusted(t, waiting) {
 		t.Error("a message not processed yet isn't trusted after its source was marked")
 	}
 
 	// The message in both sources is trusted through the first one already.
-	f.setJournalSource(t, sourceOffice, true)
+	f.setJournal(t, kind, second, true)
 	f.assertRereads(t, "marking the other source", other)
-	journal, err := f.archive.JournalSources(t.Context(), []int64{sourceAnna, sourceOffice, 99})
-	if err != nil || fmt.Sprint(journal) != fmt.Sprint(map[int64]bool{sourceAnna: true, sourceOffice: true, 99: false}) {
-		t.Errorf("JournalSources = %v, %v; want both sources and not 99", journal, err)
+	journal, err := kind.read(f.archive, t.Context(), []int64{first, second, 99})
+	if err != nil || fmt.Sprint(journal) != fmt.Sprint(map[int64]bool{first: true, second: true, 99: false}) {
+		t.Errorf("the setting read = %v, %v; want both sources and not 99", journal, err)
 	}
 
 	// The same message stays trusted through the other source.
-	f.setJournalSource(t, sourceAnna, false)
+	f.setJournal(t, kind, first, false)
 	f.assertRereads(t, "unmarking the source", alone, partly, unreadable)
-	f.setJournalSource(t, sourceOffice, false)
+	f.setJournal(t, kind, second, false)
 	f.assertRereads(t, "unmarking the other source", both, other)
-	if journal, err := f.archive.JournalSources(t.Context(), []int64{sourceAnna}); err != nil || journal[sourceAnna] {
-		t.Errorf("JournalSources = %v, %v; want the source unmarked", journal, err)
+	if journal, err := kind.read(f.archive, t.Context(), []int64{first}); err != nil || journal[first] {
+		t.Errorf("the setting read = %v, %v; want the source unmarked", journal, err)
 	}
 
 	// A message that already waits stays there once.
 	f.queue(t, alone)
-	f.setJournalSource(t, sourceAnna, true)
+	f.setJournal(t, kind, first, true)
 	f.assertRereads(t, "marking a source with a waiting message", alone, partly, unreadable, both)
 }
 
@@ -227,11 +297,20 @@ func TestCaptureQueuesReread(t *testing.T) {
 		{name: "a journal mailbox collects an imported message", before: []addEntry{imported}, add: collectedByAnna},
 		{name: "an ordinary mailbox collects a journal mailbox's message", before: []addEntry{collectedByAnna}, add: collectedByOffice},
 		{name: "a message without a result is imported", before: []addEntry{collectedByOffice}, unread: true, add: imported},
+		{name: "a delivered message is imported", before: []addEntry{deliveredByExchange}, add: imported, want: true},
+		{name: "a delivered message is imported from a file", before: []addEntry{deliveredByExchange}, add: archiveImported, want: true},
+		{name: "a sender of reports delivers it too", before: []addEntry{deliveredByExchange}, add: deliveredByPostfix, want: true},
+		{name: "a sender of reports delivers a collected message", before: []addEntry{collectedByOffice}, add: deliveredByPostfix, want: true},
+		{name: "an ordinary mail server delivers it again", before: []addEntry{deliveredByExchange}, add: deliveredByExchange},
+		{name: "a sender of reports delivers an imported message", before: []addEntry{imported}, add: deliveredByPostfix},
+		{name: "an ordinary mail server delivers a report sender's message", before: []addEntry{deliveredByPostfix}, add: deliveredByExchange},
+		{name: "a sender of reports delivers a message without a result", before: []addEntry{deliveredByExchange}, unread: true, add: deliveredByPostfix},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.addSources(t)
-			f.setJournalSource(t, sourceAnna, true)
+			f.setIMAPJournalSource(t, sourceAnna, true)
+			f.setJournal(t, smtpKind, sourcePostfix, true)
 			var id int64
 			for _, add := range tt.before {
 				id = add(t, f, body)
@@ -275,7 +354,7 @@ func TestRecordRefusesOutdatedTrust(t *testing.T) {
 			f := newFixture(t)
 			f.addSources(t)
 			f.withAccounts(t)
-			f.setJournalSource(t, sourceAnna, readTrusted)
+			f.setIMAPJournalSource(t, sourceAnna, readTrusted)
 			return f, collectedByAnna(t, f, []byte("Subject: Report\r\n\r\nBody\r\n"))
 		}
 		subject := func(t *testing.T, f *fixture, id int64) string {
@@ -293,7 +372,7 @@ func TestRecordRefusesOutdatedTrust(t *testing.T) {
 
 		t.Run(fmt.Sprintf("first processing, read as trusted %t", readTrusted), func(t *testing.T) {
 			f, id := begin(t)
-			f.setJournalSource(t, sourceAnna, !readTrusted)
+			f.setIMAPJournalSource(t, sourceAnna, !readTrusted)
 
 			if recorded, err := f.archive.RecordProcessed(t.Context(), id, outdated); err != nil || recorded {
 				t.Errorf("RecordProcessed = %t, %v; want it refused", recorded, err)
@@ -312,7 +391,7 @@ func TestRecordRefusesOutdatedTrust(t *testing.T) {
 		t.Run(fmt.Sprintf("a reread, read as trusted %t", readTrusted), func(t *testing.T) {
 			f, id := begin(t)
 			f.record(t, id, earlier)
-			f.setJournalSource(t, sourceAnna, !readTrusted)
+			f.setIMAPJournalSource(t, sourceAnna, !readTrusted)
 
 			if err := f.archive.RecordReread(t.Context(), id, outdated); err != nil {
 				t.Fatal(err)
@@ -341,7 +420,7 @@ func TestRecordRefusesOutdatedTrust(t *testing.T) {
 			if err := f.archive.StartOperation(t.Context(), "outdated-retry-key-01", 1, Retry, []int64{id}); err != nil {
 				t.Fatal(err)
 			}
-			f.setJournalSource(t, sourceAnna, !readTrusted)
+			f.setIMAPJournalSource(t, sourceAnna, !readTrusted)
 
 			if err := f.archive.RecordRetry(t.Context(), id, outdated); err != nil {
 				t.Fatal(err)

@@ -40,10 +40,15 @@ func IsDamaged(err error) bool {
 
 // settings apply to every connection. The driver runs each _pragma when it opens
 // a connection, so connections the pool opens later get them too.
+//
+// Sorting and temporary tables stay in memory. SQLite would put large ones in
+// a temporary file, and the container's root file system is read-only, so it
+// finds no place for one there and the statement fails.
 const settings = "_pragma=busy_timeout(5000)" +
 	"&_pragma=journal_mode(WAL)" +
 	"&_pragma=synchronous(FULL)" +
-	"&_pragma=foreign_keys(ON)"
+	"&_pragma=foreign_keys(ON)" +
+	"&_pragma=temp_store(MEMORY)"
 
 // The writer takes its lock at BEGIN, so a transaction that reads before it
 // writes waits for another process instead of failing. The reader can't use

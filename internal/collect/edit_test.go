@@ -372,8 +372,8 @@ func TestSourceSettingIsAtomic(t *testing.T) {
 	if err := m.collector.Remove(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if journal, err := m.archive.JournalSources(ctx, []int64{id}); err != nil || !journal[id] {
-		t.Errorf("after the removal, JournalSources = %v, %v; want the source still marked", journal, err)
+	if journal, err := m.archive.IMAPJournalSources(ctx, []int64{id}); err != nil || !journal[id] {
+		t.Errorf("after the removal, IMAPJournalSources = %v, %v; want the source still marked", journal, err)
 	}
 }
 

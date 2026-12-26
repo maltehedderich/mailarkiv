@@ -1,8 +1,17 @@
 # Operator guide
 
-This guide is for the person who runs MailArkiv on a server. It covers running the container image, installing a release without containers, building from source, managing accounts, putting MailArkiv behind HTTPS, and what this version does and doesn't promise.
+This guide is for the person who runs MailArkiv on a server. It covers installing it, accounts, bringing mail in, search, exports, deletion, backups, the status screen, HTTPS, and the [limits](#limits).
 
-MailArkiv imports `.eml` files one at a time in the browser or a whole tar, tar.gz, or ZIP file of them on the server, collects mail from IMAP mailboxes, lists stored messages with their sender, subject, and date, searches them, shows each one in a preview that can't run code or reach the internet, saves attachments, downloads the exact original bytes, exports selected messages as a ZIP file with a manifest, and permanently deletes messages. It shows a trusted [journal report](#journal-reports) as the message inside it. IMAP collection has been tested against Dovecot 2.4.2, not against hosted providers, and journal reports with synthetic ones in [Microsoft's format](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d), not with real ones from Exchange. It backs the archive up to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request. SMTP journaling is not built yet. [What this version doesn't promise](#what-this-version-doesnt-promise) lists the limits.
+MailArkiv stores the exact bytes of every message it gets. Mail comes in four ways:
+
+- [Imports](#imports-and-what-a-result-means) of single `.eml` files in the browser.
+- [Archive files](#importing-an-archive-file): a whole tar, tar.gz, or ZIP file of `.eml` files, imported on the server.
+- [IMAP collection](#the-key) from mailboxes.
+- [SMTP](#receive-mail-over-smtp), when a mail server sends a copy of every message it handles.
+
+You can [search](#search) the archive and [preview](#messages-the-preview-and-attachments) each message without running code or loading anything from the internet. You can save attachments, download the original bytes, [export](#exports) selected messages as a ZIP file with a manifest, and permanently [delete](#deleting-messages) messages. A trusted [journal report](#journal-reports) shows as the message inside it.
+
+MailArkiv [backs up](#backup-and-restore) the archive to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](#check-integrity) on request.
 
 ## What you need
 
@@ -59,7 +68,7 @@ Releases up to `2026.12.2` have no `compose.yaml`. For those, copy [`deploy/comp
 - **Archive files:** `docker compose exec` also runs [an archive file import](#in-the-container), with the file in a mounted directory.
 - **Directories instead of volumes:** a host directory mounted at `/data` must belong to user 65532: `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mailarkiv/data`. With another owner, `serve` exits with `startup failed`, cause `lock`, and `permission denied` in `error`, because it can't create its lock file. `account create` refuses with "Run this as the user that owns the data directory."
 - **Stopping:** `docker compose stop` sends SIGTERM, and the server stops [as described below](#run-it-as-a-service) within Docker's 10 seconds.
-- **Upgrading:** change the version in `compose.yaml`, then run `docker compose pull` and `docker compose up -d`. A newer version can update the catalog's tables at its first start. An older version then refuses to start on that catalog, with `startup failed` and cause `catalog`, so going back to the old tag doesn't work after such an upgrade.
+- **Upgrading:** change the version in `compose.yaml`, then run `docker compose pull` and `docker compose up -d`. A newer version can update the catalog's tables at its first start. An older version then refuses to start on that catalog, with `startup failed` and cause `catalog`, so going back to the old tag doesn't work after such an upgrade. The update can need [free disk space](#space-for-an-upgrade).
 
 ## Install a release without containers
 
@@ -83,7 +92,7 @@ Keep both programs in the same directory, because the server looks for `mailarki
 
 Then [set up the server](#set-up-the-server).
 
-**Upgrading:** run the same commands with the new version, then `sudo systemctl daemon-reload` and `sudo systemctl restart mailarkiv`. As with the container, an older version can refuse to start on a catalog that a newer one has updated.
+**Upgrading:** run the same commands with the new version, then `sudo systemctl daemon-reload` and `sudo systemctl restart mailarkiv`. As with the container, an older version can refuse to start on a catalog that a newer one has updated, and the update can need [free disk space](#space-for-an-upgrade).
 
 ## Build from source
 
@@ -141,7 +150,7 @@ The server listens on `127.0.0.1:8080`, so nothing outside the host can reach it
 - **When it can't start:** systemd tries again every 5 seconds and doesn't give up. `journalctl -u mailarkiv` shows a `startup failed` line with its [cause](#startup) for each try. `status=217/USER` there means the `mailarkiv` user is missing, and `status=226/NAMESPACE` that `/var/lib/mailarkiv` is.
 - **What it can write:** the data directory and a private `/tmp`. The rest of the file system is read-only for the server, and home directories are hidden from it.
 
-On SIGTERM or SIGINT, the server gives requests in progress 5 seconds, then exits with code 0. Within the same 5 seconds it stops processing, indexing, the search process, and the parse workers. A batch that the index hadn't saved is sent again after the next start.
+On SIGTERM or SIGINT, the server gives requests and SMTP deliveries in progress 5 seconds, then exits with code 0. A delivery that is cut off isn't archived, and the mail server sends it again. Within the same 5 seconds it stops processing, indexing, the search process, and the parse workers. A batch that the index hadn't saved is sent again after the next start.
 
 ### Changing the service
 
@@ -168,22 +177,25 @@ At each start, `serve`:
 5. Runs recovery. See [Recovery](#recovery).
 6. Creates `index/` if it's missing, and removes any index directory the catalog doesn't name.
 7. Starts the parse workers. See [Processing](#processing).
-8. Starts listening, and logs `listening` with the address in `addr` and the release in `version`, such as `2026.12.0`. A build from source without a release version logs what Go recorded, as for [`mailarkiv_version`](#manifestjson).
-9. Starts processing and the search process in the background, so a slow or failing search process doesn't delay serving.
+8. Opens the SMTP port when `--smtp-listen` is set, and logs `smtp listening` with the address in `addr`. `certificate` is `files` or `temporary`.
+9. Starts listening, and logs `listening` with the address in `addr` and the release in `version`, such as `2026.12.0`. A build from source without a release version logs what Go recorded, as for [`mailarkiv_version`](#manifestjson).
+10. Starts processing and the search process in the background, so a slow or failing search process doesn't delay serving.
 
 If a step fails, the server exits with code 1 and logs `startup failed` with a `cause`:
 
-| `cause`   | What failed                                                                                             |
-| --------- | ------------------------------------------------------------------------------------------------------- |
-| `storage` | The data directory, `tmp/`, or `blobs/` can't be created, written, or read                              |
-| `catalog` | The catalog can't be opened, or a newer version of MailArkiv wrote it                                   |
-| `lock`    | Another server holds the lock on this data directory, or the lock file can't be created                 |
-| `port`    | The listen address is taken or not valid                                                                |
-| `key`     | The key file can't be used. `reason` says why: `missing`, `unreadable`, `invalid`, or `inside_data_dir` |
+| `cause`            | What failed                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`          | The data directory, `tmp/`, or `blobs/` can't be created, written, or read                                                                        |
+| `catalog`          | The catalog can't be opened or updated, or a newer version of MailArkiv wrote it                                                                  |
+| `lock`             | Another server holds the lock on this data directory, or the lock file can't be created                                                           |
+| `port`             | The listen address is taken or not valid                                                                                                          |
+| `smtp_port`        | The SMTP listen address is taken or not valid, or the server isn't allowed to use its port. Ports below 1024 need [a capability](#turn-intake-on) |
+| `smtp_certificate` | The files of [your own certificate](#the-certificate) are missing, unreadable, or don't belong together                                           |
+| `key`              | The key file can't be used. `reason` says why: `missing`, `unreadable`, `invalid`, or `inside_data_dir`                                           |
 
 Code 2 means the arguments were wrong, and the usage text follows.
 
-Steps 6 and 9 never stop startup. If `index/` can't be created, the server runs without search, which shows Unavailable with Index write failed until a restart after the cause is fixed.
+Steps 6 and 10 never stop startup. If `index/` can't be created, the server runs without search, which shows Unavailable with Index write failed until a restart after the cause is fixed.
 
 ## Accounts and passwords
 
@@ -213,15 +225,214 @@ The key command refuses to overwrite an existing file and creates new files with
 
 You can also pass the key file path in `MAILARKIV_KEY_FILE` instead of `--key-file`; `--key-file` takes precedence when both are set. `serve` accepts a key line ending in `\n`, `\r\n`, or no trailing newline.
 
-Open **Sources → Add a source**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
+Open **Sources → Add a mailbox**, enter the mailbox details, press **Connect**, select folders, and save. The account created with `account create` signs you into MailArkiv; the source holds your IMAP credentials.
 
 Check **Journal mailbox** only for a mailbox that receives nothing but [journal reports](#journal-reports) from your own mail server. See [Collecting from a journal mailbox](#collecting-from-a-journal-mailbox).
 
-Without `--key-file` or `MAILARKIV_KEY_FILE`, as after [taking the key out of the service](#changing-the-service), Sources explains that collection needs the key. No mail is collected and no source can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
+Without `--key-file` or `MAILARKIV_KEY_FILE`, as after [taking the key out of the service](#changing-the-service), Sources explains that collection needs the key. No mail is collected and no mailbox can be added, but imports and downloads still work. Startup logs `collection unavailable` with reason `no key file given`.
 
 If the key is lost, every source's IMAP password must be saved again. To replace it, stop the server, create a key at a new path outside the data directory, and start with that path. Each source shows **Needs attention** until you save its password again. Archived messages remain available. There is no command to re-encrypt saved passwords under a new key.
 
 For development, `mise run dev` uses `.data/dev` for the archive and `.data/mailarkiv.key` for its key. It creates the key if missing and reuses it on later starts.
+
+## Receive mail over SMTP
+
+A mail server can send MailArkiv a copy of every message it handles, so no mailbox has to hold those copies. It takes five steps:
+
+1. [Turn intake on](#turn-intake-on), and choose a [certificate](#the-certificate) if your mail server checks one.
+2. [Add the mail server](#add-the-mail-server) as a source. MailArkiv makes up a secret address for it.
+3. Have the mail server send its copies there. See [Postfix](#postfix) and [Exchange Server](#exchange-server).
+4. Send yourself a message, and look for it in **Messages**. If it doesn't arrive, look at **Problems** and **SMTP intake** on [the status screen](#status-screen-and-log), then at the mail server's queue and log.
+5. Read [When copies can't be delivered](#when-copies-cant-be-delivered). With Exchange, you need one more mailbox.
+
+**Collecting over IMAP is simpler** if a mailbox already receives the copies or reports, or if your mail server can't reach MailArkiv. It needs no open port, and mail waits in the mailbox while MailArkiv is down. See [Collecting from a journal mailbox](#collecting-from-a-journal-mailbox).
+
+### Turn intake on
+
+MailArkiv listens for mail only when `serve` has `--smtp-listen` with an address and port. Without it, no SMTP port opens. Mail servers added earlier then stay listed, and none can be added. SMTP needs no [key file](#the-key).
+
+**With the systemd unit,** put this in a [drop-in](#changing-the-service) and restart the service. Port 25 is reserved for programs with the capability in the second line:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ExecStart=
+ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv --key-file /etc/mailarkiv/mailarkiv.key --smtp-listen :25
+```
+
+If a mail server already uses port 25 on this host, choose another port, such as `:2525`, and leave out the `AmbientCapabilities` line.
+
+**With the shipped Compose file,** put this in a file `compose.override.yaml` beside `compose.yaml`, and run `docker compose up -d`. Compose reads both files. The command repeats the image's own and adds the last line:
+
+```yaml
+services:
+  mailarkiv:
+    command:
+      - serve
+      - --data-dir=/data
+      - --listen=:8080
+      - --smtp-listen=:2525
+    ports:
+      - "25:2525"
+```
+
+The startup log then has a line `smtp listening` with the address in `addr`. MailArkiv turns away every network that no source allows, before it reads anything from it. Open the port in your firewall for your mail servers only, all the same.
+
+### The certificate
+
+Mail servers must connect with `STARTTLS` and TLS 1.2 or 1.3. MailArkiv refuses a delivery without encryption.
+
+By default, MailArkiv makes a temporary certificate at each start. It encrypts the connection, and the settings below for Postfix and Exchange Server accept it.
+
+If your mail server checks certificates, use your own and name its two PEM files. `--smtp-cert` is the certificate followed by its chain, and `--smtp-key` its private key:
+
+```sh
+--smtp-cert /etc/mailarkiv/smtp/fullchain.pem --smtp-key /etc/mailarkiv/smtp/privkey.pem
+```
+
+- **Permissions:** the server's user must be able to read both: `mailarkiv` with the systemd unit, 65532 in the container. Nobody else should be able to read the key.
+- **Renewal:** MailArkiv looks at both files at each connection and picks up new ones without a restart. While they can't be used, for example because only one has been replaced, it keeps the earlier certificate, logs `certificate not loaded`, and shows **Certificate not loaded** on the status screen. At startup there's no earlier one, so the server exits with cause `smtp_certificate`.
+- **Certbot:** only root can read its `live` and `archive` directories, so copy each renewed certificate with a [deploy hook](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates). Save this as `/etc/letsencrypt/renewal-hooks/deploy/mailarkiv` and make it executable:
+
+  ```sh
+  #!/bin/sh
+  set -e
+  [ "$RENEWED_LINEAGE" = /etc/letsencrypt/live/archive.example.test ] || exit 0
+  install -d -o mailarkiv -g mailarkiv -m 0700 /etc/mailarkiv/smtp
+  install -o mailarkiv -g mailarkiv -m 0400 \
+    "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem" /etc/mailarkiv/smtp/
+  ```
+
+  Run it once by hand for the certificate you have: `sudo RENEWED_LINEAGE=/etc/letsencrypt/live/archive.example.test /etc/letsencrypt/renewal-hooks/deploy/mailarkiv`. For the container, write `65532` instead of `mailarkiv` after `-o` and `-g`.
+
+**In a container, mount the directory that holds the files,** never the files themselves. A file mounted alone, as the shipped Compose file mounts the key, keeps its old content after a renewal replaces it on the host, and MailArkiv can't notice. If the files are symbolic links, as in Certbot's `live` directory, mount the directories they lead to as well. With the copies from the hook, `compose.override.yaml` becomes:
+
+```yaml
+services:
+  mailarkiv:
+    command:
+      - serve
+      - --data-dir=/data
+      - --listen=:8080
+      - --smtp-listen=:2525
+      - --smtp-cert=/smtp/fullchain.pem
+      - --smtp-key=/smtp/privkey.pem
+    ports:
+      - "25:2525"
+    volumes:
+      - /etc/mailarkiv/smtp:/smtp:ro
+```
+
+### Add the mail server
+
+Open **Sources → Add a mail server** and enter:
+
+- **Name:** what the source list and each message's history call it.
+- **Networks:** the IP addresses the mail server connects from, one per line. A line can also be a range, such as `192.0.2.0/24` or `2001:db8::/64`. In a container, first check that MailArkiv [sees the real addresses](#real-addresses-in-a-container).
+- **Sends journal reports:** check it for a server that wraps every message in a [journal report](#journal-reports): Exchange Server, Exchange Online, or AWS WorkMail. Leave it off for Postfix or Google Workspace, which send plain copies. MailArkiv trusts what a report from a marked source says, so check it only if nobody else can send through the networks you allow.
+
+The page that opens shows the address MailArkiv made up, without a domain. Add an `@` and a domain that you use for nothing else, such as `archive.example.test`. The domain needs no DNS record, because you tell the mail server where to deliver.
+
+Keep the address secret. Together with the allowed networks, it decides who can put mail into the archive. A journal report can name it in its `To` header, so it can also be in downloads and exports of the reports.
+
+### Postfix
+
+These settings copy every message that Postfix handles, incoming and outgoing. Replace `ADDRESS` with the address from the source's page, and `192.0.2.20` with MailArkiv's IP address or host name. Keep the brackets, which stop Postfix from looking up a mail exchanger. Add this line to `/etc/postfix/transport`:
+
+```text
+archive.example.test  smtp:[192.0.2.20]:25
+```
+
+Then run:
+
+```sh
+sudo postmap hash:/etc/postfix/transport
+sudo postconf -e 'transport_maps = hash:/etc/postfix/transport'
+sudo postconf -e 'smtp_tls_security_level = may'
+sudo postconf -e 'always_bcc = ADDRESS@archive.example.test'
+sudo postfix reload
+```
+
+- **Earlier settings:** look at `postconf transport_maps smtp_tls_security_level always_bcc` first, because these commands replace them. If you have a transport table, add the line there. If `postconf -m` doesn't list `hash`, use `lmdb` instead.
+- **Encryption:** Postfix before 3.11 [doesn't encrypt by default](https://www.postfix.org/postconf.5.html#smtp_tls_security_level), and MailArkiv then refuses every copy with `Encryption is required`. Some packages, such as Ubuntu's, set `may` themselves. `may` encrypts wherever the other side can. To set it for MailArkiv alone, or if your level checks certificates, use a [policy table](https://www.postfix.org/postconf.5.html#smtp_tls_policy_maps) instead. Its key is the destination exactly as in the transport table:
+
+  ```text
+  [192.0.2.20]:25  encrypt
+  ```
+
+  Save that line as `/etc/postfix/tls_policy`, run `sudo postmap hash:/etc/postfix/tls_policy`, and set `smtp_tls_policy_maps = hash:/etc/postfix/tls_policy`.
+
+- **Content filters:** a filter that hands mail back to Postfix makes it copy each message twice, and both copies are archived. Set [`receive_override_options = no_address_mappings`](https://www.postfix.org/postconf.5.html#receive_override_options) on the service that takes mail before the filter.
+
+**What a plain copy holds:** the message with the recipients its own headers name. The history adds the envelope sender. Bcc recipients and the members of a mailing list are only in [journal reports](#journal-reports).
+
+**Large messages:** MailArkiv takes up to 150,000,000 bytes per message, far more than Postfix's default `message_size_limit` of 10,240,000 bytes. If you raise that setting, keep it at 150,000,000 or below. Postfix drops a copy that is too large for MailArkiv, and only its own log shows it, as `status=bounced` with `size limit`.
+
+### Exchange Server
+
+These steps follow Microsoft's documentation on [journaling](https://learn.microsoft.com/en-us/exchange/policy-and-compliance/journaling/journaling) and [send connectors](https://learn.microsoft.com/en-us/powershell/module/exchange/new-sendconnector). Add the source with **Sends journal reports** checked, then run this in the Exchange Management Shell:
+
+```powershell
+New-SendConnector -Name "MailArkiv" -Custom -AddressSpaces "archive.example.test" -DNSRoutingEnabled $false -SmartHosts "192.0.2.20" -SmartHostAuthMechanism None -RequireTLS $true -TlsAuthLevel EncryptionOnly -MaxMessageSize 140MB -SourceTransportServers "MAILBOX01"
+New-MailContact -Name "MailArkiv journal" -ExternalEmailAddress "ADDRESS@archive.example.test"
+Set-MailContact "MailArkiv journal" -HiddenFromAddressListsEnabled $true
+Set-TransportConfig -JournalingReportNdrTo "journal-failures@example.test"
+New-JournalRule -Name "MailArkiv" -JournalEmailAddress "MailArkiv journal" -Scope Global -Enabled $true
+```
+
+- **The connector** sends mail for the made-up domain to MailArkiv, encrypted and without checking the certificate. Name your own Mailbox servers in `-SourceTransportServers`, and allow their addresses in the source. The size limit is 25 MB by default, and a report is larger than the message in it.
+- **The rule** journals every message. A rule is premium journaling, which needs Enterprise client access licenses. Without them, journal each mailbox database: `Set-MailboxDatabase "Mailbox Database 01" -JournalRecipient "MailArkiv journal"`.
+- **`-JournalingReportNdrTo`** names the alternate journaling mailbox, which you need. See the next section.
+
+### When copies can't be delivered
+
+MailArkiv answers "archived" only once a message is on disk. While it's down, or can't store a message, the mail server keeps the copy and tries again for a limited time:
+
+| Mail server     | Keeps trying for                                                                                           | Then                                                 |
+| --------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Postfix         | [5 days](https://www.postfix.org/postconf.5.html#maximal_queue_lifetime)                                   | Drops the copy. Only its own log shows it            |
+| Exchange Server | [2 days](https://learn.microsoft.com/en-us/exchange/policy-and-compliance/journaling/journaling)           | Sends the report to the alternate journaling mailbox |
+| Exchange Online | [Up to 24 hours](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/journaling) | Sends the report to the alternate journaling mailbox |
+
+**Exchange Server and Microsoft 365 need an alternate journaling mailbox.** Without one, a report that expires is lost. Use a mailbox that nobody reads mail in, on a server that doesn't depend on MailArkiv. For Microsoft 365, it can't be an Exchange Online mailbox. Reports arrive there inside a non-delivery message. To archive them, open that message, save the attached report as an `.eml` file, and [import it](#imports-and-what-a-result-means) in the browser. Don't import the non-delivery message itself: MailArkiv would archive it as an ordinary message, with the report as an attachment.
+
+**After a long outage,** Postfix can wait more than an hour before it tries again. `sudo postqueue -f` makes it try at once, and `postqueue -p` shows what is still queued. If messages stay there, run it again after a minute: a try that was already under way when MailArkiv came back can fail and hold up the rest. A copy that is delivered twice is stored once.
+
+**Quiet:** a source without a delivery for 24 hours, or without any since it was added a day ago, shows **Quiet** and adds 1 to the problem count. That can be normal, such as on a weekend. If mail should have arrived, check the mail server's queue and log before the times in the table run out. Sources also turn quiet while intake is off, until you remove them. After you correct a server clock that was ahead, a source can show **Quiet** until its next delivery.
+
+### Real addresses in a container
+
+MailArkiv allows networks by the address a connection comes from. Some container setups replace it with the address of Docker's gateway, such as `172.18.0.1`: [rootless Docker](https://docs.docker.com/engine/security/rootless/troubleshoot/#docker-run--p-does-not-propagate-source-ip-addresses), and [IPv6 connections](https://docs.docker.com/engine/network/port-publishing/) to a network that has only IPv4.
+
+Check it before you add the source. Connect from the mail server to MailArkiv's port:
+
+```sh
+nc 192.0.2.20 25
+```
+
+The answer is `421 4.7.1 Not accepted from this network. Try again later.` Then open the status screen. Under **SMTP intake**, **Latest from** must be the mail server's own address.
+
+If it's the gateway's address, don't allow that one. Every connection from anywhere would seem to come from it, so the source would be open to everyone who learns its address. Fix the container's network first, or use the [systemd unit](#install-a-release-without-containers).
+
+### A mail relay in front
+
+If the sender can't reach MailArkiv directly, a relay such as Postfix can take its mail and pass it on. Add the relay as the source. Two duties then move to the relay:
+
+- **Check who sends to it.** MailArkiv sees only the relay's network. If the relay takes mail for the archive's domain from anyone, anyone who learns the address can put mail into the archive.
+- **Keep the mail safe.** The relay answers before MailArkiv has the message. Until it passes the message on, its queue holds the only copy.
+
+The relay adds a `Received` header, so the stored bytes are the relay's copy. In a journal report, the header goes on the report, and the message inside doesn't change.
+
+### Changing the address
+
+**Replace address** on the source's page makes up a new address at once and stops accepting the old one. Use it when the old one has leaked. The mail server's copies are refused until you enter the new address there, and copies already queued for the old one are refused until the mail server gives up on them.
+
+To change the address without a gap:
+
+1. Add a second source with the same networks and the same **Sends journal reports** setting.
+2. Enter its address in the mail server.
+3. Wait until nothing is queued for the old address. In Postfix, `postqueue -p` lists it.
+4. Remove the first source. Its messages and their history stay.
 
 ## Imports and what a result means
 
@@ -394,7 +605,7 @@ An [export](#exports) is a ZIP file, so the command reads it like any other. Eac
 - **Some tars are refused.** An empty tar, which holds nothing but its end marker, and a tar from before POSIX, without `ustar` in its header, are refused as not tar files.
 - **The server's status screen doesn't see the import.** Its failures print in the command's output only. An unreferenced, missing, or damaged original that the import then uses or restores stays listed until the next [integrity check](#check-integrity) or restart.
 - **A restored message waits for a restart.** When an import restores a missing or damaged original, the message is processed after the server's next start, not right away.
-- **No other metadata.** Folder layout, file names, `manifest.json`, and anything else an archiver adds aren't read.
+- **Only `.eml` files.** Folder layout, `manifest.json`, archives inside the archive, and anything else an archiver adds aren't read.
 
 [ADR 0015](adr/0015-bulk-import-runs-as-a-host-command.md) records why the import runs on the host beside the server.
 
@@ -422,14 +633,15 @@ Processing never changes, moves, or deletes an original or a history entry, and 
 
 ### Journal reports
 
-Exchange Server, Exchange Online, and AWS WorkMail send a journal report for each message they journal: a text that lists the sender and recipients, the envelope, with the message attached. MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
+Exchange Server, Exchange Online, and AWS WorkMail send a journal report for each message they journal: a text that lists the sender and recipients, the envelope, with the message attached. They share [Microsoft's format](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-xjrnl/1972c2c4-edcc-467c-a3ee-199ff0a2342d). MailArkiv recognizes a report by its `X-MS-Journal-Report` or `X-WM-Journal-Report` header, and shows and searches the attached message in its place. The row, the page, the preview, and the attachments are the attached message's. The stored original is still the report.
 
 This happens only for a message MailArkiv trusts, which has at least one of these in its history:
 
 - An import, from the browser or from [the import command](#importing-an-archive-file). You choose what to import, so imports are trusted whole. If someone sent a made-up report to a mailbox and you import an export of that mailbox, MailArkiv shows the message inside the made-up report.
 - A collection from a source marked as a [journal mailbox](#collecting-from-a-journal-mailbox).
+- A delivery over SMTP from a source marked with [**Sends journal reports**](#add-the-mail-server).
 
-Anyone can send a made-up report to an ordinary mailbox, so a report collected only from there shows as received, with the message inside it as an attachment. [ADR 0019](adr/0019-journal-report-trust.md) gives the reasons.
+Anyone can send a made-up report to an ordinary mailbox, so a report collected only from there shows as received, with the message inside it as an attachment. The same goes for a delivery from a source that isn't marked, because a mail server that sends plain copies passes on mail from anyone. [ADR 0019](adr/0019-journal-report-trust.md) gives the reasons.
 
 When a processed message becomes trusted, or stops being trusted, MailArkiv reads it again in the background. Reports imported with an earlier version are [read again](#reading-messages-again-after-an-upgrade) after the upgrade.
 
@@ -457,7 +669,7 @@ The setting covers every folder of the source, and MailArkiv can't tell a made-u
 
 - **Keep the address private.** This doesn't replace the restriction, because an address can leak or be guessed.
 
-You can change the setting later with **Edit** on the source's page. MailArkiv then reads the source's processed messages again from their stored originals, in the background and without a new sync. Until its turn comes, a message keeps its earlier result. **Waiting to be read again** on the status screen counts the messages left. A message that is trusted for another reason, such as an import, isn't affected. Removing the source keeps its setting, so its messages keep showing as they do.
+For this setting and for **Sends journal reports** alike, you can change your choice later with **Edit** on the source's page. MailArkiv then reads the source's processed messages again from their stored originals, in the background and without a new sync or delivery. With millions of messages, saving the change can take up to 2 minutes, and new mail waits until it's done. Until its turn comes, a message keeps its earlier result. **Waiting to be read again** on the status screen counts the messages left. A message that is trusted for another reason, such as an import, isn't affected. Removing the source keeps its setting, so its messages keep showing as they do.
 
 ### Reading messages again after an upgrade
 
@@ -497,7 +709,7 @@ Mail is read in worker processes, so a hostile message can't hang or crash the s
 
 A worker that dies on a message is replaced, and the message is tried once more in a new worker. If that one dies too, the message becomes Couldn't be read. Each worker that dies or passes 60 seconds logs `processing_worker_stopped` with `message_id` and `exit`.
 
-Workers have no memory limit. A 150 MB original can make a worker allocate several times that, so leave memory free for it. The kernel's out-of-memory killer normally picks the largest process, which is then the worker, but that isn't guaranteed.
+Workers have no memory limit. A 150 MB original can make a worker allocate several times that, so leave memory free for it. The kernel's out-of-memory killer normally picks the largest process, which is then the worker.
 
 ## Search
 
@@ -545,7 +757,7 @@ Search words and filters travel in request bodies, never in a page or request ad
 
 Opening a message shows its sender, recipients, date, state and problems, attachments, and body, with links to download the original and open its history. The HTML body shows in a preview. When the message also has a text body, you can switch to it. Plain text shows as text, and links in it can't be clicked.
 
-The preview guarantees, in Chromium, the only browser it has been tested in:
+The preview is a sandboxed frame with a Content Security Policy that blocks scripts and requests to the internet:
 
 - No script or plugin runs, no form submits, and no window or dialog opens. The preview can't navigate MailArkiv, change the page around it, or read the session or any other MailArkiv data.
 - Nothing loads from the internet: no images, style sheets, fonts, frames, or prefetch hints. Opening the preview's own address, `/api/messages/<id>/html`, in a tab gives the same isolation.
@@ -615,7 +827,7 @@ manifest.json             always last
 - The list's order is newest first by list date, then first archive time, then MailArkiv message ID.
 - `<sha256>` is the original's SHA-256 in lowercase hex, which is also its content hash in MailArkiv. A message appears at most once. Each `.eml` file holds the stored original's bytes, unchanged. For a [journal report](#journal-reports), that is the report, not the message shown in its place.
 - Entries are stored without compression, have ASCII names, and carry no Unix permissions. There are no directory entries. Each entry's modified time is the export's start time in UTC, so some tools show it shifted by your time zone.
-- A file over 4 GiB uses ZIP64. `unzip` and `bsdtar` on Linux open a 4.5 GB export. Windows 11's Extract All and macOS's Archive Utility haven't been tested with one.
+- A file over 4 GiB uses ZIP64, which `unzip` and `bsdtar` on Linux open.
 
 `SHA256SUMS` has one line per `.eml` file, in the same order: the hash, two spaces, and the path. A message that was left out has no line.
 
@@ -689,17 +901,17 @@ The manifest is UTF-8 JSON, indented with two spaces. This guide describes forma
 
 Each entry in `messages`:
 
-| Field               | Meaning                                                                                                                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`              | The file's path in the ZIP, or null when it was left out                                                                                                             |
-| `sha256`            | The original's SHA-256, lowercase hex                                                                                                                                |
-| `size`              | The original's size in bytes                                                                                                                                         |
-| `message_id`        | MailArkiv's internal message ID, as the log and the status screen use it                                                                                             |
-| `first_archived_at` | When MailArkiv first archived these bytes                                                                                                                            |
-| `status`            | `exported`; `left_out_original_missing` when the stored original was gone; `left_out_original_damaged` when it couldn't be read or didn't match its hash             |
-| `history`           | Every import, collection, and archive file import of these bytes up to `started_at`, oldest first. The message's history drawer shows the same entries, newest first |
+| Field               | Meaning                                                                                                                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | The file's path in the ZIP, or null when it was left out                                                                                                                            |
+| `sha256`            | The original's SHA-256, lowercase hex                                                                                                                                               |
+| `size`              | The original's size in bytes                                                                                                                                                        |
+| `message_id`        | MailArkiv's internal message ID, as the log and the status screen use it                                                                                                            |
+| `first_archived_at` | When MailArkiv first archived these bytes                                                                                                                                           |
+| `status`            | `exported`; `left_out_original_missing` when the stored original was gone; `left_out_original_damaged` when it couldn't be read or didn't match its hash                            |
+| `history`           | Every import, collection, archive file import, and SMTP delivery of these bytes up to `started_at`, oldest first. The message's history drawer shows the same entries, newest first |
 
-Each entry in `history` has `kind`, `import`, `collection`, or `archive_import`, and `recorded_at`, when MailArkiv recorded it. An import adds:
+Each entry in `history` has `kind`, `import`, `collection`, `archive_import`, or `smtp_delivery`, and `recorded_at`, when MailArkiv recorded it. An import adds:
 
 | Field           | Meaning                                                   |
 | --------------- | --------------------------------------------------------- |
@@ -734,6 +946,25 @@ An [archive file import](#importing-an-archive-file) adds:
   "entry_path": "ab/cd/1234.eml"
 }
 ```
+
+An [SMTP delivery](#receive-mail-over-smtp) adds:
+
+| Field             | Meaning                                                                     |
+| ----------------- | --------------------------------------------------------------------------- |
+| `source.name`     | The source's name when the export started                                   |
+| `source.removed`  | True when the source was removed before the export started. Its name stays  |
+| `envelope_sender` | The sender the mail server gave for the delivery, or null when it gave none |
+
+```json
+{
+  "kind": "smtp_delivery",
+  "recorded_at": "2026-12-23T15:04:05.000Z",
+  "source": { "name": "Office Postfix", "removed": false },
+  "envelope_sender": "anna@example.test"
+}
+```
+
+The manifest never holds a source's secret address or its allowed networks. An exported journal report itself [can name the address](#add-the-mail-server).
 
 Times are UTC with milliseconds and a `Z`, such as `2026-12-06T14:03:22.418Z`. Strings are the recorded values exactly. MailArkiv doesn't shorten, clean, or mark them as its screens do.
 
@@ -941,7 +1172,7 @@ Search supports archives of up to 5,000,000 messages, on a host with 4 cores and
 | Index size                                   | 2.43 GiB           |                |
 | Processing and first index build             | 5 hours 59 minutes |                |
 
-Every target held, so 5,000,000 is the supported size. Larger archives haven't been tested. The slowest single search was a 2-character prefix, which matches nearly every message: its 95th percentile was 2.1 seconds. [The sizing results](research/search-sizing/README.md) have the method and every number.
+Every target held, so 5,000,000 is the supported size. The slowest single search was a 2-character prefix, which matches nearly every message: its 95th percentile was 2.1 seconds. [The sizing results](research/search-sizing/README.md) have the method and every number.
 
 ## Storage
 
@@ -949,7 +1180,7 @@ The archive lives in the data directory. Keep the password key outside it:
 
 | Path                                             | Holds                                                                                                   |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `catalog.db`, `catalog.db-wal`, `catalog.db-shm` | The catalog, in SQLite: accounts, sessions, messages, and each message's import history                 |
+| `catalog.db`, `catalog.db-wal`, `catalog.db-shm` | The catalog, in SQLite: accounts, sessions, sources, messages, and each message's import history        |
 | `blobs/ab/cd/<hash>`                             | Each original's exact bytes, named by the SHA-256 of those bytes. `sha256sum` on a file prints its name |
 | `tmp/`                                           | Imports in progress, and a running backup's catalog copy. Recovery removes anything left here           |
 | `index/`                                         | The search index. Delete it only with the server stopped. See [The search index](#the-search-index)     |
@@ -961,6 +1192,17 @@ Keep the whole data directory on one local filesystem that honors flush requests
 
 Back the archive up with [`mailarkiv backup`](#backup-and-restore). It runs beside the server and copies the catalog and the originals so they match.
 
+### Space for an upgrade
+
+The upgrade that adds SMTP sources, to catalog version 8, copies the table of history entries at the first start. Keep free space for it where the data directory is. Measured with 5,000,000 synthetic messages with one entry each:
+
+| Entries from           | Catalog before | Free space needed | Growth that stays |
+| ---------------------- | -------------- | ----------------- | ----------------- |
+| An archive file import | 2.3 GB         | 1.7 GB            | 0.7 GB            |
+| IMAP collection        | 2.3 GB         | 0.7 GB            | 0.3 GB            |
+
+Either took under a minute on a laptop's SSD, and the server answers only afterwards. If the space runs out, the server doesn't start, with cause `catalog`, and the catalog stays at its old version. Free some space and start again.
+
 ## Backup and restore
 
 `mailarkiv backup` writes the whole archive to one tar file while the server keeps running: every original the catalog lists, checked against its hash, and a copy of the catalog. `mailarkiv restore` unpacks such a file into a new or empty data directory and checks every byte before the directory can be used. [ADR 0018](adr/0018-backup-archive-format.md) describes the format.
@@ -971,7 +1213,7 @@ A backup leaves out:
 - **Sessions and sign-in lockouts.** Everyone signs in again after a restore.
 - **The IMAP password key.** Back up the key file apart from the archive backups, and keep the two apart: anyone who holds both can read the saved IMAP passwords. Without the key, a restored archive collects nothing until each source's password is saved again.
 
-Backup and restore haven't been timed at 5,000,000 messages yet.
+A backup contains the secret address of every [SMTP source](#add-the-mail-server) in readable form. Anyone who can read it and connect from an allowed network can put mail into the archive. If a backup gets into the wrong hands, replace the addresses.
 
 MailArkiv doesn't compress or encrypt backups. Pipe `--stdout` through tools you trust, and encrypt the disks that hold backups if you need that.
 
@@ -1111,7 +1353,8 @@ Run [Check integrity](#check-integrity) once the server is up. It lists each mes
 
 The restored archive holds what the catalog held at the backup's start:
 
-- Messages captured after the backup aren't there. Collection resumes from the backup's position, so mail still in the mailboxes comes back at the next sync. Re-import uploads and archive files from that time.
+- Messages captured after the backup aren't there. Collection resumes from the backup's position, so mail still in the mailboxes comes back at the next sync. Re-import uploads and archive files from that time. Mail that a mail server delivered over SMTP doesn't come back, because the server has handed it over.
+- SMTP sources have the addresses they had at the backup. If you replaced one since then, the old address works again, so replace it again and enter the new one in the mail server.
 - Messages deleted after the backup are back. Delete them again.
 - Passwords are the ones the accounts had at the backup. Passwords set since then don't work.
 - Older backups keep deleted messages until your rotation removes them.
@@ -1152,7 +1395,7 @@ On the status screen, under **Integrity**, press **Check integrity**. MailArkiv 
 - Looks for unreferenced originals: files under `blobs/` that no message uses.
 - Reads the original of every message and compares its bytes with its hash.
 
-The check changes nothing. It runs in the background, one at a time, so you can leave the page, and capture, search, and downloads go on. The screen shows how many originals it has checked. It reads every original once, so its duration depends on the archive's size and the disk. It hasn't been timed at 5,000,000 messages yet. Mail that arrives or is deleted during the check causes no findings.
+The check changes nothing. It runs in the background, one at a time, so you can leave the page, and capture, search, and downloads go on. The screen shows how many originals it has checked. It reads every original once, so its duration depends on the archive's size and the disk. Mail that arrives or is deleted during the check causes no findings.
 
 Run it after a [restore](#restoring), after a disk or filesystem problem, and now and then while you still have a good backup.
 
@@ -1200,7 +1443,15 @@ Its **Search** section shows:
 
 Its **Processing** section counts messages Not processed yet, Processed with problems, and [Waiting to be read again](#reading-messages-again-after-an-upgrade). A message that waits also counts by its earlier result. While [deletions](#deleting-messages) are pending, it counts them and any stored originals their cleanup couldn't remove.
 
-The problem count adds each failure, each missing, damaged, or unreferenced original, a damaged catalog, and each source with a problem, plus 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. A message whose original is missing or damaged counts once, however often that was noticed. Above 999, the count beside Status reads `999+`, and the status screen has the exact totals. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
+Its **SMTP intake** section says whether MailArkiv is Listening for [mail servers](#receive-mail-over-smtp) or Off. While it listens, **Connections turned away** counts connections from networks that no source allows, with the time and address of the latest. Scanners try every open mail port, so these aren't problems. A restart sets the count back to 0.
+
+What goes wrong with SMTP is listed under **Problems**, with what to do about it:
+
+- **Refused deliveries,** one entry for each reason and source, with a count and the last time: Unknown address, Network not allowed, No encryption, Encryption failed, Delivery interrupted, Storage full, Storage write failed, or Catalog write failed. The mail server keeps such a message and [tries again](#when-copies-cant-be-delivered). A restart clears these entries.
+- **Quiet:** each source without a delivery [for 24 hours](#when-copies-cant-be-delivered), until its next delivery or its removal.
+- **Certificate not loaded:** [your certificate's files](#the-certificate) changed and can't be used. MailArkiv keeps the earlier certificate until they can.
+
+The problem count adds each failure, each missing, damaged, or unreferenced original, a damaged catalog, each source with a problem, each quiet SMTP source, and each entry of refused deliveries, plus 1 while your certificate's files can't be used, 1 while search is Unavailable or Needs rebuild and 1 while indexing is Paused. A message whose original is missing or damaged counts once, however often that was noticed. Above 999, the count beside Status reads `999+`, and the status screen has the exact totals. When a search or index failure repeats with no success in between, the screen shows one entry with a count and the last time, and the count adds every repeat. A search process that fails for days can therefore show a large count.
 
 The log is JSON lines on stderr, one object per event, with `time`, `level`, and `msg`. Failures have `"msg":"failure"` and a `category`:
 
@@ -1239,6 +1490,18 @@ Search and index failures have `"msg":"search failure"`, a `category`, and the i
 | `low_disk_space`                | Free space where the index lives fell below 2 GiB. `free_bytes`                                                                                                                      | Free disk space                                                                             |
 | `rebuild_failed`                | A rebuild stopped with an error other than low disk space or a restart. `rebuild_id`, `generation_id`. The old index keeps answering                                                 | Start the rebuild again. If it repeats, check the rest of the log                           |
 
+SMTP intake logs:
+
+| `level` | `msg`                          | Fields                                                                                                                                                                                                                                               | When                                                                                 |
+| ------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| INFO    | `smtp listening`               | `addr`, and `certificate`: `files` or `temporary`                                                                                                                                                                                                    | The SMTP port is open                                                                |
+| WARN    | `delivery refused`             | `reason`: `unknown_address`, `network_not_allowed`, `no_encryption`, `tls_failed`, `interrupted`, `too_large`, `empty`, `too_many_connections`, or `unreadable_command`. `source_id` when it's known, and `error` for `tls_failed` and `interrupted` | Each refused delivery. The last four reasons are only in the log                     |
+| ERROR   | `delivery not stored`          | `category`: `storage_full`, `storage_write_failed`, or `catalog_write_failed`, and `error`                                                                                                                                                           | A message arrived and couldn't be stored. The mail server tries again                |
+| ERROR   | `certificate not loaded`       | `error`                                                                                                                                                                                                                                              | Your certificate's files changed and can't be used. Once for each change             |
+| ERROR   | `smtp connection not accepted` | `error`                                                                                                                                                                                                                                              | The system couldn't hand over a new connection, for example with too many files open |
+
+A connection from a network that no source allows has no log line. The status screen counts it.
+
 Other lines about search and processing:
 
 | `level` | `msg`                           | Fields                                    | When                                                                    |
@@ -1254,7 +1517,7 @@ Other lines about search and processing:
 | WARN    | `processing skipped`            | `message_id`, `category`                  | A stored original was missing or damaged. Its failure is logged as well |
 | WARN    | `reread skipped`                | `message_id`, `category`                  | A worker stopped on a message read again. Its earlier result stays      |
 
-Neither the log nor the status screen contains subjects, mail addresses, names, message text, attachment or file names, search words or filters, passwords, session tokens, or account addresses. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Sign-in attempts and successful requests aren't logged.
+Neither the log nor the status screen contains subjects, mail addresses, the secret addresses of SMTP sources, names, message text, attachment or file names, search words or filters, passwords, session tokens, or account addresses. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Sign-in attempts and successful requests aren't logged.
 
 ## HTTPS and the reverse proxy
 
@@ -1299,21 +1562,13 @@ If the proxy runs on another machine, set `--listen` to an address that only the
 
 ## Browsers
 
-MailArkiv has been tested in Chromium. Firefox and Safari haven't been checked yet. That includes the preview's isolation: each browser implements the sandbox and the content policy on its own. It also includes exports: whether they start the download after Export, and mark a broken-off transfer as failed, isn't known. The manifest's place at the end of the file still shows a cut file.
+MailArkiv is tested in Chromium, which Chrome and Edge are built on. The [preview](#messages-the-preview-and-attachments) relies on two web standards that the browser enforces, the iframe `sandbox` attribute and the Content Security Policy.
 
 Safari may refuse the session cookie over plain HTTP on `localhost`. If signing in there brings you back to the sign-in page, use HTTPS or another browser.
 
-## What this version doesn't promise
+## Limits
 
-- **No tamper-proof storage.** Anyone who can write to the data directory can change or delete originals and the catalog. A changed original is caught by a download or an [integrity check](#check-integrity), not prevented.
-- **No encryption of archived mail by MailArkiv.** Originals are plain files and the catalog is a plain SQLite database. Only saved IMAP passwords are encrypted with the separate key. Use disk encryption if you need it.
-- **No trash, undo, or retention rules.** [Deletion](#deleting-messages) is permanent and only on request: one message from its own view, or a selection on Processing problems. It doesn't erase backups, earlier downloads and exports, source mailboxes, or disk blocks.
-- **No splitting of mbox files.** An mbox file is stored as one message.
-- **No reading of other archivers' metadata.** An [archive file import](#importing-an-archive-file) stores each `.eml` file and records its path. Folder layout, `manifest.json`, and other files an archiver adds aren't read, and archives inside archives aren't opened.
-- **No email from MailArkiv,** so no password reset by email. The operator sets new passwords on the server.
-- **No search of attachment contents** or of attached messages' contents, except the message inside a trusted [journal report](#journal-reports).
-- **No way to read the whole archive again.** MailArkiv reads a message again only [after an upgrade](#reading-messages-again-after-an-upgrade) that affects it, when it [becomes trusted or stops being trusted](#journal-reports), or when you [retry it](#retry-processing-or-permanently-delete-messages) on Processing problems.
-- **No signed exports.** An export's manifest can't prove that nobody changed the file after it left MailArkiv. See [What an export guarantees](#what-an-export-guarantees).
-- **No check of who sent a message.** Rows show the From address, and it can be forged as easily as the name. MailArkiv doesn't read SPF, DKIM, or DMARC results.
-
-You provide HTTPS and a local filesystem that honors flush requests. The durability promise depends on both.
+- **Access to the files:** originals are plain files, and the catalog is a plain SQLite database. Anyone who can write to the data directory can change or delete them. A download or an [integrity check](#check-integrity) finds a changed original.
+- **Encryption:** MailArkiv encrypts the saved IMAP passwords with [the key](#the-key). For the archived mail, use disk encryption.
+- **Retention:** mail stays until an administrator [deletes it](#deleting-messages), and a deletion is permanent. There are no retention rules.
+- **Senders:** rows show the From address as the message gives it, and anyone can forge one. MailArkiv doesn't read SPF, DKIM, or DMARC results.

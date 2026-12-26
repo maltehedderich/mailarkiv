@@ -92,7 +92,7 @@ test("hostile and long folder names show as text on every screen", async ({
   await choice
     .getByRole("checkbox", { name: "RechnungenU+202Efdp.exe", exact: true })
     .check();
-  await page.getByLabel("Name", { exact: true }).fill("Anna");
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Anna");
   await page.getByRole("button", { name: "Save" }).click();
 
   // The source's page.

@@ -4,23 +4,17 @@ A self-hosted email archive for Linux, designed to help you keep, find, and expo
 
 MailArkiv is for individuals, small businesses, and IT teams who want a searchable archive with little infrastructure to maintain.
 
-> **Status:** MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, searches and previews it, exports selected messages, and backs up and restores the archive. Search has been measured at 5,000,000 messages, but IMAP collection has been tested only against Dovecot 2.4.2, and journal reports only with synthetic ones, not with real ones from Exchange. The operator guide lists [what this version doesn't promise](docs/OPERATIONS.md#what-this-version-doesnt-promise).
+> **Status:** MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, receives copies from a mail server over SMTP, searches and previews it, exports selected messages, and backs up and restores the archive. It is tested with Dovecot 2.4.2 for IMAP, Postfix 3.8 for SMTP, Chromium, and an archive of 5,000,000 messages for search.
 
-To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a source**.
+To collect from IMAP, start the server with its [password key](docs/OPERATIONS.md#the-key), then choose **Sources → Add a mailbox**. To have a mail server send a copy of every message, follow [Receive mail over SMTP](docs/OPERATIONS.md#receive-mail-over-smtp).
 
 ## Start here
 
-- To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, [backup and restore](docs/OPERATIONS.md#backup-and-restore), the [integrity check](docs/OPERATIONS.md#check-integrity), and what this version doesn't promise.
+- To run MailArkiv, follow the [operator guide](docs/OPERATIONS.md). It covers the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, [backup and restore](docs/OPERATIONS.md#backup-and-restore), the [integrity check](docs/OPERATIONS.md#check-integrity), and the [limits](docs/OPERATIONS.md#limits).
 - To work on it, follow the [development guide](docs/DEVELOPMENT.md). It covers setup, running MailArkiv locally, and a local IMAP source. [AGENTS.md](AGENTS.md) says which checks a change needs.
 - Read the [product scope](docs/PRODUCT.md) for user journeys, first-release requirements, and candidates for later releases.
 - Read the [architecture principles](docs/ARCHITECTURE.md) for the design, storage model, and reliability rules.
 - Read the [architecture decision records](docs/adr/) for adopted dependencies and their versions.
-
-## Planned features
-
-This feature remains for the first release:
-
-- Receive archive copies from a mail server through SMTP journaling.
 
 ## Deployment
 
@@ -38,7 +32,7 @@ You can also [build from source](docs/OPERATIONS.md#build-from-source).
 
 MailArkiv stores archive copies alongside your existing mail service. Sending email, spam filtering, and everyday mailbox management remain with your mail server and email client.
 
-The first release does not collect Microsoft 365 mailboxes, restore messages into a mailbox, or give access to anyone other than administrators. These may follow if users need them. Microsoft 365 can still send its journal reports through SMTP journaling. Legal holds, guaranteed immutable retention, and regulatory compliance certification are also outside the first release.
+The first release does not collect Microsoft 365 mailboxes, restore messages into a mailbox, or give access to anyone other than administrators. These may follow if users need them. Mail from Microsoft 365 can be archived from its [journal reports](docs/OPERATIONS.md#journal-reports) instead. Legal holds, guaranteed immutable retention, and regulatory compliance certification are also outside the first release.
 
 ## Contributing
 

@@ -39,7 +39,7 @@ type draft struct {
 }
 
 // newDraft is a complete export of bodies, with one import, one collection,
-// and one archive import in each message's history.
+// one archive import, and one delivery in each message's history.
 func newDraft() *draft {
 	d := &draft{}
 	var messages []any
@@ -64,6 +64,10 @@ func newDraft() *draft {
 				map[string]any{
 					"kind": "archive_import", "recorded_at": "2026-11-04T10:02:03.456Z",
 					"source_label": "MailArchiva", "archive_name": "export.tar.gz", "entry_path": "ab/cd/1234.eml",
+				},
+				map[string]any{
+					"kind": "smtp_delivery", "recorded_at": "2026-11-05T07:00:00.001Z",
+					"source": map[string]any{"name": "Office Postfix", "removed": true}, "envelope_sender": nil,
 				},
 			},
 		})
@@ -179,6 +183,11 @@ func TestCheckAcceptsWhatTheContractAllows(t *testing.T) {
 				imported.ArchiveName != "export.tar.gz" || imported.EntryPath != "ab/cd/1234.eml" {
 				t.Errorf("archive import entry = %+v, want the draft's", imported)
 			}
+			delivered := result.Manifest.Messages[0].History[3]
+			if delivered.Kind != "smtp_delivery" || delivered.Source == nil || delivered.Source.Name != "Office Postfix" ||
+				!delivered.Source.Removed || delivered.EnvelopeSender != nil {
+				t.Errorf("delivery entry = %+v, want the draft's", delivered)
+			}
 		})
 	}
 }
@@ -293,6 +302,16 @@ func TestCheckRefusesWhatTheContractForbids(t *testing.T) {
 			name:  "an archive import entry without its entry path",
 			draft: func(d *draft) { delete(d.historyEntry(1, 2), "entry_path") },
 			want:  `history[2] lacks the field "entry_path"`,
+		},
+		{
+			name:  "a delivery with its source's address",
+			draft: func(d *draft) { d.historyEntry(0, 3)["source"].(map[string]any)["address"] = "k7q2" },
+			want:  `history[3].source has the field "address"`,
+		},
+		{
+			name:  "a delivery without its envelope sender",
+			draft: func(d *draft) { delete(d.historyEntry(1, 3), "envelope_sender") },
+			want:  `history[3] lacks the field "envelope_sender"`,
 		},
 		{
 			name:  "an archive import entry with a null label",

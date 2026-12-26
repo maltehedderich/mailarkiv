@@ -1,33 +1,30 @@
 <script lang="ts">
-  import ChevronLeftIcon from "~icons/lucide/chevron-left";
-  import ChevronRightIcon from "~icons/lucide/chevron-right";
-
   import { tick } from "svelte";
 
   import { goto, invalidate } from "$app/navigation";
   import { page } from "$app/state";
 
   import {
-    pauseSource,
-    resumeSource,
-    syncSource,
-    type SourceState as State,
+    pauseImapSource,
+    removeImapSource,
+    resumeImapSource,
+    syncImapSource,
+    type ImapSourceState,
   } from "#lib/api.js";
   import CategoryFacts from "#lib/components/CategoryFacts.svelte";
-  import EditSource from "#lib/components/EditSource.svelte";
+  import EditMailbox from "#lib/components/EditMailbox.svelte";
   import Facts from "#lib/components/Facts.svelte";
-  import FailedLoad from "#lib/components/FailedLoad.svelte";
   import ProblemMessages from "#lib/components/ProblemMessages.svelte";
   import RemoveSource from "#lib/components/RemoveSource.svelte";
-  import SourceFacts from "#lib/components/SourceFacts.svelte";
-  import SourceState from "#lib/components/SourceState.svelte";
+  import MailboxFacts from "#lib/components/MailboxFacts.svelte";
+  import SourcePage from "#lib/components/SourcePage.svelte";
+  import MailboxState from "#lib/components/MailboxState.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { signInPath } from "#lib/session.js";
   import { REFRESH_MS, SOURCES_DATA } from "#lib/sources/describe.js";
   import { CATEGORY_WORDS, STATE_WORDS } from "#lib/sources/words.js";
-  import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
 
@@ -35,17 +32,6 @@
 
   const loaded = $derived(
     data.session.kind === "ok" && data.source.kind === "ok",
-  );
-
-  // First strong isolate and pop directional isolate around the name, so a
-  // right-to-left name or a bidi control in it can't reorder the rest of the
-  // title.
-  const ISOLATE = String.fromCodePoint(0x2068);
-  const END_ISOLATE = String.fromCodePoint(0x2069);
-  const title = $derived(
-    data.source.kind === "ok"
-      ? `${ISOLATE}${data.source.value.name}${END_ISOLATE} · Sources · MailArkiv`
-      : "Source · MailArkiv",
   );
 
   let editing = $state(false);
@@ -75,7 +61,7 @@
   let actionLine: string | null = $state(null);
   /** Said by the hidden status each time the state changes. */
   let announcement = $state("");
-  let lastState: State | null = null;
+  let lastState: ImapSourceState | null = null;
   $effect(() => {
     const state = data.source.kind === "ok" ? data.source.value.state : null;
     if (state !== null && lastState !== null && state !== lastState) {
@@ -91,7 +77,11 @@
     if (busy !== null) return;
     busy = action;
     actionLine = null;
-    const run = { sync: syncSource, pause: pauseSource, resume: resumeSource };
+    const run = {
+      sync: syncImapSource,
+      pause: pauseImapSource,
+      resume: resumeImapSource,
+    };
     const result = await run[action](String(id));
     switch (result.kind) {
       case "ok":
@@ -129,284 +119,188 @@
     await invalidate(SOURCES_DATA);
     await stopEditing();
   }
-
-  // Try again went away with the failed-load block, so focus moves on purpose
-  // instead of falling to the page.
-  let heading: HTMLHeadingElement;
-  focusHeadingOnRecovery(
-    () => loaded,
-    () => heading,
-  );
 </script>
 
-<svelte:head>
-  <title>{title}</title>
-</svelte:head>
+{#snippet actions()}
+  {#if data.source.kind === "ok" && !editing}
+    {@const source = data.source.value}
+    <button
+      bind:this={editButton}
+      class="button"
+      type="button"
+      onclick={() => (editing = true)}
+    >
+      Edit
+    </button>
+    <button class="button" type="button" onclick={() => removal?.open()}>
+      Remove
+    </button>
+    <RemoveSource
+      bind:this={removal}
+      name={source.name}
+      remove={() => removeImapSource(String(source.id))}
+    >
+      <p>
+        Collection from this mailbox stops, and its stored password is deleted.
+        The messages it collected stay in the archive, and their history still
+        names this source.
+      </p>
+    </RemoveSource>
+  {/if}
+{/snippet}
 
-<main>
-  <header class="view-header">
-    <div class="trail">
-      <a class="up" href="/sources">
-        <ChevronLeftIcon class="icon back" /><span class="up-label">
-          Sources
-        </span>
-      </a>
-      <ChevronRightIcon class="icon separator" />
-      <h1 bind:this={heading} tabindex="-1">
-        {#if data.source.kind === "ok"}
-          <UntrustedText value={data.source.value.name} />
-        {:else}
-          Source
-        {/if}
-      </h1>
-    </div>
-    <!-- Edit and Remove act on the whole source, so they sit with its name,
-         where the Sources list keeps its own action. -->
-    {#if data.session.kind === "ok" && data.source.kind === "ok" && !editing}
-      {@const source = data.source.value}
-      <div class="actions">
-        <button
-          bind:this={editButton}
-          class="button"
-          type="button"
-          onclick={() => (editing = true)}
-        >
-          Edit
-        </button>
-        <button class="button" type="button" onclick={() => removal?.open()}>
-          Remove
-        </button>
-      </div>
-      <RemoveSource bind:this={removal} id={source.id} name={source.name} />
-    {/if}
-  </header>
-
-  <div class="view-body body">
-    {#if data.session.kind === "ok" && data.source.kind === "ok"}
-      {@const source = data.source.value}
-      {@const unavailable = source.folders.some(
-        (folder) => folder.unavailableSince !== null,
-      )}
-      {#if editing}
-        <EditSource {source} onsaved={saved} oncancel={stopEditing} />
-      {:else}
-        <section aria-labelledby="state">
-          <h2 id="state">State</h2>
-          <div class="content">
-            <SourceState {source} />
-            {#if source.failure !== null}
-              {@const failure = source.failure}
-              <!-- The state line already names the category, so the failure
+<SourcePage
+  name={data.source.kind === "ok" ? data.source.value.name : null}
+  {loaded}
+  {actions}
+>
+  {#if data.source.kind === "ok"}
+    {@const source = data.source.value}
+    {@const unavailable = source.folders.some(
+      (folder) => folder.unavailableSince !== null,
+    )}
+    {#if editing}
+      <EditMailbox {source} onsaved={saved} oncancel={stopEditing} />
+    {:else}
+      <section aria-labelledby="state">
+        <h2 id="state">State</h2>
+        <div class="content">
+          <MailboxState {source} />
+          {#if source.failure !== null}
+            {@const failure = source.failure}
+            <!-- The state line already names the category, so the failure
                    adds only facts: what it means, then the evidence. -->
-              <div class="failure">
-                <Facts>
-                  <CategoryFacts category={failure.category} />
-                </Facts>
-                <Facts>
+            <div class="failure">
+              <Facts>
+                <CategoryFacts category={failure.category} />
+              </Facts>
+              <Facts>
+                <div>
+                  <dt>Failing since</dt>
+                  <dd>
+                    <time datetime={failure.since}>
+                      {formatTime(failure.since)}
+                    </time>
+                  </dd>
+                </div>
+                {#if failure.failedAttempts !== null}
                   <div>
-                    <dt>Failing since</dt>
+                    <dt>Failed attempts</dt>
+                    <dd>{formatCount(failure.failedAttempts)}</dd>
+                  </div>
+                {/if}
+                {#if failure.lastAt !== null}
+                  <div>
+                    <dt>Last attempt</dt>
                     <dd>
-                      <time datetime={failure.since}>
-                        {formatTime(failure.since)}
+                      <time datetime={failure.lastAt}>
+                        {formatTime(failure.lastAt)}
                       </time>
                     </dd>
                   </div>
-                  {#if failure.failedAttempts !== null}
-                    <div>
-                      <dt>Failed attempts</dt>
-                      <dd>{formatCount(failure.failedAttempts)}</dd>
-                    </div>
-                  {/if}
-                  {#if failure.lastAt !== null}
-                    <div>
-                      <dt>Last attempt</dt>
-                      <dd>
-                        <time datetime={failure.lastAt}>
-                          {formatTime(failure.lastAt)}
-                        </time>
-                      </dd>
-                    </div>
-                  {/if}
-                  {#if failure.reply !== null}
-                    <div>
-                      <dt>Server's reply</dt>
-                      <dd class="reply">
-                        <UntrustedText value={failure.reply} full />
-                      </dd>
-                    </div>
-                  {/if}
-                </Facts>
-              </div>
-            {/if}
-            <!-- Pause and Resume are one button, so focus stays on it when
-               the state changes its label. -->
-            <div class="actions">
-              <button
-                class="button"
-                type="button"
-                disabled={source.state === "paused"}
-                aria-disabled={busy !== null ? "true" : undefined}
-                onclick={() => act("sync", source.id)}
-              >
-                Sync now
-              </button>
-              <button
-                class="button"
-                type="button"
-                aria-disabled={busy !== null ? "true" : undefined}
-                onclick={() =>
-                  act(
-                    source.state === "paused" ? "resume" : "pause",
-                    source.id,
-                  )}
-              >
-                {source.state === "paused" ? "Resume" : "Pause"}
-              </button>
+                {/if}
+                {#if failure.reply !== null}
+                  <div>
+                    <dt>Server's reply</dt>
+                    <dd class="reply">
+                      <UntrustedText value={failure.reply} full />
+                    </dd>
+                  </div>
+                {/if}
+              </Facts>
             </div>
-            <p class="action-line" role="status">{actionLine ?? ""}</p>
-            <p class="visually-hidden" role="status">{announcement}</p>
+          {/if}
+          <!-- Pause and Resume are one button, so focus stays on it when
+               the state changes its label. -->
+          <div class="actions">
+            <button
+              class="button"
+              type="button"
+              disabled={source.state === "paused"}
+              aria-disabled={busy !== null ? "true" : undefined}
+              onclick={() => act("sync", source.id)}
+            >
+              Sync now
+            </button>
+            <button
+              class="button"
+              type="button"
+              aria-disabled={busy !== null ? "true" : undefined}
+              onclick={() =>
+                act(source.state === "paused" ? "resume" : "pause", source.id)}
+            >
+              {source.state === "paused" ? "Resume" : "Pause"}
+            </button>
           </div>
-        </section>
+          <p class="action-line" role="status">{actionLine ?? ""}</p>
+          <p class="visually-hidden" role="status">{announcement}</p>
+        </div>
+      </section>
 
-        <section aria-labelledby="source">
-          <h2 id="source">Source</h2>
-          <div class="content">
-            <SourceFacts {source} />
-          </div>
-        </section>
+      <section aria-labelledby="source">
+        <h2 id="source">Source</h2>
+        <div class="content">
+          <MailboxFacts {source} />
+        </div>
+      </section>
 
-        <section aria-labelledby="folders">
-          <h2 id="folders">Folders</h2>
-          <div class="content">
-            <ul class="folders">
-              {#each source.folders as folder (folder.name)}
-                <li>
-                  <p class="folder">
-                    {#if folder.unavailableSince !== null}
-                      <span class="dot warn"></span>
-                    {/if}
-                    <span class="name">
-                      <UntrustedText value={folder.name} />
-                    </span>
-                  </p>
+      <section aria-labelledby="folders">
+        <h2 id="folders">Folders</h2>
+        <div class="content">
+          <ul class="folders">
+            {#each source.folders as folder (folder.name)}
+              <li>
+                <p class="folder">
                   {#if folder.unavailableSince !== null}
-                    <p class="note">
-                      Unavailable since
-                      <time datetime={folder.unavailableSince}>
-                        {formatTime(folder.unavailableSince)}
-                      </time>
-                    </p>
+                    <span class="dot warn"></span>
                   {/if}
-                  {#if folder.renumberedAt !== null}
-                    <p class="note">
-                      Renumbered by the server
-                      <time datetime={folder.renumberedAt}>
-                        {formatTime(folder.renumberedAt)}
-                      </time>, so MailArkiv collected it again
-                    </p>
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-            {#if unavailable}
-              <div class="failure">
-                <h3>{CATEGORY_WORDS.folder_unavailable.label}</h3>
-                <Facts><CategoryFacts category="folder_unavailable" /></Facts>
-              </div>
-            {/if}
-          </div>
-        </section>
+                  <span class="name">
+                    <UntrustedText value={folder.name} />
+                  </span>
+                </p>
+                {#if folder.unavailableSince !== null}
+                  <p class="note">
+                    Unavailable since
+                    <time datetime={folder.unavailableSince}>
+                      {formatTime(folder.unavailableSince)}
+                    </time>
+                  </p>
+                {/if}
+                {#if folder.renumberedAt !== null}
+                  <p class="note">
+                    Renumbered by the server
+                    <time datetime={folder.renumberedAt}>
+                      {formatTime(folder.renumberedAt)}
+                    </time>, so MailArkiv collected it again
+                  </p>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          {#if unavailable}
+            <div class="failure">
+              <h3>{CATEGORY_WORDS.folder_unavailable.label}</h3>
+              <Facts><CategoryFacts category="folder_unavailable" /></Facts>
+            </div>
+          {/if}
+        </div>
+      </section>
 
-        <ProblemMessages
-          id="waiting"
-          title="Waiting for retry"
-          list={source.messages.waitingForRetry}
-        />
-        <ProblemMessages
-          id="not-archived"
-          title="Not archived"
-          list={source.messages.notArchived}
-        />
-      {/if}
-    {:else}
-      <FailedLoad />
+      <ProblemMessages
+        id="waiting"
+        title="Waiting for retry"
+        list={source.messages.waitingForRetry}
+      />
+      <ProblemMessages
+        id="not-archived"
+        title="Not archived"
+        list={source.messages.notArchived}
+      />
     {/if}
-  </div>
-</main>
+  {/if}
+</SourcePage>
 
 <style>
-  .trail {
-    display: flex;
-    gap: var(--space-4);
-    align-items: center;
-    min-width: 0;
-  }
-
-  /* The chevron already marks it as the way up, so it needs no underline
-     until it's pointed at. */
-  .up {
-    flex: none;
-    color: var(--text-2);
-    text-decoration: none;
-  }
-
-  .up:hover {
-    color: var(--text-1);
-    text-decoration: underline;
-  }
-
-  .up :global(.back) {
-    display: none;
-  }
-
-  header :global(.separator) {
-    flex: none;
-    color: var(--text-3);
-  }
-
-  header .actions {
-    flex: none;
-    margin-top: 0;
-  }
-
-  h1 {
-    display: inline-flex;
-    min-width: 0;
-  }
-
-  /* A 136 px label column, then the content, with a line between sections,
-     as on Status. The message lists are sections too. */
-  /* Each heading shares a baseline with its first line, which may be a
-     smaller fact label. */
-  .body > :global(section) {
-    display: grid;
-    grid-template-columns: 136px minmax(0, 1fr);
-    align-items: baseline;
-    gap: var(--space-8) var(--space-16);
-    padding: var(--space-16) 0;
-  }
-
-  /* The view header's line already sits above the first section. */
-  .body > :global(section:first-child) {
-    padding-top: 0;
-  }
-
-  .body > :global(section + section) {
-    border-top: 1px solid var(--line);
-  }
-
-  .body > :global(section > h2) {
-    color: var(--text-2);
-    font-weight: var(--weight-medium);
-  }
-
-  .body > :global(section > .content) {
-    display: grid;
-    align-content: start;
-    gap: var(--space-8);
-    min-width: 0;
-  }
-
   .failure {
     display: grid;
     gap: var(--space-12);
@@ -495,52 +389,7 @@
     line-height: var(--leading-label);
   }
 
-  /* 16 px gutters, and each label moves above its content. */
   @media (max-width: 720px) {
-    /* The Sources tab already says where this page is, so the trail becomes
-       a back arrow and leaves the width to the name and the buttons. The
-       icon sits on the gutter's edge inside a touch-sized target. */
-    .trail {
-      gap: 0;
-    }
-
-    .up {
-      display: grid;
-      place-items: center;
-      width: var(--control-height-touch);
-      height: var(--control-height-touch);
-      margin-left: calc(
-        -1 * (var(--control-height-touch) - var(--icon-size)) / 2
-      );
-      border-radius: var(--radius-medium);
-      color: var(--text-2);
-    }
-
-    .up:hover {
-      background: var(--fill-2);
-    }
-
-    .up :global(.back) {
-      display: block;
-    }
-
-    .up-label {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-
-    header :global(.separator) {
-      display: none;
-    }
-
-    .body > :global(section) {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
     /* A 16 px gutter is too narrow to hang the dot in. */
     .folder {
       align-items: center;

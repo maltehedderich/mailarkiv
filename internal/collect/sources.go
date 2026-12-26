@@ -207,7 +207,7 @@ func (c *Collector) save(ctx context.Context, source newSource) (int64, error) {
 				return err
 			}
 		}
-		return c.deps.Archive.SetJournalSource(ctx, tx, id, source.journal)
+		return c.deps.Archive.SetIMAPJournalSource(ctx, tx, id, source.journal)
 	})
 	if _, ok := errors.AsType[*SourceExistsError](err); ok {
 		return 0, err
@@ -315,7 +315,7 @@ ORDER BY s.name, s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
-	journal, err := c.deps.Archive.JournalSources(ctx, ids)
+	journal, err := c.deps.Archive.IMAPJournalSources(ctx, ids)
 	if err != nil {
 		return nil, err
 	}

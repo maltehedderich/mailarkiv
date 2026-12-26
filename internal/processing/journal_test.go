@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // journaledSummary is the row of the message inside each good report.
@@ -82,20 +83,62 @@ func TestImportedReport(t *testing.T) {
 	}
 }
 
-// Anyone can send a crafted report to an ordinary mailbox. It must not pass
-// for archived mail, and a report that isn't trusted has nothing wrong with
-// it.
-func TestUntrustedReport(t *testing.T) {
+// A report from a mail server marked as sending journal reports shows as the
+// same bytes do when an administrator imports them. A message that isn't a
+// report shows as any other.
+func TestDeliveredReport(t *testing.T) {
 	for _, tt := range []struct {
 		fixture string
-		summary *archive.Summary
+		report  bool
 	}{
-		{"exchange.eml", reportSummary("Journalbericht Exchange", true)},
-		{"no-message.eml", reportSummary("Journalbericht ohne Nachricht", false)},
+		{"exchange.eml", true},
+		{"workmail.eml", true},
+		{"journaled.eml", false},
 	} {
 		t.Run(tt.fixture, func(t *testing.T) {
+			// SMTP sends every line ending as CR LF.
+			original := testutil.CRLF(journalFixture(t, tt.fixture))
+			delivery, reference := newProcessingFixture(t), newProcessingFixture(t)
+			delivered := delivery.deliverBytes(original, true)
+			imported := reference.importBytes(original).Message.ID
+			delivery.runOnce(delivery.processor)
+			reference.runOnce(reference.processor)
+
+			delivery.assertResult(delivered, "processed", journaledSummary(tt.report), journaledDate)
+			got, want := delivery.shown(delivered), reference.shown(imported)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("the delivered message shows as %+v, want %+v", got, want)
+			}
+			if (got.Parsed.Envelope != nil) != tt.report {
+				t.Errorf("the delivered message has the envelope %+v, want one: %t", got.Parsed.Envelope, tt.report)
+			}
+			if got.Text == "" || len(got.Attachments) == 0 {
+				t.Errorf("the delivered message shows as %+v, want its text and attachment", got)
+			}
+		})
+	}
+}
+
+// Anyone can send a crafted report to an ordinary mailbox, or to a user of a
+// mail server that delivers plain copies. It must not pass for archived mail,
+// and a report that isn't trusted has nothing wrong with it.
+func TestUntrustedReport(t *testing.T) {
+	collected := func(f *processingFixture, report []byte) int64 { return f.collectBytes(report) }
+	delivered := func(f *processingFixture, report []byte) int64 { return f.deliverBytes(testutil.CRLF(report), false) }
+	for _, tt := range []struct {
+		name    string
+		fixture string
+		arrive  func(f *processingFixture, report []byte) int64
+		summary *archive.Summary
+	}{
+		{"collected", "exchange.eml", collected, reportSummary("Journalbericht Exchange", true)},
+		{"collected", "no-message.eml", collected, reportSummary("Journalbericht ohne Nachricht", false)},
+		{"delivered", "exchange.eml", delivered, reportSummary("Journalbericht Exchange", true)},
+		{"delivered", "no-message.eml", delivered, reportSummary("Journalbericht ohne Nachricht", false)},
+	} {
+		t.Run(tt.name+" "+tt.fixture, func(t *testing.T) {
 			f := newProcessingFixture(t)
-			id := f.collectBytes(journalFixture(t, tt.fixture))
+			id := tt.arrive(f, journalFixture(t, tt.fixture))
 			f.runOnce(f.processor)
 			f.assertResult(id, "processed", tt.summary, reportDate)
 
@@ -110,6 +153,49 @@ func TestUntrustedReport(t *testing.T) {
 				t.Errorf("recipients %+v, want %+v", content.Recipients, want)
 			}
 		})
+	}
+}
+
+// The journal report setting of a mail server decides how the reports it
+// already delivered show, and removing the server changes nothing.
+func TestJournalSettingOfAMailServer(t *testing.T) {
+	f := newProcessingFixture(t)
+	journaled := testutil.CRLF(journalFixture(t, "journaled.eml"))
+	id := f.deliverBytes(testutil.CRLF(journalFixture(t, "exchange.eml")), false)
+	f.runOnce(f.processor)
+	received := f.shown(id)
+	if received.Summary.Unwrapped || received.Parsed.Envelope != nil || received.Attachments["2"] != string(journaled) {
+		t.Fatalf("the report shows as %+v, want it as received, with the message inside it as an attachment", received)
+	}
+
+	f.markSMTPSource(true)
+	if taken := f.runOnce(f.processor); taken != 1 {
+		t.Fatalf("after marking the source, %d messages were read again, want 1", taken)
+	}
+	f.assertResult(id, "processed", journaledSummary(true), journaledDate)
+	if got := f.shown(id); got.Parsed.Envelope == nil {
+		t.Errorf("the report shows as %+v, want the message inside it with its envelope", got)
+	}
+
+	f.markSMTPSource(false)
+	if taken := f.runOnce(f.processor); taken != 1 {
+		t.Fatalf("after unmarking the source, %d messages were read again, want 1", taken)
+	}
+	if got := f.shown(id); !reflect.DeepEqual(got, received) {
+		t.Errorf("the report shows as %+v, want it as received again: %+v", got, received)
+	}
+
+	f.markSMTPSource(true)
+	f.runOnce(f.processor)
+	unwrapped := f.shown(id)
+	if _, err := f.db.Writer.Exec("UPDATE smtp_source SET removed_at = 1, address_key = NULL WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if taken := f.runOnce(f.processor); taken != 0 {
+		t.Errorf("after the removal, %d messages were read again, want none", taken)
+	}
+	if got := f.shown(id); !got.Summary.Unwrapped || !reflect.DeepEqual(got, unwrapped) {
+		t.Errorf("after the removal, the report shows as %+v, want no change from %+v", got, unwrapped)
 	}
 }
 

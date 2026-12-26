@@ -1,68 +1,35 @@
 <script lang="ts">
-  import type { Source } from "#lib/api.js";
-  import { formatCount } from "#lib/format/count.js";
-  import { formatTime } from "#lib/format/time.js";
-  import { stateTone } from "#lib/sources/describe.js";
-  import { CATEGORY_WORDS, STATE_WORDS } from "#lib/sources/words.js";
+  import type { Snippet } from "svelte";
 
-  // The state word, and what the state is shown with: the next sync, the
-  // progress, the failure, or when it was paused.
+  import type { Tone } from "#lib/status/search.js";
+
+  // A state's dot and word, and what the state is shown with.
 
   let {
-    source,
-    format = formatTime,
+    tone,
+    word,
     aligned = false,
+    children,
   }: {
-    source: Omit<Source, "folders">;
-    /** Formats each time. The list drops today's date. */
-    format?: (rfc3339: string) => string;
+    tone: Tone;
+    word: string;
     /**
      * Put the state word in the facts' label column and its detail in their
      * value column, with the dot hung in the gutter, so the state and the
      * facts below it share one edge.
      */
     aligned?: boolean;
+    /** The detail beside the word. */
+    children?: Snippet;
   } = $props();
-
-  const failure = $derived(
-    source.failure === null ? null : CATEGORY_WORDS[source.failure.category],
-  );
 </script>
 
 <p class="state" class:aligned>
-  <span class="dot {stateTone(source.state)}"></span>
+  <span class="dot {tone}"></span>
   <span class="text">
-    <span class="word">{STATE_WORDS[source.state]}</span>
-    {#if source.state === "syncing" && source.progress !== null}
-      <!-- Before the sync finds anything, a count of 0 of 0 says nothing. -->
-      <span class="detail progress">
-        {#if source.progress.found === 0}
-          Checking for new messages
-        {:else}
-          Archived {formatCount(source.progress.archived)} of
-          {formatCount(source.progress.found)} found
-        {/if}
-      </span>
-    {:else if source.state === "waiting" && source.nextSyncAt !== null}
-      <span class="detail">
-        Next sync
-        <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
-      </span>
-    {:else if source.state === "retrying" && failure !== null}
-      <span class="detail">
-        {failure.label}.
-        {#if source.nextSyncAt !== null}
-          Next attempt
-          <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
-        {/if}
-      </span>
-    {:else if source.state === "needs_attention" && failure !== null}
-      <span class="detail">{failure.label}. {failure.nextStep}.</span>
-    {:else if source.state === "paused" && source.pausedAt !== null}
-      <span class="detail">
-        Since
-        <time datetime={source.pausedAt}>{format(source.pausedAt)}</time>
-      </span>
+    <span class="word">{word}</span>
+    {#if children !== undefined}
+      <span class="detail">{@render children()}</span>
     {/if}
   </span>
 </p>
@@ -116,14 +83,9 @@
     color: var(--text-2);
   }
 
-  /* Not the whole line: tabular figures widen the hyphen in "Sign-in". */
-  .progress,
-  time {
-    font-variant-numeric: tabular-nums;
-  }
-
   /* A line breaks before a time, never inside it. */
-  time {
+  .detail :global(time) {
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 

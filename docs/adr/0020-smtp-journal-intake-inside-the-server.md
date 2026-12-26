@@ -1,6 +1,6 @@
 # ADR 0020: Receive SMTP journals inside the server
 
-**Status:** Adopted, 2026-12-23
+**Status:** Adopted, 2026-12-23. Amended 2026-12-25: our own SMTP server replaces `go-smtp`, and journal reports are trusted only from a source marked as sending them.
 
 ## Context
 
@@ -10,11 +10,11 @@ The endpoint's network needs differ from the archive's. The archive listens only
 
 ## Decision
 
-**Intake is a module of the server.** It listens only when the operator sets an SMTP listen address. Without one, the server opens no SMTP port. It uses `go-smtp` ([ADR 0003](0003-mail-libraries.md)) and stores each message through the same capture code as imports and IMAP collection.
+**Intake is a module of the server.** It listens only when the operator sets an SMTP listen address. Without one, the server opens no SMTP port. It receives mail with our own SMTP server ([ADR 0022](0022-own-smtp-receiver.md)) and stores each message through the same capture code as imports and IMAP collection.
 
 **A site that can't expose the archive puts a mail relay in front.** Postfix on a small public host accepts the journal address and forwards over a VPN. SMTP is already the interface between the two, so MailArkiv ships no gateway of its own.
 
-**A source is identified by its address and its sender's network.** Each journal source gets a long random recipient address and a list of allowed sender networks, and a delivery must match both. The address is a credential, so it stays out of logs, and an administrator can replace it. The network list alone isn't enough, because Microsoft 365 sends every tenant's mail from the same addresses. Another tenant could otherwise deliver a forged journal report, and MailArkiv would show the message inside it as archived mail, because [SMTP journal captures are trusted](../ARCHITECTURE.md#security-and-privacy-from-the-first-slice). The rule in [ADR 0019](0019-journal-report-trust.md) gains that case when intake is built.
+**A source is identified by its address and its sender's network.** Each journal source gets a long random recipient address and a list of allowed sender networks, and a delivery must match both. The address is a credential, so it stays out of logs, and an administrator can replace it. The network list alone isn't enough, because Microsoft 365 sends every tenant's mail from the same addresses. Another tenant could otherwise deliver a forged journal report, and MailArkiv would show the message inside it as archived mail, because it trusts the reports of a source marked as sending them. A source that isn't marked isn't trusted, because a plain copy can be mail from anyone ([ADR 0019](0019-journal-report-trust.md)).
 
 **Allowed senders get transient refusals, and everyone else is turned away at connection.** When an allowed sender uses an unknown address or no encryption, or storage fails, a `4xx` reply keeps its copies queued.
 
@@ -28,7 +28,7 @@ We rejected:
 
 ## Checks on 2026-12-22
 
-These come from documentation and source code. No real Microsoft 365 or Google Workspace tenant has delivered to MailArkiv yet.
+These come from documentation and source code.
 
 - Exchange Online retries an unavailable journaling mailbox [for up to 24 hours](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/journaling), then sends the report to the alternate journaling mailbox. If that fails too, the report is lost. [Another Microsoft page](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/configure-journaling) says it retries until `MessageExpirationTimeout` and then sends no non-delivery report.
 - Gmail retries a `4xx` reply [for 8 days](https://support.google.com/a/answer/7276605?hl=en) and doesn't retry a `5xx`. Postfix keeps undelivered mail [for 5 days](https://www.postfix.org/TUNING_README.html) by default.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/search"
+	"github.com/maltehedderich/mailarkiv/internal/smtpserver"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
@@ -46,6 +48,11 @@ const notChecked = `{
 // none, before the first check.
 const noFindings = `"integrity": ` + notChecked + `, "unreferenced_total": 0, "unreferenced": [],
 	"missing_original_total": 0, "damaged_original_total": 0`
+
+// noDeliveries is the smtp object while intake listens and nothing went wrong.
+const noDeliveries = `"smtp": {
+	"intake": "listening", "quiet": [], "refused": [], "turned_away": null, "certificate_problem": null
+}`
 
 // noMessages are the keys that count messages in the status of an empty
 // archive whose search never started.
@@ -101,7 +108,7 @@ func TestStatus(t *testing.T) {
 				"temp_files_not_removed": 3,
 				"unreferenced_found": 2
 			},
-			"sources": [],
+			"sources": [], `+noDeliveries+`,
 			"integrity": %[11]s,
 			"unreferenced_total": 2,
 			"unreferenced": [
@@ -148,7 +155,7 @@ func TestStatus(t *testing.T) {
 			%[2]s,
 			"search": %[3]s,
 			"recovery": null,
-			"sources": [],
+			"sources": [], `+noDeliveries+`,
 			`+noFindings+`,
 			"failures": [
 				{"at": %[1]q, "category": "message_too_large", "source_id": 3, "source_name": "Anna", "restored": false, "repeats": 1, "last_at": %[1]q},
@@ -200,6 +207,7 @@ func TestStatus(t *testing.T) {
 				{"id": 3, "name": "Anna", "category": "timed_out", "since": %[2]q, "failed_attempts": 3},
 				{"id": 5, "name": "Office", "category": "folder_unavailable", "since": %[3]q, "failed_attempts": null}
 			],
+			`+noDeliveries+`,
 			`+noFindings+`,
 			"failures": []
 		}`, testTime, formatTime(failingSince), formatTime(unavailableSince), noMessages, idleSearch))
@@ -223,7 +231,7 @@ func TestStatus(t *testing.T) {
 			%[2]s,
 			"search": %[3]s,
 			"recovery": {"finished_at": %[1]q, "temp_files_removed": 0, "temp_files_not_removed": 0, "unreferenced_found": 0},
-			"sources": [],
+			"sources": [], `+noDeliveries+`,
 			`+noFindings+`,
 			"failures": []
 		}`, testTime, noMessages, idleSearch))
@@ -253,7 +261,7 @@ func TestStatus(t *testing.T) {
 			%s,
 			"search": %s,
 			"recovery": %s,
-			"sources": [],
+			"sources": [], `+noDeliveries+`,
 			"integrity": `+notChecked+`,
 			"unreferenced_total": 1,
 			"unreferenced": [{"content_hash": %q, "size": %d}],
@@ -276,7 +284,7 @@ func TestStatus(t *testing.T) {
 			%s,
 			"search": %s,
 			"recovery": %s,
-			"sources": [],
+			"sources": [], `+noDeliveries+`,
 			`+noFindings+`,
 			"failures": []
 		}`, testTime, messageCounts(1, "null", 0, 1, 0, 0), idleSearch, recovery))
@@ -301,7 +309,7 @@ func TestStatus(t *testing.T) {
 		response, body := h.do(t, http.MethodGet, "/api/status", session)
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
 			"started_at": %q, %s, "search": %s,
-			"recovery": null, "sources": [], `+noFindings+`, "failures": []
+			"recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": []
 		}`, testTime, messageCounts(2, "null", 1, 0, 2, 0),
 			strings.Replace(idleSearch, `"waiting": 0`, `"waiting": 2`, 1)))
 		// Search, which never started, is the only problem.
@@ -326,7 +334,7 @@ func TestStatus(t *testing.T) {
 
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
 			"started_at": %q, %s, "search": %s,
-			"recovery": null, "sources": [], `+noFindings+`, "failures": []
+			"recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": []
 		}`, testTime, messageCounts(3, "null", 1, 1, 0, 0),
 			strings.Replace(idleSearch, `"waiting": 0`, `"waiting": 2`, 1)))
 	})
@@ -460,7 +468,7 @@ func TestIntegrityCheckRoute(t *testing.T) {
 			"last_finished_at": %[2]q, "stopped_at": null, "stop_cause": null, "counts": %[4]s
 		},
 		"recovery": null,
-		"sources": [],
+		"sources": [], `+noDeliveries+`,
 		"unreferenced_total": 0,
 		"unreferenced": [],
 		"missing_original_total": 1,
@@ -593,6 +601,95 @@ func TestProblemCountAddsProblemSources(t *testing.T) {
 	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":4,"expires_in":43200}`)
 }
 
+// Contract: the status lists the quiet sources, the refusals by reason and
+// source, the connections turned away, and a certificate that can't be used.
+// The problem count adds each of them once, except connections turned away.
+func TestStatusSMTP(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	certFile, keyFile := filepath.Join(t.TempDir(), "cert.pem"), filepath.Join(t.TempDir(), "key.pem")
+	testutil.WriteCertificate(t, certFile, keyFile)
+	h := newHarnessWith(t, routes(), harnessOptions{smtpCertFile: certFile, smtpKeyFile: keyFile})
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	silent := h.addSMTPSource(t, session, `{"name":"Silent","networks":["192.0.2.1"]}`)
+	exchange := h.addSMTPSource(t, session, `{"name":"Exchange","networks":["192.0.2.1"]}`)
+	h.clock.Advance(time.Hour)
+	h.deliver(t, mail("one"), "", exchange)
+	h.clock.Advance(day)
+	// The session ended meanwhile.
+	session = h.signIn(t, "admin@example.test")
+	branch := h.addSMTPSource(t, session, `{"name":"Branch <b>","networks":["198.51.100.7"]}`)
+
+	allowed := netip.MustParseAddr("192.0.2.1")
+	h.intake.Accepts(strings.Repeat("a", 26), allowed)
+	h.intake.Accepts(branch.Address, allowed)
+	h.clock.Advance(time.Minute)
+	h.intake.Accepts(strings.Repeat("a", 26), allowed)
+	h.intake.Refused(smtpserver.TooManyConnections, nil)
+	h.intake.Allows(netip.MustParseAddr("203.0.113.9"))
+	h.intake.Allows(netip.MustParseAddr("2001:db8::9"))
+	if err := os.Remove(certFile); err != nil {
+		t.Fatal(err)
+	}
+
+	response, body := h.do(t, http.MethodGet, "/api/status", session)
+	var status struct {
+		SMTP json.RawMessage `json:"smtp"`
+	}
+	if err := json.Unmarshal([]byte(body), &status); err != nil {
+		t.Fatalf("GET /api/status = %d %s", response.StatusCode, body)
+	}
+	assertJSONResponse(t, response, string(status.SMTP), http.StatusOK, fmt.Sprintf(`{
+		"intake": "listening",
+		"quiet": [
+			{"id": %d, "name": "Exchange", "last_delivery_at": %[2]q, "since": %[2]q},
+			{"id": %d, "name": "Silent", "last_delivery_at": null, "since": %[4]q}
+		],
+		"refused": [
+			{"reason": "unknown_address", "source_id": null, "source_name": null, "count": 2, "last_at": %[5]q},
+			{"reason": "network_not_allowed", "source_id": %[6]d, "source_name": "Branch <b>", "count": 1, "last_at": %[7]q}
+		],
+		"turned_away": {"count": 2, "last_at": %[5]q, "last_address": "2001:db8::9"},
+		"certificate_problem": {"since": %[5]q}
+	}`, exchange.ID, formatTime(testNow.Add(time.Hour)), silent.ID, testTime,
+		formatTime(testNow.Add(day+time.Hour+time.Minute)), branch.ID, formatTime(testNow.Add(day+time.Hour))))
+	for _, source := range []smtpSource{silent, exchange, branch} {
+		if strings.Contains(body, source.Address) {
+			t.Errorf("the status holds the address of source %d", source.ID)
+		}
+	}
+	// Two quiet sources, two refusals, the certificate, and search, which
+	// never started. The session is a minute old.
+	response, body = h.do(t, http.MethodGet, "/api/session", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":6,"expires_in":43140}`)
+}
+
+// Mail stops while intake is off too, so its sources still turn quiet.
+func TestStatusSMTPWhileOff(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, routes(), harnessOptions{smtpOff: true})
+	h.createAccount(t, "admin@example.test")
+	if _, err := h.db.Writer.Exec("INSERT INTO smtp_source (id, name, address_key, created_at) VALUES (4, 'Postfix', 'abcdefghijklmnopqrstuvwxyz', ?)",
+		testNow.Add(-24*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	session := h.signIn(t, "admin@example.test")
+
+	response, body := h.do(t, http.MethodGet, "/api/status", session)
+	assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
+		"started_at": %q, %s, "search": %s, "recovery": null, "sources": [],
+		"smtp": {
+			"intake": "off",
+			"quiet": [{"id": 4, "name": "Postfix", "last_delivery_at": null, "since": %q}],
+			"refused": [], "turned_away": null, "certificate_problem": null
+		},
+		`+noFindings+`, "failures": []
+	}`, testTime, noMessages, idleSearch, formatTime(testNow.Add(-24*time.Hour))))
+	response, body = h.do(t, http.MethodGet, "/api/session", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":2,"expires_in":43200}`)
+}
+
 // Search failures carry their detail. One that follows another of its
 // category repeats it, and each repeat counts as a problem.
 func TestStatusSearchFailures(t *testing.T) {
@@ -623,7 +720,7 @@ func TestStatusSearchFailures(t *testing.T) {
 		%[3]s,
 		"search": %[4]s,
 		"recovery": null,
-		"sources": [],
+		"sources": [], `+noDeliveries+`,
 		`+noFindings+`,
 		"failures": [
 			{"at": %[1]q, "category": "search_process_stopped", "restored": false, "repeats": 2, "last_at": %[2]q, "detail": {"signal": 9}},
@@ -664,7 +761,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 		response, body := h.do(t, http.MethodGet, "/api/status", session)
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
 			"started_at": %q, %s, "search": %s,
-			"recovery": null, "sources": [], `+noFindings+`, "failures": %s
+			"recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": %s
 		}`, testTime, messages, search, failures))
 	}
 	processed := func(t *testing.T, n int64) {

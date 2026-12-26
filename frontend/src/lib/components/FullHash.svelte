@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { tick } from "svelte";
   import CheckIcon from "~icons/lucide/check";
   import CopyIcon from "~icons/lucide/copy";
+
+  import { CopyState } from "#lib/ui/copy.svelte.js";
 
   let { hash }: { hash: string } = $props();
 
@@ -10,43 +11,10 @@
   // Groups make the hash comparable by eye, so it's never shortened.
   const groups = $derived(hash.match(/.{4}/g) ?? []);
 
-  /** How long "Hash copied." stays. The clipboard can change after that. */
-  const COPIED_MS = 2000;
-
   let code: HTMLElement | undefined = $state();
-  let result: "copied" | "failed" | null = $state(null);
-  /** The next step after a failure, which depends on the device. */
-  let byHand = $state("");
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  $effect(() => () => clearTimeout(timer));
-
-  async function copy() {
-    clearTimeout(timer);
-    // Clear first, so the same line is announced again after a second try.
-    result = null;
-    await tick();
-    try {
-      await navigator.clipboard.writeText(hash);
-    } catch {
-      // Selected, the hash goes to the clipboard as 64 characters with the
-      // person's own copy, through copied below.
-      select();
-      byHand = matchMedia("(pointer: coarse)").matches
-        ? "Touch and hold it, then choose Copy."
-        : `It's selected, so press ${/Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘C" : "Ctrl+C"}.`;
-      result = "failed";
-      return;
-    }
-    result = "copied";
-    timer = setTimeout(() => (result = null), COPIED_MS);
-  }
-
-  function select() {
-    const selection = getSelection();
-    if (code === undefined || selection === null) return;
-    selection.selectAllChildren(code);
-  }
+  // Selected after a failure, the hash goes to the clipboard as 64 characters
+  // with the person's own copy, through copied below.
+  const copying = new CopyState(() => code);
 
   // The groups are grid items, so the browser copied a selection of the hash
   // as 16 lines. A selection inside the hash copies the characters alone.
@@ -82,20 +50,20 @@
     type="button"
     aria-label="Copy the content hash"
     aria-describedby="{id}-short"
-    onclick={copy}
+    onclick={() => copying.copy(hash)}
   >
-    {#if result === "copied"}
+    {#if copying.result === "copied"}
       <CheckIcon />
     {:else}
       <CopyIcon />
     {/if}
   </button>
   <span id="{id}-short" hidden>{hash.slice(0, 8)}</span>
-  <p class="result" class:problem={result === "failed"} role="status">
-    {#if result === "copied"}
+  <p class="result" class:problem={copying.result === "failed"} role="status">
+    {#if copying.result === "copied"}
       Hash copied.
-    {:else if result === "failed"}
-      The hash wasn't copied. {byHand}
+    {:else if copying.result === "failed"}
+      The hash wasn't copied. {copying.byHand}
     {/if}
   </p>
 </div>

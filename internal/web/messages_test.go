@@ -2,8 +2,14 @@ package web
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // Contract: GET /api/messages lists messages by list date, then first archive
@@ -84,4 +90,41 @@ func TestListUnreadableRow(t *testing.T) {
 	assertJSONResponse(t, response, body, http.StatusOK, `{"items":[`+
 		summaryLessRow("unreadable", id, broken, testTime, 1, importEntry(testTime, "admin@example.test", `"kaputt.eml"`))+
 		`],"page":1,"page_size":50,"total":1}`)
+}
+
+// Contract: a delivery's entry names its source, whether that was removed,
+// and the envelope sender or null, in the list and in the history. Neither
+// holds the source's address.
+func TestDeliveryEntries(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	postfix := h.addSMTPSource(t, session, `{"name":"Office Postfix","networks":["192.0.2.1"]}`)
+	exchange := h.addSMTPSource(t, session, `{"name":"Exchange","networks":["192.0.2.1"]}`)
+	delivered := func(minute int, source smtpSource, name string, removed bool, sender string) string {
+		return fmt.Sprintf(`{"source_type":"smtp_delivery","observed_at":%q,"source":{"id":%d,"name":%q,"removed":%t},"envelope_sender":%s}`,
+			formatTime(testNow.Add(time.Duration(minute)*time.Minute)), source.ID, name, removed, sender)
+	}
+	const hostile = "\x1b[2J\u202e<script>@example.test"
+
+	content := mail("delivered twice")
+	id := h.deliver(t, content, "", exchange)
+	h.clock.Advance(time.Minute)
+	h.deliver(t, content, hostile, postfix)
+	h.removeSMTPSource(t, exchange.ID)
+	latest := delivered(1, postfix, "Office Postfix", false, quote(hostile))
+
+	response, list := h.do(t, http.MethodGet, "/api/messages", session)
+	assertJSONResponse(t, response, list, http.StatusOK,
+		`{"items":[`+notProcessedRow(id, content, testTime, 2, latest)+`],"page":1,"page_size":50,"total":1}`)
+	response, history := h.do(t, http.MethodGet, "/api/messages/"+strconv.FormatInt(id, 10), session)
+	assertJSONResponse(t, response, history, http.StatusOK, fmt.Sprintf(
+		`{"id":%d,"content_hash":%q,"size":%d,"observations":[%s,%s]}`,
+		id, testutil.SHA256Hex(content), len(content), latest, delivered(0, exchange, "Exchange", true, "null")))
+	for _, source := range []smtpSource{postfix, exchange} {
+		if strings.Contains(list+history, source.Address) {
+			t.Errorf("an answer about messages holds the address of source %d", source.ID)
+		}
+	}
 }

@@ -22,7 +22,8 @@ type Item struct {
 	Size            int64
 	FirstArchivedAt time.Time
 	// History is every entry for the message's bytes, oldest first. A
-	// collection entry names its folder by ID; collect holds the labels.
+	// collection entry names its folder by ID, and a delivery its source.
+	// collect and intake hold the labels.
 	History []Entry
 }
 
@@ -140,6 +141,8 @@ func readHistories(ctx context.Context, tx *sql.Tx, selected string, items []Ite
 			return invalidText(messageID, "archive_name")
 		case row.entryPath.Valid && !utf8.ValidString(row.entryPath.String):
 			return invalidText(messageID, "entry_path")
+		case row.envelopeSender.Valid && !utf8.ValidString(row.envelopeSender.String):
+			return invalidText(messageID, "envelope_sender")
 		}
 		entry, err := row.entry()
 		if err != nil {

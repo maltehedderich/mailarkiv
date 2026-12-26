@@ -38,6 +38,8 @@ type drawerEntry struct {
 	SourceLabel string  `json:"source_label"`
 	ArchiveName string  `json:"archive_name"`
 	EntryPath   string  `json:"entry_path"`
+
+	EnvelopeSender *string `json:"envelope_sender"`
 }
 
 // drawerHistory reads a message's history as the drawer shows it, newest
@@ -93,6 +95,9 @@ func manifestLine(entry exporttest.HistoryEntry) string {
 	case entry.Kind == "archive_import":
 		return fmt.Sprintf("archive_import recorded_at=%s source_label=%q archive_name=%q entry_path=%q",
 			formatTime(entry.RecordedAt), entry.SourceLabel, entry.ArchiveName, entry.EntryPath)
+	case entry.Kind == "smtp_delivery" && entry.Source != nil:
+		return fmt.Sprintf("smtp_delivery recorded_at=%s source.name=%q source.removed=%t envelope_sender=%s",
+			formatTime(entry.RecordedAt), entry.Source.Name, entry.Source.Removed, quoted(entry.EnvelopeSender))
 	default:
 		return fmt.Sprintf("an entry of kind %q", entry.Kind)
 	}
@@ -111,6 +116,9 @@ func drawerLine(entry drawerEntry) string {
 	case entry.SourceType == "archive_import":
 		return fmt.Sprintf("archive_import recorded_at=%s source_label=%q archive_name=%q entry_path=%q",
 			entry.ObservedAt, entry.SourceLabel, entry.ArchiveName, entry.EntryPath)
+	case entry.SourceType == "smtp_delivery" && entry.Source != nil:
+		return fmt.Sprintf("smtp_delivery recorded_at=%s source.name=%q source.removed=%t envelope_sender=%s",
+			entry.ObservedAt, entry.Source.Name, entry.Source.Removed, quoted(entry.EnvelopeSender))
 	default:
 		return fmt.Sprintf("an entry of source type %q", entry.SourceType)
 	}
@@ -126,11 +134,15 @@ func summary(entry exporttest.HistoryEntry) string {
 			entry.SourceLabel, entry.ArchiveName, entry.EntryPath)
 	}
 	if entry.Source == nil {
-		return "a collection without a source"
+		return "an entry of kind " + entry.Kind + " without a source"
 	}
 	removed := ""
 	if entry.Source.Removed {
 		removed = " (removed)"
+	}
+	if entry.Kind == "smtp_delivery" {
+		return fmt.Sprintf("%s delivery from %s%s by %s", formatTime(entry.RecordedAt),
+			entry.Source.Name, removed, quoted(entry.EnvelopeSender))
 	}
 	return fmt.Sprintf("%s collection from %s%s, %s, %s, received %s", formatTime(entry.RecordedAt),
 		entry.Source.Name, removed, entry.Source.UserName, entry.Folder, timeOrNull(entry.ReceivedAt))
@@ -145,8 +157,8 @@ func manifestByID(t *testing.T, manifest exporttest.Manifest) map[int64]exportte
 	return byID
 }
 
-// The manifest lists every import, collection, and archive import of each
-// message, oldest first, with the values the history drawer shows.
+// The manifest lists every import, collection, archive import, and delivery of
+// each message, oldest first, with the values the history drawer shows.
 func TestManifestHistory(t *testing.T) {
 	t.Parallel()
 	const officeUser = "office@example.test"
@@ -181,6 +193,7 @@ func TestManifestHistory(t *testing.T) {
 	spread := mail("collected from two sources and two folders")
 	undated := mail("collected without a received time")
 	archivedOnly := mail("only in an archive file")
+	deliveredOnly := mail("only delivered")
 	// INTERNALDATE carries whole seconds.
 	day := testNow.Truncate(time.Second)
 	inboxAt, archivAt, officeAt := day.Add(-72*time.Hour), day.Add(-48*time.Hour), day.Add(-24*time.Hour)
@@ -239,12 +252,26 @@ func TestManifestHistory(t *testing.T) {
 	archivedOnlyID := h.storeArchiveEntry(t, archivedOnly,
 		archive.ArchiveImportMeta{SourceLabel: "MailArchiva", ArchiveName: "export.tar.gz", EntryPath: "ef/01/5678.eml"})
 
+	h.clock.Advance(time.Minute)
+	postfix := h.addSMTPSource(t, admin, `{"name":"Office Postfix","networks":["192.0.2.1","2001:db8::/64"]}`)
+	exchange := h.addSMTPSource(t, admin, `{"name":"Exchange","networks":["192.0.2.1"]}`)
+	h.deliver(t, importedOnly, "anna@example.test", postfix)
+	h.clock.Advance(time.Minute)
+	deliveredOnlyID := h.deliver(t, deliveredOnly, "", exchange, postfix)
+	h.removeSMTPSource(t, exchange.ID)
+
 	byHash := h.messageIDs(t, admin)
 	spreadID, undatedID := byHash[testutil.SHA256Hex(spread)], byHash[testutil.SHA256Hex(undated)]
-	ids := []int64{repeatedID, namelessID, importedOnlyID, spreadID, undatedID, archivedOnlyID}
+	ids := []int64{repeatedID, namelessID, importedOnlyID, spreadID, undatedID, archivedOnlyID, deliveredOnlyID}
 	file := h.fetchExport(t, admin, h.startExport(t, admin, ids...))
 	result := exporttest.Check(t, file)
 	byID := manifestByID(t, result.Manifest)
+	// The entries aren't compressed, so the file's bytes show every value.
+	for _, private := range []string{postfix.Address, exchange.Address, "192.0.2.1", "2001:db8"} {
+		if bytes.Contains(file, []byte(private)) {
+			t.Errorf("the export holds %q, a source's address or network", private)
+		}
+	}
 
 	// What the steps above recorded, oldest first.
 	minute := func(n int) string { return formatTime(testNow.Add(time.Duration(n) * time.Minute)) }
@@ -259,6 +286,11 @@ func TestManifestHistory(t *testing.T) {
 		importedOnlyID: {
 			minute(2) + ` import by second@example.test as "only.eml"`,
 			minute(7) + ` archive import from MailArchiva, export.tar.gz, "ab/cd/1234.eml"`,
+			minute(8) + ` delivery from Office Postfix by "anna@example.test"`,
+		},
+		deliveredOnlyID: {
+			minute(9) + " delivery from Exchange (removed) by null",
+			minute(9) + " delivery from Office Postfix by null",
 		},
 		spreadID: {
 			// Collection takes INBOX and Archiv in an order the contract

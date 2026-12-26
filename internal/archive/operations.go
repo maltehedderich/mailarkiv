@@ -174,6 +174,10 @@ func (a *Archive) startIn(ctx context.Context, tx *sql.Tx, id string, account in
  SELECT imap_source_id,COUNT(DISTINCT message_id) AS n FROM source_observation
  WHERE message_id IN (SELECT value FROM json_each(?)) AND imap_source_id IS NOT NULL GROUP BY imap_source_id)
  UPDATE collected_message_count AS c SET messages=messages-removed.n FROM removed WHERE c.imap_source_id=removed.imap_source_id`,
+		`WITH removed AS (
+ SELECT smtp_source_id,COUNT(*) AS n FROM source_observation
+ WHERE message_id IN (SELECT value FROM json_each(?)) AND smtp_source_id IS NOT NULL GROUP BY smtp_source_id)
+ UPDATE smtp_source_delivery AS d SET messages=messages-removed.n FROM removed WHERE d.smtp_source_id=removed.smtp_source_id`,
 		"DELETE FROM source_observation WHERE message_id" + selected,
 		"DELETE FROM message WHERE id" + selected,
 	} {
