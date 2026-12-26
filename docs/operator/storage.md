@@ -1,6 +1,8 @@
 # Storage
 
-The archive lives in the data directory. Keep the password key outside it:
+MailArkiv keeps the whole archive in one data directory. This page lists what each file in it is for and which filesystems are safe. Read it before you choose a disk, or move or delete anything in the directory.
+
+Keep the [password key](key.md) outside the data directory, which holds:
 
 | Path                                             | Holds                                                                                                   |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
@@ -15,14 +17,3 @@ Only the owning user can read the directory and its files.
 Keep the whole data directory on one local filesystem that honors flush requests. A network filesystem, a disk cache that drops flushes, or a mount option that skips them can lose a confirmed import in a power loss. Don't mount `tmp/` or `blobs/` separately: a finished import moves its file from `tmp/` into `blobs/`, and that move only works within one filesystem.
 
 Back the archive up with [`mailarkiv backup`](backup.md). It runs beside the server and copies the catalog and the originals so they match.
-
-## Space for an upgrade
-
-The upgrade that adds SMTP sources, to catalog version 8, copies the table of history entries at the first start. Keep free space for it where the data directory is. Measured with 5,000,000 synthetic messages with one entry each:
-
-| Entries from           | Catalog before | Free space needed | Growth that stays |
-| ---------------------- | -------------- | ----------------- | ----------------- |
-| An archive file import | 2.3 GB         | 1.7 GB            | 0.7 GB            |
-| IMAP collection        | 2.3 GB         | 0.7 GB            | 0.3 GB            |
-
-Either took under a minute on a laptop's SSD, and the server answers only afterwards. If the space runs out, the server doesn't start, with cause `catalog`, and the catalog stays at its old version. Free some space and start again.

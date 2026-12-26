@@ -1,5 +1,7 @@
 # Restore a backup
 
+`mailarkiv restore` unpacks a [backup](backup.md) into a new data directory. Read this page when an archive is lost or damaged, to move it to another host, or to go back to an older version. It also lists what to do again after a restore, and how to test a backup.
+
 Restore into a directory that doesn't exist yet, or an empty one, as the user that will run the server. It never replaces an archive: a directory that holds anything is refused.
 
 ```sh

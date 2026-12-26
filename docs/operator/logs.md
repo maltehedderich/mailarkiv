@@ -1,17 +1,29 @@
 # The log
 
+The log says what MailArkiv did and what went wrong. This page lists its lines, and the next step for each failure `category`. Read it when you have a line to explain, or to choose lines for an alert.
+
+Read the log with `docker compose logs mailarkiv` or `journalctl -u mailarkiv`. It has no mail addresses, subjects, or other [content](#what-the-log-leaves-out).
+
+## Failures
+
 The log is JSON lines on stderr, one object per event, with `time`, `level`, and `msg`. Failures have `"msg":"failure"` and a `category`:
 
-| `category`                | Next step                                                                                         |
-| ------------------------- | ------------------------------------------------------------------------------------------------- |
-| `storage_full`            | Free disk space, then import the file again                                                       |
-| `storage_write_failed`    | Fix the storage location, such as its permissions, then import the file again                     |
-| `catalog_write_failed`    | Import the same file again. If this repeats, check the rest of the log                            |
-| `stored_original_missing` | Import the original again, or delete the message. See [Check integrity](integrity.md)         |
-| `stored_original_damaged` | Import the original again, or delete the message. See [Check integrity](integrity.md)         |
-| `temp_file_not_removed`   | Check the permissions on `tmp/`. The file is harmless, and recovery tries again at the next start |
+| `category`                | Next step                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `storage_full`            | Free disk space, then import the file again                                                            |
+| `storage_write_failed`    | Fix the storage location, such as its permissions, then import the file again                          |
+| `catalog_write_failed`    | Import the same file again. If this repeats, check the rest of the log                                 |
+| `stored_original_missing` | Import the original again, or delete the message. See [Check integrity](integrity.md)                  |
+| `stored_original_damaged` | Import the original again, or delete the message. See [Check integrity](integrity.md)                  |
+| `temp_file_not_removed`   | Check the permissions on `tmp/`. The file is harmless, and recovery tries again at the next start      |
+| `message_too_large`       | Keep the message in its mailbox. See [Collect mail over IMAP](imap.md#the-rest-of-the-mailbox-goes-on) |
+| `message_removed`         | None. See [Collect mail over IMAP](imap.md#the-rest-of-the-mailbox-goes-on)                            |
 
 Where they apply, entries carry `message_id` and `content_hash`. Recovery logs `recovery finished` with its counts and `duration_ms`, and one `unreferenced original` line for each.
+
+Failed syncs have [their own lines](imap.md#in-the-log).
+
+## Integrity checks
 
 An integrity check logs:
 
@@ -23,6 +35,8 @@ An integrity check logs:
 | ERROR         | `integrity check stopped`  | `cause`: `permission_denied`, `storage_unreadable`, or `storage_error`                                                                                    | It couldn't read the catalog or the stored originals                         |
 
 A check that a shutdown cuts short logs no end and reports nothing.
+
+## Search and the index
 
 Search and index failures have `"msg":"search failure"`, a `category`, and the internal IDs and closed causes in the third column. Each repeat logs its own line.
 
@@ -37,6 +51,8 @@ Search and index failures have `"msg":"search failure"`, a `category`, and the i
 | `low_disk_space`                | Free space where the index lives fell below 2 GiB. `free_bytes`                                                                                                                      | Free disk space                                                                             |
 | `rebuild_failed`                | A rebuild stopped with an error other than low disk space or a restart. `rebuild_id`, `generation_id`. The old index keeps answering                                                 | Start the rebuild again. If it repeats, check the rest of the log                           |
 
+## SMTP intake
+
 SMTP intake logs:
 
 | `level` | `msg`                          | Fields                                                                                                                                                                                                                                               | When                                                                                 |
@@ -49,7 +65,7 @@ SMTP intake logs:
 
 A connection from a network that no source allows has no log line. The status screen counts it.
 
-Other lines about search and processing:
+## Other lines about search and processing
 
 | `level` | `msg`                           | Fields                                    | When                                                                    |
 | ------- | ------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------- |
@@ -63,5 +79,7 @@ Other lines about search and processing:
 | ERROR   | `processing_worker_stopped`     | `message_id`, `exit`                      | A parse worker died or passed 60 seconds                                |
 | WARN    | `processing skipped`            | `message_id`, `category`                  | A stored original was missing or damaged. Its failure is logged as well |
 | WARN    | `reread skipped`                | `message_id`, `category`                  | A worker stopped on a message read again. Its earlier result stays      |
+
+## What the log leaves out
 
 Neither the log nor the status screen contains subjects, mail addresses, the secret addresses of SMTP sources, names, message text, attachment or file names, search words or filters, passwords, session tokens, or account addresses. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Sign-in attempts and successful requests aren't logged.

@@ -1,5 +1,7 @@
 # The export file
 
+An export is a ZIP file that holds the selected messages, a checksum for each, and a manifest of where they came from. This page describes every file in it and every field of `manifest.json`. Read it to write a program that reads exports, or to look up what a manifest says.
+
 The file is named `mailarkiv-export-<YYYYMMDD>T<HHMMSS>Z.zip`, from the export's start time in UTC, such as `mailarkiv-export-20261206T140322Z.zip`. Its entries come in this order:
 
 ```text

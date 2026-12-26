@@ -1,6 +1,8 @@
 # Receive mail over SMTP
 
-A mail server can send MailArkiv a copy of every message it handles, so no mailbox has to hold those copies. It takes five steps:
+A mail server can send MailArkiv a copy of every message it handles, so no mailbox has to hold those copies. This page covers turning SMTP intake on, adding the mail server as a source, and changing its secret address. Start here before you set up Postfix or Exchange Server.
+
+It takes five steps:
 
 1. [Turn intake on](#turn-intake-on), and set up [a certificate](smtp-certificate.md) if the copies cross a network you don't control.
 2. [Add the mail server](#add-the-mail-server) as a source. MailArkiv makes up a secret address for it.
@@ -8,7 +10,7 @@ A mail server can send MailArkiv a copy of every message it handles, so no mailb
 4. Send yourself a message, and look for it in **Messages**. If it doesn't arrive, look at **Problems** and **SMTP intake** on [the status screen](status.md), then at the mail server's queue and log.
 5. Read [When copies can't be delivered](smtp-outages.md). With Exchange, you need one more mailbox.
 
-**Collecting over IMAP is simpler** if a mailbox already receives the copies or reports, or if your mail server can't reach MailArkiv. It needs no open port, and mail waits in the mailbox while MailArkiv is down. See [Collecting from a journal mailbox](journal-reports.md#collecting-from-a-journal-mailbox).
+**[Collecting over IMAP](imap.md) is simpler** if a mailbox already receives the copies or reports, or if your mail server can't reach MailArkiv. It needs no open port, and mail waits in the mailbox while MailArkiv is down. See [Collecting from a journal mailbox](journal-reports.md#collecting-from-a-journal-mailbox).
 
 ## Turn intake on
 

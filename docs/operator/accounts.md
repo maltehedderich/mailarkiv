@@ -1,6 +1,8 @@
 # Accounts and passwords
 
-Accounts are managed only on the server. The web interface can't create an account or reset a password, and MailArkiv sends no email.
+People sign in to MailArkiv with accounts that you manage on the server. Read this page to create one, to set a password, to let in someone who is locked out, or to disable the account of someone who leaves.
+
+The web interface can't create an account or reset a password, and MailArkiv sends no email.
 
 ```sh
 sudo -u mailarkiv mailarkiv account create --data-dir /var/lib/mailarkiv EMAIL
@@ -9,6 +11,7 @@ sudo -u mailarkiv mailarkiv account disable --data-dir /var/lib/mailarkiv EMAIL
 sudo -u mailarkiv mailarkiv account enable --data-dir /var/lib/mailarkiv EMAIL
 ```
 
+- **Versions:** `disable` and `enable` come with the first release after `2026.12.4`.
 - **Which user:** run them as the user that owns the data directory, the same one that runs `serve`. Run as anyone else, including root, they refuse with "Run this as the user that owns the data directory." A root-run command could leave catalog files that the server's user can't open.
 - **Passwords:** at least 12 characters, never given as an argument. On a terminal, `create` and `set-password` ask twice with echo off. Without a terminal, they read one line from stdin, so a script can pipe the password in. `disable` and `enable` ask for nothing.
 - **Addresses:** stored in lowercase. `Admin@example.test` creates and signs in as `admin@example.test`. An address can't be changed later.

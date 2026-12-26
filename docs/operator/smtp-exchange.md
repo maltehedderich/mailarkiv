@@ -1,5 +1,7 @@
 # Send journal reports from Exchange Server
 
+This page sets up Exchange Server to send MailArkiv a journal report about every message. Read it after you have [turned SMTP intake on](smtp.md#turn-intake-on). You run the commands on the Exchange side, and they create a send connector, a contact, and a journal rule.
+
 These steps follow Microsoft's documentation on [journaling](https://learn.microsoft.com/en-us/exchange/policy-and-compliance/journaling/journaling) and [send connectors](https://learn.microsoft.com/en-us/powershell/module/exchange/new-sendconnector). Add the source with **Sends journal reports** checked, then run this in the Exchange Management Shell:
 
 ```powershell

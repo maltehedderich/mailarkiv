@@ -1,6 +1,8 @@
 # Back up the archive
 
-`mailarkiv backup` writes the whole archive to one tar file while the server keeps running: every original the catalog lists, checked against its hash, and a copy of the catalog. `mailarkiv restore` unpacks such a file into a new or empty data directory and checks every byte before the directory can be used. [ADR 0018](../adr/0018-backup-archive-format.md) describes the format.
+`mailarkiv backup` writes the whole archive to one tar file while the server keeps running. This page has the commands for a host and the container, a script for regular backups, and what each exit code means. Set up backups before you rely on the archive, and make one before every [upgrade](upgrade.md).
+
+The file holds every original the catalog lists, checked against its hash, and a copy of the catalog. [`mailarkiv restore`](restore.md) unpacks it into a new or empty data directory and checks every byte before the directory can be used. [ADR 0018](../adr/0018-backup-archive-format.md) describes the format.
 
 A backup leaves out:
 

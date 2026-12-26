@@ -1,5 +1,7 @@
 # Imports and what a result means
 
+You can import single `.eml` files in the browser. This page says which files MailArkiv accepts and what each result means: Archived, Already archived, Restored, Refused, Failed, or Unconfirmed. Read it when an import didn't end the way you expected.
+
 Administrators import one file at a time, up to 150 MB, which here means 150,000,000 bytes. MailArkiv refuses a file that is empty, over the limit, or doesn't start with a mail header line. It doesn't reject or change a file for any other defect. An mbox file passes the check and is stored as one message.
 
 Every import ends in one of six results:

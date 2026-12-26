@@ -1,5 +1,7 @@
 # Startup and recovery
 
+This page lists what the server does each time it starts, and how it recovers after a crash. Read it when the server doesn't start: the log then has a `startup failed` line with a `cause`, and each cause is explained here.
+
 ## Startup
 
 At each start, `serve`:
@@ -17,15 +19,16 @@ At each start, `serve`:
 
 If a step fails, the server exits with code 1 and logs `startup failed` with a `cause`:
 
-| `cause`            | What failed                                                                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`          | The data directory, `tmp/`, or `blobs/` can't be created, written, or read                                                                        |
-| `catalog`          | The catalog can't be opened or updated, or a newer version of MailArkiv wrote it                                                                  |
-| `lock`             | Another server holds the lock on this data directory, or the lock file can't be created                                                           |
-| `port`             | The listen address is taken or not valid                                                                                                          |
+| `cause`            | What failed                                                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`          | The data directory, `tmp/`, or `blobs/` can't be created, written, or read                                                                               |
+| `catalog`          | The catalog can't be opened or updated, or a newer version of MailArkiv wrote it                                                                         |
+| `lock`             | Another server holds the lock on this data directory, or the lock file can't be created                                                                  |
+| `port`             | The listen address is taken or not valid                                                                                                                 |
 | `smtp_port`        | The SMTP listen address is taken or not valid, or the server isn't allowed to use its port. Ports below 1024 need [a capability](smtp.md#turn-intake-on) |
-| `smtp_certificate` | The files of [your own certificate](smtp-certificate.md) are missing, unreadable, or don't belong together                                           |
-| `key`              | The key file can't be used. `reason` says why: `missing`, `unreadable`, `invalid`, or `inside_data_dir`                                           |
+| `smtp_certificate` | The files of [your own certificate](smtp-certificate.md) are missing, unreadable, or don't belong together                                               |
+| `key`              | The key file can't be used. `reason` says why: `missing`, `unreadable`, `invalid`, or `inside_data_dir`                                                  |
+| `workers`          | The server couldn't start its own program again as a [parse worker](processing.md#parse-workers). `error` has the system's reason                        |
 
 Code 2 means the arguments were wrong, and the usage text follows.
 

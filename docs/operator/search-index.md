@@ -1,5 +1,7 @@
 # The search index
 
+MailArkiv answers searches from an index that it builds from the archive, so the index can be rebuilt or deleted without losing mail. Read this page when search shows Unavailable or Needs rebuild, when indexing shows Paused, or before you rebuild or delete the index.
+
 The index lives in `<data-dir>/index/`, one directory per index. It holds the words of every message's subject, addresses, bodies, and attachment names, so it needs the same protection as the rest of the data directory. The server creates it readable only by its user.
 
 The archive stays the source of truth. [Backups](backup.md) leave `index/` out, because the server builds a missing index at start.

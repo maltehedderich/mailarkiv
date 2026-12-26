@@ -1,5 +1,7 @@
 # Search
 
+This page explains how search matches words, addresses, and dates, what it covers, and its limits. Read it when a search finds too much, too little, or nothing.
+
 Search is on the messages page. **Words** matches the subject, sender, recipients, body text, and attachment names. **Filters** opens the rest: From, To, Subject, Attachment name, First day and Last day, and Has attachments. To covers To, Cc, and Bcc. A message must match every word and every filter.
 
 How words match:
@@ -31,7 +33,7 @@ What search covers:
 - **Covered:** subject, sender, recipients, the first 2,000,000 bytes of each text and HTML body, and attachment names.
 - **Not covered:** attachment contents and the contents of attached messages. The one exception is the message in a [journal report](journal-reports.md) that MailArkiv shows in the report's place. Messages that Couldn't be read match nothing; **Processing problems** lists them.
 
-Limits:
+## Limits
 
 - Results come 50 to a page, up to page 2,000, which is the first 100,000 results. The total still counts every match. Add words or filters to reach later ones.
 - A search stops after 10 seconds, and the page says "This search took too long. Add words or filters."

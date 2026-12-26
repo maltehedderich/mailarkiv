@@ -1,5 +1,7 @@
 # What you need
 
+Check this page before you install MailArkiv. It lists the system, memory, and disk that MailArkiv needs, and the browsers it's tested in.
+
 - Linux on amd64 or arm64.
 - Docker with Compose, to run the [container image](container.md), or systemd, to [install a release without containers](linux-service.md#install-a-release-without-containers). To [build from source](build-from-source.md) instead:
   - `git` and [mise](https://mise.jdx.dev). mise installs Go, Rust, bun, and Node for the build.

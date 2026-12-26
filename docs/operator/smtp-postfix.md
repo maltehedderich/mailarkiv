@@ -1,6 +1,8 @@
 # Send copies from Postfix
 
-These settings copy every message that Postfix handles, incoming and outgoing. Replace `ADDRESS` with the address from the source's page, and `192.0.2.20` with MailArkiv's IP address or host name. Keep the brackets, which stop Postfix from looking up a mail exchanger. Add this line to `/etc/postfix/transport`:
+This page sets up Postfix to send MailArkiv a copy of every message it handles, incoming and outgoing. Read it after you have [added Postfix as a source](smtp.md#add-the-mail-server), or when Postfix logs `Encryption is required` or keeps copies in its queue.
+
+Replace `ADDRESS` with the address from the source's page, and `192.0.2.20` with MailArkiv's IP address or host name. Keep the brackets, which stop Postfix from looking up a mail exchanger. Add this line to `/etc/postfix/transport`:
 
 ```text
 archive.example.test  smtp:[192.0.2.20]:25

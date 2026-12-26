@@ -1,5 +1,7 @@
 # Run MailArkiv as a Linux service
 
+MailArkiv runs on Linux without a container, as a systemd service. This page covers installing a release, setting up the user, the data directory, and the first account, and running the service. Read it to install MailArkiv without Docker, or to change how the service starts.
+
 ## Install a release without containers
 
 Each release after `2026.12.2` has a Linux archive for amd64 and one for arm64 on its [release page](https://github.com/maltehedderich/mailarkiv/releases). It holds three files:
@@ -22,7 +24,7 @@ Keep both programs in the same directory, because the server looks for `mailarki
 
 Then [set up the server](#set-up-the-server).
 
-**Upgrading:** run the same commands with the new version, then `sudo systemctl daemon-reload` and `sudo systemctl restart mailarkiv`. As with the container, an older version can refuse to start on a catalog that a newer one has updated, and the update can need [free disk space](storage.md#space-for-an-upgrade).
+To move an installed MailArkiv to a newer version, see [Upgrade MailArkiv](upgrade.md).
 
 ## Set up the server
 

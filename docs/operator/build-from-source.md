@@ -1,6 +1,8 @@
 # Build from source
 
-Build from source to run a version that has no Linux archive, or your own changes:
+Build MailArkiv yourself to run a version that has no Linux archive, or your own changes. Otherwise, [the container image](container.md) and [the Linux archive](linux-service.md) are ready to run.
+
+Get the source and build it:
 
 ```sh
 git clone https://github.com/maltehedderich/mailarkiv.git

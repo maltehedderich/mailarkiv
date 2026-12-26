@@ -1,6 +1,8 @@
 # Importing an archive file
 
-To move mail from another archiver, run `mailarkiv import` on the server with the archiver's export. It reads one tar, tar.gz, or ZIP file and stores every `.eml` file in it with the same checks as a browser import. The server keeps running, and the messages show up in the list, get processed, and become searchable without a restart.
+To move mail from another archiver, run `mailarkiv import` on the server with the archiver's export. It reads one tar, tar.gz, or ZIP file and stores every `.eml` file in it with the same checks as a browser import. This page covers the command, its report, and what to do when an import stops.
+
+The server keeps running, and the messages show up in the list, get processed, and become searchable without a restart.
 
 ```sh
 sudo -u mailarkiv mailarkiv import --data-dir /var/lib/mailarkiv --source MailArchiva /srv/import/export.tar.gz

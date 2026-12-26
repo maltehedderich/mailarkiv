@@ -31,7 +31,19 @@ Tests that need Linux sit in `_linux_test.go` files or skip on other systems ([A
 
 ## Specs
 
-A spec under `specs/` lives until its feature merges. Then move what lasts into an ADR, the architecture document, or the operator guide, and delete the folder.
+A spec under `specs/` lives until its feature merges. Then move what lasts into an ADR, the architecture document, or the [operator guide](#operator-guide), and delete the folder.
+
+## Operator guide
+
+`docs/operator/` is the operator guide. The code and the ADRs are the source of truth.
+
+- When a change alters what an operator sees or does, update the pages in the same pull request.
+- Start from `index.md`. Change the page that has the topic before you add a new one. A new page needs a line in `index.md`.
+- Open each page with what it covers and when to read it. A page must make sense alone, so never point to another page with "above" or "below".
+- State each fact on one page and link to it. `troubleshooting.md` only links.
+- Write plain GitHub Markdown: no front matter, raw HTML, or syntax that only the site understands. Link to other pages with a relative path and `.md`.
+- Describe what `main` does. When a release doesn't have it yet, say so, as in "after 2026.12.3".
+- Released versions link to headings in `docs/OPERATIONS.md`. Don't rename or remove them.
 
 ## Code comments
 

@@ -6,7 +6,7 @@ The operator guide is now a set of short pages. [Its index](operator/index.md) l
 
 ## The key
 
-[The key](operator/key.md) says how to create, back up, and replace the key that encrypts the saved IMAP passwords.
+[The key](operator/key.md) says how to create, back up, and replace the key that encrypts the saved IMAP passwords. [Collect mail over IMAP](operator/imap.md) says how to add a mailbox.
 
 ## Receive mail over SMTP
 
@@ -35,7 +35,7 @@ The operator guide is now a set of short pages. [Its index](operator/index.md) l
 | Deleting messages                      | [Deleting messages](operator/delete.md)                                                                                      |
 | The search index                       | [The search index](operator/search-index.md)                                                                                 |
 | Supported size                         | [Supported size](operator/supported-size.md)                                                                                 |
-| Storage                                | [Storage](operator/storage.md)                                                                                               |
+| Storage                                | [Storage](operator/storage.md), [Upgrade MailArkiv](operator/upgrade.md#space-for-an-upgrade)                                |
 | Backup and restore                     | [Back up the archive](operator/backup.md), [Restore a backup](operator/restore.md)                                           |
 | Recovery                               | [Startup and recovery](operator/startup.md#recovery)                                                                         |
 | Check integrity                        | [Check integrity](operator/integrity.md)                                                                                     |

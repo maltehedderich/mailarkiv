@@ -1,5 +1,7 @@
 # When copies can't be delivered
 
+A mail server keeps the copies that it can't deliver to MailArkiv, but only for a limited time. This page says how long that is for Postfix, Exchange Server, and Exchange Online, and where a copy goes afterwards. Read it when you set up SMTP, after an outage, or when a source shows **Quiet**.
+
 MailArkiv answers "archived" only once a message is on disk. While it's down, or can't store a message, the mail server keeps the copy and tries again for a limited time:
 
 | Mail server     | Keeps trying for                                                                                           | Then                                                 |
