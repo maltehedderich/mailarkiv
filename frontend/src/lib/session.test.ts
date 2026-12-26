@@ -268,8 +268,8 @@ describe("planSignIn", () => {
 
   // Another tab may have signed in meanwhile. The page still stays, or the
   // person would never learn what happened to this sign-in.
-  test.each(["refused", "unfinished"] as const)(
-    "a sign-in that was %s says so beside every way to sign in that is on",
+  test.each(["refused", "unfinished", "unreachable"] as const)(
+    "a sign-in that ended as %s says so beside every way to sign in that is on",
     (outcome) => {
       const url = at(`/sign-in?show=${outcome}&next=%2Fstatus`);
       for (const passwords of [true, false]) {
@@ -342,6 +342,7 @@ describe("planSignIn", () => {
       ["returned", "not_kept"],
       ["refused", "refused"],
       ["unfinished", "unfinished"],
+      ["unreachable", "unreachable"],
     ])("show=%s never leaves the page by itself", (value, notice) => {
       const url = at(`/sign-in?show=${value}&next=%2Fstatus`);
       expect(
@@ -417,6 +418,7 @@ describe("planSignIn", () => {
     "/sign-in?show=returned",
     "/sign-in?show=refused",
     "/sign-in?show=unfinished",
+    "/sign-in?show=unreachable",
     "/sign-in?show=signed-out",
   ])("%s shows only the password form without a provider", (path) => {
     const want = show(true, null);
@@ -426,6 +428,21 @@ describe("planSignIn", () => {
     ).toEqual(want);
   });
 
+  // The provider can go away while the server runs. With it goes the word that
+  // the redirect is on, so an address that led there before has to stay too.
+  test.each([
+    "/sign-in",
+    "/sign-in?next=%2Fstatus",
+    "/sign-in?ended=1&next=%2Fstatus",
+    "/sign-in?show=password",
+    "/sign-in?show=returned",
+    "/sign-in?show=unreachable",
+    "/sign-in?show=signed-out",
+  ])("%s stays and shows no way to sign in when there is none", (path) => {
+    const none = { passwords: false, provider: null };
+    expect(planSignIn(at(path), offers(none))).toEqual(show(false, null));
+  });
+
   test("a return opens its page even if the provider went away since", () => {
     const want = { kind: "open", path: "/status" };
     const url = at("/sign-in?show=returned&next=%2Fstatus");
@@ -433,12 +450,6 @@ describe("planSignIn", () => {
     expect(
       planSignIn(url, signedIn({ passwords: false, provider: null })),
     ).toEqual(want);
-  });
-
-  test("passwords stay off the page while they're off and no provider is offered", () => {
-    expect(
-      planSignIn(at("/sign-in"), offers({ passwords: false, provider: null })),
-    ).toEqual(show(false, null));
   });
 
   // It can't know whether there is a session, so it doesn't say there is none.

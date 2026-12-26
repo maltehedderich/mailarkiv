@@ -37,6 +37,8 @@
       `You signed in at ${name}, but MailArkiv didn't accept it. Ask the operator, who can find the reason in the server log.`,
     unfinished: (name) =>
       `The sign-in at ${name} didn't finish. Try again. If this repeats, check the server log.`,
+    unreachable: (name) =>
+      `MailArkiv couldn't reach ${name}. Try again in a few minutes. If this repeats, check the server log.`,
     signed_out: (name) =>
       `You're signed out of MailArkiv. You may still be signed in at ${name}.`,
   };
@@ -53,6 +55,9 @@
 
   // Only a tab that had a signed-in page open sees this.
   const ended = $derived(showsSessionEnded(page.url));
+
+  // The page can't say why. The operator finds the reason in the server log.
+  const nobody = $derived(!provider && !passwords);
 
   // Mark both fields to avoid revealing which credential is wrong.
   const invalid = $derived(problem === "invalid");
@@ -99,10 +104,20 @@
       <h1 bind:this={heading} class="visually-hidden" tabindex="-1">Sign in</h1>
     </div>
 
-    {#if ended || notice || !secure}
+    {#if ended || notice || nobody || !secure}
       <div class="notices">
         {#if ended}
-          <p class="notice">Your session ended. Sign in again to continue.</p>
+          <p class="notice">
+            {nobody
+              ? "Your session ended."
+              : "Your session ended. Sign in again to continue."}
+          </p>
+        {/if}
+        {#if nobody}
+          <p class="notice problem">
+            Nobody can sign in right now. The person who runs this server can
+            change that.
+          </p>
         {/if}
         {#if notice && provider}
           <p class="notice" class:problem={notice !== "signed_out"}>

@@ -173,10 +173,11 @@ export function showsSessionEnded(url: {
 
 /**
  * How a sign-in at the provider ended without a session here: the browser
- * didn't keep the session, MailArkiv didn't accept the person, or the sign-in
- * broke off.
+ * didn't keep the session, MailArkiv didn't accept the person, the sign-in broke
+ * off, or MailArkiv couldn't reach the provider.
  */
-export type ProviderProblem = "not_kept" | "refused" | "unfinished";
+export type ProviderProblem =
+  "not_kept" | "refused" | "unfinished" | "unreachable";
 
 /** What the sign-in page says about the way here that involved the provider. */
 export type ProviderNotice = "signed_out" | ProviderProblem;
@@ -189,6 +190,7 @@ export type SignInPlan =
   | { kind: "leave"; address: string }
   | {
       kind: "show";
+      /** Without passwords and without a provider, nobody can sign in. */
       passwords: boolean;
       /** The provider's name, and the address that starts a sign-in there. */
       provider: { name: string; href: string } | null;
@@ -286,6 +288,7 @@ function providerNotice(
       return "not_kept";
     case "refused":
     case "unfinished":
+    case "unreachable":
       return show;
     default:
       return null;
