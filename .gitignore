@@ -5,6 +5,9 @@
 /frontend/node_modules/
 /frontend/test-results/
 /frontend/playwright-report/
+/docs/site/build/
+/docs/site/.svelte-kit/
+/docs/site/node_modules/
 /mailarkiv-search/target/
 mise.local.toml
 mise.*.local.toml

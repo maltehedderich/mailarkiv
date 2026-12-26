@@ -22,6 +22,7 @@ search_target = "{% if arch() == 'arm64' %}aarch64{% else %}x86_64{% endif %}-{%
 description = "Install project dependencies from the lockfiles"
 run = [
   "cd frontend && bun install --frozen-lockfile",
+  "cd docs/site && bun install --frozen-lockfile",
   "go mod download",
   "cd mailarkiv-search && cargo fetch --locked",
 ]
@@ -113,6 +114,16 @@ depends = ["frontend:build"]
 interactive = true
 usage = 'arg "<email>" help="Email address to sign in with"'
 run = 'go run ./cmd/mailarkiv account create --data-dir .data/dev "$usage_email"'
+
+[tasks."docs:build"]
+description = "Build the docs site from docs/operator/, and check its menu and links"
+dir = "docs/site"
+run = "bun run build"
+
+[tasks."docs:dev"]
+description = "Run the docs site's dev server with reload"
+dir = "docs/site"
+run = "bun run dev"
 
 [tasks.lint]
 description = "Run read-only static checks"
