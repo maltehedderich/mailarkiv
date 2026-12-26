@@ -1,6 +1,6 @@
 # ADR 0021: Let another program add sign-in routes
 
-**Status:** Adopted, 2026-12-23
+**Status:** Adopted, 2026-12-23. Amended 2026-12-26: the hook returns `cli.Additions` or an error instead of routes, and `SignInLinked` and `LinkAndSignIn` replace `SignInVerified` ([ADR 0024](0024-provider-sign-in-and-account-links.md)).
 
 ## Context
 
