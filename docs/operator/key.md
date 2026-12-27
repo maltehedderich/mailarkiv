@@ -1,4 +1,4 @@
-# The key
+# The IMAP password key
 
 The key is a small file that encrypts the saved IMAP passwords. You need it only to [collect mail over IMAP](imap.md). Read this page to create the key, back it up, or replace it, or when the server doesn't start with cause `key`.
 

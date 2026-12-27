@@ -70,12 +70,12 @@
 <svelte:document onkeydown={clearOnEscape} />
 
 <search bind:this={box} onfocusin={() => (active = true)} onfocusout={leave}>
-  <label class="visually-hidden" for="siteSearch">Search the guide</label>
+  <label class="visually-hidden" for="siteSearch">Search the docs</label>
   <!-- A failed load is reported when someone types, not on focus. -->
   <input
     id="siteSearch"
     type="search"
-    placeholder="Search the guide"
+    placeholder="Search the docs"
     autocomplete="off"
     spellcheck="false"
     disabled={dev}

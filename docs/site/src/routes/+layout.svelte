@@ -66,7 +66,7 @@
   <div class="page bar">
     <a class="home" href="/">
       <img src={logo} alt="MailArkiv" width="114" height="24" />
-      <span>Operator guide</span>
+      <span>Docs</span>
     </a>
     <nav aria-label="MailArkiv">
       <ul>
@@ -85,7 +85,7 @@
     <Search />
     <!-- On a narrow screen the menu is a popover, which works without scripts.
          On a wide one it's always there. -->
-    <nav id="siteMenu" aria-label="Operator guide" popover bind:this={menu}>
+    <nav id="siteMenu" aria-label="Documentation" popover bind:this={menu}>
       <button
         class="button close"
         type="button"
@@ -95,7 +95,7 @@
         Close
       </button>
       <a href="/" aria-current={page.url.pathname === "/" ? "page" : undefined}>
-        Operator guide
+        Overview
       </a>
       {#each data.menu as group (group.title)}
         <h2>{group.title}</h2>

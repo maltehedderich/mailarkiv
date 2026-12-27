@@ -1,4 +1,4 @@
-# Messages, the preview, and attachments
+# View messages and attachments
 
 This page explains what you see when you open a message: the preview, the attachments, and the original. Read it to find out why links and images in a preview don't load, or how to save an attachment or the exact original.
 

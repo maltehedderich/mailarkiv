@@ -1,4 +1,4 @@
-# Startup and recovery
+# Startup and crash recovery
 
 This page lists what the server does each time it starts, and how it recovers after a crash. Read it when the server doesn't start: the log then has a `startup failed` line with a `cause`, and each cause is explained here.
 

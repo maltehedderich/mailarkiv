@@ -1,4 +1,4 @@
-# The export file
+# Export file format
 
 An export is a ZIP file that holds the selected messages, a checksum for each, and a manifest of where they came from. This page describes every file in it and every field of `manifest.json`. Read it to write a program that reads exports, or to look up what a manifest says.
 

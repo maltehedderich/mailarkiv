@@ -1,4 +1,4 @@
-# Find the cause of a problem
+# Troubleshooting
 
 Look up an error message, a log line, or a state on screen, and go to the page with the fix. Messages are quoted exactly, so you can search this page for the words you see.
 
@@ -6,40 +6,40 @@ Look up an error message, a log line, or a state on screen, and go to the page w
 
 The log has a line with `"msg":"startup failed"`, a `cause`, and usually an `error`. Read it with `docker compose logs mailarkiv` or `journalctl -u mailarkiv`.
 
-| What you see                                                                           | What it means                                                      | The fix                                                                                        |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `"cause":"lock"` or `"cause":"storage"`, with `permission denied`, in the container    | The directory mounted at `/data` doesn't belong to user 65532      | "Directories instead of volumes" in [Run the container image](container.md)                    |
-| `"cause":"lock"` or `"cause":"storage"`, with `permission denied`, as a Linux service  | The data directory doesn't belong to the server's user             | [Set up the server](linux-service.md#set-up-the-server)                                        |
-| `"cause":"storage"` and `holds an unfinished restore`                                  | A restore into this directory stopped partway                      | [An unfinished restore](restore.md#an-unfinished-restore)                                      |
-| `"cause":"storage"` with another `error`                                               | The data directory can't be created, written, or read              | [Startup](startup.md#startup), [Storage](storage.md)                                           |
-| `"cause":"catalog"` and `the catalog is newer than this binary`                        | A newer version has updated the catalog                            | [Go back to the previous version](upgrade.md#go-back-to-the-previous-version)                  |
-| `"cause":"catalog"` at the first start after an upgrade, with a full disk              | The catalog's update ran out of space                              | [Space for an upgrade](upgrade.md#space-for-an-upgrade)                                        |
-| `"cause":"catalog"` with another `error`                                               | The catalog can't be opened, and may be damaged                    | [Restore a backup](restore.md)                                                                 |
-| `"cause":"lock"` and `another server may hold`                                         | Another MailArkiv server uses this data directory                  | [Startup](startup.md#startup)                                                                  |
-| `"cause":"port"`                                                                       | The address in `--listen` is taken or not valid                    | [Changing the service](linux-service.md#changing-the-service)                                  |
-| `"cause":"smtp_port"`                                                                  | The address in `--smtp-listen` is taken, not valid, or not allowed | [Turn intake on](smtp.md#turn-intake-on)                                                       |
-| `"cause":"smtp_certificate"`                                                           | Your certificate's files can't be used                             | [The certificate for SMTP](smtp-certificate.md)                                                |
-| `"cause":"key"` with `reason` `missing`, `unreadable`, `invalid`, or `inside_data_dir` | The key file can't be used                                         | [The key](key.md), and for its owner in the container, [Run the container image](container.md) |
-| `"cause":"workers"`                                                                    | The processes that read mail couldn't be started                   | [Startup](startup.md#startup)                                                                  |
-| `status=217/USER` from systemd                                                         | The `mailarkiv` user is missing                                    | [Set up the server](linux-service.md#set-up-the-server)                                        |
-| `status=226/NAMESPACE` from systemd                                                    | `/var/lib/mailarkiv` is missing                                    | [Set up the server](linux-service.md#set-up-the-server)                                        |
+| What you see                                                                           | What it means                                                      | The fix                                                                                                  |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `"cause":"lock"` or `"cause":"storage"`, with `permission denied`, in the container    | The directory mounted at `/data` doesn't belong to user 65532      | "Directories instead of volumes" in [Install with Docker](container.md)                                  |
+| `"cause":"lock"` or `"cause":"storage"`, with `permission denied`, as a Linux service  | The data directory doesn't belong to the server's user             | [Set up the server](linux-service.md#set-up-the-server)                                                  |
+| `"cause":"storage"` and `holds an unfinished restore`                                  | A restore into this directory stopped partway                      | [An unfinished restore](restore.md#an-unfinished-restore)                                                |
+| `"cause":"storage"` with another `error`                                               | The data directory can't be created, written, or read              | [Startup](startup.md#startup), [The data directory](storage.md)                                          |
+| `"cause":"catalog"` and `the catalog is newer than this binary`                        | A newer version has updated the catalog                            | [Go back to the previous version](upgrade.md#go-back-to-the-previous-version)                            |
+| `"cause":"catalog"` at the first start after an upgrade, with a full disk              | The catalog's update ran out of space                              | [Space for an upgrade](upgrade.md#space-for-an-upgrade)                                                  |
+| `"cause":"catalog"` with another `error`                                               | The catalog can't be opened, and may be damaged                    | [Restore a backup](restore.md)                                                                           |
+| `"cause":"lock"` and `another server may hold`                                         | Another MailArkiv server uses this data directory                  | [Startup](startup.md#startup)                                                                            |
+| `"cause":"port"`                                                                       | The address in `--listen` is taken or not valid                    | [Changing the service](linux-service.md#changing-the-service)                                            |
+| `"cause":"smtp_port"`                                                                  | The address in `--smtp-listen` is taken, not valid, or not allowed | [Turn intake on](smtp.md#turn-intake-on)                                                                 |
+| `"cause":"smtp_certificate"`                                                           | Your certificate's files can't be used                             | [Use your own SMTP certificate](smtp-certificate.md)                                                     |
+| `"cause":"key"` with `reason` `missing`, `unreadable`, `invalid`, or `inside_data_dir` | The key file can't be used                                         | [The IMAP password key](key.md), and for its owner in the container, [Install with Docker](container.md) |
+| `"cause":"workers"`                                                                    | The processes that read mail couldn't be started                   | [Startup](startup.md#startup)                                                                            |
+| `status=217/USER` from systemd                                                         | The `mailarkiv` user is missing                                    | [Set up the server](linux-service.md#set-up-the-server)                                                  |
+| `status=226/NAMESPACE` from systemd                                                    | `/var/lib/mailarkiv` is missing                                    | [Set up the server](linux-service.md#set-up-the-server)                                                  |
 
 ## Signing in
 
-| What you see                                                           | What it means                                                    | The fix                                 |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------- |
-| "This address uses plain HTTP, so the browser won't keep the sign-in." | MailArkiv needs HTTPS at every address except `localhost`        | [HTTPS and the reverse proxy](https.md) |
-| Safari returns to the sign-in page on `localhost`                      | Safari may refuse the session cookie over plain HTTP             | [Browsers](requirements.md#browsers)    |
-| "Too many failed sign-ins for this address."                           | 10 failed tries within 15 minutes blocked the address            | [Accounts and passwords](accounts.md)   |
-| "That email address and password don't match."                         | One of them is wrong, or the account is disabled                 | [Accounts and passwords](accounts.md)   |
-| "Your session ended. Sign in again to continue."                       | 12 hours passed, or the password was set or the account disabled | [Accounts and passwords](accounts.md)   |
+| What you see                                                           | What it means                                                    | The fix                               |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------- |
+| "This address uses plain HTTP, so the browser won't keep the sign-in." | MailArkiv needs HTTPS at every address except `localhost`        | [Set up HTTPS](https.md)              |
+| Safari returns to the sign-in page on `localhost`                      | Safari may refuse the session cookie over plain HTTP             | [Browsers](requirements.md#browsers)  |
+| "Too many failed sign-ins for this address."                           | 10 failed tries within 15 minutes blocked the address            | [Accounts and passwords](accounts.md) |
+| "That email address and password don't match."                         | One of them is wrong, or the account is disabled                 | [Accounts and passwords](accounts.md) |
+| "Your session ended. Sign in again to continue."                       | 12 hours passed, or the password was set or the account disabled | [Accounts and passwords](accounts.md) |
 
 ## Commands
 
 | What you see                                                                    | What it means                                          | The fix                                                   |
 | ------------------------------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------- |
 | "Run this as the user that owns the data directory."                            | You ran the command as root or as another user         | [Accounts and passwords](accounts.md)                     |
-| "That data directory holds no archive."                                         | The path after `--data-dir` is wrong                   | [Importing an archive file](import-archive.md)            |
+| "That data directory holds no archive."                                         | The path after `--data-dir` is wrong                   | [Import from another archiver](import-archive.md)         |
 | "That data directory holds an unfinished restore. Remove it and restore again." | A restore into this directory stopped partway          | [An unfinished restore](restore.md#an-unfinished-restore) |
 | Exit code 3 from `backup`                                                       | The backup is usable, but it lacks some originals      | [Exit codes of a backup](backup.md#exit-codes)            |
 | Exit code 3 from `import`                                                       | The import finished and rejected at least one entry    | [The report](import-archive.md#the-report)                |
@@ -48,12 +48,12 @@ The log has a line with `"msg":"startup failed"`, a `cause`, and usually an `err
 
 ## Imports in the browser
 
-| What you see                                               | What it means                                                     | The fix                                 |
-| ---------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------- |
-| **Failed**, "The reverse proxy's upload limit refused it." | The proxy accepts only smaller uploads                            | [nginx](https.md#nginx)                 |
-| **Failed** with another reason                             | MailArkiv couldn't store the file                                 | [Failures in the log](logs.md#failures) |
-| **Unconfirmed**                                            | The browser got no answer, so the file may or may not be archived | [What a result means](import-files.md)  |
-| **Refused**                                                | The file is empty, too large, or not a mail                       | [What a result means](import-files.md)  |
+| What you see                                               | What it means                                                     | The fix                                     |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------- |
+| **Failed**, "The reverse proxy's upload limit refused it." | The proxy accepts only smaller uploads                            | [nginx](https.md#nginx)                     |
+| **Failed** with another reason                             | MailArkiv couldn't store the file                                 | [Failures in the log](logs.md#failures)     |
+| **Unconfirmed**                                            | The browser got no answer, so the file may or may not be archived | [Import single .eml files](import-files.md) |
+| **Refused**                                                | The file is empty, too large, or not a mail                       | [Import single .eml files](import-files.md) |
 
 ## IMAP sources
 
@@ -61,7 +61,7 @@ The problem shows on the source's page and on the status screen.
 
 | What you see                                                             | What it means                                                 | The fix                                                                            |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| "Collection needs the server's key, and the server started without one." | No mailbox is collected, and none can be added                | [The key](key.md)                                                                  |
+| "Collection needs the server's key, and the server started without one." | No mailbox is collected, and none can be added                | [The IMAP password key](key.md)                                                    |
 | **Needs attention**, **Sign-in rejected**, `sign_in_rejected`            | The mail server refused the user name or password             | [Stops until you act](imap.md#mailarkiv-stops-until-you-act)                       |
 | **Needs attention**, **Password can't be read**, `password_unreadable`   | The key is missing or not the one the password was saved with | [Stops until you act](imap.md#mailarkiv-stops-until-you-act)                       |
 | **Server not reachable**, `server_not_reachable`                         | MailArkiv can't connect to the mail server                    | [Tries the sync again](imap.md#mailarkiv-tries-the-sync-again)                     |
@@ -85,13 +85,13 @@ The first rows are answers that a mail server logs. The names in bold are on the
 | `421 4.7.1 Not accepted from this network. Try again later.`                                          | No source allows the address that the connection comes from               | [Add the mail server](smtp.md#add-the-mail-server), [Real addresses in a container](smtp.md#real-addresses-in-a-container) |
 | `451 4.7.1 Address not accepted. Try again later.` and **Network not allowed**, `network_not_allowed` | The source with this address doesn't allow the mail server's network      | [Add the mail server](smtp.md#add-the-mail-server)                                                                         |
 | `451 4.7.1 Address not accepted. Try again later.` and **Unknown address**, `unknown_address`         | No source has this address, perhaps because it was replaced               | [Changing the address](smtp.md#changing-the-address)                                                                       |
-| `552 5.3.4 The message is too large.`, `too_large`                                                    | The message is over 150,000,000 bytes, and the mail server gives up on it | "Large messages" in [Send copies from Postfix](smtp-postfix.md)                                                            |
-| `Server certificate not verified` in Postfix's queue                                                  | Postfix checks MailArkiv's certificate and doesn't trust it               | "Checking the certificate" in [Send copies from Postfix](smtp-postfix.md)                                                  |
-| **Encryption failed**, `tls_failed`                                                                   | The two servers couldn't agree on an encrypted connection                 | [The certificate for SMTP](smtp-certificate.md)                                                                            |
-| **Delivery interrupted**, `interrupted`                                                               | The connection ended before the whole message had arrived                 | [When copies can't be delivered](smtp-outages.md)                                                                          |
-| **Quiet**                                                                                             | A source had no delivery for 24 hours                                     | [When copies can't be delivered](smtp-outages.md)                                                                          |
-| **Certificate not loaded**, `certificate not loaded`                                                  | Your certificate's files changed and can't be used                        | [The certificate for SMTP](smtp-certificate.md)                                                                            |
-| **Certificate expires soon** or **Certificate expired**                                               | Your certificate wasn't renewed, or the new files didn't reach MailArkiv  | [The certificate for SMTP](smtp-certificate.md)                                                                            |
+| `552 5.3.4 The message is too large.`, `too_large`                                                    | The message is over 150,000,000 bytes, and the mail server gives up on it | "Large messages" in [Connect Postfix](smtp-postfix.md)                                                                     |
+| `Server certificate not verified` in Postfix's queue                                                  | Postfix checks MailArkiv's certificate and doesn't trust it               | "Checking the certificate" in [Connect Postfix](smtp-postfix.md)                                                           |
+| **Encryption failed**, `tls_failed`                                                                   | The two servers couldn't agree on an encrypted connection                 | [Use your own SMTP certificate](smtp-certificate.md)                                                                       |
+| **Delivery interrupted**, `interrupted`                                                               | The connection ended before the whole message had arrived                 | [Avoid losing mail in an outage](smtp-outages.md)                                                                          |
+| **Quiet**                                                                                             | A source had no delivery for 24 hours                                     | [Avoid losing mail in an outage](smtp-outages.md)                                                                          |
+| **Certificate not loaded**, `certificate not loaded`                                                  | Your certificate's files changed and can't be used                        | [Use your own SMTP certificate](smtp-certificate.md)                                                                       |
+| **Certificate expires soon** or **Certificate expired**                                               | Your certificate wasn't renewed, or the new files didn't reach MailArkiv  | [Use your own SMTP certificate](smtp-certificate.md)                                                                       |
 | "SMTP intake is off, because the server started without an SMTP listen address."                      | No mail server can deliver                                                | [Turn intake on](smtp.md#turn-intake-on)                                                                                   |
 
 ## Search

@@ -1,4 +1,4 @@
-# Run the container image
+# Install with Docker
 
 MailArkiv runs as a single container. This page takes you from the first account and the key to a running server with Docker Compose, and explains the settings in the Compose file. Read it to install MailArkiv on a server that has Docker.
 
@@ -37,7 +37,7 @@ docker compose logs mailarkiv
 
 Releases up to `2026.12.2` have no `compose.yaml`. For those, copy [`deploy/compose.yaml`](../../deploy/compose.yaml) from the repository and replace `latest` in its `image` line with the version.
 
-- **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [without a container](linux-service.md#set-up-the-server). Put a reverse proxy in front as in [HTTPS and the reverse proxy](https.md). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
+- **Listening:** inside the container the server listens on every address, because the default, `127.0.0.1`, can't be reached through a published port. The `ports` line publishes it on the host's `127.0.0.1` only, like a server [without a container](linux-service.md#set-up-the-server). Put a reverse proxy in front as in [Set up HTTPS](https.md). A proxy in a container on the same Compose network reaches `http://mailarkiv:8080` instead, and the `ports` line can go.
 - **The key:** `MAILARKIV_KEY_FILE` names the mounted secret path without replacing the image's default `serve` command. Docker Compose bind-mounts `file:` secrets read-only at `/run/secrets/<name>` and ignores `uid` and `mode` attributes on them, so `/etc/mailarkiv/mailarkiv.key` on the host must belong to user 65532 (mode `0600` or `0400`). Compose `environment:` secrets don't work with `read_only: true`. Back up `/etc/mailarkiv/mailarkiv.key` apart from `/data`.
 - **The settings:** `read_only`, `cap_drop`, and `no-new-privileges` take away rights the server doesn't use. It writes only to `/data` and needs no capabilities.
 - **Restarting:** Docker starts the server again after a crash, and collection carries on. After `docker compose stop` it stays stopped, also when Docker itself restarts. `docker kill` counts as a stop too. While the server can't start, Docker keeps trying, with waits that double up to a minute, and `docker compose logs mailarkiv` shows a `startup failed` line with its [cause](startup.md#startup) for each try.

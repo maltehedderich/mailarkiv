@@ -2,10 +2,15 @@
   import Content from "#lib/Content.svelte";
 
   let { data } = $props();
+
+  // Some titles, such as "Upgrade MailArkiv", already name the product.
+  const windowTitle = $derived(
+    data.title.includes("MailArkiv") ? data.title : `${data.title} · MailArkiv`,
+  );
 </script>
 
 <svelte:head>
-  <title>{data.title} · MailArkiv</title>
+  <title>{windowTitle}</title>
   <meta name="description" content={data.description} />
   <link rel="canonical" href={data.canonical} />
 </svelte:head>

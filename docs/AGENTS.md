@@ -2,22 +2,25 @@
 
 Read this before you change the operator guide in `docs/operator/`. An operator who has never seen the code should be able to do what they came for, and tell that it worked, without asking us. The code and the ADRs are the source of truth, and the [writing rules](../AGENTS.md#writing) apply.
 
+Readers see these pages as the "MailArkiv documentation", or "Docs" for short. Don't write "operator guide" where they can see it, in a page, the site, the app, or the README.
+
 ## Choose the page
 
 Start from [`index.md`](operator/index.md), and change the page that has the topic before you add a new one. Each page does one of four jobs:
 
-| Kind        | What it holds                                                     | Example                                                    |
-| ----------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
-| How-to      | The steps to get something done, and how to tell that it worked   | [Upgrade](operator/upgrade.md)                             |
-| Reference   | Every value, in tables, in the product's own words                | [The export file](operator/export-file.md)                 |
-| Explanation | What MailArkiv does and why, and what that means for the operator | [Processing](operator/processing.md)                       |
-| Lookup      | What the operator sees, what it means, and a link to the fix      | [Find the cause of a problem](operator/troubleshooting.md) |
+| Kind        | What it holds                                                     | Example                                        |
+| ----------- | ----------------------------------------------------------------- | ---------------------------------------------- |
+| How-to      | The steps to get something done, and how to tell that it worked   | [Upgrade](operator/upgrade.md)                 |
+| Reference   | Every value, in tables, in the product's own words                | [Export file format](operator/export-file.md)  |
+| Explanation | What MailArkiv does and why, and what that means for the operator | [Processing](operator/processing.md)           |
+| Lookup      | What the operator sees, what it means, and a link to the fix      | [Troubleshooting](operator/troubleshooting.md) |
 
-When a page grows a second job, split it. [Exports](operator/export.md) says how to make and check an export, and [The export file](operator/export-file.md) lists its fields.
+When a page grows a second job, split it. [Export messages](operator/export.md) says how to make and check an export, and [Export file format](operator/export-file.md) lists its fields.
 
 ## Write the page
 
 - **Opening:** say what the page covers and when to read it. Search engines show this paragraph, and many operators arrive from one, so the page must make sense alone.
+- **Title:** start a how-to's title with a verb, as in "Export messages", and use words that someone would search for. The menu in `index.md` has the same title.
 - **Headings:** name the task or the thing, such as "Go back to the previous version". An operator should find their way from the headings alone. Rename one only when it misleads, because other websites may link to it.
 - **Steps:** start with what the operator needs, and end with how to tell it worked and what to do if it didn't. Put a warning before the step it's about. Give the commands for both the container and the Linux service if they differ.
 - **Versions:** describe what `main` does. If the newest release doesn't have it yet, say so, as in "after 2026.12.3".
@@ -35,7 +38,7 @@ Two scripts repeat the steps of some pages but don't read them, so change both t
 | Script                        | Pages                                                                                                                        | Test                    |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
 | `scripts/smoke-test-image.sh` | [Container image](operator/container.md), [Back up the archive](operator/backup.md), [Restore a backup](operator/restore.md) | `mise run image:test`   |
-| `scripts/postfix-test.sh`     | [Send copies from Postfix](operator/smtp-postfix.md)                                                                         | `mise run postfix:test` |
+| `scripts/postfix-test.sh`     | [Connect Postfix](operator/smtp-postfix.md)                                                                                  | `mise run postfix:test` |
 
 Both tests need `mise run image:build` first.
 
@@ -43,7 +46,7 @@ Both tests need `mise run image:build` first.
 
 When you add or reword a message, a state, or a log line:
 
-1. Update its row in [Find the cause of a problem](operator/troubleshooting.md), in the exact words the operator sees. `docs:check` compares those words with the code only in columns headed `category`, `cause`, `msg`, or "What you see".
+1. Update its row in [Troubleshooting](operator/troubleshooting.md), in the exact words the operator sees. `docs:check` compares those words with the code only in columns headed `category`, `cause`, `msg`, or "What you see".
 2. On the page that has the topic, say what caused it, how to confirm that, what to change, and how to tell that it's fixed.
 
 ## Before you finish

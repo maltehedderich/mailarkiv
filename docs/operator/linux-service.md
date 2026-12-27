@@ -1,4 +1,4 @@
-# Run MailArkiv as a Linux service
+# Install on Linux without Docker
 
 MailArkiv runs on Linux without a container, as a systemd service. This page covers installing a release, setting up the user, the data directory, and the first account, and running the service. Read it to install MailArkiv without Docker, or to change how the service starts.
 

@@ -133,7 +133,10 @@ export function readPage(name: string): Page | undefined {
     }
     if (token.type === "heading") {
       const title = plainText(token.tokens ?? []);
-      if (emptyHeading.test(title)) {
+      // As a page's title, it's the word that operators look for.
+      const isTroubleshootingPage =
+        token.depth === 1 && title === "Troubleshooting";
+      if (emptyHeading.test(title) && !isTroubleshootingPage) {
         throw new Error(
           `${file} has the heading "${title}". Say what the section holds, such as "Configure nginx".`,
         );
@@ -185,13 +188,13 @@ export function readMarkdown(name: string): string | undefined {
 }
 
 /**
- * Returns index.md in the format of https://llmstxt.org, which wants the
- * site's name as the title and a summary in a quote below it.
+ * Returns index.md in the format of https://llmstxt.org, which wants a summary
+ * in a quote below the title.
  */
 export function readLlmsTxt(): string {
   return replaceLinks(index, "docs/operator/index.md", (target) =>
     "page" in target ? `${origin}/${target.page}.md${target.hash}` : target.url,
-  ).replace(/^# (.+)\n+/, "# $1 · MailArkiv\n\n> ");
+  ).replace(/^# (.+)\n+/, "# $1\n\n> ");
 }
 
 export function canonicalAddress(page: string): string {
