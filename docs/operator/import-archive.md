@@ -1,4 +1,4 @@
-# Importing an archive file
+# Import from another archiver
 
 To move mail from another archiver, run `mailarkiv import` on the server with the archiver's export. It reads one tar, tar.gz, or ZIP file and stores every `.eml` file in it with the same checks as a browser import. This page covers the command, its report, and what to do when an import stops.
 

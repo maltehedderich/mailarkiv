@@ -1,6 +1,7 @@
 /*
  * MailArkiv design tokens: the one place to edit these values.
  * Roles and shared design guidance are in frontend/DESIGN.md.
+ * docs/site/ imports this file, so a change here also changes the docs site.
  */
 
 :root {

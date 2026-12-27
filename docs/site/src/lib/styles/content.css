@@ -1,0 +1,193 @@
+/* What a page's Markdown becomes. Everything here sits inside .content. */
+
+.content {
+  max-width: var(--measure);
+  overflow-wrap: break-word;
+}
+
+.content > * + * {
+  margin-top: var(--space-16);
+}
+
+.content :is(h2, h3) {
+  font-family: var(--font-display);
+  line-height: var(--leading-section);
+}
+
+.content h2 {
+  margin-top: var(--space-48);
+  padding-top: var(--space-20);
+  border-top: 2px solid var(--text-1);
+  font-size: var(--size-section);
+  font-stretch: var(--stretch-wide);
+  font-weight: var(--weight-display);
+  letter-spacing: var(--tracking-section);
+}
+
+.content h3 {
+  margin-top: var(--space-32);
+  font-size: var(--size-subsection);
+  font-stretch: var(--stretch-sub);
+  font-weight: var(--weight-strong);
+}
+
+.content strong {
+  font-weight: var(--weight-strong);
+}
+
+.content :is(ul, ol) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+  padding-inline-start: 1.5em;
+}
+
+.content ul {
+  list-style-type: square;
+}
+
+/* Room for a two-digit number. */
+.content ol {
+  padding-inline-start: 1.875em;
+}
+
+.content li::marker {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Blocks inside a list item, such as the commands of a step. */
+.content li > * + *,
+.content li > :is(ul, ol, .code, .scroll) {
+  margin-top: var(--space-8);
+}
+
+.content li:has(> p) + li {
+  margin-top: var(--space-8);
+}
+
+.content li > .code + * {
+  margin-top: var(--space-12);
+}
+
+.content :not(pre) > code {
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+.content code.wrap {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.scroll {
+  overflow-x: auto;
+  scrollbar-color: var(--text-4) transparent;
+  scrollbar-width: thin;
+}
+
+/* Inside, because the box would clip a ring around its content. */
+.scroll:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Tables */
+
+.content table {
+  width: 100%;
+  border-collapse: collapse;
+  border-block: 1px solid var(--text-1);
+  font-size: var(--size-small);
+  line-height: var(--leading-small);
+}
+
+.content :is(th, td) {
+  /* Below this a column breaks after every word, so the table scrolls. */
+  min-width: 8.5rem;
+  padding: var(--space-10) var(--space-12);
+  text-align: start;
+  vertical-align: top;
+}
+
+.content th {
+  padding-block: var(--space-8);
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--fill-2);
+  color: var(--text-2);
+  font-size: var(--size-caption);
+  font-weight: var(--weight-medium);
+}
+
+.content tbody tr + tr > td {
+  border-top: 1px solid var(--line-strong);
+}
+
+/* `anywhere` would let the column shrink to one letter. */
+.content td code.wrap {
+  overflow-wrap: break-word;
+}
+
+/* Code blocks */
+
+.code {
+  position: relative;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-medium);
+  background: var(--fill-1);
+}
+
+.code .scroll {
+  border-radius: inherit;
+}
+
+.code pre {
+  width: max-content;
+  min-width: 100%;
+  /* Keeps the end of a line clear of the button. */
+  padding: var(--space-12) 88px var(--space-12) var(--space-16);
+  font-size: var(--size-caption);
+  line-height: var(--leading-code);
+  tab-size: 2;
+}
+
+.copy {
+  position: absolute;
+  top: var(--space-8);
+  right: var(--space-8);
+  min-width: 72px;
+  background: var(--ground);
+}
+
+/* An opaque fill, because the code can lie behind the button. */
+.copy:hover {
+  background: color-mix(in oklab, var(--text-1) 7%, var(--ground));
+}
+
+.copy:active {
+  background: color-mix(in oklab, var(--text-1) 11%, var(--ground));
+}
+
+@media (width < 800px) {
+  /* The button gets a line of its own, so it never covers the code. */
+  .code {
+    padding-top: var(--space-40);
+  }
+
+  .code pre {
+    padding: var(--space-4) var(--space-16) var(--space-12);
+  }
+}
+
+@media (scripting: none) {
+  .code {
+    padding-top: 0;
+  }
+
+  .code pre {
+    padding: var(--space-12) var(--space-16);
+  }
+
+  .copy {
+    display: none;
+  }
+}

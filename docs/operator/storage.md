@@ -1,4 +1,4 @@
-# Storage
+# The data directory
 
 MailArkiv keeps the whole archive in one data directory. This page lists what each file in it is for and which filesystems are safe. Read it before you choose a disk, or move or delete anything in the directory.
 

@@ -1,4 +1,4 @@
-# Deleting messages
+# Delete messages
 
 Deletion removes a message for good: its stored original, its attachments, its search entry, and its history across every source. There is no trash or undo. Read this page before you delete, when MailArkiv refuses a deletion or doesn't finish it, or to find out who deleted a message.
 

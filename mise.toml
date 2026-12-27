@@ -22,6 +22,7 @@ search_target = "{% if arch() == 'arm64' %}aarch64{% else %}x86_64{% endif %}-{%
 description = "Install project dependencies from the lockfiles"
 run = [
   "cd frontend && bun install --frozen-lockfile",
+  "cd docs/site && bun install --frozen-lockfile",
   "go mod download",
   "cd mailarkiv-search && cargo fetch --locked",
 ]
@@ -114,6 +115,29 @@ interactive = true
 usage = 'arg "<email>" help="Email address to sign in with"'
 run = 'go run ./cmd/mailarkiv account create --data-dir .data/dev "$usage_email"'
 
+# MAILARKIV_VERSION names the release the pages describe; without it, they say
+# that they describe unreleased changes.
+[tasks."docs:build"]
+description = "Build the docs site and its search index from docs/operator/, and check the menu and links"
+dir = "docs/site"
+run = "bun run build"
+
+[tasks."docs:check"]
+description = "Check the links in all Markdown, and the operator pages' commands, options, and messages against the code"
+dir = "docs/site"
+run = "bun check.ts"
+
+[tasks."docs:dev"]
+description = "Run the docs site's dev server with reload"
+dir = "docs/site"
+run = "bun run dev"
+
+[tasks."docs:preview"]
+description = "Build the docs site and serve the result"
+depends = ["docs:build"]
+dir = "docs/site"
+run = "bunx vite preview --config vite.preview.config.ts"
+
 [tasks.lint]
 description = "Run read-only static checks"
 depends = ["frontend:build"]
@@ -123,32 +147,37 @@ run = [
   "go vet ./...",
   "staticcheck ./...",
   "cd frontend && bunx prettier --check .",
+  "cd docs/site && bunx prettier --check .",
   "cd mailarkiv-search && cargo fmt --check",
   "cd mailarkiv-search && cargo clippy --locked --all-targets -- -D warnings",
   "cd mailarkiv-search && cargo clippy --locked --all-targets --features faults -- -D warnings",
 ]
 
 [tasks.format]
-description = "Format Go, frontend, and Rust files"
+description = "Format Go, frontend, docs site, and Rust files"
 run = [
   "gofmt -w cmd internal frontend/embed.go",
   "cd frontend && bunx prettier --write .",
+  "cd docs/site && bunx prettier --write .",
   "cd mailarkiv-search && cargo fmt",
 ]
 
 [tasks.typecheck]
-description = "Type-check the frontend"
-# Wait when a sibling task runs frontend:build so `svelte-kit sync` doesn't race `vite build` on .svelte-kit/.
-wait_for = ["frontend:build"]
-dir = "frontend"
-run = ["bunx svelte-kit sync", "bunx svelte-check --fail-on-warnings"]
+description = "Type-check the frontend and the docs site"
+# Wait when a sibling task runs a build so `svelte-kit sync` doesn't race `vite build` on .svelte-kit/.
+wait_for = ["frontend:build", "docs:build"]
+run = [
+  "cd frontend && bunx svelte-kit sync && bunx svelte-check --fail-on-warnings",
+  "cd docs/site && bunx svelte-kit sync && bunx svelte-check --fail-on-warnings",
+]
 
 [tasks.audit]
-description = "Scan Go, frontend, and Rust dependencies for known vulnerabilities"
+description = "Scan Go, frontend, docs site, and Rust dependencies for known vulnerabilities"
 depends = ["frontend:build"]
 run = [
   "govulncheck ./...",
   "cd frontend && bun audit",
+  "cd docs/site && bun audit",
   "cd mailarkiv-search && cargo audit",
 ]
 
@@ -197,10 +226,10 @@ description = "Run the full test suite"
 depends = ["search:test", "server:test", "frontend:test", "test:e2e"]
 
 # CI splits these tasks across runners in .github/workflows/check.yml. A task
-# added here must be added to a part there too.
+# added here must be added there too.
 [tasks.check]
 description = "Run everything CI gates on"
-depends = ["lint", "typecheck", "test", "audit"]
+depends = ["lint", "typecheck", "test", "audit", "docs:build", "docs:check"]
 
 # Outside check, because Linux development needs no Docker. CI builds and
 # tests the image in its own job, and the release workflow publishes it.
@@ -246,4 +275,4 @@ run = [
 
 [tasks.clean]
 description = "Delete generated files, and never the data in .data/"
-run = "rm -rf bin frontend/build frontend/.svelte-kit mailarkiv-search/target"
+run = "rm -rf bin frontend/build frontend/.svelte-kit docs/site/build docs/site/.svelte-kit mailarkiv-search/target"

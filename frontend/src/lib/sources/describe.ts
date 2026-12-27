@@ -71,7 +71,7 @@ export const REFRESH_MS = 3000;
 export const SOURCES_DATA = "app:sources";
 
 /**
- * The operator guide's section on the key, which the no-key notice links.
+ * The documentation's section on the key, which the no-key notice links.
  * The anchor comes from the heading `The key` in docs/OPERATIONS.md, so
  * renaming that heading breaks this link.
  */
@@ -79,7 +79,7 @@ export const KEY_GUIDE_URL =
   "https://github.com/maltehedderich/mailarkiv/blob/main/docs/OPERATIONS.md#the-key";
 
 /**
- * The operator guide's section on SMTP intake, which the notice links while
+ * The documentation's section on SMTP intake, which the notice links while
  * intake is off. The anchor comes from its heading `Receive mail over SMTP`.
  */
 export const INTAKE_GUIDE_URL =

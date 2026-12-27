@@ -12,7 +12,7 @@
   {consequence}
 </p>
 <p class="next">
-  To turn it on, follow the operator guide's
+  To turn it on, follow the documentation's
   <a href={INTAKE_GUIDE_URL}>section on SMTP</a>.
 </p>
 

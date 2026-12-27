@@ -1,4 +1,4 @@
-# Send journal reports from Exchange Server
+# Connect Exchange Server
 
 This page sets up Exchange Server to send MailArkiv a journal report about every message. Read it after you have [turned SMTP intake on](smtp.md#turn-intake-on). You run the commands on the Exchange side, and they create a send connector, a contact, and a journal rule.
 
@@ -15,4 +15,4 @@ New-JournalRule -Name "MailArkiv" -JournalEmailAddress "MailArkiv journal" -Scop
 - **The connector** sends mail for the made-up domain to MailArkiv, encrypted and without checking the certificate. Name your own Mailbox servers in `-SourceTransportServers`, and allow their addresses in the source. The size limit is 25 MB by default, and a report is larger than the message in it.
 - **Checking the certificate:** once MailArkiv uses [your own certificate](smtp-certificate.md), run `Set-SendConnector "MailArkiv" -TlsAuthLevel DomainValidation -TlsDomain "mail.archive.example.test"` with its host name. Exchange then also checks whether the certificate was revoked, so the Mailbox servers must be able to download the authority's revocation list.
 - **The rule** journals every message. A rule is premium journaling, which needs Enterprise client access licenses. Without them, journal each mailbox database: `Set-MailboxDatabase "Mailbox Database 01" -JournalRecipient "MailArkiv journal"`.
-- **`-JournalingReportNdrTo`** names the alternate journaling mailbox, which you need. See [When copies can't be delivered](smtp-outages.md).
+- **`-JournalingReportNdrTo`** names the alternate journaling mailbox, which you need. See [Avoid losing mail in an outage](smtp-outages.md).

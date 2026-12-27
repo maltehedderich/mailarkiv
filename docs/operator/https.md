@@ -1,4 +1,4 @@
-# HTTPS and the reverse proxy
+# Set up HTTPS
 
 MailArkiv serves plain HTTP, and browsers stay signed in only over HTTPS or on `localhost`. This page shows how to reach it from other machines, through an SSH tunnel or a reverse proxy such as nginx. You need it unless people use MailArkiv only on the server itself.
 

@@ -8,7 +8,7 @@ It takes five steps:
 2. [Add the mail server](#add-the-mail-server) as a source. MailArkiv makes up a secret address for it.
 3. Have the mail server send its copies there. See [Postfix](smtp-postfix.md) and [Exchange Server](smtp-exchange.md).
 4. Send yourself a message, and look for it in **Messages**. If it doesn't arrive, look at **Problems** and **SMTP intake** on [the status screen](status.md), then at the mail server's queue and log.
-5. Read [When copies can't be delivered](smtp-outages.md). With Exchange, you need one more mailbox.
+5. Read [Avoid losing mail in an outage](smtp-outages.md). With Exchange, you need one more mailbox.
 
 **[Collecting over IMAP](imap.md) is simpler** if a mailbox already receives the copies or reports, or if your mail server can't reach MailArkiv. It needs no open port, and mail waits in the mailbox while MailArkiv is down. See [Collecting from a journal mailbox](journal-reports.md#collecting-from-a-journal-mailbox).
 
@@ -27,7 +27,7 @@ ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv --key-fil
 
 If a mail server already uses port 25 on this host, choose another port, such as `:2525`, and leave out the `AmbientCapabilities` line.
 
-**With the shipped Compose file,** put this in a file `compose.override.yaml` beside `compose.yaml`, and run `docker compose up -d`. Compose reads both files. The command repeats the image's own and adds the last line:
+**With the shipped Compose file,** put this in a file `compose.override.yaml` beside `compose.yaml`, and run `docker compose up -d`. Compose reads both files. Your `command` replaces the image's, so this one repeats it and adds the last line. Your `ports` and `volumes` are added to the shipped ones:
 
 ```yaml
 services:

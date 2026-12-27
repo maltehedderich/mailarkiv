@@ -1,4 +1,4 @@
-# Imports and what a result means
+# Import single .eml files
 
 You can import single `.eml` files in the browser. This page says which files MailArkiv accepts and what each result means: Archived, Already archived, Restored, Refused, Failed, or Unconfirmed. Read it when an import didn't end the way you expected.
 
@@ -19,4 +19,4 @@ The guarantee behind Archived and Restored holds only on a filesystem that honor
 
 Before a download starts, the server checks the stored original against its content hash. If the file is missing or damaged, the page shows "This message wasn't downloaded" in a notification instead of saving anything, and the failure appears on the status screen and in the log. Importing the same file again restores the original.
 
-To bring in a whole export from another archiver, see [Importing an archive file](import-archive.md).
+To bring in a whole export from another archiver, see [Import from another archiver](import-archive.md).

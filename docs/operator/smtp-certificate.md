@@ -1,4 +1,4 @@
-# The certificate for SMTP
+# Use your own SMTP certificate
 
 MailArkiv receives mail over SMTP only on encrypted connections, with a certificate that it makes itself or with yours. Read this page when copies cross a network you don't control, or when the status screen says that your certificate wasn't loaded or expires soon.
 

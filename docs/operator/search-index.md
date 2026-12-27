@@ -12,7 +12,7 @@ When the server starts without an index, it builds one without anyone acting. Th
 
 ## Rebuild
 
-On the status screen, under **Search**, press **Rebuild index** and confirm. Search answers from the current index until the new one is complete. Then the new one replaces it in one step, and the old one's files are removed. Messages captured during the rebuild are searchable once it finishes. A restart continues the rebuild from its last saved batch, and only one runs at a time. At 5,000,000 messages, a rebuild took 2 hours 44 minutes on the [sizing host](supported-size.md).
+On the status screen, under **Search**, press **Rebuild index** and confirm. Search answers from the current index until the new one is complete. Then the new one replaces it in one step, and the old one's files are removed. Messages captured during the rebuild are searchable once it finishes. A restart continues the rebuild from its last saved batch, and only one runs at a time. At 5,000,000 messages, a rebuild took 2 hours 44 minutes on the [sizing host](requirements.md#supported-size).
 
 Both indexes exist until the switch, so a rebuild starts only when free space where the index lives is above 2 GiB plus the current index's size. A refused rebuild says how much space it needs and how much is free.
 

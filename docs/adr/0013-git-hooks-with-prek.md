@@ -1,6 +1,6 @@
 # ADR 0013: Run Git hooks with prek
 
-**Status:** Adopted, 2026-12-11
+**Status:** Adopted, 2026-12-11 (amended 2026-12-26: the format hook covers `docs/site/`)
 
 ## Context
 
@@ -13,7 +13,7 @@ Formatting slips, trailing whitespace, conflict markers, and broken YAML or TOML
 **pre-commit,** on staged content only, because prek stashes unstaged changes while the hooks run:
 
 - prek's built-in fixers for trailing whitespace, a missing final newline, and CRLF line endings, then checks for conflict markers, invalid YAML, TOML, and JSON, large files, file names that differ only in case, and private keys.
-- `mise run format`, when a Go or Rust file, or a file under `frontend/`, is staged. It formats the whole tree, but `lint` keeps `main` formatted and prek stashes the rest, so in practice it changes only staged files. prek fails the hook when a file changed, and the developer stages the fix.
+- `mise run format`, when a Go or Rust file, or a file under `frontend/` or `docs/site/`, is staged. It formats the whole tree, but `lint` keeps `main` formatted and prek stashes the rest, so in practice it changes only staged files. prek fails the hook when a file changed, and the developer stages the fix.
 
 **pre-push:** `mise run lint ::: typecheck`, the static part of CI without `audit`, which needs the network.
 

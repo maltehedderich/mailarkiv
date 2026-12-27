@@ -57,7 +57,7 @@
       {ending}
     </p>
     <p class="next">
-      Start the server with its key file, as the operator guide's
+      Start the server with its key file, as the documentation's
       <a href={KEY_GUIDE_URL}>section on the key</a> explains.
     </p>
   {:else if outcome?.kind === "timed_out"}

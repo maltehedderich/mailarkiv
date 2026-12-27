@@ -118,7 +118,7 @@ If you already have a `compose.override.yaml`, add the `volumes` line to it.
 
 ## Stop collecting a mailbox
 
-**Remove** on the source's page stops collection and deletes the saved password. The messages stay in the archive, and their history still names the source. [Deleting messages](delete.md) is a separate step.
+**Remove** on the source's page stops collection and deletes the saved password. The messages stay in the archive, and their history still names the source. To remove them too, [delete them](delete.md).
 
 You can add the same mailbox again later. MailArkiv then collects it from the start and stores no message twice.
 

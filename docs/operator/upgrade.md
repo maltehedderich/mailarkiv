@@ -27,7 +27,7 @@ This page takes you to a newer version, in the container or as a Linux service, 
 
 Afterwards, the server can [read some messages again](processing.md#reading-messages-again-after-an-upgrade) in the background, because a new version reads some mail differently. You don't have to do anything, and the archive works meanwhile.
 
-`mailarkiv import` must always have the server's version. [Importing an archive file](import-archive.md) says why.
+`mailarkiv import` must always have the server's version. [Import from another archiver](import-archive.md) says why.
 
 ## Space for an upgrade
 

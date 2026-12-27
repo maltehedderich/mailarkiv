@@ -1,4 +1,4 @@
-# Send copies from Postfix
+# Connect Postfix
 
 This page sets up Postfix to send MailArkiv a copy of every message it handles, incoming and outgoing. Read it after you have [added Postfix as a source](smtp.md#add-the-mail-server), or when Postfix logs `Encryption is required` or keeps copies in its queue.
 

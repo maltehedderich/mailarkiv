@@ -1,4 +1,4 @@
-# When copies can't be delivered
+# Avoid losing mail in an outage
 
 A mail server keeps the copies that it can't deliver to MailArkiv, but only for a limited time. This page says how long that is for Postfix, Exchange Server, and Exchange Online, and where a copy goes afterwards. Read it when you set up SMTP, after an outage, or when a source shows **Quiet**.
 

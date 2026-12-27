@@ -1,4 +1,4 @@
-# Run MailArkiv as a Linux service
+# Install on Linux without Docker
 
 MailArkiv runs on Linux without a container, as a systemd service. This page covers installing a release, setting up the user, the data directory, and the first account, and running the service. Read it to install MailArkiv without Docker, or to change how the service starts.
 
@@ -56,7 +56,7 @@ sudo systemctl enable --now mailarkiv
 journalctl -u mailarkiv
 ```
 
-The server listens on `127.0.0.1:8080`, so nothing outside the host can reach it. Open `http://localhost:8080` on the server, or put a reverse proxy in front.
+The server listens on `127.0.0.1:8080`, so nothing outside the host can reach it. Open `http://localhost:8080` on the server and sign in. Then [set up HTTPS](https.md) to reach MailArkiv from other machines, and [choose how to bring mail in](bring-mail-in.md).
 
 - **Restarting:** systemd starts the server again 5 seconds after a crash or any other exit, and collection carries on. After `sudo systemctl stop mailarkiv` it stays stopped until you start it or the host boots. `sudo systemctl disable mailarkiv` keeps it from starting at boot.
 - **When it can't start:** systemd tries again every 5 seconds and doesn't give up. `journalctl -u mailarkiv` shows a `startup failed` line with its [cause](startup.md#startup) for each try. `status=217/USER` there means the `mailarkiv` user is missing, and `status=226/NAMESPACE` that `/var/lib/mailarkiv` is.
@@ -74,6 +74,6 @@ ExecStart=
 ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv
 ```
 
-The empty `ExecStart=` clears the shipped line. To listen elsewhere, repeat the shipped line with `--listen ADDR` added, such as `--listen 127.0.0.1:9000`. For another data directory, change `--data-dir` and add a `ReadWritePaths=` line with its path.
+The empty `ExecStart=` clears the shipped line. [Options of serve](commands.md#options-of-serve) lists what you can set. To listen elsewhere, repeat the shipped line with `--listen ADDR` added, such as `--listen 127.0.0.1:9000`. For another data directory, change `--data-dir` and add a `ReadWritePaths=` line with its path.
 
 `sudo systemctl restart mailarkiv` applies the change.
