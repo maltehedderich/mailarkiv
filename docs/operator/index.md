@@ -1,8 +1,8 @@
 # MailArkiv documentation
 
-MailArkiv is a self-hosted email archive for Linux. This documentation covers installing it, bringing mail in, searching and exporting the archive, backups, and upgrades. If you have an error message or a log line, start with [Troubleshooting](troubleshooting.md).
+MailArkiv is a self-hosted email archive for Linux. This documentation covers installing it, bringing mail in, searching and exporting the archive, backups, and upgrades. If MailArkiv is new to you, begin with the [Quick start](quick-start.md). If you have an error message or a log line, look it up in [Troubleshooting](troubleshooting.md).
 
-MailArkiv stores the exact bytes of every message it gets. Mail comes in four ways:
+MailArkiv stores the exact bytes of every message it gets. Mail comes in four ways, and [one of them fits your mail system](bring-mail-in.md) best:
 
 - [IMAP collection](imap.md) from mailboxes.
 - [SMTP](smtp.md), when a mail server sends a copy of every message it handles.
@@ -15,6 +15,7 @@ MailArkiv [backs up](backup.md) the archive to one tar file while it runs, resto
 
 ## Get started
 
+- [Quick start](quick-start.md): start MailArkiv on one computer, archive a message, and find it again
 - [System requirements](requirements.md): the system, memory, and disk MailArkiv needs, the 5,000,000 messages it was tested with, and the browsers it's tested in
 - [Install with Docker](container.md): start MailArkiv with Docker Compose, with the first account and the key
 - [Install on Linux without Docker](linux-service.md): install a release without containers, and run it with systemd
@@ -29,6 +30,7 @@ MailArkiv [backs up](backup.md) the archive to one tar file while it runs, resto
 
 ## Bring mail in
 
+- [Choose how to bring mail in](bring-mail-in.md): which way fits your mail system, and what each way misses
 - [Collect mail over IMAP](imap.md): add a mailbox, how often it's checked, and what each state and problem of a mailbox means
 - [Receive mail over SMTP](smtp.md): have a mail server send MailArkiv a copy of every message it handles
 - [Connect Postfix](smtp-postfix.md): the Postfix settings, and what changes with a relay in front
@@ -64,5 +66,6 @@ MailArkiv [backs up](backup.md) the archive to one tar file while it runs, resto
 
 ## Reference
 
+- [Commands and options](commands.md): every command, every option, and what the exit codes mean
 - [The log](logs.md): what each failure category means for you, and the log lines about integrity checks, SMTP, search, and processing
 - [Export file format](export-file.md): what the ZIP file holds, and every field of `manifest.json`

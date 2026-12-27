@@ -36,15 +36,16 @@ The log has a line with `"msg":"startup failed"`, a `cause`, and usually an `err
 
 ## Commands
 
-| What you see                                                                    | What it means                                          | The fix                                                   |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------- |
-| "Run this as the user that owns the data directory."                            | You ran the command as root or as another user         | [Accounts and passwords](accounts.md)                     |
-| "That data directory holds no archive."                                         | The path after `--data-dir` is wrong                   | [Import from another archiver](import-archive.md)         |
-| "That data directory holds an unfinished restore. Remove it and restore again." | A restore into this directory stopped partway          | [An unfinished restore](restore.md#an-unfinished-restore) |
-| Exit code 3 from `backup`                                                       | The backup is usable, but it lacks some originals      | [Exit codes of a backup](backup.md#exit-codes)            |
-| Exit code 3 from `import`                                                       | The import finished and rejected at least one entry    | [The report](import-archive.md#the-report)                |
-| "The import stopped:" and a reason                                              | The import couldn't go on. What it stored before stays | [When it stops](import-archive.md#when-it-stops)          |
-| "That isn't a MailArkiv backup."                                                | The file is something else, or it's still compressed   | [Restore a backup](restore.md)                            |
+| What you see                                                                    | What it means                                                          | The fix                                                   |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------- |
+| "Run this as the user that owns the data directory."                            | You ran the command as root or as another user                         | [Accounts and passwords](accounts.md)                     |
+| "That data directory holds no archive."                                         | The path after `--data-dir` is wrong                                   | [Import from another archiver](import-archive.md)         |
+| "That data directory holds an unfinished restore. Remove it and restore again." | A restore into this directory stopped partway                          | [An unfinished restore](restore.md#an-unfinished-restore) |
+| A list of all commands that starts with `Usage:`, and exit code 2               | An option is wrong, missing, or after the email address, path, or file | [Run a command](commands.md#run-a-command)                |
+| Exit code 3 from `backup`                                                       | The backup is usable, but it lacks some originals                      | [Exit codes of a backup](backup.md#exit-codes)            |
+| Exit code 3 from `import`                                                       | The import finished and rejected at least one entry                    | [The report](import-archive.md#the-report)                |
+| "The import stopped:" and a reason                                              | The import couldn't go on. What it stored before stays                 | [When it stops](import-archive.md#when-it-stops)          |
+| "That isn't a MailArkiv backup."                                                | The file is something else, or it's still compressed                   | [Restore a backup](restore.md)                            |
 
 ## Imports in the browser
 

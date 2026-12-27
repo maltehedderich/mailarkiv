@@ -27,7 +27,7 @@ ExecStart=/usr/local/bin/mailarkiv serve --data-dir /var/lib/mailarkiv --key-fil
 
 If a mail server already uses port 25 on this host, choose another port, such as `:2525`, and leave out the `AmbientCapabilities` line.
 
-**With the shipped Compose file,** put this in a file `compose.override.yaml` beside `compose.yaml`, and run `docker compose up -d`. Compose reads both files. The command repeats the image's own and adds the last line:
+**With the shipped Compose file,** put this in a file `compose.override.yaml` beside `compose.yaml`, and run `docker compose up -d`. Compose reads both files. Your `command` replaces the image's, so this one repeats it and adds the last line. Your `ports` and `volumes` are added to the shipped ones:
 
 ```yaml
 services:

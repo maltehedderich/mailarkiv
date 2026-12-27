@@ -63,6 +63,9 @@ const fromOtherPrograms = new Set([
   "Server certificate not verified",
 ]);
 
+/** The page that lists every command and option of the usage text. */
+const commandReference = "commands";
+
 /** The server starts this one itself, so the usage text leaves it out. */
 const internalCommand = "parse-worker";
 
@@ -147,11 +150,14 @@ function checkCommands() {
     commands.set(command, known.union(optionsIn(line)));
   }
 
-  const usedCommands = new Set<string>();
-  const usedOptions = new Set<string>();
-  for (const { file, tokens } of pages.values()) {
+  const listedCommands = new Set<string>();
+  const listedOptions = new Set<string>();
+  for (const [page, { file, tokens }] of pages) {
+    const isReference = page === commandReference;
     for (const code of codeIn(tokens)) {
-      for (const option of optionsIn(code)) usedOptions.add(option);
+      if (isReference) {
+        for (const option of optionsIn(code)) listedOptions.add(option);
+      }
       // The program's name can carry an image's version. It's also the name of
       // a user, as in `sudo -u mailarkiv rm`, and of a Compose service, which
       // the program's name follows.
@@ -170,7 +176,7 @@ function checkCommands() {
           );
           continue;
         }
-        usedCommands.add(command);
+        if (isReference) listedCommands.add(command);
         for (const option of optionsIn(call)) {
           if (!commands.get(command)?.has(option)) {
             problems.add(`${file}: "mailarkiv ${command}" has no ${option}`);
@@ -181,13 +187,17 @@ function checkCommands() {
   }
 
   for (const command of commands.keys()) {
-    if (!usedCommands.has(command)) {
-      problems.add(`docs/operator/: no page shows "mailarkiv ${command}"`);
+    if (!listedCommands.has(command)) {
+      problems.add(
+        `docs/operator/${commandReference}.md: doesn't list "mailarkiv ${command}"`,
+      );
     }
   }
   for (const option of optionsIn(options)) {
-    if (!usedOptions.has(option)) {
-      problems.add(`docs/operator/: no page shows ${option}`);
+    if (!listedOptions.has(option)) {
+      problems.add(
+        `docs/operator/${commandReference}.md: doesn't list ${option}`,
+      );
     }
   }
 }
