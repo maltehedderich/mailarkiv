@@ -15,7 +15,6 @@ fi
 image=$1
 messages=$2
 
-# How long the backlog may take, in seconds.
 backlog_limit=3600
 
 name="mailarkiv-postfix-$$"
@@ -55,8 +54,6 @@ fail() {
   exit 1
 }
 
-# wait_until runs a command every second until it succeeds, for at most $1
-# seconds. $2 says what it waits for.
 wait_until() {
   local limit=$1 what=$2 deadline=$((SECONDS + $1))
   shift 2
@@ -74,7 +71,6 @@ FROM $base
 RUN apt-get update \\
     && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends postfix \\
     && rm -rf /var/lib/apt/lists/*
-# The container has one process tree, and its log is the container's.
 RUN postconf -F '*/*/chroot = n' && postconf -e maillog_file=/dev/stdout
 CMD ["postfix", "start-fg"]
 EOF
@@ -91,14 +87,12 @@ docker run --detach --name "$archive" --network "$name" --ip "$archive_ip" \
   --publish 127.0.0.1::8080 \
   "$image" serve --data-dir /data --listen :8080 --smtp-listen :2525 >/dev/null
 
-# connect finds the server's port, which changes with each start, and succeeds
-# once the server answers.
+# The published port changes with each start.
 connect() {
   base_url="http://$(docker port "$archive" 8080/tcp | head -n 1)"
   curl --silent --output /dev/null "$base_url/"
 }
 
-# api calls the API with the session, and prints the answer.
 api() {
   local method=$1 path=$2
   shift 2
@@ -138,20 +132,16 @@ docker run --detach --name "$postfix" --network "$name" --ip "$postfix_ip" "$pos
 postfix_runs() { docker exec "$postfix" postfix status >/dev/null 2>&1; }
 wait_until 60 "starting Postfix" postfix_runs
 
-# archived prints how many different messages the source has delivered.
 archived() {
   api GET "/api/sources/smtp/$source_id" | number archived
 }
 
-# listed prints how many messages the archive holds.
 listed() {
   api GET /api/messages | sed -n 's/.*"total":\([0-9][0-9]*\).*/\1/p'
 }
 
 has_archived() { [ "$(archived)" = "$1" ]; }
 
-# has_waiting succeeds once Postfix holds $1 messages, each put off until a
-# later try.
 has_waiting() {
   local queue
   queue=$(docker exec "$postfix" postqueue -j) || return 1

@@ -1,5 +1,5 @@
-# The release image builds from these alone. Tests and their fixtures stay
-# out, so a change to them reuses the build's cached layers.
+# Tests and their fixtures stay out, so a change to them reuses the build's
+# cached layers.
 *
 !mise.toml
 !mise.lock

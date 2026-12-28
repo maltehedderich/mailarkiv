@@ -1,9 +1,5 @@
 name: Docs
 
-# Builds the documentation site from docs/operator/ and publishes it at
-# https://docs.mailarkiv.com. Each release calls this with its new version. To
-# publish a correction in between, start it by hand from the Actions tab on main.
-#
 # A run by hand shows the latest release's version, but it publishes main as it
 # is, including text about changes that aren't released yet. Look at them first:
 #
@@ -25,19 +21,16 @@ on:
 permissions: {}
 
 env:
-  # The site needs only bun and Node.
   MISE_AUTO_INSTALL: "false"
 
 jobs:
-  # Runs the code of many packages, so it never gets the Cloudflare token. It
-  # also runs on other branches, where the environment refuses the deploy.
+  # Runs the code of many packages, so it never gets the Cloudflare token.
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      # In a release, this is the released commit, even if main has moved on.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

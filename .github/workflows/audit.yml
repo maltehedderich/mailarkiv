@@ -1,11 +1,11 @@
 name: Audit
 
-# Checks main against this week's advisories, so a new advisory for code
-# already on main fails a run even when no pull request is open. GitHub emails
-# a failed scheduled run to whoever last changed the cron line.
+# Catches advisories published after the code they concern reached main. See
+# docs/adr/0016-dependency-updates-with-dependabot.md.
 on:
   schedule:
-    # Mondays at 05:17 UTC. GitHub delays scheduled runs most at the full hour.
+    # Not at the full hour, when GitHub delays scheduled runs most. GitHub emails
+    # a failed run to whoever last changed this line.
     - cron: "17 5 * * 1"
   workflow_dispatch:
   # Scheduled runs use only the copy on main, so test a change here first.

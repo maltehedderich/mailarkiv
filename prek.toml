@@ -1,9 +1,6 @@
-# Hooks that `mise run hooks:setup` installs. Pre-commit hooks see only staged
-# content: prek stashes unstaged changes while they run.
 default_install_hook_types = ["pre-commit", "pre-push"]
 default_stages = ["pre-commit"]
-# Test fixtures are exact bytes: malformed/cut-off.eml has no final newline on
-# purpose, and testdata/fuzz holds Go's fuzz corpus.
+# Test fixtures are exact bytes. Some have no final newline on purpose.
 exclude = '(^|/)testdata/|\.eml$'
 
 [[repos]]
@@ -21,7 +18,6 @@ hooks = [
   { id = "check-yaml" },
   { id = "check-toml" },
   { id = "check-json" },
-  # Developed on case-insensitive macOS, run on Linux.
   { id = "check-case-conflict" },
   { id = "detect-private-key" },
 ]

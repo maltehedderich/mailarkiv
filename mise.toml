@@ -7,15 +7,14 @@ lockfile = true
 go = "1.27"
 bun = "1.4"
 node = "26"
-"go:honnef.co/go/tools/cmd/staticcheck" = "2026.2.2"
+# Release 2026.2.2. Requested by that name, mise warns that it finds no v tag.
+"go:honnef.co/go/tools/cmd/staticcheck" = "0.8.2"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
 rust = { version = "1.100.0", targets = "x86_64-unknown-linux-musl,aarch64-unknown-linux-musl", profile = "minimal", components = "rustfmt,clippy" }
 "cargo:cargo-audit" = "0.23.0"
 prek = "0.6"
 
 [vars]
-# The search program is a static musl binary on Linux. On macOS, where
-# MailArkiv is only developed, it builds for the Mac.
 search_target = "{% if arch() == 'arm64' %}aarch64{% else %}x86_64{% endif %}-{% if os() == 'linux' %}unknown-linux-musl{% else %}apple-darwin{% endif %}"
 
 [tasks.setup]
@@ -32,9 +31,8 @@ description = "Install Chromium for the browser tests"
 dir = "frontend"
 run = "bunx playwright install chromium"
 
-# Separate from setup, which CI also runs. The hooks
-# start prek through mise, so they find the project's tools even when a Git
-# client runs outside a mise-activated shell.
+# The hooks start prek through mise, so they find the project's tools even when
+# a Git client runs outside a mise-activated shell.
 [tasks."hooks:setup"]
 description = "Install the Git hooks that run prek before each commit and push"
 run = "prek install --hook-command 'mise exec -- prek'"
@@ -45,18 +43,15 @@ dir = "frontend"
 run = "bun run build"
 
 # CGO_ENABLED=0 stays on this task only, because `go test -race` needs cgo.
-# MAILARKIV_VERSION, such as 2026.12.0, names a release build. Without it the
-# binary reports the version Go stamps.
 [tasks."server:build"]
 description = "Build the server binary with the embedded interface"
 depends = ["frontend:build"]
 env = { CGO_ENABLED = "0" }
 run = 'go build -ldflags "-X github.com/maltehedderich/mailarkiv/internal/buildinfo.release=${MAILARKIV_VERSION:-}" -o bin/mailarkiv ./cmd/mailarkiv'
 
-# The server looks for the search program beside its own executable. The new
-# binary replaces the old one instead of being copied over it: macOS kills a
-# signed binary whose file changed in place, and a running server keeps the
-# file it started.
+# The new binary replaces the old one instead of being copied over it: macOS
+# kills a signed binary whose file changed in place, and a running server keeps
+# the file it started.
 [tasks."search:build"]
 description = "Build the search program, as a static binary on Linux"
 dir = "mailarkiv-search"
@@ -189,12 +184,10 @@ run = [
   "cd mailarkiv-search && cargo audit",
 ]
 
-# Go tests start the search program from bin/ and bin/faults/.
 [tasks."server:test"]
 description = "Run the Go tests with the race detector, then fuzz the boundary scanner and the SMTP message reader for 10 seconds each"
 depends = ["frontend:build", "search:build", "search:build:faults"]
 run = [
-  # Export tests extract every export file with both tools. macOS has both.
   "{% if os() == 'linux' %}command -v unzip >/dev/null && command -v bsdtar >/dev/null || { echo 'Install unzip and bsdtar: sudo apt-get install unzip libarchive-tools' >&2; exit 1; }{% endif %}",
   "go test -race ./...",
   "go test -run '^$' -fuzz FuzzBoundaryScanner -fuzztime 10s ./internal/mailparse",
@@ -233,33 +226,28 @@ run = [
 description = "Run the full test suite"
 depends = ["search:test", "server:test", "frontend:test", "test:e2e"]
 
-# CI splits these tasks across runners in .github/workflows/check.yml. A task
-# added here must be added there too.
+# CI splits these tasks across runners, so add a new one to
+# .github/workflows/check.yml too.
 [tasks.check]
 description = "Run everything CI gates on"
 depends = ["lint", "typecheck", "test", "audit", "docs:build", "docs:check"]
 
-# Outside check, because Linux development needs no Docker. CI builds and
-# tests the image in its own job, and the release workflow publishes it.
 [tasks."image:build"]
 description = "Build the release container image as mailarkiv:dev"
 run = 'docker build --tag mailarkiv:dev --build-arg VERSION="${MAILARKIV_VERSION:-}" .'
 
-# MAILARKIV_VERSION is the version the image must report; without it, (devel).
 [tasks."image:test"]
 description = "Run the container image the way the operator guide does, and check that it starts, serves, and stops"
 usage = 'arg "[image]" default="mailarkiv:dev" help="Image to test"'
 run = 'scripts/smoke-test-image.sh "$usage_image" "${MAILARKIV_VERSION:-(devel)}"'
 
-# Outside check, because it needs Docker. CI runs it after image:test.
 [tasks."postfix:test"]
 description = "Deliver mail from a real Postfix to the container image, and check that a backlog arrives after an outage"
 usage = 'arg "[messages]" default="200" help="How many messages to queue while MailArkiv is stopped"'
 run = 'scripts/postfix-test.sh mailarkiv:dev "$usage_messages"'
 
-# Outside check: it takes most of a day and about 80 GB of disk. A built
-# binary, because measure starts itself as its parse workers and records the
-# commit it was built from.
+# A built binary instead of `go run`, because measure starts itself as its parse
+# workers and records the commit it was built from.
 [tasks.sizing]
 description = "Seed 5,000,000 synthetic messages, measure search, and append the results to the sizing page"
 depends = ["search:build"]
@@ -271,7 +259,6 @@ run = [
   "bin/sizing measure --data-dir .data/sizing --results docs/research/search-sizing/README.md",
 ]
 
-# Reuses the archive the sizing task seeded, because seeding takes hours.
 [tasks."sizing:recovery"]
 description = "Time an integrity check, a backup, and a restore of the seeded sizing archive, and append the results to the sizing page"
 depends = ["search:build"]
