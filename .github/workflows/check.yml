@@ -112,15 +112,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@v5
-      # musl-tools gives musl-gcc for the static search program. Server tests
-      # also trace syscalls with strace and check export files with unzip and
-      # bsdtar (from libarchive-tools). E2E tests check exports with unzip.
-      - name: Install system packages
-        if: matrix.apt != ''
-        run: sudo apt-get update && sudo apt-get install --yes ${{ matrix.apt }}
-      - name: Cache Go builds and modules
-        uses: actions/cache@v6
+      # Before mise, which installs Go tools through ~/go/pkg/mod: tar can't
+      # replace the read-only files there.
+      #
+      # Only main saves these caches, at the end of the job. No other branch can
+      # read a pull request's caches, and they would fill GitHub's 10 GB until
+      # main's are evicted, including the tools mise-action caches.
+      - name: Restore Go builds and modules
+        id: go-cache
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/go-build
@@ -131,8 +131,9 @@ jobs:
             go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.part }}-
             go-${{ runner.os }}-${{ runner.arch }}-
       # mise leaves CARGO_HOME at its default, ~/.cargo.
-      - name: Cache the cargo registry and search program builds
-        uses: actions/cache@v6
+      - name: Restore the cargo registry and search program builds
+        id: cargo-cache
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -142,6 +143,13 @@ jobs:
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ matrix.part }}-${{ hashFiles('mise.lock', 'mailarkiv-search/Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ matrix.part }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-
+      - uses: jdx/mise-action@v5
+      # musl-tools gives musl-gcc for the static search program. Server tests
+      # also trace syscalls with strace and check export files with unzip and
+      # bsdtar (from libarchive-tools). E2E tests check exports with unzip.
+      - name: Install system packages
+        if: matrix.apt != ''
+        run: sudo apt-get update && sudo apt-get install --yes ${{ matrix.apt }}
       - run: mise run setup
       - name: Install Chromium
         if: matrix.part == 'e2e'
@@ -151,6 +159,22 @@ jobs:
         working-directory: frontend
         run: bunx playwright install-deps chromium
       - run: mise run ${{ matrix.tasks }}
+      - name: Save Go builds and modules
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+      - name: Save the cargo registry and search program builds
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            mailarkiv-search/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # Builds the release image for both platforms the release workflow
   # publishes, runs it the way the operator guide does, and delivers mail to it
@@ -186,7 +210,8 @@ jobs:
           tags: mailarkiv:dev
           build-args: VERSION=${{ env.MAILARKIV_VERSION }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
-          cache-to: type=gha,scope=image-${{ matrix.arch }},mode=max
+          # Only main saves, as in the parts.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope=image-{0},mode=max', matrix.arch) || '' }}
       # No cache: its key ignores install, so this job would save an empty
       # tool cache under the key the parts restore.
       - uses: jdx/mise-action@v5
