@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# Runs the release image the way docs/operator/container.md tells operators to:
-# an account on a fresh data volume and a read-only mounted secret key file, then
-# serve with a read-only root file system and no capabilities. Checks that the
-# server reports the expected version, loads the key file, starts the search
-# program, serves the interface and a sign-in, and stops cleanly on SIGTERM.
-# While it serves, it backs the archive up through docker exec, restores the
-# backup into a fresh volume under the same restrictions, and signs in on the
-# restored archive.
+# Runs the release image the way docs/operator/container.md and
+# docs/operator/backup.md tell operators to, and restores the backup into a
+# fresh volume.
 #
 # Usage: scripts/smoke-test-image.sh IMAGE EXPECTED_VERSION
 set -euo pipefail
@@ -80,8 +75,7 @@ docker run --detach --name "$name" \
   --publish 127.0.0.1::8080 \
   "$image" >/dev/null
 
-# wait_for_start waits until the container logs that it listens and that
-# search is available, and leaves its log in $log.
+# Leaves the container's log in $log.
 wait_for_start() {
   local container=$1 deadline=$((SECONDS + 60))
   while :; do
@@ -99,7 +93,6 @@ wait_for_start() {
   done
 }
 
-# sign_in signs in on the server at $1 and answers the HTTP status.
 sign_in() {
   curl --silent --output /dev/null --dump-header "$headers_file" --write-out '%{http_code}' \
     --header 'Content-Type: application/json' \
@@ -107,8 +100,6 @@ sign_in() {
     "http://$1/api/session"
 }
 
-# The search line shows that the search program sits beside the server and
-# runs under these restrictions.
 wait_for_start "$name"
 
 listening=$(grep '"msg":"listening"' <<<"$log")
@@ -125,8 +116,7 @@ status=$(curl --silent --output /dev/null --write-out '%{http_code}' "http://$ad
 status=$(sign_in "$address_port")
 [ "$status" = 204 ] || fail "sign-in answered $status, want 204"
 
-# Read the Secure session cookie from the response headers: curl's cookie jar
-# won't send Secure cookies over plain HTTP.
+# curl's cookie jar won't send a Secure cookie over plain HTTP.
 session_cookie=$(tr -d '\r' <"$headers_file" | sed -n 's/^[Ss]et-[Cc]ookie:[[:space:]]*\(__Host-mailarkiv_session=[^;]*\).*/\1/p')
 [ -n "$session_cookie" ] || fail "sign-in didn't set the session cookie"
 sources=$(curl --silent --fail --header "Cookie: $session_cookie" "http://$address_port/api/sources") ||
@@ -134,7 +124,6 @@ sources=$(curl --silent --fail --header "Cookie: $session_cookie" "http://$addre
 grep -qF '"collection":"available"' <<<"$sources" ||
   fail "GET /api/sources didn't report collection available: $sources"
 
-# A backup beside the running server, the way docs/operator/backup.md shows it.
 backup_file="$key_dir/backup.tar"
 docker exec "$name" /usr/local/bin/mailarkiv backup --data-dir /data --stdout >"$backup_file" ||
   fail "backup --stdout through docker exec failed"

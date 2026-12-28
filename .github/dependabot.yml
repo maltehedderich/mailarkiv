@@ -1,14 +1,5 @@
-# Version updates. ADR 0016 explains each setting.
-#
-# Every ecosystem waits 7 days after a release before proposing it, so a
-# hijacked release is usually caught first. Minor and patch updates share one
-# pull request per entry, so they start CI's nine jobs once; major updates
-# come one per pull request. Security updates are on in the repository
-# settings: they open when an advisory is published, one per advisory, and
-# skip the cooldown.
-#
-# Dependabot can't read mise.toml, so the tools pinned there and the mise image
-# that Dockerfile copies are updated by hand.
+# docs/adr/0016-dependency-updates-with-dependabot.md explains each setting, and
+# says what Dependabot can't update.
 version: 2
 
 updates:
@@ -37,8 +28,7 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
-        # A new Tantivy can change the index on disk, and ADR 0007 records the
-        # version and the checks behind it, so each one comes alone.
+        # A new Tantivy can change the index on disk, so each one comes alone.
         exclude-patterns: [tantivy]
         update-types: [minor, patch]
 
@@ -72,7 +62,6 @@ updates:
       docs-site:
         update-types: [minor, patch]
     ignore:
-      # As in /frontend.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 
@@ -85,14 +74,12 @@ updates:
     commit-message:
       prefix: ci
       include: scope
-    # The workflow names actions by major tag, such as actions/checkout@v7, so
-    # only major updates arrive. They share one pull request.
+    # The workflows name actions by major tag, so only major updates arrive.
     groups:
       actions:
         patterns: ["*"]
 
-  # Monthly: base image digests move often, and each pull request starts CI's
-  # nine jobs, including building and testing the image on both architectures.
+  # Monthly, because base image digests move often.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -104,6 +91,6 @@ updates:
       include: scope
     ignore:
       # The build stage matches CI's ubuntu-24.04 runners. Move both together,
-      # by hand. New digests of 24.04 still arrive.
+      # by hand.
       - dependency-name: ubuntu
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
