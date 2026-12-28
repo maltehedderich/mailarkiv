@@ -1,0 +1,127 @@
+name: Docs
+
+# Builds the documentation site from docs/operator/ and publishes it at
+# https://docs.mailarkiv.com. Each release calls this with its new version. To
+# publish a correction in between, start it by hand from the Actions tab on main.
+#
+# A run by hand shows the latest release's version, but it publishes main as it
+# is, including text about changes that aren't released yet. Look at them first:
+#
+#   git log <latest tag>..main -- docs/operator
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: The release the pages describe, such as 2026.12.0
+        type: string
+        required: true
+    secrets:
+      # Optional, because the deploy step stops if it's empty, whether the caller
+      # didn't pass it or the environment docs doesn't have it.
+      CLOUDFLARE_API_TOKEN:
+        required: false
+
+permissions: {}
+
+env:
+  # The site needs only bun and Node.
+  MISE_AUTO_INSTALL: "false"
+
+jobs:
+  # Runs the code of many packages, so it never gets the Cloudflare token. It
+  # also runs on other branches, where the environment refuses the deploy.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # In a release, this is the released commit, even if main has moved on.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # No cache, so no program that another workflow saved runs here.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: bun node
+          cache: false
+      - run: bun install --frozen-lockfile
+        working-directory: docs/site
+      - name: Work out the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            VERSION=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]]; then
+            echo "::error::Expected a version such as 2026.12.0, not \"$VERSION\"."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - run: mise run docs:build
+        env:
+          MAILARKIV_VERSION: ${{ steps.version.outputs.version }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-site
+          path: docs/site/build
+          if-no-files-found: error
+          # So that all jobs can be run again.
+          overwrite: true
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Holds the Cloudflare token and admits only the branch main. No other job
+    # may name it, and this one must not build: its runner holds the token from
+    # the start, where any program that runs could read it.
+    environment: docs
+    permissions:
+      contents: read
+    # On the job, so a run by hand and a release share it. It can't be the group
+    # release: a release holds that one until this job ends.
+    concurrency:
+      group: docs
+      cancel-in-progress: false
+    steps:
+      # Here and not in build, so that a run on another branch shows whether the
+      # environment refuses it.
+      - name: Require main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Publish the docs from main, not $GITHUB_REF."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: bun node
+          cache: false
+      # Wrangler shares its lockfile with the build's packages, so this downloads
+      # them all. Without install scripts, only Wrangler and what it needs run.
+      - run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: docs/site
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs-site
+          path: docs/site/build
+      # The only step with the token in its environment, so that it isn't passed
+      # on by accident.
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::The environment docs needs the secret CLOUDFLARE_API_TOKEN and the variable CLOUDFLARE_ACCOUNT_ID, and a calling workflow must pass the secret."
+            exit 1
+          fi
+          mise run docs:deploy

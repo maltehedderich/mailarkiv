@@ -4,7 +4,8 @@ name: Release
 # 2026.12.0, from the Actions tab on main. It builds both platforms, tests the
 # pushed image on each, and only then moves latest and creates the git tag and
 # the GitHub Release, which carries the image's programs as a Linux archive per
-# platform. See docs/adr/0014-container-image-and-calendar-versions.md.
+# platform. Last, it publishes the documentation site for the new version. See
+# docs/adr/0014-container-image-and-calendar-versions.md.
 on:
   workflow_dispatch:
 
@@ -210,3 +211,18 @@ jobs:
             "assets/mailarkiv-$VERSION-linux-arm64.tar.gz" \
             deploy/mailarkiv.service \
             assets/compose.yaml
+
+  # If this fails, the release stands. Start docs.yml by hand to repeat only the
+  # docs.
+  docs:
+    needs: [version, publish]
+    uses: ./.github/workflows/docs.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets:
+      # Empty here, because it exists only in the environment docs. But unless
+      # it's passed by name, the job that names the environment gets an empty
+      # string too, without an error.
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

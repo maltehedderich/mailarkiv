@@ -24,6 +24,16 @@ h3 {
   text-wrap: balance;
 }
 
+/* Every page's title, also on the 404 page. */
+h1 {
+  font-family: var(--font-display);
+  font-size: var(--size-title);
+  font-stretch: var(--stretch-wide);
+  font-weight: var(--weight-display);
+  letter-spacing: var(--tracking-title);
+  line-height: var(--leading-title);
+}
+
 button,
 input {
   color: inherit;

@@ -1,0 +1,14 @@
+# The rest of the content security policy is in each page.
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: frame-ancestors 'none'
+
+# Search engines should list the pages, not their Markdown.
+/llms.txt
+  X-Robots-Tag: noindex
+
+/*.md
+  X-Robots-Tag: noindex

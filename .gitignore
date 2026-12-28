@@ -7,6 +7,7 @@
 /frontend/playwright-report/
 /docs/site/build/
 /docs/site/.svelte-kit/
+/docs/site/.wrangler/
 /docs/site/node_modules/
 /mailarkiv-search/target/
 mise.local.toml

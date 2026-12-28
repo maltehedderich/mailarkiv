@@ -1,0 +1,12 @@
+{
+  "name": "mailarkiv-docs",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./build", "not_found_handling": "404-page" },
+  // No "routes": with it, every deploy would write the domain again, which a
+  // token limited to one Worker can't do. The maintainer's first deploy connects
+  // the domain instead: bunx wrangler deploy --domain docs.mailarkiv.com
+  "workers_dev": false,
+  "preview_urls": false,
+  // The privacy page says the sites keep no request logs.
+  "observability": { "enabled": false },
+}
