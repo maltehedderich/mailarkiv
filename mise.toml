@@ -133,6 +133,14 @@ depends = ["docs:build"]
 dir = "docs/site"
 run = "bunx vite preview --config vite.preview.config.ts"
 
+# It doesn't depend on docs:build, so that the Cloudflare token isn't in the
+# environment of the build, which runs code from many packages. Run docs:build
+# first.
+[tasks."docs:deploy"]
+description = "Publish the docs site that docs:build has built to docs.mailarkiv.com"
+dir = "docs/site"
+run = "bunx wrangler deploy"
+
 [tasks.lint]
 description = "Run read-only static checks"
 depends = ["frontend:build"]

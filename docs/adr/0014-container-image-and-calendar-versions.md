@@ -1,6 +1,6 @@
 # ADR 0014: Release a container image with calendar versions
 
-**Status:** Adopted, 2026-12-11 (amended 2026-12-13, 2026-12-19, 2026-12-22)
+**Status:** Adopted, 2026-12-11 (amended 2026-12-13, 2026-12-19, 2026-12-22, 2026-12-27)
 
 ## Context
 
@@ -30,12 +30,13 @@ MailArkiv had no release packages. Operators built it from source with mise, and
 2. `build` calls Docker's reusable workflow `docker/github-builder` `build.yml`, which builds each platform on its own runner in an isolated BuildKit, pushes the image to `ghcr.io/maltehedderich/mailarkiv` under its version only, and signs SLSA provenance and an SBOM.
 3. `test` pulls the pushed image by digest and runs `mise run image:test` on each platform. It then copies both programs out of that image, starts them without a container to check the version and search, and packs them with `deploy/mailarkiv.service` into `mailarkiv-<version>-linux-<arch>.tar.gz`.
 4. `publish` writes a `compose.yaml` that names the release's image instead of `latest`, and stops if `deploy/compose.yaml` no longer has the line it replaces. It moves `latest` to the tested digest with `docker buildx imagetools create`, then `gh release create` makes the git tag on the built commit and the GitHub Release with both archives, the unit, and `compose.yaml`.
+5. `docs` calls `docs.yml`, which publishes the documentation site with the new version. If it fails, the release stands.
 
 **The Linux archives** hold the programs from the tested image, so an install without containers runs the same files. Both are static and need nothing else on the host.
 
 A concurrency group keeps two runs from picking the same version. If `test` fails, the version tag exists in GHCR, but there is no git tag, no release, and `latest` doesn't move. A rerun works out the same version and overwrites that tag.
 
-**The registry** is GHCR, pushed with the workflow's `GITHUB_TOKEN`, so no secret needs managing.
+**The registry** is GHCR, pushed with the workflow's `GITHUB_TOKEN`, so the image needs no secret to manage. The `docs` job has one, a Cloudflare token ([ADR 0023](0023-docs-site.md)).
 
 **New dependencies,** all from Docker and pinned: the actions `docker/setup-buildx-action@v4`, `docker/build-push-action@v7`, and `docker/login-action@v4`, the reusable workflow `docker/github-builder@v1`, and the base image `gcr.io/distroless/static-debian13:nonroot`. The archives pass from `test` to `publish` through GitHub's `actions/upload-artifact@v7` and `actions/download-artifact@v8`. Dependabot updates the `FROM` base images (`ubuntu:24.04` and distroless) and the GitHub Actions ([ADR 0016](0016-dependency-updates-with-dependabot.md)); the `mise` image enters through `COPY --from=` and stays manual.
 

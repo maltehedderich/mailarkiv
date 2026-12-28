@@ -1,0 +1,2 @@
+# Cloudflare's own redirect from a trailing slash is temporary.
+/:page/ /:page 301

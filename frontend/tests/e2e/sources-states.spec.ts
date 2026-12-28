@@ -46,7 +46,7 @@ test("without the key, Sources says why and offers no way to add one", async ({
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "section on the key" }),
-  ).toHaveAttribute("href", /\/docs\/OPERATIONS\.md#the-key$/);
+  ).toHaveAttribute("href", "https://docs.mailarkiv.com/key");
   // The notice already says why the list is empty, so the empty state
   // keeps only its heading.
   await expect(

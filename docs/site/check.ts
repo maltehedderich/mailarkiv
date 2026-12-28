@@ -18,6 +18,9 @@ const linkedFromOutside = {
   headings: ["the-key", "receive-mail-over-smtp", "startup"],
 };
 
+/** Operator pages that released versions link to on the site. */
+const pagesLinkedFromTheApp = ["key", "smtp"];
+
 /** Names that the server logs, and the operator pages that explain each one. */
 const loggedNames = [
   {
@@ -128,6 +131,13 @@ function checkLinks() {
     if (!anchors.get(file)?.has(heading)) {
       problems.add(
         `${file}: must keep the heading for #${heading}, which released versions or mailarkiv.com link to`,
+      );
+    }
+  }
+  for (const page of pagesLinkedFromTheApp) {
+    if (!pages.has(page)) {
+      problems.add(
+        `docs/operator/${page}.md: must exist, because released versions link to https://docs.mailarkiv.com/${page}`,
       );
     }
   }
