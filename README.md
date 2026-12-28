@@ -10,8 +10,8 @@ To collect from a mailbox, follow [Collect mail over IMAP](docs/operator/imap.md
 
 ## Start here
 
+- To run MailArkiv, read the [documentation](https://docs.mailarkiv.com), which describes the latest release. The same pages are in [`docs/operator/`](docs/operator/index.md), and each tag since `2026.12.5` has the ones for its version. They cover the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, [backup](docs/operator/backup.md) and [restore](docs/operator/restore.md), the [integrity check](docs/operator/integrity.md), and [what MailArkiv doesn't protect](docs/operator/security.md).
 - To try MailArkiv, follow the [Quick start](docs/operator/quick-start.md).
-- To run MailArkiv, read the [documentation](docs/operator/index.md). It covers the container image, the Linux archives, the build from source, accounts, HTTPS, the export file, [backup](docs/operator/backup.md) and [restore](docs/operator/restore.md), the [integrity check](docs/operator/integrity.md), and [what MailArkiv doesn't protect](docs/operator/security.md).
 - To work on it, follow the [development guide](docs/DEVELOPMENT.md). It covers setup, running MailArkiv locally, and a local IMAP source. [AGENTS.md](AGENTS.md) says which checks a change needs.
 - Read the [product scope](docs/PRODUCT.md) for user journeys, first-release requirements, and candidates for later releases.
 - Read the [architecture principles](docs/ARCHITECTURE.md) for the design, storage model, and reliability rules.

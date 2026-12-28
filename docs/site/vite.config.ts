@@ -12,6 +12,9 @@ export default defineConfig({
   plugins: [
     sveltekit({
       adapter: adapter(),
+      // The 404 page is one file for every missing address. With relative
+      // paths, it would find no styles at an address such as /a/b.
+      paths: { relative: false },
       csp: {
         mode: "hash",
         directives: {

@@ -62,15 +62,6 @@
     margin-bottom: var(--space-24);
   }
 
-  h1 {
-    font-family: var(--font-display);
-    font-size: var(--size-title);
-    font-stretch: var(--stretch-wide);
-    font-weight: var(--weight-display);
-    letter-spacing: var(--tracking-title);
-    line-height: var(--leading-title);
-  }
-
   .origin {
     margin-top: var(--space-12);
     color: var(--text-3);

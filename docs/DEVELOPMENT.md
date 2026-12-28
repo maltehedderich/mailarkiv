@@ -35,7 +35,7 @@ Open `http://localhost:5173`. Local data lives in `.data/dev`, and `mise run dev
 mise run docs:dev
 ```
 
-Open `http://localhost:5173`. The dev server has no search and doesn't check links between pages. `mise run docs:build` does check them, and stops at a broken one. `mise run docs:preview` builds the site and serves the result, with search, at `http://localhost:4173`.
+Open `http://localhost:5173`. The dev server has no search and doesn't check links between pages. `mise run docs:build` does check them, and stops at a broken one. `mise run docs:preview` builds the site and serves the result, with search, at `http://localhost:4173`. [The site's README](site/README.md) says how to publish it.
 
 `mise run docs:check` compares the pages with the code and checks the links in all Markdown. [How to maintain the docs](AGENTS.md) says how to write a page.
 

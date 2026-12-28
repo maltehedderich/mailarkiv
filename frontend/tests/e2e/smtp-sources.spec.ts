@@ -191,7 +191,7 @@ test("an administrator adds a mail server and sees what it delivers", async ({
     await expect(page.getByText(/^SMTP intake is off/)).toBeVisible();
     await expect(
       page.getByRole("link", { name: "section on SMTP" }),
-    ).toHaveAttribute("href", /\/docs\/OPERATIONS\.md#receive-mail-over-smtp$/);
+    ).toHaveAttribute("href", "https://docs.mailarkiv.com/smtp");
     await expect(sourceLink(page)).toBeVisible();
     await expect(fact(page, "Archived")).toHaveText("1 message");
     await expect(addLink(page)).toHaveCount(0);

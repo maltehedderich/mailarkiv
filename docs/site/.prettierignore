@@ -1,4 +1,5 @@
 build
 .svelte-kit
+.wrangler
 node_modules
 bun.lock
