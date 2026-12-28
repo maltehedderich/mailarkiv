@@ -27,7 +27,7 @@
 
 <div class="outcome" role="status">
   {#if outcome?.kind === "check_failed"}
-    {@const words = CATEGORY_WORDS[outcome.category]}
+    {const words = $derived(CATEGORY_WORDS[outcome.category])}
     <p class="label"><span class="dot"></span>{words.label}</p>
     <Facts>
       <div>

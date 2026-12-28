@@ -137,8 +137,7 @@
   {#if canReceive}
     <!-- The view's main action when it's the only one. -->
     <a
-      class="button"
-      class:primary={!canCollect}
+      class={["button", { primary: !canCollect }]}
       href={ADDRESSES.smtp}
       onclick={(event) => openAdd(event, "smtp")}
     >
@@ -184,8 +183,8 @@
 {/snippet}
 
 {#snippet mailServer(source: SmtpSource)}
-  {@const shown = source.networks.slice(0, NETWORKS_SHOWN)}
-  {@const more = source.networks.length - shown.length}
+  {const shown = $derived(source.networks.slice(0, NETWORKS_SHOWN))}
+  {const more = $derived(source.networks.length - shown.length)}
   <div class="identity">
     {@render nameLink(source.name, `/sources/smtp/${source.id}`)}
     <p class="mailbox">Mail server, delivers over SMTP</p>
@@ -214,7 +213,7 @@
     <h1 bind:this={heading} tabindex="-1">Sources</h1>
     <!-- With no sources, the empty state carries the buttons. -->
     {#if data.sources.kind === "ok" && data.sources.value.sources.length > 0}
-      {@const { sources } = data.sources.value}
+      {const { sources } = $derived(data.sources.value)}
       <div class="actions">
         <!-- A single row needs no count. -->
         {#if sources.length > 1}
@@ -227,7 +226,7 @@
 
   <div class="view-body">
     {#if data.session.kind === "ok" && data.sources.kind === "ok"}
-      {@const { sources } = data.sources.value}
+      {const { sources } = $derived(data.sources.value)}
       {#if !canCollect}
         <div class="notice">
           <p class="what">

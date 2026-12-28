@@ -89,8 +89,9 @@
         A check reads every stored original and compares it with the catalog.
       </p>
     {:else if check.state === "running"}
-      {@const percent =
-        check.total === 0 ? 0 : Math.floor((check.checked / check.total) * 100)}
+      {const percent = $derived(
+        check.total === 0 ? 0 : Math.floor((check.checked / check.total) * 100),
+      )}
       <div class="note progress">
         <span>{checkProgress(check.checked, check.total)}</span>
         <div
@@ -110,7 +111,7 @@
     {:else if check.state === "finished"}
       {@render at("Finished at", check.lastFinishedAt)}
     {:else}
-      {@const cause = STOP_CAUSE_WORDS[check.stopCause]}
+      {const cause = $derived(STOP_CAUSE_WORDS[check.stopCause])}
       <p class="what">{cause.what}</p>
       <p class="next">{cause.next}</p>
       {@render at("Stopped at", check.stoppedAt)}
@@ -127,7 +128,9 @@
     aria-disabled={busy ? "true" : undefined}
     onclick={start}
   >
-    <span class:unused={busy}>Check integrity</span><span class:unused={!busy}>
+    <span class={{ unused: busy }}>Check integrity</span><span
+      class={{ unused: !busy }}
+    >
       Checking…
     </span>
   </button>

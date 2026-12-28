@@ -20,7 +20,7 @@
   } = $props();
 </script>
 
-<dl class="facts" class:fit>{@render children()}</dl>
+<dl class={["facts", { fit }]}>{@render children()}</dl>
 
 <style>
   .facts {

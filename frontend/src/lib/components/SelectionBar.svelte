@@ -41,8 +41,8 @@
   }
 </script>
 
-<div class="selection-bar" class:active={selection.count > 0}>
-  <div class="line" class:extended={!!actions}>
+<div class={["selection-bar", { active: selection.count > 0 }]}>
+  <div class={["line", { extended: !!actions }]}>
     <p class="summary" role="status">
       {#if selection.count === 0}
         No messages selected
@@ -63,14 +63,15 @@
       Clear
     </button>
     <button
-      class="button swap"
-      class:primary={selection.count > 0}
+      class={["button swap", { primary: selection.count > 0 }]}
       type="button"
       disabled={selection.count === 0}
       aria-disabled={starting ? "true" : undefined}
       onclick={exportSelection}
     >
-      <span class:unused={starting}>Export</span><span class:unused={!starting}>
+      <span class={{ unused: starting }}>Export</span><span
+        class={{ unused: !starting }}
+      >
         Starting…
       </span>
     </button>

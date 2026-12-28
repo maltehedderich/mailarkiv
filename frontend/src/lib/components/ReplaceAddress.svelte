@@ -83,8 +83,8 @@
       aria-disabled={busy ? "true" : undefined}
       onclick={replace}
     >
-      <span class:unused={busy}>Replace address</span><span
-        class:unused={!busy}
+      <span class={{ unused: busy }}>Replace address</span><span
+        class={{ unused: !busy }}
       >
         Replacing…
       </span>

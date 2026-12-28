@@ -27,7 +27,7 @@
       <CopyIcon />
     {/if}
   </button>
-  <p class="result" class:problem={copying.result === "failed"} role="status">
+  <p class={["result", { problem: copying.result === "failed" }]} role="status">
     {#if copying.result === "copied"}
       Address copied.
     {:else if copying.result === "failed"}

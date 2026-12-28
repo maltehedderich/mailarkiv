@@ -62,7 +62,7 @@
 </script>
 
 {#snippet foldButton(label: string, more: number)}
-  {@const open = expanded[label] === true}
+  {const open = $derived(expanded[label] === true)}
   {#if more > 0}
     <button
       class="button ghost more"
@@ -125,10 +125,11 @@
 
   <Facts fit>
     {#each fields as [label, list] (label)}
-      {@const fold =
+      {const fold = $derived(
         label === "From"
           ? { shown: list, more: 0 }
-          : foldAddresses(list, expanded[label] === true)}
+          : foldAddresses(list, expanded[label] === true),
+      )}
       <div>
         <dt>{label}</dt>
         <dd class="list">
@@ -142,9 +143,11 @@
       </div>
     {/each}
     {#if journal !== null}
-      {@const fold = foldAddresses(
-        journal.recipients,
-        expanded[ENVELOPE.recipients] === true,
+      {const fold = $derived(
+        foldAddresses(
+          journal.recipients,
+          expanded[ENVELOPE.recipients] === true,
+        ),
       )}
       <div>
         <dt>{ENVELOPE.sender}</dt>

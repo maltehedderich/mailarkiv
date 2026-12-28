@@ -59,7 +59,7 @@
     {/if}
   </button>
   <span id="{id}-short" hidden>{hash.slice(0, 8)}</span>
-  <p class="result" class:problem={copying.result === "failed"} role="status">
+  <p class={["result", { problem: copying.result === "failed" }]} role="status">
     {#if copying.result === "copied"}
       Hash copied.
     {:else if copying.result === "failed"}

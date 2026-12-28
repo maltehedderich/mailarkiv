@@ -55,7 +55,7 @@
   }
 </script>
 
-<div class="table" class:selectable>
+<div class={["table", { selectable }]}>
   <!-- Screen readers get no column names, since the rows name their
        values. The page control is the one thing here they reach. -->
   <div class="heads">

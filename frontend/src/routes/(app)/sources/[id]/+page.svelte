@@ -123,7 +123,7 @@
 
 {#snippet actions()}
   {#if data.source.kind === "ok" && !editing}
-    {@const source = data.source.value}
+    {const source = $derived(data.source.value)}
     <button
       bind:this={editButton}
       class="button"
@@ -155,9 +155,9 @@
   {actions}
 >
   {#if data.source.kind === "ok"}
-    {@const source = data.source.value}
-    {@const unavailable = source.folders.some(
-      (folder) => folder.unavailableSince !== null,
+    {const source = $derived(data.source.value)}
+    {const unavailable = $derived(
+      source.folders.some((folder) => folder.unavailableSince !== null),
     )}
     {#if editing}
       <EditMailbox {source} onsaved={saved} oncancel={stopEditing} />
@@ -167,7 +167,7 @@
         <div class="content">
           <MailboxState {source} />
           {#if source.failure !== null}
-            {@const failure = source.failure}
+            {const failure = $derived(source.failure)}
             <!-- The state line already names the category, so the failure
                    adds only facts: what it means, then the evidence. -->
             <div class="failure">

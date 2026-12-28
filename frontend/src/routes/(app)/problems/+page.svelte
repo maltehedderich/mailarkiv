@@ -183,8 +183,8 @@
       aria-disabled={sending ? "true" : undefined}
       onclick={() => submit("delete")}
     >
-      <span class:unused={sending}>Permanently delete</span>
-      <span class:unused={!sending} aria-hidden={!sending}>Deleting…</span>
+      <span class={{ unused: sending }}>Permanently delete</span>
+      <span class={{ unused: !sending }} aria-hidden={!sending}>Deleting…</span>
     </button>
   {/snippet}
 </ConfirmDialog>

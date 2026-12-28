@@ -75,7 +75,9 @@
       aria-disabled={busy ? "true" : undefined}
       onclick={start}
     >
-      <span class:unused={busy}>Rebuild index</span><span class:unused={!busy}>
+      <span class={{ unused: busy }}>Rebuild index</span><span
+        class={{ unused: !busy }}
+      >
         Starting…
       </span>
     </button>

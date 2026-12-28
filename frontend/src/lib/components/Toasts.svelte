@@ -109,19 +109,20 @@
 >
   <ol
     bind:this={list}
-    class="stack"
-    class:empty={toasts.length === 0}
+    class={["stack", { empty: toasts.length === 0 }]}
     aria-live="polite"
   >
     {#each toasts as { key, toast } (key)}
-      {@const words = toastWords(toast)}
-      {@const cancellable =
-        toast.kind === "downloading" || toast.kind === "download_waiting"}
-      {@const running =
+      {const words = $derived(toastWords(toast))}
+      {const cancellable = $derived(
+        toast.kind === "downloading" || toast.kind === "download_waiting",
+      )}
+      {const running = $derived(
         (toast.kind === "operation" && toast.running) ||
-        (toast.kind === "export" &&
-          toast.note !== "restarted" &&
-          isRunning(toast.export))}
+          (toast.kind === "export" &&
+            toast.note !== "restarted" &&
+            isRunning(toast.export)),
+      )}
       <li class="toast" data-toast-key={key}>
         <span class="dot {words.tone}"></span>
         <div class="text">
@@ -156,7 +157,7 @@
               tabindex={words.failed.length > FAILED_SHOWN ? 0 : undefined}
             >
               {#each words.failed as { message, reason } (message.id)}
-                {@const shown = rowDisplay(message)}
+                {const shown = $derived(rowDisplay(message))}
                 <li>
                   {#if shown.kind === "capture"}
                     <span class="line strong">
@@ -195,7 +196,7 @@
             </button>
           {/if}
           {#if words.fraction !== undefined}
-            {@const percent = Math.floor(words.fraction * 100)}
+            {const percent = $derived(Math.floor(words.fraction * 100))}
             <div class="progress">
               <!-- An operation's bar is named by its state word, such as
                    Deleting, so it isn't heard as a download. -->
@@ -233,8 +234,7 @@
              stays until its outcome is dismissed. -->
         {#if !running}
           <button
-            class="button ghost dismiss"
-            class:icon-only={!cancellable}
+            class={["button ghost dismiss", { "icon-only": !cancellable }]}
             type="button"
             aria-label={cancellable ? "Cancel" : "Dismiss"}
             aria-describedby={stateId(key)}

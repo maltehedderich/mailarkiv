@@ -145,7 +145,7 @@
             </dd>
           </div>
         {:else if shown.entry !== null}
-          {@const entry = shown.entry}
+          {const entry = $derived(shown.entry)}
           <div>
             <dt>{ORIGINS[entry.sourceType]}</dt>
             <dd>
@@ -166,7 +166,7 @@
           </div>
         {/if}
         {#if shown.parsed || shown.sender !== null}
-          {@const sender = shown.sender}
+          {const sender = $derived(shown.sender)}
           <!-- Whole, as the sheet shows it. The label already says From, so
                the address isn't spoken with a second one. -->
           <div>
@@ -217,8 +217,8 @@
       aria-disabled={off ? "true" : undefined}
       onclick={confirm}
     >
-      <span class:unused={busy}>Permanently delete</span>
-      <span class:unused={!busy} aria-hidden={!busy}>Deleting…</span>
+      <span class={{ unused: busy }}>Permanently delete</span>
+      <span class={{ unused: !busy }} aria-hidden={!busy}>Deleting…</span>
     </button>
   {/snippet}
 </ConfirmDialog>

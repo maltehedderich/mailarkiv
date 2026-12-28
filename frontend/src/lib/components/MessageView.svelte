@@ -132,12 +132,13 @@
 
 <div class="view">
   {#if content !== null && body !== null}
-    {@const parsed = content.parsed}
+    {const parsed = $derived(content.parsed)}
     <MessageHeader {content} entry={message.entry} {subjectId} />
 
     {#if parsed === null}
-      {@const words =
-        content.processing === "unreadable" ? UNREADABLE : NOT_READ}
+      {const words = $derived(
+        content.processing === "unreadable" ? UNREADABLE : NOT_READ,
+      )}
       <div class="notice">
         <p class="what">{words.what}</p>
         <p class="next">{words.next}</p>
@@ -237,10 +238,11 @@
               <!-- Rendered as text: Svelte escapes it and never turns addresses into links. -->
               <div class="plain" dir="auto">{result.value}</div>
             {:else if result.kind !== "session_ended"}
-              {@const words =
+              {const words = $derived(
                 result.kind === "failed"
                   ? CONTENT_FAILED[result.reason]
-                  : CONTENT_FAILED.unavailable}
+                  : CONTENT_FAILED.unavailable,
+              )}
               <FailedLoad
                 retry={fetchText}
                 what={words.what}

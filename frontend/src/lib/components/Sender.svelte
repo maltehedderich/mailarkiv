@@ -36,25 +36,22 @@
   const addressAlone = $derived(shown.kind === "sender" && shown.name === null);
 </script>
 
-{#if shown.kind === "missing"}<span class="missing" class:columns>
+{#if shown.kind === "missing"}<span class={["missing", { columns }]}>
     {shown.text}
-  </span>{:else}<span class="sender" class:columns>
+  </span>{:else}<span class={["sender", { columns }]}>
     {#if hiddenLabel !== null}<span class="visually-hidden">
         {hiddenLabel}
       </span>{/if}{#if shown.name !== null}<span
-        class="part name"
-        class:alone={nameAlone}
+        class={["part name", { alone: nameAlone }]}
         aria-hidden="true"
       >
         <UntrustedText split={shown.name} />
       </span>{/if}{#if shown.address !== null || shown.more !== null}<span
-        class="tail"
-        class:alone={addressAlone}
+        class={["tail", { alone: addressAlone }]}
         aria-hidden="true"
       >
         {#if shown.address !== null}<span
-            class="part address"
-            class:alone={addressAlone}
+            class={["part address", { alone: addressAlone }]}
           >
             <UntrustedText split={shown.address} />
           </span>{/if}{#if shown.more !== null}<span class="more">

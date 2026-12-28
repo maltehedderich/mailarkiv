@@ -67,7 +67,7 @@
 
 {#snippet actions()}
   {#if data.source.kind === "ok"}
-    {@const source = data.source.value}
+    {const source = $derived(data.source.value)}
     <a bind:this={editLink} class="button" href="?edit" onclick={openEdit}>
       Edit
     </a>
@@ -94,7 +94,7 @@
   {actions}
 >
   {#if data.source.kind === "ok"}
-    {@const source = data.source.value}
+    {const source = $derived(data.source.value)}
     {#if data.sources.kind === "ok" && data.sources.value.intake === "off"}
       <div class="notice">
         <IntakeOff consequence="This mail server can't deliver to MailArkiv." />

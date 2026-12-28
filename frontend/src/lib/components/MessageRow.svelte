@@ -58,7 +58,7 @@
 </script>
 
 <!-- One row of the message list. The parent <ul> sets the columns. -->
-<li class:open class:marked class:selectable>
+<li class={{ open, marked, selectable }}>
   {#if selectable}
     <!-- The label is the hit area, above the row's link, so a click here
          selects the row and doesn't open it. -->
@@ -100,7 +100,7 @@
        read the message. It is one element in both, so focus stays on the link
        when processing finishes and the list refreshes. The link's label
        replaces its content, so the marks sit beside it. -->
-  <span class="title" class:entry={shown.kind === "capture"}>
+  <span class={["title", { entry: shown.kind === "capture" }]}>
     <!-- Its ::after stretches over the row, so the whole row opens the
          message. The ID lets the sheet or a history closed over the list give
          focus back here. The list keeps its scroll and focus, so the sheet
