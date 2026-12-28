@@ -83,7 +83,7 @@
     <!-- The newest entry's name, as its row shows it, so the drawer says
          which message it's about where it covers the list. -->
     {#if shown?.kind === "ok"}
-      {@const newest = shown.value.observations[0]}
+      {const newest = $derived(shown.value.observations[0])}
       <h2 id="history-title" class="titled">
         <span class="kind">History</span>
         <span class="visually-hidden">of</span>
@@ -109,7 +109,7 @@
 
   <div class="main">
     {#if shown?.kind === "ok"}
-      {@const { id, contentHash, size, observations } = shown.value}
+      {const { id, contentHash, size, observations } = $derived(shown.value)}
       <!-- A new element for each opening and each message, so the history
            starts at its top, and a copy result doesn't outlive its drawer. A
            refresh of the open message keeps it, and the focus in it. -->
@@ -243,7 +243,7 @@
   </div>
 
   {#if shown?.kind === "ok"}
-    {@const { id, contentHash, observations } = shown.value}
+    {const { id, contentHash, observations } = $derived(shown.value)}
     <footer>
       <!-- The supplied name is never the download's name, so a file named
            after its hash isn't a surprise. -->

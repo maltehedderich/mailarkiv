@@ -24,7 +24,7 @@
   } = $props();
 </script>
 
-<p class="state" class:aligned>
+<p class={["state", { aligned }]}>
   <span class="dot {tone}"></span>
   <span class="text">
     <span class="word">{word}</span>

@@ -96,8 +96,7 @@
        action. -->
   <p class="actions">
     <button
-      class="button"
-      class:primary={search.state === "needs_rebuild"}
+      class={["button", { primary: search.state === "needs_rebuild" }]}
       type="button"
       onclick={onrebuild}
     >

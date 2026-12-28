@@ -354,7 +354,7 @@
 
     {#if searchStatus !== null}
       <p class="outcome" role="status">
-        <span class="what" class:problem={searchStatus.problem}>
+        <span class={["what", { problem: searchStatus.problem }]}>
           {searchStatus.what}
         </span>
         {#if searchStatus.next !== ""}<span class="next">

@@ -154,8 +154,8 @@
       type="submit"
       aria-disabled={searching ? "true" : undefined}
     >
-      <span class:unused={searching}>Search</span><span
-        class:unused={!searching}
+      <span class={{ unused: searching }}>Search</span><span
+        class={{ unused: !searching }}
       >
         Searching…
       </span>
@@ -240,8 +240,7 @@
     <button
       bind:this={attachments}
       type="button"
-      class="button chip"
-      class:set={form.hasAttachments}
+      class={["button chip", { set: form.hasAttachments }]}
       aria-pressed={form.hasAttachments}
       onclick={() => apply({ hasAttachments: !form.hasAttachments })}
     >

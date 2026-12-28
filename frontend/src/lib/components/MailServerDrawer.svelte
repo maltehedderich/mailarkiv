@@ -264,7 +264,9 @@
         form="{id}-form"
         aria-disabled={saving ? "true" : undefined}
       >
-        <span class:unused={saving}>Save</span><span class:unused={!saving}>
+        <span class={{ unused: saving }}>Save</span><span
+          class={{ unused: !saving }}
+        >
           Saving…
         </span>
       </button>

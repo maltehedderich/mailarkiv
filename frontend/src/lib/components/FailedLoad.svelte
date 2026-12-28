@@ -63,7 +63,7 @@
   <p class="tried" role="status" aria-atomic="true">
     Last tried
     {#key retryState.tries}
-      <span class:fresh={retryState.tries > 0}>{retryState.triedAt}</span>
+      <span class={{ fresh: retryState.tries > 0 }}>{retryState.triedAt}</span>
     {/key}
   </p>
 </div>

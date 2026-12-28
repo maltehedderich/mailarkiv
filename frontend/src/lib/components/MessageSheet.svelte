@@ -457,7 +457,7 @@
       </button>
     </div>
     {#if position !== null}
-      {@const place = positionParts(position.number, position.total)}
+      {const place = $derived(positionParts(position.number, position.total))}
       <p class="position">
         <span class="visually-hidden">Message</span>
         {place.number}<span class="of">{" "}{place.of}</span>
@@ -521,7 +521,7 @@
     <div bind:this={body} class="body" aria-busy={busy}>
       {#if shown !== null}
         <!-- The message being left can't be clicked while the next loads. -->
-        <div class="shown" class:stale={busy} class:slow>
+        <div class={["shown", { stale: busy, slow }]}>
           {#key shown}
             <MessageView message={shown} subjectId={SUBJECT_ID} {retry} />
           {/key}

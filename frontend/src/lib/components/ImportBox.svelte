@@ -174,9 +174,7 @@
      under it moves during an import. -->
 <section
   bind:this={box}
-  class="box"
-  class:dragging
-  class:over
+  class={["box", { dragging, over }]}
   aria-label="Import"
 >
   <FileUpIcon />
@@ -241,8 +239,7 @@
          Import never lands under the pointer that pressed Choose a file. -->
     <button
       bind:this={importButton}
-      class="button"
-      class:primary={holding}
+      class={["button", { primary: holding }]}
       type="button"
       disabled={!holding}
       aria-disabled={busy ? "true" : undefined}

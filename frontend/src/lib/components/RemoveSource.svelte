@@ -75,7 +75,9 @@
       aria-disabled={busy ? "true" : undefined}
       onclick={confirm}
     >
-      <span class:unused={busy}>Remove source</span><span class:unused={!busy}>
+      <span class={{ unused: busy }}>Remove source</span><span
+        class={{ unused: !busy }}
+      >
         Removing…
       </span>
     </button>

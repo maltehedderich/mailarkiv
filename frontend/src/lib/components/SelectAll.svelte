@@ -39,8 +39,8 @@
   aria-disabled={selecting ? "true" : undefined}
   onclick={run}
 >
-  <span class:unused={selecting}>Select all</span><span
-    class:unused={!selecting}
+  <span class={{ unused: selecting }}>Select all</span><span
+    class={{ unused: !selecting }}
   >
     Selecting…
   </span>

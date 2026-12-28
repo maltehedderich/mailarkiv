@@ -161,9 +161,7 @@
     {@render parts(display.start)}{@render parts(display.end)}
   </bdi>{:else}<bdi
     bind:this={root}
-    class="cut"
-    class:split={hasSplit}
-    class:fitted={fitted !== null}
+    class={["cut", { split: hasSplit, fitted: fitted !== null }]}
   >
     {#if fitted !== null}<span
         class="sizer"

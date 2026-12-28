@@ -29,7 +29,7 @@
 {#key src}
   <iframe
     bind:this={frame}
-    class:focused
+    class={{ focused }}
     sandbox=""
     referrerpolicy="no-referrer"
     title="Message body"

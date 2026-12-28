@@ -74,7 +74,7 @@
 
   <div class="view-body">
     {#if data.session.kind === "ok" && data.status.kind === "ok"}
-      {@const {
+      {const {
         startedAt,
         archive,
         processing,
@@ -86,10 +86,10 @@
         failures,
         sources,
         smtp,
-      } = data.status.value}
-      {@const groups = groupFailures(failures)}
-      {@const refusals = groupRefusals(smtp.refused)}
-      {@const leftOut = findingsNote(data.status.value)}
+      } = $derived(data.status.value)}
+      {const groups = $derived(groupFailures(failures))}
+      {const refusals = $derived(groupRefusals(smtp.refused))}
+      {const leftOut = $derived(findingsNote(data.status.value))}
       <!-- Three counts to compare, and no verdict on them. -->
       <section aria-labelledby="archive">
         <h2 id="archive">Archive</h2>
@@ -129,8 +129,10 @@
                 <li class="group">
                   <h3 class="state">
                     <span
-                      class="dot"
-                      class:warn={problemTone(source.category) === "warn"}
+                      class={[
+                        "dot",
+                        { warn: problemTone(source.category) === "warn" },
+                      ]}
                     ></span>
                     <a class="name" href="/sources/{source.id}">
                       <UntrustedText value={source.name} />
@@ -189,7 +191,7 @@
                 </li>
               {/if}
               {#if smtp.certificateProblem !== null}
-                {@const { since } = smtp.certificateProblem}
+                {const { since } = $derived(smtp.certificateProblem)}
                 <li class="group">
                   <h3 class="state">
                     <span class="dot warn"></span>
@@ -205,11 +207,15 @@
                 </li>
               {/if}
               {#if smtp.certificateExpiry !== null}
-                {@const { expiresAt, expired } = smtp.certificateExpiry}
-                {@const words = expired ? EXPIRED_WORDS : EXPIRES_SOON_WORDS}
+                {const { expiresAt, expired } = $derived(
+                  smtp.certificateExpiry,
+                )}
+                {const words = $derived(
+                  expired ? EXPIRED_WORDS : EXPIRES_SOON_WORDS,
+                )}
                 <li class="group">
                   <h3 class="state">
-                    <span class="dot" class:warn={!expired}></span>
+                    <span class={["dot", { warn: !expired }]}></span>
                     <span class="name">{words.name}</span>
                   </h3>
                   <p class="what">{words.meaning}</p>
@@ -223,7 +229,7 @@
                 </li>
               {/if}
               {#each refusals as { reason, entries } (reason)}
-                {@const words = REFUSAL_WORDS[reason]}
+                {const words = $derived(REFUSAL_WORDS[reason])}
                 <li class="group">
                   <h3 class="state">
                     <span class="dot"></span>
@@ -259,11 +265,11 @@
                 </li>
               {/each}
               {#each groups as group (group.key)}
-                {@const words = CATEGORIES[group.category]}
-                {@const count = groupCount(group, data.status.value)}
+                {const words = $derived(CATEGORIES[group.category])}
+                {const count = $derived(groupCount(group, data.status.value))}
                 <li class="group">
                   <h3 class="state">
-                    <span class="dot" class:warn={group.restored}></span>
+                    <span class={["dot", { warn: group.restored }]}></span>
                     <span class="name">
                       {words.name}{group.restored ? ", restored" : ""}
                     </span>
@@ -280,7 +286,7 @@
                        original's file, so it shows in full. -->
                   <ol class="events">
                     {#each group.events as event, index (index)}
-                      <li class:full={event.contentHash !== null}>
+                      <li class={{ full: event.contentHash !== null }}>
                         <p class="when">
                           <time datetime={event.at}>
                             {formatTime(event.at)}

@@ -76,17 +76,15 @@
   </h3>
   <ul>
     {#each attachments as attachment (attachment.position)}
-      {@const name = cleanFileName(
-        attachment.name,
-        attachment.position,
-        attachment.kind,
+      {const name = $derived(
+        cleanFileName(attachment.name, attachment.position, attachment.kind),
       )}
-      {@const state = saving[attachment.position]}
-      {@const busy = state?.kind === "saving"}
-      {@const note = KIND_NOTES[attachment.kind]}
+      {const state = $derived(saving[attachment.position])}
+      {const busy = $derived(state?.kind === "saving")}
+      {const note = $derived(KIND_NOTES[attachment.kind])}
       <!-- The cleaned name differs from the one shown when cleaning removed
            characters, or the part had no name. -->
-      {@const renamed = name !== attachment.name}
+      {const renamed = $derived(name !== attachment.name)}
       <li>
         <span class="name">
           {#if attachment.name === null}<span class="missing">
@@ -109,7 +107,9 @@
           aria-disabled={busy ? "true" : undefined}
           onclick={() => save(attachment, name)}
         >
-          <span class:unused={busy}>Save</span><span class:unused={!busy}>
+          <span class={{ unused: busy }}>Save</span><span
+            class={{ unused: !busy }}
+          >
             Saving…
           </span>
         </button>

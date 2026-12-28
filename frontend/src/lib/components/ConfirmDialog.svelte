@@ -73,8 +73,7 @@
 
 <dialog
   bind:this={dialog}
-  class="confirm"
-  class:top
+  class={["confirm", { top }]}
   aria-label={label}
   aria-labelledby={label === undefined ? `${dom}-title` : undefined}
   aria-describedby={describedBy ?? `${dom}-text`}
@@ -106,8 +105,7 @@
   {#if problem !== undefined}
     <p
       id={problemId}
-      class="problem"
-      class:waiting={problemWaiting}
+      class={["problem", { waiting: problemWaiting }]}
       role="status"
     >
       {problem}

@@ -91,7 +91,7 @@
     </p>
   {/if}
   <!-- It takes focus so that a click between two results doesn't close it. -->
-  <div class="results" class:shown tabindex="-1">
+  <div class={["results", { shown }]} tabindex="-1">
     <p role="status">
       {#if !shown}
         <!-- Nothing to say. -->

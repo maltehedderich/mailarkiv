@@ -123,7 +123,7 @@
   });
 </script>
 
-<span bind:this={chip} class="chip" class:set={value !== null}>
+<span bind:this={chip} class={["chip", { set: value !== null }]}>
   <button
     bind:this={button}
     type="button"
