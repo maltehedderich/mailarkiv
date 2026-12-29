@@ -120,7 +120,7 @@
           </p>
         {/if}
         {#if notice && provider}
-          <p class="notice" class:problem={notice !== "signed_out"}>
+          <p class={["notice", { problem: notice !== "signed_out" }]}>
             {NOTICES[notice](provider.name)}
           </p>
         {/if}
@@ -177,8 +177,7 @@
         </label>
         <!-- aria-disabled, not disabled, so focus stays on the button. -->
         <button
-          class="button large"
-          class:primary={!provider}
+          class={["button large", { primary: !provider }]}
           type="submit"
           aria-disabled={busy ? "true" : undefined}
         >
