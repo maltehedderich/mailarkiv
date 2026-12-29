@@ -5,7 +5,7 @@ MailArkiv can sign in to an IMAP mailbox, archive the messages in the folders yo
 ## What you need
 
 - **The key:** collection works only while the server runs with [the key](key.md), which encrypts the mailbox's password.
-- **A user name and a password:** MailArkiv has no OAuth 2.0, so it can't sign in to Exchange Online mailboxes. Mail from Microsoft 365 can be archived from its [journal reports](journal-reports.md) instead.
+- **A user name and a password,** for a mailbox on your own server or at a hosted provider. MailArkiv is tested with Dovecot 2.4.2 and mailbox.org. It has no OAuth 2.0, so it can't sign in to Exchange Online mailboxes. [Microsoft 365 can send its mail over SMTP](smtp-microsoft-365.md) instead.
 - **An encrypted connection:** TLS, usually on port 993, or STARTTLS, usually on port 143, with TLS 1.2 or later. MailArkiv never signs in without encryption.
 - **A certificate that MailArkiv trusts:** it must be valid for the server name you enter and come from an authority that the system trusts. See [Trust another certificate authority](#trust-another-certificate-authority) if yours doesn't.
 

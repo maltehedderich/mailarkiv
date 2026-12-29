@@ -35,6 +35,7 @@ MailArkiv [backs up](backup.md) the archive to one tar file while it runs, resto
 - [Receive mail over SMTP](smtp.md): have a mail server send MailArkiv a copy of every message it handles
 - [Connect Postfix](smtp-postfix.md): the Postfix settings, and what changes with a relay in front
 - [Connect Exchange Server](smtp-exchange.md): the connector, the contact, and the journal rule
+- [Connect Microsoft 365](smtp-microsoft-365.md): the DNS records, Microsoft's networks, and the journal rule
 - [Journal reports](journal-reports.md): when MailArkiv shows the message inside a report, and how to collect reports from a mailbox
 - [Use your own SMTP certificate](smtp-certificate.md): replace the temporary certificate with your own, for example from Let's Encrypt with Certbot, and renew it
 - [Avoid losing mail in an outage](smtp-outages.md): how long each mail server keeps trying, and what to do after an outage
