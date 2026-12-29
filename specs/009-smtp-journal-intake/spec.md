@@ -128,7 +128,7 @@ An administrator with Microsoft 365 has Exchange Online deliver journal reports 
 
 **Why this priority**: It needs a public port, a DNS record, and a real tenant to test with. Until then, a mailbox outside Microsoft 365 or a mail relay in front covers these sites.
 
-**Independent Test**: Follow the guide with a real tenant and compare a day of its mail with the archive.
+**Independent Test**: Follow the guide with a real tenant and find each test message in the archive, also after an outage longer than Exchange Online's retries.
 
 **Acceptance Scenarios**:
 

@@ -251,18 +251,20 @@ This phase already requires encryption, a correct address, and an allowed networ
 
 **Goal**: An administrator with Microsoft 365 has Exchange Online deliver journal reports over the internet, with no mail server in between.
 
-**Independent Test**: Follow the guide with a real tenant, and compare a day of its mail with the archive.
+**Independent Test**: Follow the guide with a real tenant, and find each test message in the archive, also after an outage longer than Exchange Online's retries.
 
-This phase needs a person with a Microsoft 365 tenant, a public port 25, and a DNS record. An agent can prepare T076 and finish T079 to T081, but not run the trial.
+This phase needs a person with a Microsoft 365 tenant (a free trial will do), a public port 25, and a DNS record. An agent can prepare T076 and finish T079 to T081, but not run the trial.
 
 - [X] T076 [US5] Draft the setup in `specs/009-smtp-journal-intake/trial.md`: DNS, port 25, the allowed networks of Exchange Online, the journal rule, the alternate journaling mailbox, and a list of what to record: the envelope, the headers including `X-OriginatorOrg`, the TLS behavior with an RSA and with an ECDSA certificate, the report sizes, and what happens after a temporary refusal
-- [ ] T077 [US5] Run the trial, and write the results to `docs/research/microsoft-365-journal/README.md` without names, addresses, tenant IDs, or message content. Include a message with a Bcc recipient, whose recipient the archive must show, and a day of mail compared with the archive
-- [ ] T078 [US5] In the same trial, keep MailArkiv unreachable for longer than Exchange Online retries, then import the missed reports from the alternate mailbox by following `docs/operator/smtp-outages.md`. Add what happened to `docs/research/microsoft-365-journal/README.md`
+- [ ] T077 [US5] Check the tenant and do runs A and B in `specs/009-smtp-journal-intake/trial.md`, and write the results to `docs/research/microsoft-365-journal/README.md` without names, addresses, tenant IDs, or message content. Include a message with a Bcc recipient, whose recipient the archive must show. Comparing a day of real mail is left to the first user with a real tenant
+- [ ] T078 [US5] In run C of the same trial, have MailArkiv turn Exchange Online away for longer than it retries, then import the missed report from the alternate mailbox by following `docs/operator/smtp-outages.md`. Add what happened to `docs/research/microsoft-365-journal/README.md`
 - [ ] T079 [US5] Compare the results with the assumptions in `specs/009-smtp-journal-intake/spec.md` and `specs/009-smtp-journal-intake/research.md`. For each one that didn't hold, add a task here with its test before changing code
-- [ ] T080 [US5] Add a page about Microsoft 365 to `docs/operator/` and its `index.md`, beside the ones for Postfix and Exchange Server, from the draft and the results, with the kind of certificate to use and why the secret address matters when every tenant sends from the same networks
+- [X] T085 [US5] Send no TLS session tickets in `internal/smtpserver/server.go`, with a test in `internal/smtpserver/session_test.go`. In the trial on 2026-12-29, Exchange Online closed each connection during the handshake (`tls_failed`, `EOF`), with the temporary certificate, a self-signed RSA one, and one from Let's Encrypt. Go [sends a ticket too early for it](https://go.dev/issue/70232)
+- [X] T086 [US5] Repeat run A with a build that has T085. Only a report from Exchange Online shows that the tickets were the cause, and that it accepts the temporary certificate
+- [ ] T080 [US5] In `docs/operator/smtp-microsoft-365.md`, say what the trial left out, and that a long outage is untested until T078 has passed. The rest of the page has been in the guide since #104: the setup, the kind of certificate to use, and why the secret address matters when every tenant sends from the same networks
 - [ ] T081 [P] [US5] Update what `docs/PRODUCT.md`, `README.md`, and `docs/adr/0020-smtp-journal-intake-inside-the-server.md` say about a real tenant
 
-**Checkpoint**: The guide calls direct delivery supported only if T077 and T078 passed.
+**Checkpoint**: Until T078 has passed, the guide says that a long outage is untested.
 
 ---
 
