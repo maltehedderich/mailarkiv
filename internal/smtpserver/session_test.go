@@ -527,6 +527,48 @@ func TestStartTLS(t *testing.T) {
 	}
 }
 
+// ticketCounter counts the session tickets a client gets. A client without a
+// cache doesn't ask for any.
+type ticketCounter struct{ tickets int }
+
+func (c *ticketCounter) Get(string) (*tls.ClientSessionState, bool) { return nil, false }
+
+func (c *ticketCounter) Put(_ string, session *tls.ClientSessionState) {
+	if session != nil {
+		c.tickets++
+	}
+}
+
+// Exchange Online closes the connection when it gets a ticket during a TLS 1.3
+// handshake.
+func TestNoSessionTickets(t *testing.T) {
+	t.Parallel()
+	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+		t.Run(tls.VersionName(version), func(t *testing.T) {
+			t.Parallel()
+			_, addr := startServer(t, &fakeBackend{})
+			p := dial(t, addr)
+			p.write("STARTTLS\r\n")
+			p.expect("220 2.0.0 Ready to start TLS")
+			counter := &ticketCounter{}
+			conn := tls.Client(p.conn, &tls.Config{
+				InsecureSkipVerify: true, ServerName: "archive.example.test",
+				MinVersion: version, MaxVersion: version, ClientSessionCache: counter,
+			})
+			if err := conn.Handshake(); err != nil {
+				t.Fatalf("handshake: %v", err)
+			}
+			// With TLS 1.3, the client reads a ticket only with the next reply.
+			p.conn, p.reader = conn, bufio.NewReader(conn)
+			p.write("NOOP\r\n")
+			p.expect("250 2.0.0 OK")
+			if counter.tickets != 0 {
+				t.Errorf("the server sent %d session tickets, want none", counter.tickets)
+			}
+		})
+	}
+}
+
 type addrConn struct {
 	net.Conn
 	addr net.Addr
