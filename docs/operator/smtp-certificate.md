@@ -38,7 +38,7 @@ You need:
    smtp.archive.example.test.  A  192.0.2.20
    ```
 
-   Add an `AAAA` record only if the host also answers on that IPv6 address, because Let's Encrypt [tries IPv6 first](https://letsencrypt.org/docs/ipv6-support/). You need no `MX` record, because you tell the mail server where to deliver. The made-up domain of the [secret address](smtp.md#add-the-mail-server) needs no record at all.
+   Add an `AAAA` record only if the host also answers on that IPv6 address, because Let's Encrypt [tries IPv6 first](https://letsencrypt.org/docs/ipv6-support/). You need no `MX` record, because you tell the mail server where to deliver. The made-up domain of the [secret address](smtp.md#add-the-mail-server) needs no record at all. Only [Microsoft 365](smtp-microsoft-365.md#point-the-domain-to-mailarkiv) needs both.
 
    Then look the name up from another machine:
 

@@ -4,7 +4,7 @@ A self-hosted email archive for Linux, designed to help you keep, find, and expo
 
 MailArkiv is for individuals, small businesses, and IT teams who want a searchable archive with little infrastructure to maintain.
 
-> **Status:** MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, receives copies from a mail server over SMTP, searches and previews it, exports selected messages, and backs up and restores the archive. It is tested with Dovecot 2.4.2 for IMAP, Postfix 3.8 for SMTP, Chromium, and an archive of 5,000,000 messages for search.
+> **Status:** MailArkiv imports `.eml` files, collects mail from IMAP mailboxes, receives copies from a mail server over SMTP, searches and previews it, exports selected messages, and backs up and restores the archive. It is tested with Dovecot 2.4.2 and mailbox.org for IMAP, Postfix 3.8 and Exchange Online for SMTP, Chromium, and an archive of 5,000,000 messages for search.
 
 To collect from a mailbox, follow [Collect mail over IMAP](docs/operator/imap.md). To have a mail server send a copy of every message, follow [Receive mail over SMTP](docs/operator/smtp.md).
 
