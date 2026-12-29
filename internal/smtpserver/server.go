@@ -129,7 +129,11 @@ func New(config Config) *Server {
 				tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
 				tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 			},
-			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return config.Certificate() },
+			// With TLS 1.3, Go sends a ticket before the sender has finished
+			// the handshake, and Exchange Online then closes the connection:
+			// https://go.dev/issue/70232.
+			SessionTicketsDisabled: true,
+			GetCertificate:         func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return config.Certificate() },
 		},
 		logger: config.Logger,
 		slots:  make(chan struct{}, maxConnections),
