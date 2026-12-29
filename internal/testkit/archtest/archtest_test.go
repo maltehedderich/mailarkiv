@@ -116,6 +116,10 @@ var allowedImports = map[string][]string{
 	"internal/testkit/imaptest/cmd/imaptestserver": {"internal/testkit/imaptest"},
 	// The image host double, a standalone program for the browser tests.
 	"internal/testkit/imagehost": {},
+	// The server with a stand-in identity provider added through the hook, a
+	// program for the browser tests. TestOnlyTheirCommandsMayImportTheDoubles
+	// keeps every other package from importing it.
+	"internal/testkit/providertest": {"internal/cli", "internal/identity", "internal/web"},
 	// Checks export files with unzip and bsdtar. Only test files import it.
 	"internal/testkit/exporttest": {},
 	// Shared Go test helpers. Only test files import it.

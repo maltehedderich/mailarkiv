@@ -141,7 +141,18 @@ func (id *Identity) CreateAccount(ctx context.Context, address, password string)
 	if err != nil {
 		return err
 	}
-	return id.insertAccount(ctx, email, hash)
+	return id.insertAccount(ctx, email, sql.NullString{String: hash, Valid: true})
+}
+
+// CreateAccountWithoutPassword adds an administrator who can sign in only
+// through a provider until SetPassword gives them a password.
+// Errors: as CreateAccount for the address.
+func (id *Identity) CreateAccountWithoutPassword(ctx context.Context, address string) error {
+	email, err := ParseAddress(address)
+	if err != nil {
+		return err
+	}
+	return id.insertAccount(ctx, email, sql.NullString{})
 }
 
 // SeedTestAccount adds an administrator with a minimal-cost Argon2id hash so
@@ -153,10 +164,11 @@ func (id *Identity) SeedTestAccount(ctx context.Context, address, password strin
 	if err != nil {
 		return err
 	}
-	return id.insertAccount(ctx, email, lowCostHash(password))
+	return id.insertAccount(ctx, email, sql.NullString{String: lowCostHash(password), Valid: true})
 }
 
-func (id *Identity) insertAccount(ctx context.Context, email, hash string) error {
+// insertAccount stores hash as NULL for an account without a password.
+func (id *Identity) insertAccount(ctx context.Context, email string, hash sql.NullString) error {
 	result, err := id.db.Writer.ExecContext(ctx,
 		`INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)
 		 ON CONFLICT (email) DO NOTHING`,
@@ -229,40 +241,46 @@ func (id *Identity) SignIn(ctx context.Context, address, password string) (strin
 	return id.startSession(ctx, accountID, stored, key)
 }
 
-// SignInVerified starts a session for an address the caller has already proved,
-// such as through an identity provider. It checks no password, and a block on
-// password sign-ins doesn't stop it. It never creates an account: an address
-// without one gives ErrNoAccount. A disabled account gives ErrDisabled.
-func (id *Identity) SignInVerified(ctx context.Context, address string) (string, error) {
-	email, err := ParseAddress(address)
-	if err != nil {
-		return "", err
-	}
-	var accountID int64
-	var stored string
-	var disabled bool
-	err = id.db.Reader.QueryRowContext(ctx,
-		"SELECT id, password_hash, disabled FROM account WHERE email = ?", email).Scan(&accountID, &stored, &disabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNoAccount
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the account: %w", err)
-	}
-	if disabled {
-		return "", ErrDisabled
-	}
-	return id.startSession(ctx, accountID, stored, addressKey(email))
-}
-
-// startSession stores a new session for the account and deletes the address's
-// failed sign-ins. Only the token's SHA-256 reaches the catalog. Expired
-// sessions go in the same transaction, so the table can't grow without limit.
+// startSession starts a session for a sign-in with a password, and deletes the
+// address's failed sign-ins.
 //
 // checkedHash is the hash the sign-in read. If the account's password changed
 // or the account was disabled since, the session isn't stored and the answer is
 // ErrInvalidCredentials, because both end every session.
 func (id *Identity) startSession(ctx context.Context, accountID int64, checkedHash string, key []byte) (string, error) {
+	var token string
+	err := sqlitedb.InTx(ctx, id.db.Writer, func(tx *sql.Tx) error {
+		var current int
+		err := tx.QueryRowContext(ctx,
+			"SELECT 1 FROM account WHERE id = ? AND password_hash = ?", accountID, checkedHash).Scan(&current)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrInvalidCredentials
+		}
+		if err != nil {
+			return fmt.Errorf("read the password again: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM sign_in_failure WHERE address_key = ?", key); err != nil {
+			return fmt.Errorf("delete the address's failures: %w", err)
+		}
+		token, err = id.storeSession(ctx, tx, accountID)
+		if errors.Is(err, ErrDisabled) {
+			return ErrInvalidCredentials
+		}
+		return err
+	})
+	if err != nil {
+		return "", fmt.Errorf("start a session: %w", err)
+	}
+	return token, nil
+}
+
+// storeSession adds a session for the account inside the caller's transaction,
+// and returns its token. Every way to sign in ends here, so all sessions follow
+// the same rules. A disabled account gets none, and the answer is ErrDisabled.
+//
+// Only the token's SHA-256 reaches the catalog. Expired sessions go in the same
+// transaction, so the table can't grow without limit.
+func (id *Identity) storeSession(ctx context.Context, tx *sql.Tx, accountID int64) (string, error) {
 	random := make([]byte, tokenLength)
 	// crypto/rand.Read never returns an error. It crashes the program instead.
 	_, _ = rand.Read(random)
@@ -270,31 +288,22 @@ func (id *Identity) startSession(ctx context.Context, accountID int64, checkedHa
 	tokenHash := sha256.Sum256([]byte(token))
 	now := id.now()
 
-	err := sqlitedb.InTx(ctx, id.db.Writer, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM session WHERE expires_at <= ?", now.UnixMilli()); err != nil {
-			return fmt.Errorf("delete expired sessions: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM sign_in_failure WHERE address_key = ?", key); err != nil {
-			return fmt.Errorf("delete the address's failures: %w", err)
-		}
-		result, err := tx.ExecContext(ctx,
-			`INSERT INTO session (token_hash, account_id, created_at, expires_at)
-			 SELECT ?, id, ?, ? FROM account WHERE id = ? AND password_hash = ? AND disabled = 0`,
-			tokenHash[:], now.UnixMilli(), now.Add(sessionLifetime).UnixMilli(), accountID, checkedHash)
-		if err != nil {
-			return err
-		}
-		added, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if added == 0 {
-			return ErrInvalidCredentials
-		}
-		return nil
-	})
+	if _, err := tx.ExecContext(ctx, "DELETE FROM session WHERE expires_at <= ?", now.UnixMilli()); err != nil {
+		return "", fmt.Errorf("delete expired sessions: %w", err)
+	}
+	result, err := tx.ExecContext(ctx,
+		`INSERT INTO session (token_hash, account_id, created_at, expires_at)
+		 SELECT ?, id, ?, ? FROM account WHERE id = ? AND disabled = 0`,
+		tokenHash[:], now.UnixMilli(), now.Add(sessionLifetime).UnixMilli(), accountID)
 	if err != nil {
 		return "", fmt.Errorf("store the session: %w", err)
+	}
+	added, err := result.RowsAffected()
+	if err != nil {
+		return "", fmt.Errorf("store the session: %w", err)
+	}
+	if added == 0 {
+		return "", ErrDisabled
 	}
 	return token, nil
 }

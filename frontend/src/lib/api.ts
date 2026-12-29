@@ -6,10 +6,13 @@ export { isMarked, MARKER, type ApiResult, type Fetch } from "./api/http.js";
 
 export {
   getSession,
+  getSignInState,
   signIn,
   signOut,
   type SessionInfo,
+  type SignInOffer,
   type SignInResult,
+  type SignInState,
 } from "./api/session.js";
 
 export {
@@ -86,6 +89,7 @@ export {
   type IntegrityCheck,
   type IntegrityCounts,
   type IntegrityStopCause,
+  type LicenseStatus,
   type NeedsRebuildCause,
   type RefusalReason,
   type RefusedDeliveries,

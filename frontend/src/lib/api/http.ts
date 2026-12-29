@@ -30,6 +30,9 @@ type TransportFailure =
 
 type RawReply = { kind: "response"; response: Response } | TransportFailure;
 
+/** A redirect, which only something in front of MailArkiv answers with. */
+type Redirected = { kind: "redirected" };
+
 type StatusReply = { kind: "status"; status: number } | TransportFailure;
 
 /** A marked answer with its JSON body, or why there was none to read. */
@@ -42,9 +45,15 @@ interface RequestOptions {
   /**
    * When true (default), a marked 401 returns `session_ended` and disposes the
    * body. Sign-in sets this to false because a marked 401 means wrong
-   * credentials there.
+   * credentials there, and so does its page, because that 401 says how to sign
+   * in.
    */
   authenticated?: boolean;
+}
+
+/** Reports a redirect as `redirected`, where fetch would follow it. */
+interface UnfollowedOptions extends RequestOptions {
+  redirect: "manual";
 }
 
 export function isMarked(response: Response): boolean {
@@ -75,8 +84,25 @@ export async function request(
   fetch: Fetch,
   method: Method,
   path: string,
-  { body, timeoutMs = TIMEOUT_MS, authenticated = true }: RequestOptions = {},
-): Promise<RawReply> {
+  options: UnfollowedOptions,
+): Promise<RawReply | Redirected>;
+export async function request(
+  fetch: Fetch,
+  method: Method,
+  path: string,
+  options?: RequestOptions,
+): Promise<RawReply>;
+export async function request(
+  fetch: Fetch,
+  method: Method,
+  path: string,
+  {
+    body,
+    timeoutMs = TIMEOUT_MS,
+    authenticated = true,
+    redirect,
+  }: RequestOptions & Partial<UnfollowedOptions> = {},
+): Promise<RawReply | Redirected> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -87,11 +113,14 @@ export async function request(
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           }),
+      ...(redirect === undefined ? {} : { redirect }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     return isTimeout(error) ? { kind: "timed_out" } : { kind: "unavailable" };
   }
+  // The browser hides everything else about it, the marker included.
+  if (response.type === "opaqueredirect") return { kind: "redirected" };
   if (!isMarked(response)) {
     await discard(response);
     return { kind: "unavailable" };
@@ -124,11 +153,14 @@ export async function sendJSON(
   fetch: Fetch,
   method: Method,
   path: string,
-  options: Omit<RequestOptions, "authenticated"> = {},
+  options: RequestOptions = {},
 ): Promise<JSONReply> {
   const reply = await request(fetch, method, path, options);
-  if (reply.kind !== "response") return reply;
-  const { response } = reply;
+  return reply.kind === "response" ? readJSON(reply.response) : reply;
+}
+
+/** Reads a marked answer's JSON body, or null for a 204. */
+export async function readJSON(response: Response): Promise<JSONReply> {
   if (response.status === 204) {
     await discard(response);
     return { kind: "answer", status: 204, body: null };

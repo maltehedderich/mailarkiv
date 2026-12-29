@@ -24,6 +24,7 @@ const (
   mailarkiv serve --data-dir DIR [--listen ADDR] [--key-file PATH]
                   [--smtp-listen ADDR [--smtp-cert PATH --smtp-key PATH]]
   mailarkiv account create --data-dir DIR EMAIL
+  mailarkiv account create --no-password --data-dir DIR EMAIL
   mailarkiv account set-password --data-dir DIR EMAIL
   mailarkiv account disable --data-dir DIR EMAIL
   mailarkiv account enable --data-dir DIR EMAIL
@@ -50,6 +51,8 @@ Options:
 
 account create and account set-password ask for the password. Without a
 terminal, they read one line from stdin. The password is never an argument.
+With --no-password, account create asks for nothing, and until a password is
+set, the account can sign in only through a provider.
 
 restore fills a new or empty data directory. A backup holds no IMAP password
 key: keep the key file apart, and pass it to serve after a restore.

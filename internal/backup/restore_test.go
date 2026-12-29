@@ -179,6 +179,48 @@ func TestRestoreKeepsADisabledAccountDisabled(t *testing.T) {
 	}
 }
 
+// After a restore, the provider opens the account it opened before, also one
+// that has no password to fall back on.
+func TestRestoreKeepsALinkAndAnAccountWithoutAPassword(t *testing.T) {
+	const address = "new@example.test"
+	who := identity.ProviderIdentity{Issuer: "https://provider.example.test", Subject: "1"}
+	ctx := context.Background()
+	f := newFixture(t)
+	accounts := identity.New(f.db, time.Now)
+	if err := accounts.CreateAccountWithoutPassword(ctx, address); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.LinkAndSignIn(ctx, who, address); err != nil {
+		t.Fatal(err)
+	}
+	backup, _ := backupOf(t, f.dataDir)
+	dir := target(t)
+	if _, err := restoreInto(ctx, dir, backup); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	db, err := sqlitedb.Open(filepath.Join(dir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	restored := identity.New(db, time.Now)
+	if _, err := restored.SignIn(ctx, address, "correct horse battery"); !errors.Is(err, identity.ErrInvalidCredentials) {
+		t.Errorf("SignIn after the restore = %v, want ErrInvalidCredentials", err)
+	}
+	token, err := restored.SignInLinked(ctx, who)
+	if err != nil {
+		t.Fatalf("SignInLinked after the restore = %v", err)
+	}
+	session, err := restored.LookupSession(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Account.Email != address {
+		t.Errorf("the link opens %q, want %q", session.Account.Email, address)
+	}
+}
+
 func TestRestoreIntoAnEmptyDirectory(t *testing.T) {
 	_, backup := sampleBackup(t)
 	dir := filepath.Join(t.TempDir(), "empty")

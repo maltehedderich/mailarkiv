@@ -40,6 +40,25 @@ export function failing(error: unknown): Fetch {
   };
 }
 
+/**
+ * A fetch answered by a proxy's redirect. With `redirect: "manual"`, a browser
+ * gives the page an answer that says nothing but that. Node has no way to make
+ * one.
+ */
+export function redirecting(): { fetch: Fetch; calls: Call[] } {
+  const calls: Call[] = [];
+  const fetch: Fetch = async (input, init) => {
+    calls.push({ url: String(input), init });
+    if (init?.redirect !== "manual") throw networkError;
+    return Object.defineProperties(new Response(null), {
+      type: { value: "opaqueredirect" },
+      status: { value: 0 },
+      ok: { value: false },
+    });
+  };
+  return { fetch, calls };
+}
+
 export const networkError = new TypeError("Failed to fetch");
 
 export const timeout = new DOMException(

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -57,15 +58,28 @@ func account(args []string) int {
 }
 
 func accountCreate(args []string) int {
-	target, code := parseAccountTarget(args, true)
+	flags := newFlagSet("account")
+	noPassword := flags.Bool("no-password", false, "")
+	target, code := parseAccountTarget(flags, args, true)
 	if code != 0 {
 		return code
+	}
+	const failed = "The account wasn't created"
+	if *noPassword {
+		code = target.change(failed, func(id *identity.Identity) error {
+			return id.CreateAccountWithoutPassword(context.Background(), target.address)
+		})
+		if code != 0 {
+			return code
+		}
+		fmt.Printf("Created the account %s without a password. Until you set one, it can sign in only through a provider.\n", target.address)
+		return 0
 	}
 	password, code := askPassword()
 	if code != 0 {
 		return code
 	}
-	code = target.change("The account wasn't created", func(id *identity.Identity) error {
+	code = target.change(failed, func(id *identity.Identity) error {
 		return id.CreateAccount(context.Background(), target.address, password)
 	})
 	if code != 0 {
@@ -76,7 +90,7 @@ func accountCreate(args []string) int {
 }
 
 func accountSetPassword(args []string) int {
-	target, code := parseAccountTarget(args, false)
+	target, code := parseAccountTarget(newFlagSet("account"), args, false)
 	if code != 0 {
 		return code
 	}
@@ -100,7 +114,7 @@ func accountSetPassword(args []string) int {
 }
 
 func accountDisable(args []string) int {
-	target, code := parseAccountTarget(args, false)
+	target, code := parseAccountTarget(newFlagSet("account"), args, false)
 	if code != 0 {
 		return code
 	}
@@ -115,7 +129,7 @@ func accountDisable(args []string) int {
 }
 
 func accountEnable(args []string) int {
-	target, code := parseAccountTarget(args, false)
+	target, code := parseAccountTarget(newFlagSet("account"), args, false)
 	if code != 0 {
 		return code
 	}
@@ -125,7 +139,7 @@ func accountEnable(args []string) int {
 	if code != 0 {
 		return code
 	}
-	fmt.Printf("Enabled the account %s.\n", target.address)
+	fmt.Printf("Enabled the account %s. Its next provider sign-in is matched by address again.\n", target.address)
 	return 0
 }
 
@@ -138,13 +152,13 @@ type accountTarget struct {
 
 // parseAccountTarget reads the arguments every account command takes, and
 // checks that the command may use the data directory. A code other than 0 ends
-// the command, which has then said why.
+// the command, which has then said why. flags holds what only this command
+// takes.
 //
 // makeDataDir creates a missing data directory, because a first account can
 // start an archive. The other commands can't, so they never make a second,
 // empty archive from a mistyped path.
-func parseAccountTarget(args []string, makeDataDir bool) (target accountTarget, code int) {
-	flags := newFlagSet("account")
+func parseAccountTarget(flags *flag.FlagSet, args []string, makeDataDir bool) (target accountTarget, code int) {
 	dataDir := flags.String("data-dir", "", "")
 	if err := flags.Parse(args); err != nil {
 		return accountTarget{}, badArgs()

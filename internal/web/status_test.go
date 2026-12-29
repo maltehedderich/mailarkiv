@@ -103,7 +103,7 @@ func TestStatus(t *testing.T) {
 			"started_at": %[1]q,
 			%[9]s,
 			"search": %[10]s,
-			"recovery": {
+			"license": null, "recovery": {
 				"finished_at": %[2]q,
 				"temp_files_removed": 1,
 				"temp_files_not_removed": 3,
@@ -155,7 +155,7 @@ func TestStatus(t *testing.T) {
 			"started_at": %[1]q,
 			%[2]s,
 			"search": %[3]s,
-			"recovery": null,
+			"license": null, "recovery": null,
 			"sources": [], `+noDeliveries+`,
 			`+noFindings+`,
 			"failures": [
@@ -203,7 +203,7 @@ func TestStatus(t *testing.T) {
 			"started_at": %[1]q,
 			%[4]s,
 			"search": %[5]s,
-			"recovery": null,
+			"license": null, "recovery": null,
 			"sources": [
 				{"id": 3, "name": "Anna", "category": "timed_out", "since": %[2]q, "failed_attempts": 3},
 				{"id": 5, "name": "Office", "category": "folder_unavailable", "since": %[3]q, "failed_attempts": null}
@@ -231,7 +231,7 @@ func TestStatus(t *testing.T) {
 			"started_at": %[1]q,
 			%[2]s,
 			"search": %[3]s,
-			"recovery": {"finished_at": %[1]q, "temp_files_removed": 0, "temp_files_not_removed": 0, "unreferenced_found": 0},
+			"license": null, "recovery": {"finished_at": %[1]q, "temp_files_removed": 0, "temp_files_not_removed": 0, "unreferenced_found": 0},
 			"sources": [], `+noDeliveries+`,
 			`+noFindings+`,
 			"failures": []
@@ -261,7 +261,7 @@ func TestStatus(t *testing.T) {
 			"started_at": %q,
 			%s,
 			"search": %s,
-			"recovery": %s,
+			"license": null, "recovery": %s,
 			"sources": [], `+noDeliveries+`,
 			"integrity": `+notChecked+`,
 			"unreferenced_total": 1,
@@ -284,7 +284,7 @@ func TestStatus(t *testing.T) {
 			"started_at": %q,
 			%s,
 			"search": %s,
-			"recovery": %s,
+			"license": null, "recovery": %s,
 			"sources": [], `+noDeliveries+`,
 			`+noFindings+`,
 			"failures": []
@@ -310,7 +310,7 @@ func TestStatus(t *testing.T) {
 		response, body := h.do(t, http.MethodGet, "/api/status", session)
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
 			"started_at": %q, %s, "search": %s,
-			"recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": []
+			"license": null, "recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": []
 		}`, testTime, messageCounts(2, "null", 1, 0, 2, 0),
 			strings.Replace(idleSearch, `"waiting": 0`, `"waiting": 2`, 1)))
 		// Search, which never started, is the only problem.
@@ -335,7 +335,7 @@ func TestStatus(t *testing.T) {
 
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
 			"started_at": %q, %s, "search": %s,
-			"recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": []
+			"license": null, "recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": []
 		}`, testTime, messageCounts(3, "null", 1, 1, 0, 0),
 			strings.Replace(idleSearch, `"waiting": 0`, `"waiting": 2`, 1)))
 	})
@@ -395,6 +395,47 @@ func TestProblemCountAddsFailuresAndUnreferenced(t *testing.T) {
 
 	h.status.RemoveUnreferenced(first)
 	assertCount(t, `{"problem_count":5,"expires_in":43200}`)
+}
+
+// The status says what the program's license is good for, and the problem count
+// adds one while someone has to act on it. Days left are 0 on the last day, so
+// the field has to be there then.
+func TestStatusShowsTheLicense(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		license LicenseStatus
+		want    string
+		problem bool
+	}{
+		{"none", LicenseStatus{State: LicenseNone}, `{"state":"none"}`, false},
+		{"rejected", LicenseStatus{State: LicenseRejected}, `{"state":"rejected"}`, true},
+		{"valid", LicenseStatus{State: LicenseValid, Expires: "2027-12-31"}, `{"state":"valid","expires":"2027-12-31"}`, false},
+		{"expiring", LicenseStatus{State: LicenseExpiring, Expires: "2027-12-31", DaysLeft: 18}, `{"state":"expiring","expires":"2027-12-31","days_left":18}`, true},
+		{"expiring today", LicenseStatus{State: LicenseExpiring, Expires: "2027-12-31"}, `{"state":"expiring","expires":"2027-12-31","days_left":0}`, true},
+		{"expired", LicenseStatus{State: LicenseExpired, Expires: "2027-12-31"}, `{"state":"expired","expires":"2027-12-31"}`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarnessWith(t, routes(), harnessOptions{license: func() LicenseStatus { return tt.license }})
+			h.createAccount(t, "admin@example.test")
+			session := h.signIn(t, "admin@example.test")
+
+			response, body := h.do(t, http.MethodGet, "/api/status", session)
+			assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
+				"started_at": %q, %s, "search": %s, "license": %s,
+				"recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": []
+			}`, testTime, noMessages, idleSearch, tt.want))
+
+			// Search, which never starts in this harness, is the other problem.
+			count := 1
+			if tt.problem {
+				count = 2
+			}
+			response, body = h.do(t, http.MethodGet, "/api/session", session)
+			assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{"problem_count":%d,"expires_in":43200}`, count))
+		})
+	}
 }
 
 // integrityAnswer is the integrity object in the form the contract gives it.
@@ -468,7 +509,7 @@ func TestIntegrityCheckRoute(t *testing.T) {
 			"state": "finished", "started_at": null, "checked": null, "total": null,
 			"last_finished_at": %[2]q, "stopped_at": null, "stop_cause": null, "counts": %[4]s
 		},
-		"recovery": null,
+		"license": null, "recovery": null,
 		"sources": [], `+noDeliveries+`,
 		"unreferenced_total": 0,
 		"unreferenced": [],
@@ -683,7 +724,7 @@ func TestStatusSMTPWhileOff(t *testing.T) {
 
 	response, body := h.do(t, http.MethodGet, "/api/status", session)
 	assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
-		"started_at": %q, %s, "search": %s, "recovery": null, "sources": [],
+		"started_at": %q, %s, "search": %s, "license": null, "recovery": null, "sources": [],
 		"smtp": {
 			"intake": "off",
 			"quiet": [{"id": 4, "name": "Postfix", "last_delivery_at": null, "since": %q}],
@@ -724,7 +765,7 @@ func TestStatusSearchFailures(t *testing.T) {
 		"started_at": %[1]q,
 		%[3]s,
 		"search": %[4]s,
-		"recovery": null,
+		"license": null, "recovery": null,
 		"sources": [], `+noDeliveries+`,
 		`+noFindings+`,
 		"failures": [
@@ -766,7 +807,7 @@ func TestStatusFollowsSearchAndProcessing(t *testing.T) {
 		response, body := h.do(t, http.MethodGet, "/api/status", session)
 		assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{
 			"started_at": %q, %s, "search": %s,
-			"recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": %s
+			"license": null, "recovery": null, "sources": [], `+noDeliveries+`, `+noFindings+`, "failures": %s
 		}`, testTime, messages, search, failures))
 	}
 	processed := func(t *testing.T, n int64) {

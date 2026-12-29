@@ -21,6 +21,7 @@ To see the list for the release you have, run `mailarkiv` without a command. It 
 ```text
 mailarkiv serve --data-dir DIR [OPTIONS]
 mailarkiv account create --data-dir DIR EMAIL
+mailarkiv account create --no-password --data-dir DIR EMAIL
 mailarkiv account set-password --data-dir DIR EMAIL
 mailarkiv account disable --data-dir DIR EMAIL
 mailarkiv account enable --data-dir DIR EMAIL
@@ -33,17 +34,17 @@ mailarkiv restore --data-dir DIR --input FILE
 mailarkiv restore --data-dir DIR --stdin
 ```
 
-| Command                | What it does                                                                                                     | Read more                                         |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `serve`                | Runs the server. It takes [more options](#options-of-serve)                                                      | [Startup and crash recovery](startup.md)          |
-| `account create`       | Creates an account, and the data directory if it's missing                                                       | [Accounts and passwords](accounts.md)             |
-| `account set-password` | Sets a new password and ends the account's sessions                                                              | [Accounts and passwords](accounts.md)             |
-| `account disable`      | Ends the account's sessions and refuses its sign-ins                                                             | [Accounts and passwords](accounts.md)             |
-| `account enable`       | Undoes `account disable`                                                                                         | [Accounts and passwords](accounts.md)             |
-| `key create`           | Writes a new key to `PATH`, outside the data directory. With `--stdout`, prints it instead                       | [The IMAP password key](key.md)                   |
-| `import`               | Imports a tar, tar.gz, or ZIP file of `.eml` files. `--source` is a label for where they came from               | [Import from another archiver](import-archive.md) |
-| `backup`               | Writes a backup to the new file in `--output`. With `--stdout`, writes it to standard output                     | [Back up the archive](backup.md)                  |
-| `restore`              | Unpacks the backup in `--input` into a new or empty data directory. With `--stdin`, reads it from standard input | [Restore a backup](restore.md)                    |
+| Command                | What it does                                                                                                                                               | Read more                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `serve`                | Runs the server. It takes [more options](#options-of-serve)                                                                                                | [Startup and crash recovery](startup.md)          |
+| `account create`       | Creates an account, and the data directory if it's missing. With `--no-password`, it can sign in only through [an identity provider](identity-provider.md) | [Accounts and passwords](accounts.md)             |
+| `account set-password` | Sets a new password and ends the account's sessions                                                                                                        | [Accounts and passwords](accounts.md)             |
+| `account disable`      | Ends the account's sessions and refuses its sign-ins                                                                                                       | [Accounts and passwords](accounts.md)             |
+| `account enable`       | Undoes `account disable`                                                                                                                                   | [Accounts and passwords](accounts.md)             |
+| `key create`           | Writes a new key to `PATH`, outside the data directory. With `--stdout`, prints it instead                                                                 | [The IMAP password key](key.md)                   |
+| `import`               | Imports a tar, tar.gz, or ZIP file of `.eml` files. `--source` is a label for where they came from                                                         | [Import from another archiver](import-archive.md) |
+| `backup`               | Writes a backup to the new file in `--output`. With `--stdout`, writes it to standard output                                                               | [Back up the archive](backup.md)                  |
+| `restore`              | Unpacks the backup in `--input` into a new or empty data directory. With `--stdin`, reads it from standard input                                           | [Restore a backup](restore.md)                    |
 
 ## Options of serve
 
@@ -56,7 +57,7 @@ mailarkiv restore --data-dir DIR --stdin
 | `--smtp-cert PATH`   | A temporary certificate at each start | [Your certificate](smtp-certificate.md) and its chain, in PEM                              |
 | `--smtp-key PATH`    | A temporary certificate at each start | The private key of that certificate, in PEM                                                |
 
-`--smtp-cert` and `--smtp-key` work only together, and only with `--smtp-listen`. `MAILARKIV_KEY_FILE` is MailArkiv's only environment variable. If you set `--key-file` too, `--key-file` counts.
+`--smtp-cert` and `--smtp-key` work only together, and only with `--smtp-listen`. If you set both `MAILARKIV_KEY_FILE` and `--key-file`, `--key-file` counts. MailArkiv reads no other environment variable, except for the enterprise edition's [settings for an identity provider](identity-provider-settings.md).
 
 MailArkiv has no configuration file. Both setups pass some options for you. Make your changes in the place that the table names, where an upgrade doesn't undo them:
 

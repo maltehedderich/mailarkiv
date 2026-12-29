@@ -22,14 +22,6 @@ func (f *fixture) enable(t *testing.T, address string) {
 	}
 }
 
-// removePassword leaves the account without a password.
-func (f *fixture) removePassword(t *testing.T, email string) {
-	t.Helper()
-	if _, err := f.db.Writer.Exec("UPDATE account SET password_hash = NULL WHERE email = ?", email); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Disabling ends every session of the account and no other, and a second time
 // changes nothing.
 func TestDisableEndsTheAccountsSessions(t *testing.T) {
@@ -63,17 +55,19 @@ func TestDisableEndsTheAccountsSessions(t *testing.T) {
 // blocked after the tenth.
 func TestClosedAccountsAnswerLikeAWrongPassword(t *testing.T) {
 	for _, tt := range []struct {
-		name  string
-		close func(t *testing.T, f *fixture)
+		name   string
+		create func(t *testing.T, f *fixture)
 	}{
-		{"disabled", func(t *testing.T, f *fixture) { f.disable(t, "admin@example.test") }},
-		{"without a password", func(t *testing.T, f *fixture) { f.removePassword(t, "admin@example.test") }},
+		{"disabled", func(t *testing.T, f *fixture) {
+			f.seedAccount(t, "admin@example.test")
+			f.disable(t, "admin@example.test")
+		}},
+		{"without a password", func(t *testing.T, f *fixture) { f.createWithoutPassword(t, "admin@example.test") }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.seedAccount(t, "admin@example.test")
-			tt.close(t, f)
+			tt.create(t, f)
 
 			// The whole text counts, not only the error it wraps.
 			unknown := f.signIn("nobody@example.test", goodPassword)
@@ -108,8 +102,7 @@ func TestRefusedPasswordsCostTheSame(t *testing.T) {
 	f.create(t, "admin@example.test", goodPassword)
 	f.create(t, "disabled@example.test", goodPassword)
 	f.disable(t, "disabled@example.test")
-	f.create(t, "passwordless@example.test", goodPassword)
-	f.removePassword(t, "passwordless@example.test")
+	f.createWithoutPassword(t, "passwordless@example.test")
 
 	for _, tt := range []struct {
 		name     string
@@ -154,22 +147,6 @@ func TestSessionCantStartOnceDisabled(t *testing.T) {
 	_, err = f.identity.startSession(context.Background(), accountID, checkedHash, keyOf("admin@example.test"))
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("startSession after Disable = %v, want ErrInvalidCredentials", err)
-	}
-	if sessions := f.sessions(t); len(sessions) != 0 {
-		t.Fatalf("sessions = %d, want none", len(sessions))
-	}
-}
-
-// Proving the address another way doesn't get around a disabled account.
-func TestSignInVerifiedRefusesADisabledAccount(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	f.seedAccount(t, "admin@example.test")
-	f.disable(t, "admin@example.test")
-
-	token, err := f.identity.SignInVerified(context.Background(), "admin@example.test")
-	if !errors.Is(err, ErrDisabled) || token != "" {
-		t.Fatalf("SignInVerified = %q, %v, want ErrDisabled", token, err)
 	}
 	if sessions := f.sessions(t); len(sessions) != 0 {
 		t.Fatalf("sessions = %d, want none", len(sessions))
@@ -233,12 +210,41 @@ func TestEnableLiftsTheBlockAndFailures(t *testing.T) {
 	f.assertSession(t, f.startSession(t, "admin@example.test", goodPassword), "admin@example.test")
 }
 
+// A provider can give someone it removed and added again a new user ID, which
+// the old link would keep out. Disabling the account and enabling it again lets
+// the new one in by address. No other account loses its link.
+func TestEnableClearsTheLink(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.seedAccount(t, "admin@example.test")
+	f.seedAccount(t, "other@example.test")
+	f.link(t, person("old"), "admin@example.test")
+	f.link(t, person("other"), "other@example.test")
+	other := storedLink{"other@example.test", issuer, "other"}
+
+	f.disable(t, "admin@example.test")
+	f.assertLinks(t, storedLink{"admin@example.test", issuer, "old"}, other)
+
+	f.enable(t, "ADMIN@Example.test")
+	f.assertLinks(t, other)
+	if token, err := f.identity.SignInLinked(context.Background(), person("old")); !errors.Is(err, ErrNotLinked) || token != "" {
+		t.Errorf("SignInLinked with the old identity = %q, %v, want ErrNotLinked", token, err)
+	}
+
+	f.assertSession(t, f.link(t, person("new"), "admin@example.test"), "admin@example.test")
+	f.assertLinks(t, storedLink{"admin@example.test", issuer, "new"}, other)
+	if token, err := f.identity.LinkAndSignIn(context.Background(), person("old"), "admin@example.test"); !errors.Is(err, ErrLinkedElsewhere) || token != "" {
+		t.Errorf("LinkAndSignIn with the old identity = %q, %v, want ErrLinkedElsewhere", token, err)
+	}
+}
+
 // Enabling an account that isn't disabled is refused, so it can't serve to
-// lift a block.
+// lift a block, or clear a link by accident.
 func TestEnableRefusesAnEnabledAccount(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.seedAccount(t, "admin@example.test")
+	f.link(t, person("1"), "admin@example.test")
 	session := f.startSession(t, "admin@example.test", goodPassword)
 	f.seedFailures(t, "admin@example.test", 3, f.clock.Now())
 	blockEnd := f.clock.Now().Add(15 * time.Minute)
@@ -249,6 +255,7 @@ func TestEnableRefusesAnEnabledAccount(t *testing.T) {
 	}
 
 	f.assertSession(t, session, "admin@example.test")
+	f.assertLinks(t, storedLink{"admin@example.test", issuer, "1"})
 	if got := f.failureCount(t, "admin@example.test"); got != 3 {
 		t.Errorf("failures = %d, want 3 still", got)
 	}

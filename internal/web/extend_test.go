@@ -10,12 +10,15 @@ import (
 // response carries, answers GET only, and opens nothing else.
 func TestPublicRouteFromOutside(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, append(routes(), added([]PublicRoute{{
-		Path: "/api/outside",
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, "outside")
-		}),
-	}})...))
+	h := newProviderHarness(t, &ProviderSignIn{
+		Offer: func() (ProviderOffer, bool) { return ProviderOffer{}, false },
+		Routes: []PublicRoute{{
+			Path: "/api/outside",
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, "outside")
+			}),
+		}},
+	})
 
 	response, body := h.do(t, http.MethodGet, "/api/outside", nil)
 	if response.StatusCode != http.StatusOK || body != "outside" {

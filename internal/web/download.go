@@ -80,9 +80,9 @@ func downloadOriginal(s *server, w http.ResponseWriter, r *http.Request) {
 // session. The interface fetches downloads and handles the usual 401 itself. An
 // address opened in a tab has no page to report a 401 on, so a navigation goes
 // to sign-in, which offers a way back to the page that linked here.
-func redirectToSignIn(w http.ResponseWriter, r *http.Request) {
+func redirectToSignIn(s *server, w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Sec-Fetch-Mode") != "navigate" {
-		answerNoSession(w, r)
+		answerNoSession(s, w, r)
 		return
 	}
 	seeSignIn(w, r)

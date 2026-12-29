@@ -41,6 +41,13 @@ func (f *fixture) create(t *testing.T, address, password string) {
 	}
 }
 
+func (f *fixture) createWithoutPassword(t *testing.T, address string) {
+	t.Helper()
+	if err := f.identity.CreateAccountWithoutPassword(context.Background(), address); err != nil {
+		t.Fatalf("CreateAccountWithoutPassword(%q): %v", address, err)
+	}
+}
+
 // seedAccount stores an account whose password is goodPassword, with a
 // minimal-cost hash. It's for tests of sessions and the sign-in limit, which
 // need an account and not the cost of its hash.
@@ -187,6 +194,62 @@ func TestCreateAccountPasswords(t *testing.T) {
 		if strings.Contains(hash, goodPassword) {
 			t.Errorf("hash %q contains the password", hash)
 		}
+	})
+}
+
+// An account without a password follows the same rules for its address, and
+// setting a password later opens it to passwords.
+func TestCreateAccountWithoutPassword(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("refuses the addresses CreateAccount refuses", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.seedAccount(t, "admin@example.test")
+		for _, tt := range []struct {
+			address string
+			want    error
+		}{
+			{"admin.example.test", ErrInvalidAddress},
+			{"", ErrInvalidAddress},
+			{strings.Repeat("a", MaxAddressBytes) + "@example.test", ErrAddressTooLong},
+			{"ADMIN@Example.Test", ErrAccountExists},
+		} {
+			if err := f.identity.CreateAccountWithoutPassword(ctx, tt.address); !errors.Is(err, tt.want) {
+				t.Errorf("CreateAccountWithoutPassword(%.30q) = %v, want %v", tt.address, err, tt.want)
+			}
+		}
+		if err := f.signIn("admin@example.test", goodPassword); err != nil {
+			t.Errorf("the existing account's password no longer signs in: %v", err)
+		}
+	})
+
+	t.Run("a second account doesn't give the first one a password", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.createWithoutPassword(t, "Admin@example.test")
+		if err := f.identity.CreateAccount(ctx, "admin@example.test", goodPassword); !errors.Is(err, ErrAccountExists) {
+			t.Fatalf("CreateAccount = %v, want ErrAccountExists", err)
+		}
+		if err := f.signIn("admin@example.test", goodPassword); !errors.Is(err, ErrInvalidCredentials) {
+			t.Errorf("SignIn = %v, want ErrInvalidCredentials", err)
+		}
+	})
+
+	t.Run("a password set later works", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.createWithoutPassword(t, "Admin@example.test")
+		for _, password := range []string{goodPassword, ""} {
+			if err := f.signIn("admin@example.test", password); !errors.Is(err, ErrInvalidCredentials) {
+				t.Errorf("SignIn with %q = %v, want ErrInvalidCredentials", password, err)
+			}
+		}
+		if disabled, err := f.identity.SetPassword(ctx, "admin@example.test", goodPassword); err != nil || disabled {
+			t.Fatalf("SetPassword = %t, %v, want an enabled account", disabled, err)
+		}
+		f.assertSession(t, f.startSession(t, "admin@example.test", goodPassword), "admin@example.test")
 	})
 }
 

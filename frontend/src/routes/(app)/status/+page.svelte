@@ -5,6 +5,7 @@
   import FullHash from "#lib/components/FullHash.svelte";
   import IntakeStatus from "#lib/components/IntakeStatus.svelte";
   import IntegrityStatus from "#lib/components/IntegrityStatus.svelte";
+  import LicenseStatus from "#lib/components/LicenseStatus.svelte";
   import RebuildConfirm from "#lib/components/RebuildConfirm.svelte";
   import SearchStatus from "#lib/components/SearchStatus.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
@@ -76,6 +77,7 @@
     {#if data.session.kind === "ok" && data.status.kind === "ok"}
       {const {
         startedAt,
+        license,
         archive,
         processing,
         search,
@@ -375,6 +377,20 @@
           {/if}
         </div>
       </section>
+
+      <!-- Right after Problems, because the Status item counts a license that
+           needs someone to act, and Problems doesn't list it. -->
+      {#if license !== null}
+        <section aria-labelledby="license">
+          <h2 id="license">License</h2>
+          <div class="content">
+            <LicenseStatus
+              {license}
+              providerConnected={data.session.value.signIn !== undefined}
+            />
+          </div>
+        </section>
+      {/if}
 
       <section aria-labelledby="integrity">
         <h2 id="integrity">Integrity</h2>

@@ -7,10 +7,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/identity"
 )
 
 const invalidCredentials = `{"error":"invalid_credentials"}`
@@ -385,4 +388,153 @@ func TestSignOut(t *testing.T) {
 	response, body = h.do(t, http.MethodGet, "/api/session", other)
 	// Search never starts in this harness, which counts as one problem.
 	assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":1,"expires_in":43200}`)
+}
+
+// Contract: while a provider is connected, both answers of GET /api/session say
+// what the sign-in page may offer.
+func TestSessionNamesTheWaysToSignIn(t *testing.T) {
+	t.Parallel()
+	offer := ProviderOffer{
+		Name:      `Zoë's "ID" <Access>`,
+		StartURL:  "https://archive.example.test/api/oidc/start",
+		Automatic: true,
+	}
+	const provider = `{"name":"Zoë's \"ID\" <Access>","start_url":"https://archive.example.test/api/oidc/start","automatic":true}`
+
+	for _, tt := range []struct {
+		name      string
+		passwords bool
+		offered   bool
+		want      string
+	}{
+		{"the provider alone", false, true, `{"passwords":false,"provider":` + provider + `}`},
+		{"the provider and passwords", true, true, `{"passwords":true,"provider":` + provider + `}`},
+		{"a provider that can't be used", false, false, `{"passwords":false,"provider":null}`},
+		{"passwords beside a provider that can't be used", true, false, `{"passwords":true,"provider":null}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newProviderHarness(t, &ProviderSignIn{
+				Passwords: tt.passwords,
+				Offer:     func() (ProviderOffer, bool) { return offer, tt.offered },
+			})
+			h.createAccount(t, "admin@example.test")
+			token, err := h.identity.LinkAndSignIn(t.Context(), identity.ProviderIdentity{Issuer: "https://provider.example.test", Subject: "1"}, "admin@example.test")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			response, body := h.do(t, http.MethodGet, "/api/session", nil)
+			assertJSONResponse(t, response, body, http.StatusUnauthorized, `{"error":"no_session","sign_in":`+tt.want+`}`)
+			response, body = h.do(t, http.MethodGet, "/api/session", withSession("unknown"))
+			assertJSONResponse(t, response, body, http.StatusUnauthorized, `{"error":"no_session","sign_in":`+tt.want+`}`)
+			response, body = h.do(t, http.MethodGet, "/api/session", withSession(token))
+			// Search never starts in this harness, which counts as one problem.
+			assertJSONResponse(t, response, body, http.StatusOK, `{"problem_count":1,"expires_in":43200,"sign_in":`+tt.want+`}`)
+
+			// Only this address says so.
+			response, body = h.do(t, http.MethodGet, "/api/messages", nil)
+			assertJSONResponse(t, response, body, http.StatusUnauthorized, noSession)
+		})
+	}
+}
+
+// unreadBody records whether anything read it.
+type unreadBody struct{ read bool }
+
+func (b *unreadBody) Read([]byte) (int, error) {
+	b.read = true
+	return 0, io.EOF
+}
+
+// With passwords off, the server refuses every one, not only the page. The
+// answer is the same whatever was sent, so it tells nothing about an account,
+// and nobody can block an address that only the provider opens.
+func TestPasswordsAreRefusedWhileTheyAreOff(t *testing.T) {
+	t.Parallel()
+	const passwordsOff = `{"error":"password_sign_in_off"}`
+
+	for _, tt := range []struct {
+		name    string
+		offered bool
+	}{
+		{"beside a provider", true},
+		{"while the provider can't be used", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newProviderHarness(t, &ProviderSignIn{
+				Offer: func() (ProviderOffer, bool) { return ProviderOffer{Name: "Example ID"}, tt.offered },
+			})
+			h.createAccount(t, "admin@example.test")
+
+			for name, body := range map[string]string{
+				"the right password": `{"email":"admin@example.test","password":` + quote(goodPassword) + `}`,
+				"a wrong password":   `{"email":"admin@example.test","password":"wrong horse battery"}`,
+				"an unknown address": `{"email":"nobody@example.test","password":` + quote(goodPassword) + `}`,
+				"not JSON":           `email=admin@example.test`,
+				"nothing":            ``,
+			} {
+				response, read := h.send(t, http.MethodPost, "/api/session", strings.NewReader(body), nil)
+				got := answer{response.StatusCode, read, response.Header.Get("Set-Cookie")}
+				if want := (answer{http.StatusForbidden, passwordsOff, ""}); got != want {
+					t.Errorf("%s = %+v, want %+v", name, got, want)
+				}
+			}
+
+			body := &unreadBody{}
+			recorder := httptest.NewRecorder()
+			h.server.Config.Handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/session", body))
+			if recorder.Code != http.StatusForbidden || body.read {
+				t.Errorf("status = %d with the body read %t, want 403 and false", recorder.Code, body.read)
+			}
+
+			for _, table := range []string{"session", "sign_in_failure"} {
+				if rows := h.rowCount(t, "SELECT COUNT(*) FROM "+table); rows != 0 {
+					t.Errorf("%s has %d rows, want 0", table, rows)
+				}
+			}
+		})
+	}
+}
+
+// Turned on beside a provider, passwords work as they do without one.
+func TestPasswordsWorkBesideAProviderWhenTheyAreOn(t *testing.T) {
+	t.Parallel()
+	for _, offered := range []bool{true, false} {
+		h := newProviderHarness(t, &ProviderSignIn{
+			Passwords: true,
+			Offer:     func() (ProviderOffer, bool) { return ProviderOffer{Name: "Example ID"}, offered },
+		})
+		h.createAccount(t, "admin@example.test")
+
+		body := `{"email":"admin@example.test","password":"wrong horse battery"}`
+		response, read := h.send(t, http.MethodPost, "/api/session", strings.NewReader(body), nil)
+		assertJSONResponse(t, response, read, http.StatusUnauthorized, invalidCredentials)
+		if rows := h.rowCount(t, "SELECT COUNT(*) FROM sign_in_failure"); rows != 1 {
+			t.Errorf("sign_in_failure has %d rows after a wrong password, want 1", rows)
+		}
+
+		response, read = h.do(t, http.MethodGet, "/api/messages", h.signIn(t, "admin@example.test"))
+		if response.StatusCode != http.StatusOK {
+			t.Errorf("GET /api/messages after the right password = %d %s, want 200", response.StatusCode, read)
+		}
+	}
+}
+
+// Without a provider, both answers are byte for byte what they were before
+// there was one to connect.
+func TestSessionWithoutAProviderSaysNothingMore(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+
+	if response, body := h.do(t, http.MethodGet, "/api/session", nil); response.StatusCode != http.StatusUnauthorized || body != noSession {
+		t.Errorf("without a session = %d %q, want 401 %q", response.StatusCode, body, noSession)
+	}
+	const want = `{"problem_count":1,"expires_in":43200}`
+	if response, body := h.do(t, http.MethodGet, "/api/session", session); response.StatusCode != http.StatusOK || body != want {
+		t.Errorf("with a session = %d %q, want 200 %q", response.StatusCode, body, want)
+	}
 }

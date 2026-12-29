@@ -198,6 +198,7 @@ const PARSED_SMTP = {
 describe("getStatus", () => {
   const STATUS = {
     started_at: "2026-11-06T15:00:00.000Z",
+    license: null,
     archive: { captured: 1284, indexed: 1280, unreadable: 1 },
     processing: {
       not_processed: 1204,
@@ -246,6 +247,7 @@ describe("getStatus", () => {
       kind: "ok",
       value: {
         startedAt: "2026-11-06T15:00:00.000Z",
+        license: null,
         archive: { captured: 1284, indexed: 1280, unreadable: 1 },
         processing: {
           notProcessed: 1204,
@@ -298,6 +300,46 @@ describe("getStatus", () => {
     });
     expect(calls[0].url).toBe("/api/status");
     expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test.each<[object, object]>([
+    [{ state: "none" }, { state: "none" }],
+    [{ state: "rejected" }, { state: "rejected" }],
+    [
+      { state: "valid", expires: "2027-12-31" },
+      { state: "valid", expires: "2027-12-31" },
+    ],
+    [
+      { state: "expiring", expires: "2027-12-31", days_left: 0 },
+      { state: "expiring", expires: "2027-12-31", daysLeft: 0 },
+    ],
+    [
+      { state: "expired", expires: "2027-12-31" },
+      { state: "expired", expires: "2027-12-31" },
+    ],
+  ])("reads the license %j", async (license, parsed) => {
+    const { fetch } = answer(200, { ...STATUS, license });
+    const status = await getStatus(fetch);
+    expect(status.kind).toBe("ok");
+    if (status.kind !== "ok") return;
+    expect(status.value.license).toEqual(parsed);
+  });
+
+  test.each([
+    ["no license field", undefined],
+    ["an unknown license state", { state: "trial" }],
+    ["a valid license without its last day", { state: "valid" }],
+    [
+      "a time in place of the last day",
+      { state: "expired", expires: "2027-12-31T00:00:00.000Z" },
+    ],
+    [
+      "an expiring license without the days left",
+      { state: "expiring", expires: "2027-12-31" },
+    ],
+  ])("%s makes the status unavailable", async (_, license) => {
+    const { fetch } = answer(200, { ...STATUS, license });
+    expect(await getStatus(fetch)).toEqual({ kind: "unavailable" });
   });
 
   test.each([undefined, null, -1, "31"])(

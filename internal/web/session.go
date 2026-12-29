@@ -24,6 +24,12 @@ const (
 // answers like wrong credentials, because no address was read to count the
 // failure against.
 func signIn(s *server, w http.ResponseWriter, r *http.Request) {
+	// Before the body is read, so the answer is the same for every address and
+	// password, and no failure is counted.
+	if s.provider != nil && !s.provider.Passwords {
+		writeError(w, http.StatusForbidden, "password_sign_in_off")
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSignInBody))
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")
@@ -95,10 +101,9 @@ func newSessionCookie(value string, maxAge int) *http.Cookie {
 }
 
 // readSession answers GET /api/session. The guard has already checked the
-// session, so this reports the problem count and the whole seconds the session
-// has left. The count is the failure events and unreferenced originals
-// opstatus counts, plus each source the status screen lists. The seconds are
-// rounded down, so a page that ends at that time never outlives the session.
+// session, so this reports the problem count, the whole seconds the session has
+// left, and what the sign-in page offers. The seconds are rounded down, so a
+// page that ends at that time never outlives the session.
 func readSession(s *server, w http.ResponseWriter, r *http.Request) {
 	count, err := s.problemCount(r.Context())
 	if err != nil {
@@ -106,10 +111,12 @@ func readSession(s *server, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
-		ProblemCount int   `json:"problem_count"`
-		ExpiresIn    int64 `json:"expires_in"`
+		ProblemCount int         `json:"problem_count"`
+		ExpiresIn    int64       `json:"expires_in"`
+		SignIn       *signInJSON `json:"sign_in,omitempty"`
 	}{
 		ProblemCount: count,
 		ExpiresIn:    int64(signedInSession(r).ExpiresIn / time.Second),
+		SignIn:       s.signInOffer(),
 	})
 }

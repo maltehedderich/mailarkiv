@@ -366,6 +366,7 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		MissingOriginalTotal int                 `json:"missing_original_total"`
 		DamagedOriginalTotal int                 `json:"damaged_original_total"`
 		Failures             []failureJSON       `json:"failures"`
+		License              *licenseJSON        `json:"license"`
 	}{
 		formatTime(snapshot.StartedAt),
 		archiveJSON{counts.Captured, report.Indexed, counts.Unreadable},
@@ -379,14 +380,16 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		recovery, sources, newSMTPStatusJSON(s.intakeState(), deliveries),
 		snapshot.UnreferencedTotal, unreferenced,
 		snapshot.MissingOriginalTotal, snapshot.DamagedOriginalTotal, failures,
+		s.licenseAnswer(),
 	})
 }
 
 // problemCount is the number every signed-in page shows: each missing,
 // damaged, and unreferenced original once, a damaged catalog, every other
 // failure with its repeats, the problem sources, and the problems with SMTP
-// deliveries, plus one while search is Unavailable or Needs rebuild and one
-// while indexing is Paused. Messages with processing problems have their own
+// deliveries, plus one while search is Unavailable or Needs rebuild, one while
+// indexing is Paused, and one for a license that is about to expire, has
+// expired, or can't be used. Messages with processing problems have their own
 // list and don't count, and neither do messages waiting to be read again.
 func (s *server) problemCount(ctx context.Context) (int, error) {
 	sources, err := s.collect.ProblemSources(ctx)
@@ -403,6 +406,9 @@ func (s *server) problemCount(ctx context.Context) (int, error) {
 		count++
 	}
 	if state.Indexing == search.IndexingPaused {
+		count++
+	}
+	if s.license != nil && s.license().isProblem() {
 		count++
 	}
 	return count, nil
