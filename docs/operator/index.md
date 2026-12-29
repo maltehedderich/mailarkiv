@@ -36,7 +36,7 @@ MailArkiv [backs up](backup.md) the archive to one tar file while it runs, resto
 - [Connect Postfix](smtp-postfix.md): the Postfix settings, and what changes with a relay in front
 - [Connect Exchange Server](smtp-exchange.md): the connector, the contact, and the journal rule
 - [Journal reports](journal-reports.md): when MailArkiv shows the message inside a report, and how to collect reports from a mailbox
-- [Use your own SMTP certificate](smtp-certificate.md): replace the temporary certificate with your own, and renew it
+- [Use your own SMTP certificate](smtp-certificate.md): replace the temporary certificate with your own, for example from Let's Encrypt with Certbot, and renew it
 - [Avoid losing mail in an outage](smtp-outages.md): how long each mail server keeps trying, and what to do after an outage
 - [Import from another archiver](import-archive.md): import a tar, tar.gz, or ZIP file of `.eml` files on the server
 - [Import single .eml files](import-files.md): import a file in the browser, and what each of the six results means

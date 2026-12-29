@@ -27,19 +27,29 @@ sudo postfix reload
 
   Save that line as `/etc/postfix/tls_policy`, run `sudo postmap hash:/etc/postfix/tls_policy`, and set `smtp_tls_policy_maps = hash:/etc/postfix/tls_policy`.
 
-- **Checking the certificate:** once MailArkiv uses [your own certificate](smtp-certificate.md), put its host name in the transport table instead of the IP address:
+- **Checking the certificate:** once MailArkiv uses [your own certificate](smtp-certificate.md), put its host name in the transport table instead of the IP address. Replace `smtp.archive.example.test` with that name in both tables:
 
   ```text
-  archive.example.test  smtp:[mail.archive.example.test]:25
+  archive.example.test  smtp:[smtp.archive.example.test]:25
   ```
 
-  In the policy table, use [`secure`](https://www.postfix.org/TLS_README.html#client_tls_secure) for that name:
+  Postfix checks the certificate only if a policy table asks for it. Without one, it sends the copies unchecked. Put this line in `/etc/postfix/tls_policy`, with [`secure`](https://www.postfix.org/TLS_README.html#client_tls_secure):
 
   ```text
-  [mail.archive.example.test]:25  secure
+  [smtp.archive.example.test]:25  secure
   ```
 
-  Run `postmap` for both tables, and name the authorities that Postfix trusts. On Debian and Ubuntu, that is `sudo postconf -e 'smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt'`. For an authority of your own, name the file with its root certificate. Then run `sudo postfix reload`. If the check fails, the copies wait in the queue, and `postqueue -p` shows `Server certificate not verified`. MailArkiv can't tell that Postfix hung up for this reason, so there the source only turns [quiet](smtp-outages.md) after 24 hours.
+  Then load both tables, name the authorities that Postfix trusts, and have it log each encrypted connection. The `smtp_tls_CAfile` here is the one on Debian and Ubuntu. For an authority of your own, name the file with its root certificate:
+
+  ```sh
+  sudo postmap hash:/etc/postfix/transport hash:/etc/postfix/tls_policy
+  sudo postconf -e 'smtp_tls_policy_maps = hash:/etc/postfix/tls_policy'
+  sudo postconf -e 'smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt'
+  sudo postconf -e 'smtp_tls_loglevel = 1'
+  sudo postfix reload
+  ```
+
+  Send yourself a message. Postfix's log must then say `Verified TLS connection established to` your host name. If it says `Trusted` or `Untrusted` there and the copy arrives all the same, Postfix didn't use the policy table. If the check fails, the copies wait in the queue, and `postqueue -p` shows `Server certificate not verified`. MailArkiv can't tell that Postfix hung up for this reason, so there the source only turns [quiet](smtp-outages.md) after 24 hours.
 
 - **Content filters:** a filter that hands mail back to Postfix makes it copy each message twice, and both copies are archived. Set [`receive_override_options = no_address_mappings`](https://www.postfix.org/postconf.5.html#receive_override_options) on the service that takes mail before the filter.
 
