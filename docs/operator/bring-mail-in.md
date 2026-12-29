@@ -34,8 +34,25 @@ Exchange Online takes only OAuth 2.0 sign-ins over IMAP, which MailArkiv doesn't
 To set up the reports:
 
 1. Create a mailbox for the reports at another provider or on your own mail server. Microsoft [doesn't allow an Exchange Online mailbox](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/journaling) for this. Create a second one, also outside Microsoft 365, for reports that can't be delivered, the [alternate journaling mailbox](smtp-outages.md).
-2. [Create a journal rule](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/manage-journaling) that sends the reports to the first mailbox.
-3. [Collect that mailbox as a journal mailbox](journal-reports.md#collecting-from-a-journal-mailbox), and restrict who can send to it. How to do that depends on the provider that has the mailbox.
+2. Enter the second mailbox in Exchange Online, which otherwise refuses the rule in the next step: "Before you create a journal rule, you must specify an email account to receive journal reports that can't be delivered to the journal destination." The setting applies to the whole tenant, so look at what is there first, in [Exchange Online PowerShell](https://learn.microsoft.com/en-us/powershell/exchange/connect-to-exchange-online-powershell):
+
+   ```powershell
+   Get-TransportConfig | Format-List JournalingReportNdrTo
+   ```
+
+   An unset value is empty or `<>`. If you see a mail address instead, the undeliverable reports of every journal rule in the tenant go there. If that mailbox is outside Microsoft 365 and you can open it, keep it instead of your second one, and skip the next command. If not, ask whoever set it up before you replace it.
+
+   Set the address of your second mailbox in place of `SECOND-MAILBOX`:
+
+   ```powershell
+   Set-TransportConfig -JournalingReportNdrTo "SECOND-MAILBOX"
+   ```
+
+   Run the first command again, which must now show your address.
+
+   Use the mailbox that is set there for nothing else: Microsoft [doesn't journal](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/journaling) messages that people send to it.
+3. [Create a journal rule](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/manage-journaling) that sends the reports to the first mailbox.
+4. [Collect that mailbox as a journal mailbox](journal-reports.md#collecting-from-a-journal-mailbox), and restrict who can send to it. How to do that depends on the provider that has the mailbox.
 
 MailArkiv never deletes from a mailbox, so give the first one a rule that removes old reports. Leave enough time to notice when collection stops.
 
