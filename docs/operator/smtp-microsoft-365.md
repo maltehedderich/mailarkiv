@@ -2,7 +2,7 @@
 
 This page has Exchange Online send MailArkiv a [journal report](journal-reports.md) about every message, straight over SMTP. Read it to archive new mail from Microsoft 365, or when its reports don't arrive. You create two DNS records and a source, and run a few commands in Exchange Online PowerShell.
 
-Exchange Online delivered reports this way from a real tenant to MailArkiv 2026.12.7 on 2026-12-29, most of them within seconds. The reports cover mail from the day you create the rule. For older mail, and for a server that Exchange Online can't reach, see [Microsoft 365](bring-mail-in.md#microsoft-365).
+Exchange Online delivered reports this way from a real tenant on 2026-12-29, most of them within seconds. The reports cover mail from the day you create the rule. For older mail, and for a server that Exchange Online can't reach, see [Microsoft 365](bring-mail-in.md#microsoft-365).
 
 ## What you need
 

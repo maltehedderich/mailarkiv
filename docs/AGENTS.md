@@ -24,7 +24,7 @@ When a page grows a second job, split it. [Export messages](operator/export.md) 
 - **Headings:** name the task or the thing, such as "Go back to the previous version". An operator should find their way from the headings alone. Rename one only when it misleads, because other websites may link to it.
 - **File name:** it's the page's address on the site, so `key.md` is at `/key`. The app's help links in released versions open `/key` and `/smtp`, so `docs:check` requires those two pages. When you rename or remove any other page, add a line to [`_redirects`](site/static/_redirects) that leads from its old address to the page that has the topic now, such as `/old /new 301`.
 - **Steps:** start with what the operator needs, and end with how to tell it worked and what to do if it didn't. Put a warning before the step it's about. Give the commands for both the container and the Linux service if they differ.
-- **Versions:** describe what `main` does. If the newest release doesn't have it yet, say so, as in "after 2026.12.3".
+- **Versions:** describe what `main` does. If the newest release doesn't have it yet, say so, as in "after 2026.12.9".
 - **Markdown:** pages must also read well on GitHub, so use nothing that only the site understands, and link to other pages with a relative path and `.md`.
 
 ## Show commands and their output

@@ -25,7 +25,7 @@ The manifest is UTF-8 JSON, indented with two spaces. This guide describes forma
 {
   "format": "mailarkiv-export",
   "format_version": 1,
-  "mailarkiv_version": "2026.12.0",
+  "mailarkiv_version": "2026.12.9",
   "export_id": "5Vq0cXJ3m1o4b2s9n8k7aA",
   "started_at": "2026-12-06T14:03:22.418Z",
   "exported_by": "admin@example.test",
@@ -77,7 +77,7 @@ The manifest is UTF-8 JSON, indented with two spaces. This guide describes forma
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `format`            | Always `mailarkiv-export`                                                                                                                                                                                                    |
 | `format_version`    | `1`                                                                                                                                                                                                                          |
-| `mailarkiv_version` | The server's release, such as `2026.12.0`. A build from source without a release version gives what Go recorded: a pseudo-version with the commit, which ends in `+dirty` for a build with uncommitted changes, or `(devel)` |
+| `mailarkiv_version` | The server's release, such as `2026.12.9`. A build from source without a release version gives what Go recorded: a pseudo-version with the commit, which ends in `+dirty` for a build with uncommitted changes, or `(devel)` |
 | `export_id`         | The ID the log uses for this export                                                                                                                                                                                          |
 | `started_at`        | When the export started. The manifest describes the archive as it was then                                                                                                                                                   |
 | `exported_by`       | The exporting administrator's email address                                                                                                                                                                                  |
