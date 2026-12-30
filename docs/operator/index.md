@@ -13,6 +13,8 @@ You can [search](search.md) the archive and [preview](messages.md) each message 
 
 MailArkiv [backs up](backup.md) the archive to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](integrity.md) on request.
 
+MailArkiv has a public and an [enterprise edition](identity-provider.md). What only the enterprise edition has is marked **Enterprise edition.** Everything else here applies to both.
+
 If these pages don't answer your question, [ask it on GitHub](troubleshooting.md#ask-a-question-or-report-a-bug).
 
 ## Get started
@@ -27,8 +29,8 @@ If these pages don't answer your question, [ask it on GitHub](troubleshooting.md
 
 - [Set up HTTPS](https.md): reach MailArkiv from other machines, with settings for nginx
 - [Accounts and passwords](accounts.md): create, disable, and enable accounts, and set their passwords
-- [Sign in through an identity provider](identity-provider.md): connect Cloudflare Access or another OpenID Connect provider to the enterprise edition
-- [Renew the enterprise license](enterprise-license.md): see its last day, what stops after it, and how to put a new file in place
+- [Sign in through an identity provider](identity-provider.md): **Enterprise edition.** Connect Cloudflare Access or another OpenID Connect provider
+- [Renew the enterprise license](enterprise-license.md): **Enterprise edition.** See its last day, what stops after it, and how to put a new file in place
 - [The IMAP password key](key.md): create, back up, and replace the key that encrypts the saved IMAP passwords
 - [Security](security.md): what MailArkiv doesn't protect, encrypt, or check
 
@@ -64,7 +66,7 @@ If these pages don't answer your question, [ask it on GitHub](troubleshooting.md
 ## Solve problems
 
 - [Troubleshooting](troubleshooting.md): look up an error message, a log line, or a state on screen
-- [Fix sign-in through an identity provider](identity-provider-problems.md): let people in while the provider is down, and what each reason in the log means
+- [Fix sign-in through an identity provider](identity-provider-problems.md): **Enterprise edition.** Let people in while the provider is down, and what each reason in the log means
 - [The status screen](status.md): what each section shows, and what the problem count adds up
 - [Processing](processing.md): how messages are read, and what to do with ones that couldn't be
 - [The search index](search-index.md): rebuild or delete the index, and what stops it
@@ -73,6 +75,6 @@ If these pages don't answer your question, [ask it on GitHub](troubleshooting.md
 ## Reference
 
 - [Commands and options](commands.md): every command, every option, and what the exit codes mean
-- [Identity provider settings](identity-provider-settings.md): every environment variable, the automatic redirect, and passwords beside the provider
+- [Identity provider settings](identity-provider-settings.md): **Enterprise edition.** Every environment variable, the automatic redirect, and passwords beside the provider
 - [The log](logs.md): what each failure category means for you, and the log lines about integrity checks, SMTP, sign-in through a provider, search, and processing
 - [Export file format](export-file.md): what the ZIP file holds, and every field of `manifest.json`

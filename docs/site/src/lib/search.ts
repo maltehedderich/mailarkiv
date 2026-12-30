@@ -8,7 +8,8 @@ interface Pagefind {
 }
 
 interface PagefindPage {
-  meta: { title: string };
+  /** `edition` is there when the page is only about the enterprise edition. */
+  meta: { title: string; edition?: string };
   sub_results: PagefindSection[];
 }
 
@@ -23,6 +24,8 @@ interface PagefindSection {
 
 export interface Match {
   page: string;
+  /** Whether the whole page is only about the enterprise edition. */
+  enterprise: boolean;
   /** Missing when the match is in the page's introduction. */
   section: string | undefined;
   href: string;
@@ -71,6 +74,7 @@ function bestMatch(page: PagefindPage): Match {
   const href = section.url.replace(/\.html(?=#|$)/, "");
   return {
     page: page.meta.title,
+    enterprise: page.meta.edition !== undefined,
     section: inIntroduction ? undefined : section.title,
     href: inIntroduction ? href.replace(/#.*/, "") : href,
     excerptHtml: section.excerpt,

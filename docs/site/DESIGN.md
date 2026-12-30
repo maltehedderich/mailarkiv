@@ -82,6 +82,10 @@ A link that leaves the site ends in an arrow, also when it leads to mailarkiv.co
 
 Below 600 px, and wherever the pointer is a finger, every link in the header and footer is at least 44 by 44 px.
 
+### Edition badge
+
+The words `**Enterprise edition.**` in a page become a badge, `.edition`. It stands under the page's title, beside the title in the search results, and in the text at the start of a section, a list entry, or a table cell. The menu is too narrow for the words, so an entry there has only the letter E at its right edge, and a line at the end of the menu says what it means. It has a 1 px edge in `--text-4`, `--radius-small`, and no fill or colour, because colour marks links and focus. A page for both editions has no badge.
+
 ### Tables
 
 A table has a 1 px rule in `--text-1` above and below, a filled head, and hairlines between rows. It has no lines between columns and no striped rows.

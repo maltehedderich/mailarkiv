@@ -1,6 +1,6 @@
 # Identity provider settings
 
-This page lists the environment variables that connect the enterprise edition to an identity provider, and says what the automatic redirect and passwords beside the provider do. To connect a provider for the first time, follow [Sign in through an identity provider](identity-provider.md).
+**Enterprise edition.** This page lists the environment variables that connect MailArkiv to an identity provider, and says what the automatic redirect and passwords beside the provider do. To connect a provider for the first time, follow [Sign in through an identity provider](identity-provider.md).
 
 ## Environment variables
 

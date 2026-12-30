@@ -17,6 +17,8 @@ export interface Page {
   title: string;
   /** The first paragraph without its formatting, for search engines. */
   description: string;
+  /** Whether the whole page is only about the enterprise edition. */
+  enterprise: boolean;
   /** Everything after the title. */
   html: string;
   sections: Section[];
@@ -34,7 +36,7 @@ export interface Section {
 
 export interface MenuGroup {
   title: string;
-  entries: { title: string; href: string }[];
+  entries: { title: string; href: string; enterprise: boolean }[];
 }
 
 const sources = new Map(
@@ -54,6 +56,12 @@ export const pages = [...sources.keys()];
 const emptyHeading =
   /^(introduction|overview|configuration|usage|validation|troubleshooting)$/i;
 
+/**
+ * The bold words that start a page, a section, a menu entry, or a table cell
+ * about something that only the enterprise edition has. They show as a badge.
+ */
+const enterpriseMark = "Enterprise edition.";
+
 /** Where the site is published. */
 const origin = "https://docs.mailarkiv.com";
 
@@ -69,8 +77,9 @@ function git(...args: string[]): string {
 
 /**
  * Reads the menu from index.md, where each `##` is a group of page links.
- * Every page must be in it once. An entry whose page doesn't exist fails as a
- * broken link when index.md is rendered.
+ * Every page must be in it once, and an entry starts with the enterprise mark if
+ * its page does. An entry whose page doesn't exist fails as a broken link when
+ * index.md is rendered.
  */
 export function readMenu(): MenuGroup[] {
   const groups: MenuGroup[] = [];
@@ -83,18 +92,25 @@ export function readMenu(): MenuGroup[] {
     // Lists before the first group belong to the introduction.
     const group = groups.at(-1);
     if (!group || !line.startsWith("- ")) continue;
-    const entry = /^- \[(.+?)\]\(([^/#)]+)\.md\): ./.exec(line);
+    const entry = /^- \[(.+?)\]\(([^/#)]+)\.md\): (.+)/.exec(line);
     if (!entry) {
       throw new Error(
         `docs/operator/index.md: a menu entry must read "- [Title](page.md): text", not "${line}"`,
       );
     }
-    const [, title, page] = entry;
+    const [, title, page, text] = entry;
     if (listed.has(page)) {
       throw new Error(`docs/operator/index.md lists ${page}.md twice`);
     }
     listed.add(page);
-    group.entries.push({ title, href: address(page) });
+    const enterprise = startsWithMark(text);
+    const source = sources.get(page);
+    if (source && startsWithMark(withoutTitle(source)) !== enterprise) {
+      throw new Error(
+        `docs/operator/${page}.md and its entry in docs/operator/index.md must both start with "**${enterpriseMark}**", or neither`,
+      );
+    }
+    group.entries.push({ title, href: address(page), enterprise });
   }
   for (const page of pages) {
     if (page !== "index" && !listed.has(page)) {
@@ -104,6 +120,14 @@ export function readMenu(): MenuGroup[] {
     }
   }
   return groups;
+}
+
+function startsWithMark(markdown: string): boolean {
+  return markdown.startsWith(`**${enterpriseMark}** `);
+}
+
+function withoutTitle(source: string): string {
+  return source.replace(/^# .*\s+/, "");
 }
 
 /** Renders a page, or returns undefined if docs/operator/ has none by that name. */
@@ -161,6 +185,9 @@ export function readPage(name: string): Page | undefined {
     );
   }
   const description = plainText(opening.tokens ?? []);
+  const enterprise = startsWithMark(opening.raw);
+  // The badge stands under the title instead.
+  if (enterprise) opening.tokens = opening.tokens?.slice(1);
   const renderer = new PageRenderer(title);
   const html = Parser.parse(body, { renderer });
   const { id, sections } = renderer;
@@ -168,6 +195,7 @@ export function readPage(name: string): Page | undefined {
     id,
     title,
     description,
+    enterprise,
     html,
     sections,
     source: onGitHub(`/${file}`),
@@ -231,6 +259,12 @@ class PageRenderer extends Renderer {
   // scripts are off.
   override code(token: Tokens.Code): string {
     return `<div class="code">${this.#scrollBox(super.code(token))}<button class="button small copy" type="button" data-pagefind-ignore>Copy</button></div>\n`;
+  }
+
+  override strong(token: Tokens.Strong): string {
+    return token.text === enterpriseMark
+      ? '<span class="edition">Enterprise edition</span>'
+      : super.strong(token);
   }
 
   // An option or a path stays on one line, because a break after a hyphen

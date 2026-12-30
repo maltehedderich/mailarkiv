@@ -64,6 +64,7 @@ const fromOtherPrograms = new Set([
   "status=217/USER",
   "status=226/NAMESPACE",
   "Server certificate not verified",
+  "provider sign-in started",
   "provider sign-in failed",
 ]);
 
