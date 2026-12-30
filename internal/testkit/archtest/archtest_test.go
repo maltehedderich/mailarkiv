@@ -124,6 +124,8 @@ var allowedImports = map[string][]string{
 	"internal/testkit/exporttest": {},
 	// Shared Go test helpers. Only test files import it.
 	"internal/testkit/testutil": {},
+	// It writes the license texts of a release, and nothing imports it.
+	"internal/licenses": {},
 	// The sizing tool, which nothing imports. It signs in through identity,
 	// because a rebuild names the account that started it.
 	"internal/sizing/cmd/sizing": {

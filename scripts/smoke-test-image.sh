@@ -109,6 +109,17 @@ if grep -q '"msg":"collection unavailable"\|"msg":"startup failed"' <<<"$log"; t
   fail "the server logged a startup problem"
 fi
 
+licenses_file="$key_dir/THIRD-PARTY-LICENSES"
+docker cp "$name:/usr/share/doc/mailarkiv/LICENSE" "$key_dir/LICENSE" >/dev/null ||
+  fail "the image doesn't hold MailArkiv's license"
+docker cp "$name:/usr/share/doc/mailarkiv/THIRD-PARTY-LICENSES" "$licenses_file" >/dev/null ||
+  fail "the image doesn't hold the third-party licenses"
+# One from each part: the server, the web interface, and the search program.
+for component in modernc.org/sqlite svelte tantivy; do
+  grep -q "^  $component [^ ]*: " "$licenses_file" ||
+    fail "the third-party licenses don't name $component"
+done
+
 address_port=$(docker port "$name" 8080/tcp)
 address_port=${address_port%%$'\n'*}
 status=$(curl --silent --output /dev/null --write-out '%{http_code}' "http://$address_port/")

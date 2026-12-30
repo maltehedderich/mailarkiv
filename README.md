@@ -24,7 +24,7 @@ MailArkiv runs as a single application container, `ghcr.io/maltehedderich/mailar
 Each [release](https://github.com/maltehedderich/mailarkiv/releases) after `2026.12.2` comes with:
 
 - `compose.yaml`, which [runs that release's image](docs/operator/container.md).
-- A Linux archive for amd64 and one for arm64, with the same two programs as the image and a systemd unit, to [run without containers](docs/operator/linux-service.md#install-a-release-without-containers).
+- A Linux archive for amd64 and one for arm64, with the same two programs as the image, a systemd unit, and the license texts, to [run without containers](docs/operator/linux-service.md#install-a-release-without-containers).
 - `mailarkiv.service`, the systemd unit on its own.
 
 You can also [build from source](docs/operator/build-from-source.md).
@@ -44,5 +44,7 @@ Read [how to contribute](CONTRIBUTING.md) before you open a pull request. It cov
 MailArkiv is licensed under the [Functional Source License 1.1](LICENSE) (FSL-1.1-ALv2). You can use, change, and share it for any purpose except offering it to others in a commercial product or service that competes with MailArkiv. Each version also becomes available under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) two years after it's published.
 
 Operators keep mail for years, so MailArkiv shouldn't depend on one maintainer: if it were ever abandoned, anyone could carry it on once those two years pass, hosted or not. The Elastic License we used before never becomes open source.
+
+The software built into MailArkiv keeps its own licenses. Releases after `2026.12.8` include their texts, [in the Linux archives](docs/operator/linux-service.md#install-a-release-without-containers) and in the container image.
 
 Releases up to 2026.12.2 stay under the [Elastic License 2.0](https://github.com/maltehedderich/mailarkiv/blob/2026.12.2/LICENSE).

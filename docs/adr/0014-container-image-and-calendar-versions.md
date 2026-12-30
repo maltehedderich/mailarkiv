@@ -1,6 +1,6 @@
 # ADR 0014: Release a container image with calendar versions
 
-**Status:** Adopted, 2026-12-11 (amended 2026-12-13, 2026-12-19, 2026-12-22, 2026-12-27)
+**Status:** Adopted, 2026-12-11 (amended 2026-12-13, 2026-12-19, 2026-12-22, 2026-12-27, 2026-12-30)
 
 ## Context
 
@@ -28,11 +28,21 @@ MailArkiv had no release packages. Operators built it from source with mise, and
 
 1. `version` works out the next version from the git tags.
 2. `build` calls Docker's reusable workflow `docker/github-builder` `build.yml`, which builds each platform on its own runner in an isolated BuildKit, pushes the image to `ghcr.io/maltehedderich/mailarkiv` under its version only, and signs SLSA provenance and an SBOM.
-3. `test` pulls the pushed image by digest and runs `mise run image:test` on each platform. It then copies both programs out of that image, starts them without a container to check the version and search, and packs them with `deploy/mailarkiv.service` into `mailarkiv-<version>-linux-<arch>.tar.gz`.
+3. `test` pulls the pushed image by digest and runs `mise run image:test` on each platform. It then copies both programs out of that image, starts them without a container to check the version and search, and packs them with `deploy/mailarkiv.service` and the image's two license files into `mailarkiv-<version>-linux-<arch>.tar.gz`.
 4. `publish` writes a `compose.yaml` that names the release's image instead of `latest`, and stops if `deploy/compose.yaml` no longer has the line it replaces. It moves `latest` to the tested digest with `docker buildx imagetools create`, then `gh release create` makes the git tag on the built commit and the GitHub Release with both archives, the unit, and `compose.yaml`.
 5. `docs` calls `docs.yml`, which publishes the documentation site with the new version. If it fails, the release stands.
 
 **The Linux archives** hold the programs from the tested image, so an install without containers runs the same files. Both are static and need nothing else on the host.
+
+**License texts:** a release contains about 150 components from others, and most of their licenses ask that the text comes along with the compiled program. `mise run licenses` writes them all to one file, `THIRD-PARTY-LICENSES`. The image has it beside `LICENSE` in `/usr/share/doc/mailarkiv/`, and the Linux archives have both. The file isn't committed, because each dependency update would make it stale. `internal/licenses`, a Go program without dependencies, collects the texts:
+
+- **Go:** the license, notice, and author files of every module that `go list -deps` finds for Linux, and Go's own.
+- **Web interface:** the report that Vite's `build.license` writes. It leaves out the Lucide icons and Vite's own helper code, so the program adds those two.
+- **Search program:** the same files of every crate that `cargo metadata` lists as a normal dependency, Rust's notices for its standard library, and musl's. Eight Tantivy crates are published without a license file and get the one from `tantivy`, which comes from the same repository. `htmlescape` has no file and no copyright notice anywhere, so it gets the text of the Apache License, one of the three it offers.
+
+The program stops when a component has no text, or a license that `internal/licenses/approve.go` doesn't list. Go modules don't state their license, so it recognizes them by the wording of their `LICENSE` file. The texts for Lucide and musl are copies in `internal/licenses/texts/`, because no package we download has them.
+
+The base image keeps the `copyright` files of its Debian packages in `/usr/share/doc/` and the licenses they refer to in `/usr/share/common-licenses/`.
 
 A concurrency group keeps two runs from picking the same version. If `test` fails, the version tag exists in GHCR, but there is no git tag, no release, and `latest` doesn't move. A rerun works out the same version and overwrites that tag.
 
@@ -47,6 +57,7 @@ We rejected:
 - **Releasing on every push to `main`:** a release should be a decision. The button on `main` keeps it one click.
 - **github-builder alone:** it can't load an image into the runner's Docker, which the smoke test on pull requests needs. Both paths build the same `Dockerfile`.
 - **Semantic versions:** see Versions above.
+- **`cargo-about` 0.9.3** for the crates' licenses: when a crate has no license file, it prints a generic text with `Copyright (c) <year> <copyright holders>` and still exits with code 0, also with `--fail`. A setting can fetch the real text from GitHub, but a failed download ends the same way. It also left out the notice of `datasketches`, which the Apache License requires.
 - **Building the programs again for the Linux archives:** it repeats the Go and Rust builds in each release, and the archive could differ from the tested image.
 
 ## Checks on 2026-12-11
@@ -66,8 +77,19 @@ We rejected:
 - The operator guide's install commands ran as written on that archive in a Debian container running systemd, apart from the download. The service started, search was available, `GET /` answered 200, and sign-in answered 204. The amd64 archive and the upload to a release run only in the release workflow.
 - The steps failed as intended with another expected version, without `mailarkiv-search`, and with a `deploy/compose.yaml` that already named a version.
 
+## Checks on 2026-12-30
+
+- `mise run licenses` on macOS and the image build on Linux (arm64) wrote the same file, byte for byte. It names Go and 33 modules, 9 parts of the web interface, and 115 crates with musl and Rust's standard library. It has 1.9 MB, or 98 KB compressed.
+- Without the approvals for OFL-1.1 and for one Go module's wording, the program named the three components concerned, exited with code 1, and wrote no file.
+- `mise run image:test` and `mise run postfix:test` passed. On an image whose file lacked the line for `tantivy`, `image:test` failed with "the third-party licenses don't name tantivy".
+- The release's packaging steps, run by hand on that image, gave an archive with both programs, the unit, `LICENSE`, and `THIRD-PARTY-LICENSES`. The workflow itself hasn't run with this change.
+- In that image build, installing Rust a second time took 16 s and writing the file 12 s, both while the search program was still compiling, which took 74 s.
+- `docker export` of the pinned base image shows a `copyright` file for each of its six Debian packages, and `/usr/share/common-licenses/`.
+
 ## Consequences
 
+- A dependency update that brings a license nobody has approved fails `mise run licenses`, in the CI part `static` and in the image build. Someone has to read the license and add it to `internal/licenses/approve.go`.
+- The copies for Lucide and musl don't update themselves. Compare musl's when Rust moves to another musl version, and Lucide's when its license changes.
 - Operators can run MailArkiv with Docker alone, or on systemd from the Linux archive without mise, Go, Rust, or `musl-gcc`. Building from source still works as before.
 - Each pull request spends two more runners on the image. With a warm cache, only changed stages rebuild.
 - The first published package on GHCR is private. Its visibility must be set to public once in the package settings.
