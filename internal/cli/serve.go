@@ -53,6 +53,11 @@ const (
 
 	// keyFileEnv holds a key file path when --key-file isn't given.
 	keyFileEnv = "MAILARKIV_KEY_FILE"
+
+	// setupCodeEnv holds the code that creating the first account in the
+	// browser asks for. It has no option, because other users of the host can
+	// read a program's arguments.
+	setupCodeEnv = "MAILARKIV_SETUP_CODE"
 )
 
 // Startup causes, logged in the "cause" field when the server refuses to
@@ -65,6 +70,7 @@ const (
 	causeSMTPPort        = "smtp_port"
 	causeSMTPCertificate = "smtp_certificate"
 	causeKey             = "key"
+	causeSetupCode       = "setup_code"
 	causeWorkers         = "workers"
 	// causeSignIn is an error from a program built outside this repository
 	// about the identity provider it signs people in through.
@@ -80,6 +86,8 @@ type serveOptions struct {
 	smtpCert, smtpKey string
 	// key is nil when neither --key-file nor MAILARKIV_KEY_FILE is set.
 	key *passwordkey.Key
+	// setupCode is nil when MAILARKIV_SETUP_CODE isn't set.
+	setupCode *string
 	// extend is nil in the public program.
 	extend Extend
 }
@@ -130,6 +138,9 @@ func serve(args []string, extend Extend) int {
 	})
 	options := serveOptions{
 		listen: *listen, smtpListen: *smtpListen, smtpCert: *smtpCert, smtpKey: *smtpKey, extend: extend,
+	}
+	if code, set := os.LookupEnv(setupCodeEnv); set {
+		options.setupCode = &code
 	}
 	if keyPath != "" {
 		loaded, reason, err := loadKey(*dataDir, keyPath)
@@ -289,6 +300,13 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 	if options.extend != nil {
 		if added, err = options.extend(logger, accounts); err != nil {
 			return startupFailed(logger, causeSignIn, err)
+		}
+	}
+	// Setup makes an account with a password, which a server that takes no
+	// passwords would refuse at the next sign-in.
+	if added.Provider == nil || added.Provider.Passwords {
+		if err := accounts.AllowSetup(options.setupCode, originals.HasMessages); err != nil {
+			return startupFailed(logger, causeSetupCode, fmt.Errorf("%s: %w", setupCodeEnv, err))
 		}
 	}
 	if added.Background != nil {

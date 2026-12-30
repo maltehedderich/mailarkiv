@@ -86,6 +86,8 @@ type Identity struct {
 	db        *sqlitedb.DB
 	now       func() time.Time
 	passwords *passwords
+	// setup is nil while setup isn't allowed.
+	setup *setupRules
 }
 
 // New returns the module over an open catalog. now is the clock, which tests

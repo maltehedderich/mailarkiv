@@ -41,6 +41,8 @@ export interface ServerOptions {
    * beside it. It runs another program, so it can't be combined with `search`.
    */
   provider?: { passwords: boolean };
+  /** The code that creating the first account in the browser asks for. */
+  setupCode?: string;
 }
 
 export interface TestServer {
@@ -114,6 +116,9 @@ export async function startServer(
     program.provider = true;
     program.env.PROVIDERTEST_PUBLIC_URL = origin;
     program.env.PROVIDERTEST_PASSWORDS = String(options.provider.passwords);
+  }
+  if (options.setupCode !== undefined) {
+    program.env.MAILARKIV_SETUP_CODE = options.setupCode;
   }
   let running: Running;
   try {
@@ -231,8 +236,10 @@ async function launch(
   ];
   // The server reads SSL_CERT_FILE in place of the host's trusted
   // certificates, so it trusts the test mail server and nothing else.
-  const env: NodeJS.ProcessEnv = { ...process.env, ...program.env };
+  const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.MAILARKIV_KEY_FILE;
+  delete env.MAILARKIV_SETUP_CODE;
+  Object.assign(env, program.env);
   if (collection !== null) {
     args.push("--key-file", collection.keyFile);
     env.SSL_CERT_FILE = collection.caFile;

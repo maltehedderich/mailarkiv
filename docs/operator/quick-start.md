@@ -1,36 +1,24 @@
 # Quick start
 
-Try MailArkiv on one computer: start it with Docker, archive a message, and find it again. Read this page if MailArkiv is new to you. You need Docker on Linux or a Mac, a browser, and a password of at least 12 characters. If you then [set MailArkiv up for good](#set-it-up-for-good) with Docker on the same computer, the account and the mail stay.
+Try MailArkiv on one computer: start it with Docker, archive a message, and find it again. Read this page if MailArkiv is new to you. You need Docker on Linux or a Mac, and a browser. If you then [set MailArkiv up for good](#set-it-up-for-good) with Docker on the same computer, the account and the mail stay.
 
 ## Start MailArkiv
 
-1. Download the newest release, and create your account. Replace `EMAIL` with your address, which you sign in with. MailArkiv sends no mail to it. The second command asks for the password twice:
+1. Download the newest release, and start it:
 
    ```sh
    docker pull ghcr.io/maltehedderich/mailarkiv:latest
-   docker run --rm -it -v mailarkiv-data:/data \
-     ghcr.io/maltehedderich/mailarkiv:latest \
-     account create --data-dir /data EMAIL
-   ```
-
-   It ends with:
-
-   ```text
-   Created the account admin@example.test.
-   ```
-
-2. Start the server:
-
-   ```sh
    docker run -d --name mailarkiv -p 127.0.0.1:8080:8080 \
      -v mailarkiv-data:/data ghcr.io/maltehedderich/mailarkiv:latest
    ```
 
-3. Open `http://localhost:8080` and sign in. **Messages** opens and says "No mail yet."
+2. Open `http://localhost:8080`. MailArkiv asks you to create the first account. Enter your email address, which you sign in with, and a password of at least 12 characters. MailArkiv sends no mail to the address.
+3. Press **Create the account**. **Messages** opens and says "No mail yet."
 
    - **Docker runs on another machine:** forward the port first with `ssh -L 8080:127.0.0.1:8080 you@server`, and keep that connection open. Browsers stay signed in only on `localhost` or [over HTTPS](https.md).
    - **The page doesn't open:** run `docker logs mailarkiv`. A line with `"msg":"listening"` means that the server runs. For a line with `startup failed`, look up its [`cause`](startup.md#startup).
-   - **Safari returns to the sign-in page:** use another browser. [Browsers](requirements.md#browsers) says why.
+   - **The sign-in page opens instead:** the volume `mailarkiv-data` already has an account, such as from an earlier try. Sign in with it. Release 2026.12.9 and older have no setup page, so [create the account with a command](accounts.md#use-the-account-commands).
+   - **Safari opens the sign-in page after you create the account:** use another browser, and sign in. [Browsers](requirements.md#browsers) says why.
 
 ## Archive your first message
 
@@ -72,7 +60,7 @@ The steps:
    docker rm mailarkiv
    ```
 
-2. [Install with Docker](container.md), with that version or a newer one. An older one may refuse to start on this archive. The Compose file uses the same volume, so leave out `account create`.
+2. [Install with Docker](container.md), with that version or a newer one. An older one may refuse to start on this archive. The Compose file uses the same volume, so your account and mail are there.
 3. [Set up HTTPS](https.md), so that you can sign in from other machines.
 4. [Choose how to bring mail in](bring-mail-in.md): from mailboxes, from a mail server, or from another archiver.
 5. [Back up the archive](backup.md) before you rely on it.

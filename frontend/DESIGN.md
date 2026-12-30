@@ -79,7 +79,7 @@ The sizes sit close together, so hierarchy comes from weight and the four text c
 
 ## Layout
 
-Signed-in pages pair a sticky sidebar on `--canvas` with one `--panel` surface. Standalone pages, such as sign-in and full-page errors, sit on `--panel` with no sidebar.
+Signed-in pages pair a sticky sidebar on `--canvas` with one `--panel` surface. Standalone pages, such as sign-in and full-page errors, sit on `--panel` with no sidebar. The ones that need no session share [`PublicPage.svelte`](src/lib/components/PublicPage.svelte).
 
 - A view centres its body in `--content-width`, and the title, row text, section labels, and header controls start and end on that column's edges. A reader should see one edge, not two, so a row's padding and hover fill reach into the gutter.
 - Message lists need more columns, so they set `--content-width` to `--list-width` on their `main`. The header follows through `--header-inset`.

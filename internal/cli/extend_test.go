@@ -24,6 +24,9 @@ const extendedEnv = "MAILARKIV_TEST_EXTENDED"
 // extensionFails, as extendedEnv's value, makes the hook return an error.
 const extensionFails = "fails"
 
+// extensionRefusesPasswords, as extendedEnv's value, turns password sign-in off.
+const extensionRefusesPasswords = "no-passwords"
+
 func extendForTest(logger *slog.Logger, accounts *identity.Identity) (Additions, error) {
 	if os.Getenv(extendedEnv) == extensionFails {
 		return Additions{}, errors.New("TEST_PROVIDER_NAME is missing")
@@ -40,7 +43,7 @@ func extendForTest(logger *slog.Logger, accounts *identity.Identity) (Additions,
 	}
 	return Additions{
 		Provider: &web.ProviderSignIn{
-			Passwords: true,
+			Passwords: os.Getenv(extendedEnv) != extensionRefusesPasswords,
 			Offer:     func() (web.ProviderOffer, bool) { return web.ProviderOffer{}, false },
 			Routes:    []web.PublicRoute{{Path: "/api/test-sign-in", Handler: http.HandlerFunc(signIn)}},
 		},
@@ -60,12 +63,18 @@ func extendForTest(logger *slog.Logger, accounts *identity.Identity) (Additions,
 // startExtendedServer runs the server with extendForTest.
 func startExtendedServer(t *testing.T, dataDir string) *serverProcess {
 	t.Helper()
+	return startExtendedServerAs(t, dataDir, "1")
+}
+
+// startExtendedServerAs is startExtendedServer with extendedEnv's value.
+func startExtendedServerAs(t *testing.T, dataDir, value string) *serverProcess {
+	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(executable, "serve", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
-	cmd.Env = append(os.Environ(), extendedEnv+"=1")
+	cmd.Env = append(os.Environ(), extendedEnv+"="+value)
 	return startProcess(t, cmd)
 }
 

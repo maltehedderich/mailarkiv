@@ -18,14 +18,13 @@ MailArkiv runs on Linux and is developed on macOS. Tests that need Linux run onl
 
 ## Run locally
 
-Create a local administrator account once, then start the server and frontend dev server:
+Start the server and the frontend dev server:
 
 ```sh
-mise run dev:account admin@example.test
 mise run dev
 ```
 
-Open `http://localhost:5173`. Local data lives in `.data/dev`, and `mise run dev` creates `.data/mailarkiv.key` on first run.
+Open `http://localhost:5173`, and create the administrator account there the first time. `mise run dev:account EMAIL` adds another. Local data lives in `.data/dev`, and `mise run dev` creates `.data/mailarkiv.key` on first run.
 
 ## Preview the operator guide
 

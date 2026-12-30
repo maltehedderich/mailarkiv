@@ -23,6 +23,7 @@ key_file="$key_dir/mailarkiv.key"
 headers_file="$key_dir/headers"
 address="smoke@example.com"
 password="smoke-test-password"
+setup_code="smoke-test-code"
 
 cleanup() {
   local status=$?
@@ -56,11 +57,6 @@ esac
 
 docker volume create "$data_volume" >/dev/null
 
-printf '%s\n' "$password" | docker run --rm --interactive \
-  --mount "type=volume,src=$data_volume,dst=/data" "$image" \
-  account create --data-dir /data "$address" >/dev/null ||
-  fail "account create was refused"
-
 # Write the key into a 0700 temp directory; mode 0444 lets container user 65532
 # read the single-file bind mount without sudo on Linux runners.
 docker run --rm "$image" key create --stdout >"$key_file" ||
@@ -71,6 +67,7 @@ docker run --detach --name "$name" \
   --mount "type=volume,src=$data_volume,dst=/data" \
   --mount "type=bind,src=$key_file,dst=/run/secrets/mailarkiv_key,readonly" \
   --env MAILARKIV_KEY_FILE=/run/secrets/mailarkiv_key \
+  --env MAILARKIV_SETUP_CODE="$setup_code" \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --publish 127.0.0.1::8080 \
   "$image" >/dev/null
@@ -91,6 +88,13 @@ wait_for_start() {
     fi
     sleep 1
   done
+}
+
+set_up() {
+  curl --silent --output /dev/null --write-out '%{http_code}' \
+    --header 'Content-Type: application/json' \
+    --data "{\"code\":\"$2\",\"email\":\"$address\",\"password\":\"$password\"}" \
+    "http://$1/api/setup"
 }
 
 sign_in() {
@@ -124,6 +128,12 @@ address_port=$(docker port "$name" 8080/tcp)
 address_port=${address_port%%$'\n'*}
 status=$(curl --silent --output /dev/null --write-out '%{http_code}' "http://$address_port/")
 [ "$status" = 200 ] || fail "GET / answered $status, want 200"
+status=$(set_up "$address_port" "not-$setup_code")
+[ "$status" = 401 ] || fail "setup with a wrong code answered $status, want 401"
+status=$(set_up "$address_port" "$setup_code")
+[ "$status" = 204 ] || fail "setup answered $status, want 204"
+status=$(set_up "$address_port" "$setup_code")
+[ "$status" = 403 ] || fail "a second setup answered $status, want 403"
 status=$(sign_in "$address_port")
 [ "$status" = 204 ] || fail "sign-in answered $status, want 204"
 
@@ -166,5 +176,8 @@ docker stop "$restored_name" >/dev/null
 docker stop "$name" >/dev/null
 code=$(docker container inspect --format '{{.State.ExitCode}}' "$name")
 [ "$code" = 0 ] || fail "the server exited with $code after SIGTERM, want 0"
+if docker logs "$name" 2>&1 | grep -qF "$setup_code"; then
+  fail "the log has the setup code"
+fi
 
-echo "Smoke test passed: $image reports $expected_version, collects, searches, serves, backs up, restores, and stops cleanly."
+echo "Smoke test passed: $image reports $expected_version, sets up, collects, searches, serves, backs up, restores, and stops cleanly."

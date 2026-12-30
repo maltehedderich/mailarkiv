@@ -3,7 +3,7 @@
   import { page } from "$app/state";
 
   import { signIn, type SignInResult } from "#lib/api.js";
-  import Logo from "#lib/components/Logo.svelte";
+  import PublicPage from "#lib/components/PublicPage.svelte";
   import {
     type ProviderNotice,
     safeNext,
@@ -42,10 +42,6 @@
     signed_out: (name) =>
       `You're signed out of MailArkiv. You may still be signed in at ${name}.`,
   };
-
-  // The session cookie is Secure, so a browser on plain HTTP drops it without
-  // saying so. localhost counts as secure.
-  const secure = window.isSecureContext;
 
   let email = $state("");
   let password = $state("");
@@ -91,177 +87,94 @@
   }
 </script>
 
-<svelte:head>
-  <title>Sign in · MailArkiv</title>
-</svelte:head>
-
-<main>
-  <div class="column">
-    <div class="head">
-      <Logo stacked />
-      <!-- The logo heads the page. Shown under it, the title read as a
-           tagline, so it's for screen readers. -->
-      <h1 bind:this={heading} class="visually-hidden" tabindex="-1">Sign in</h1>
-    </div>
-
-    {#if ended || notice || nobody || !secure}
-      <div class="notices">
-        {#if ended}
-          <p class="notice">
-            {nobody
-              ? "Your session ended."
-              : "Your session ended. Sign in again to continue."}
-          </p>
-        {/if}
-        {#if nobody}
-          <p class="notice problem">
-            Nobody can sign in right now. The person who runs this server can
-            change that.
-          </p>
-        {/if}
-        {#if notice && provider}
-          <p class={["notice", { problem: notice !== "signed_out" }]}>
-            {NOTICES[notice](provider.name)}
-          </p>
-        {/if}
-        {#if !secure}
-          <p class="notice problem">
-            This address uses plain HTTP, so the browser won't keep the sign-in.
-            Open MailArkiv over HTTPS, or on this machine at localhost.
-          </p>
-        {/if}
-      </div>
-    {/if}
-
-    {#if provider}
-      <!-- A link, because form-action 'self' blocks the redirect to the
-           provider after a form. It reloads, or the app would look for a page
-           of its own at that address. -->
-      <a
-        class="button large primary provider"
-        href={provider.href}
-        data-sveltekit-reload
-      >
-        Sign in with {provider.name}
-      </a>
-    {/if}
-
-    {#if provider && passwords}
-      <p class="or">or</p>
-    {/if}
-
-    {#if passwords}
-      <form onsubmit={submit} novalidate>
-        <label class="field">
-          <span>Email address</span>
-          <input
-            type="email"
-            name="email"
-            autocomplete="username"
-            spellcheck="false"
-            aria-invalid={invalid}
-            aria-describedby={invalid ? "sign-in-problem" : undefined}
-            bind:value={email}
-          />
-        </label>
-        <label class="field">
-          <span>Password</span>
-          <input
-            type="password"
-            name="password"
-            autocomplete="current-password"
-            aria-invalid={invalid}
-            aria-describedby={invalid ? "sign-in-problem" : undefined}
-            bind:value={password}
-          />
-        </label>
-        <!-- aria-disabled, not disabled, so focus stays on the button. -->
-        <button
-          class={["button large", { primary: !provider }]}
-          type="submit"
-          aria-disabled={busy ? "true" : undefined}
-        >
-          {busy ? "Signing in…" : "Sign in"}
-        </button>
-      </form>
-    {/if}
-
-    <!-- Outside the form, because it also says why the form went away. -->
-    <p id="sign-in-problem" class="problem result" role="status">
-      {problem === null ? "" : PROBLEMS[problem]}
+{#snippet notices()}
+  {#if ended}
+    <p class="notice">
+      {nobody
+        ? "Your session ended."
+        : "Your session ended. Sign in again to continue."}
     </p>
-  </div>
-</main>
+  {/if}
+  {#if nobody}
+    <p class="notice problem">
+      Nobody can sign in right now. The person who runs this server can change
+      that.
+    </p>
+  {/if}
+  {#if notice && provider}
+    <p class={["notice", { problem: notice !== "signed_out" }]}>
+      {NOTICES[notice](provider.name)}
+    </p>
+  {/if}
+{/snippet}
+
+<PublicPage
+  title="Sign in"
+  bind:heading
+  notices={ended || nobody || notice ? notices : undefined}
+>
+  {#if provider}
+    <!-- A link, because form-action 'self' blocks the redirect to the
+         provider after a form. It reloads, or the app would look for a page
+         of its own at that address. -->
+    <a
+      class="button large primary provider"
+      href={provider.href}
+      data-sveltekit-reload
+    >
+      Sign in with {provider.name}
+    </a>
+  {/if}
+
+  {#if provider && passwords}
+    <p class="or">or</p>
+  {/if}
+
+  {#if passwords}
+    <form onsubmit={submit} novalidate>
+      <label class="field">
+        <span>Email address</span>
+        <input
+          type="email"
+          name="email"
+          autocomplete="username"
+          spellcheck="false"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? "sign-in-problem" : undefined}
+          bind:value={email}
+        />
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input
+          type="password"
+          name="password"
+          autocomplete="current-password"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? "sign-in-problem" : undefined}
+          bind:value={password}
+        />
+      </label>
+      <!-- aria-disabled, not disabled, so focus stays on the button. -->
+      <button
+        class={["button large", { primary: !provider }]}
+        type="submit"
+        aria-disabled={busy ? "true" : undefined}
+      >
+        {busy ? "Signing in…" : "Sign in"}
+      </button>
+    </form>
+  {/if}
+
+  <!-- Outside the form, because it also says why the form went away. -->
+  <p id="sign-in-problem" class="problem result" role="status">
+    {problem === null ? "" : PROBLEMS[problem]}
+  </p>
+</PublicPage>
 
 <style>
-  /* Centred across and set a fifth of the way down, not centred vertically,
-     so a line added below, such as an error, doesn't move the fields. */
-  main {
-    display: grid;
-    justify-items: center;
-    align-content: start;
-    min-height: 100dvh;
-    padding: max(var(--space-32), 20vh) var(--space-16) var(--space-32);
-    background: var(--panel);
-  }
-
-  /* The same, on whole pixels, so the logo's tile and grip stay sharp at 1x.
-     Centring by justify-items put the column at x.5 in a window of odd
-     width, and 20vh put it at y.59 in one 803 px tall. */
-  @supports (width: round(1.5px, 1px)) {
-    main {
-      justify-items: stretch;
-      padding-top: max(var(--space-32), round(20vh, 1px));
-      padding-inline: max(
-        var(--space-16),
-        round(down, (100% - var(--form-width)) / 2, 1px)
-      );
-    }
-  }
-
-  .column {
-    display: grid;
-    gap: var(--space-20);
-    width: 100%;
-    max-width: var(--form-width);
-  }
-
-  /* The logo sits centred over the column, 32 px above the content. The
-     content keeps its left edge, so labels and fields line up. */
-  .head {
-    display: grid;
-    justify-items: center;
-    margin-bottom: var(--space-12);
-  }
-
-  .notices {
-    display: grid;
-    gap: var(--space-8);
-  }
-
-  /* The operator picks the provider's name, so here and on its button a long
-     one breaks instead of widening the page. */
-  .notice {
-    padding: var(--space-8) var(--space-12);
-    overflow-wrap: anywhere;
-    text-wrap: pretty;
-  }
-
-  form {
-    display: grid;
-    gap: var(--space-12);
-  }
-
-  form .button {
-    width: 100%;
-    margin-top: var(--space-4);
-  }
-
-  /* As close to the button above it as the form's own rows are. */
-  .result {
-    margin-top: calc(var(--space-12) - var(--space-20));
-  }
-
+  /* The operator picks the provider's name, so a long one breaks instead of
+     widening the page. */
   .button.provider {
     height: auto;
     min-height: var(--control-height-large);
