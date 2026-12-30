@@ -2,11 +2,10 @@
 
 This page has Exchange Online send MailArkiv a [journal report](journal-reports.md) about every message, straight over SMTP. Read it to archive new mail from Microsoft 365, or when its reports don't arrive. You create two DNS records and a source, and run a few commands in Exchange Online PowerShell.
 
-Exchange Online delivered reports this way from a real tenant to MailArkiv 2026.12.7 on 2026-12-29, most of them within seconds. The reports cover mail from the day you create the rule. For older mail, and for a server that Exchange Online can't reach, see [Microsoft 365](bring-mail-in.md#microsoft-365).
+Exchange Online delivered reports this way from a real tenant on 2026-12-29, most of them within seconds. The reports cover mail from the day you create the rule. For older mail, and for a server that Exchange Online can't reach, see [Microsoft 365](bring-mail-in.md#microsoft-365).
 
 ## What you need
 
-- **MailArkiv 2026.12.7 or later.** Exchange Online can't deliver to earlier versions, because it closes the connection during the TLS handshake.
 - **SMTP intake on port 25,** reachable from the internet. Exchange Online can't use another port. See [Turn intake on](smtp.md#turn-intake-on).
 - **A domain that you use for nothing else,** such as `archive.example.test`, and access to its DNS. Don't add it to Microsoft 365: Exchange Online keeps mail for its own domains instead of sending it out.
 - **A mailbox outside Microsoft 365** for reports that can't be delivered, on a server that doesn't depend on MailArkiv. Use it for nothing else, because Microsoft [doesn't journal](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/journaling) messages that people send to it.
@@ -99,7 +98,7 @@ Get-MessageTraceV2 -RecipientAddress "ADDRESS@archive.example.test" | Get-Messag
 ```
 
 - **Connections turned away,** and **Latest from** is one of Microsoft's addresses: the source doesn't allow that network. Compare its networks with Microsoft's list.
-- **`Encryption is required` in the trace,** and `tls_failed` in [MailArkiv's log](logs.md): the TLS handshake failed. Check that MailArkiv is 2026.12.7 or later.
+- **`Encryption is required` in the trace,** and `tls_failed` in [MailArkiv's log](logs.md): the TLS handshake failed. The `error` in that log line says why.
 - **Unknown address** under **Problems:** the address in the rule isn't the source's. Copy it again from the source's page, and set it with `Set-JournalRule "MailArkiv" -JournalEmailAddress "ADDRESS@archive.example.test"`.
 - **The trace has the report, and the status screen shows nothing:** Exchange Online doesn't reach MailArkiv. Check the DNS records and port 25 again.
 - **The trace is empty:** Exchange Online has sent no report. `Get-JournalRule` must show the rule as enabled, with the right address.

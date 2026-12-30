@@ -14,7 +14,7 @@ At each start, `serve`:
 6. Creates `index/` if it's missing, and removes any index directory the catalog doesn't name.
 7. Starts the parse workers. See [Processing](processing.md).
 8. Opens the SMTP port when `--smtp-listen` is set, and logs `smtp listening` with the address in `addr`. `certificate` is `files` or `temporary`.
-9. Starts listening, and logs `listening` with the address in `addr` and the release in `version`, such as `2026.12.0`. A build from source without a release version logs what Go recorded, as for [`mailarkiv_version`](export-file.md#manifestjson).
+9. Starts listening, and logs `listening` with the address in `addr` and the release in `version`, such as `2026.12.9`. A build from source without a release version logs what Go recorded, as for [`mailarkiv_version`](export-file.md#manifestjson).
 10. Starts processing and the search process in the background, so a slow or failing search process doesn't delay serving.
 
 If a step fails, the server exits with code 1 and logs `startup failed` with a `cause`:

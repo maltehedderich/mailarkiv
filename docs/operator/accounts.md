@@ -12,7 +12,6 @@ sudo -u mailarkiv mailarkiv account disable --data-dir /var/lib/mailarkiv EMAIL
 sudo -u mailarkiv mailarkiv account enable --data-dir /var/lib/mailarkiv EMAIL
 ```
 
-- **Versions:** `disable` and `enable` come with the first release after `2026.12.4`, and `--no-password` with the first one after `2026.12.7`.
 - **Which user:** run them as the user that owns the data directory, the same one that runs `serve`. Run as anyone else, including root, they refuse with "Run this as the user that owns the data directory." A root-run command could leave catalog files that the server's user can't open.
 - **Passwords:** at least 12 characters, never given as an argument. On a terminal, `create` and `set-password` ask twice with echo off. Without a terminal, they read one line from stdin, so a script can pipe the password in. `disable` and `enable` ask for nothing.
 - **Without a password:** `create --no-password` asks for nothing either. Until you set a password, that account can sign in only through [an identity provider](identity-provider.md), which needs the enterprise edition.

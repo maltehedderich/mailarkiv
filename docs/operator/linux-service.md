@@ -4,12 +4,12 @@ MailArkiv runs on Linux without a container, as a systemd service. This page cov
 
 ## Install a release without containers
 
-Each release after `2026.12.2` has a Linux archive for amd64 and one for arm64 on its [release page](https://github.com/maltehedderich/mailarkiv/releases). It holds:
+Each release has a Linux archive for amd64 and one for arm64 on its [release page](https://github.com/maltehedderich/mailarkiv/releases). It holds:
 
 - `mailarkiv`, the server, with the web interface inside it.
 - `mailarkiv-search`, the search program, which the server starts and supervises.
 - `mailarkiv.service`, the systemd unit.
-- `LICENSE`, MailArkiv's license, and `THIRD-PARTY-LICENSES`, the licenses of the software built into the two programs. Archives up to `2026.12.8` don't have these two files.
+- `LICENSE`, MailArkiv's license, and `THIRD-PARTY-LICENSES`, the licenses of the software built into the two programs.
 
 Both programs are static and are the same files as in that release's container image. Take `amd64` if `uname -m` prints `x86_64`, and `arm64` if it prints `aarch64`. Replace `VERSION` with the release:
 

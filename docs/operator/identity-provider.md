@@ -2,7 +2,7 @@
 
 With the enterprise edition, people sign in to MailArkiv at your identity provider, such as Cloudflare Access, instead of with a password. This page connects one provider over OpenID Connect, up to the first sign-in. It also says what to do when people leave, when you change the provider, and how to go back to the public edition.
 
-The enterprise edition is a container image of its own, `ghcr.io/maltehedderich/mailarkiv-enterprise`, and has no Linux archive. Its first release comes after `2026.12.7`, and each one is built on the public release with the same version. It works on the same data and has the same commands, so the rest of this documentation applies to it too. Signing in through a provider needs a [license file](enterprise-license.md).
+The enterprise edition is a container image of its own, `ghcr.io/maltehedderich/mailarkiv-enterprise`, and has no Linux archive. Each release is built on the public release with the same version. It works on the same data and has the same commands, so the rest of this documentation applies to it too. Signing in through a provider needs a [license file](enterprise-license.md).
 
 What changes once a provider is connected:
 
