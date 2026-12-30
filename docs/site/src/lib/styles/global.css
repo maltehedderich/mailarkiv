@@ -100,6 +100,17 @@ pre {
   white-space: nowrap;
 }
 
+/* Marks what only the enterprise edition has. */
+.edition {
+  padding: 1px var(--space-6);
+  border: 1px solid var(--text-4);
+  border-radius: var(--radius-small);
+  color: var(--text-2);
+  font-size: var(--size-label);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
 .button {
   display: inline-flex;
   align-items: center;

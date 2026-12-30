@@ -1,6 +1,6 @@
 # Renew the enterprise license
 
-Signing in through [an identity provider](identity-provider.md) needs a license file with a last day. This page says where to see that day, what stops after it, and how to put a new file in place.
+**Enterprise edition.** Signing in through [an identity provider](identity-provider.md) needs a license file with a last day. This page says where to see that day, what stops after it, and how to put a new file in place.
 
 ## Check the last day
 

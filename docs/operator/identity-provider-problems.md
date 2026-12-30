@@ -1,6 +1,6 @@
 # Fix sign-in through an identity provider
 
-Read this page when people can't sign in to the enterprise edition through your identity provider. It says how to let them in with a password while the provider is down or the license isn't valid, and lists each reason that the log gives for a refused sign-in.
+**Enterprise edition.** Read this page when people can't sign in to MailArkiv through your identity provider. It says how to let them in with a password while the provider is down or the license isn't valid, lists each reason that the log gives for a refused sign-in, and says where to look when it gives none.
 
 ## Let people in when the provider or the license fails
 
@@ -9,7 +9,7 @@ With passwords off, nobody new can sign in while the provider is down or the lic
 1. Find the reason in the last line of:
 
    ```sh
-   docker compose logs mailarkiv | grep "provider sign-in"
+   docker compose logs mailarkiv | grep "provider sign-in" | grep -v started
    ```
 
    `provider_unreachable` or `provider_unusable` means the provider. Such a line appears only once someone has tried to sign in. `license_none`, `license_expired`, or `license_rejected` means the license. If you have a new license file, [put it in place](enterprise-license.md#put-the-new-license-in-place) and stop here.
@@ -29,7 +29,7 @@ If Cloudflare Access also protects MailArkiv's address and is down itself, nobod
 
 ## Why a provider sign-in failed
 
-Each sign-in that MailArkiv refused or that didn't finish logs a line `provider sign-in failed` with a `reason`. The first five reasons show the person the same message, so nobody can find out which addresses have an account.
+Each sign-in that MailArkiv refused or that didn't finish logs a line `provider sign-in failed` with a `reason`. The first five reasons show the person the same message, so nobody can find out which addresses have an account. If there's no such line, see [When the provider stops someone](#when-the-provider-stops-someone).
 
 | `reason`                     | What happened                                                                                     | Next step                                                                                                                                                          |
 | ---------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -46,3 +46,11 @@ Each sign-in that MailArkiv refused or that didn't finish logs a line `provider 
 | `provider_unreachable`       | The provider didn't answer within 5 seconds                                                       | Check that the server can reach it. Meanwhile, [let people in with a password](#let-people-in-when-the-provider-or-the-license-fails)                              |
 | `provider_unusable`          | The provider answers, but its OpenID Connect document is missing, broken, or names another issuer | Compare `MAILARKIV_OIDC_ISSUER` with the `issuer` the provider gives                                                                                               |
 | `internal`                   | MailArkiv itself failed. `error` says how                                                         | Fix the cause, such as a full disk                                                                                                                                 |
+
+## When the provider stops someone
+
+MailArkiv logs `provider sign-in started` each time it sends someone to the provider. If a person couldn't get in, and no `provider sign-in failed` line follows the `started` line from that time, the provider stopped them on a page of its own, or they gave up there. They never came back to MailArkiv, so only the provider's log can say why.
+
+With Cloudflare Access, open **Zero Trust → Insights → Logs** in the Cloudflare dashboard and select **Access authentication logs**. Find the attempt by its time and the person's address. If Access refused it, check who the policy from [step 4](identity-provider.md#connect-cloudflare-access) allows.
+
+A `started` line alone is no sign of a problem, because a sign-in that works logs nothing more. The line doesn't say who it was, so go by the time.

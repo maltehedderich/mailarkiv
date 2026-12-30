@@ -112,6 +112,9 @@
               {#if match.section}
                 <span class="section">{match.section}</span>
               {/if}
+              {#if match.enterprise}
+                <span class="edition">Enterprise edition</span>
+              {/if}
               <!-- Pagefind escapes the text, which is this repository's own. -->
               <span class="excerpt">{@html match.excerptHtml}</span>
             </a>

@@ -95,11 +95,26 @@
                   : undefined}
               >
                 {entry.title}
+                {#if entry.enterprise}
+                  <span
+                    class="edition"
+                    title="Enterprise edition"
+                    aria-hidden="true"
+                  >
+                    E
+                  </span>
+                  <span class="visually-hidden">Enterprise edition</span>
+                {/if}
               </a>
             </li>
           {/each}
         </ul>
       {/each}
+      <!-- Says what the letter means where no pointer can hover over it. -->
+      <p class="legend">
+        <span class="edition" aria-hidden="true">E</span>
+        Enterprise edition only
+      </p>
     </nav>
   </div>
 
@@ -212,6 +227,30 @@
     border-radius: var(--radius-medium);
     color: var(--text-2);
     text-decoration: none;
+  }
+
+  /* The letters line up at the right edge, beside the first line of a title. */
+  #siteMenu li a {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    gap: var(--space-8);
+  }
+
+  #siteMenu .edition {
+    flex: none;
+    min-width: 20px;
+    padding: 0 var(--space-4);
+    text-align: center;
+  }
+
+  .legend {
+    display: flex;
+    gap: var(--space-8);
+    margin-top: var(--space-20);
+    padding-inline: var(--space-8);
+    color: var(--text-3);
+    font-size: var(--size-caption);
   }
 
   #siteMenu a:hover {

@@ -19,6 +19,11 @@
   <header>
     <h1 id={data.id}>{data.title}</h1>
     <p class="origin" data-pagefind-ignore>
+      {#if data.enterprise}
+        <span class="edition" data-pagefind-meta="edition">
+          Enterprise edition
+        </span>
+      {/if}
       {#if data.release}
         Describes MailArkiv {data.release}
       {:else}
@@ -67,6 +72,10 @@
     color: var(--text-3);
     font-size: var(--size-small);
     line-height: var(--leading-small);
+  }
+
+  .edition {
+    margin-inline-end: var(--space-6);
   }
 
   nav {
