@@ -941,6 +941,7 @@ describe("getMessageContent", () => {
     [500, "stored_original_damaged"],
     [503, "busy"],
     [500, "could_not_read"],
+    [503, "access_not_recorded"],
   ] as const)("reads a marked %i %s as that failure", async (status, error) => {
     const { fetch } = answer(status, { error });
     expect(await getMessageContent("17", fetch)).toEqual({

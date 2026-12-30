@@ -137,6 +137,10 @@ export const CONTENT_FAILED: Record<
     what: "Reading this message failed or took longer than 60 seconds.",
     next: TRY_AGAIN,
   },
+  access_not_recorded: {
+    what: "This message can't be shown, because MailArkiv couldn't record that you opened it.",
+    next: TRY_AGAIN,
+  },
   unavailable: {
     what: "This page couldn't be loaded.",
     next: TRY_AGAIN,

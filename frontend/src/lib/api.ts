@@ -48,6 +48,13 @@ export {
 } from "./api/messages.js";
 
 export {
+  listAccessRecords,
+  type AccessLogResult,
+  type AccessOutcome,
+  type AccessRecord,
+} from "./api/access-log.js";
+
+export {
   deleteMessage,
   problemOperation,
   type ProblemAction,

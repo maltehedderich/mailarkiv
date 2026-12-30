@@ -105,7 +105,14 @@ We rejected:
 
 The tables above were created in SQLite 3.53.1. With recording off, the insert that depends on `access_log_state` added nothing. The checks refused a person without an account and a host with one. The filters by person and by message used their indexes.
 
-The cost isn't measured yet. A recorded request adds two durable commits, one before the handler and one after. The change that records the first routes measures how much longer opening a message takes, and adds the numbers here.
+A recorded request adds two durable commits, one before the handler and one after. Two servers held the same 150 messages, one with recording on. Each message was opened once on each server, in random order, on a Mac with an SSD. These are the medians for the content and the HTML body together:
+
+| Commit | Recording off | Recording on |
+| ------ | ------------- | ------------ |
+| The system has the data (`fsync` on macOS) | 1.7 ms | 2.3 ms |
+| The drive has the data (`PRAGMA fullfsync`) | 1.7 ms | 7.8 ms |
+
+A download took 0.4 ms longer, or 5.8 ms longer when the drive had to have the data. Linux always waits for the drive, so the second row is the closer one for a server. A slow disk costs more.
 
 ## Consequences
 

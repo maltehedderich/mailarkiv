@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/frontend"
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/buildinfo"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
@@ -309,6 +310,16 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 			return startupFailed(logger, causeSetupCode, fmt.Errorf("%s: %w", setupCodeEnv, err))
 		}
 	}
+	// Said at every start, also by a program that keeps no records, because the
+	// catalog may have come from one that does.
+	records := accesslog.New(db, time.Now)
+	if err := records.SetRecording(context.Background(), added.AccessLog != nil); err != nil {
+		return startupFailed(logger, causeCatalog, err)
+	}
+	var accessLog *web.AccessLog
+	if added.AccessLog != nil {
+		accessLog = &web.AccessLog{Records: records, Open: added.AccessLog.Open}
+	}
 	if added.Background != nil {
 		tasks = append(tasks, added.Background)
 	}
@@ -339,6 +350,7 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Export:     exports,
 		Provider:   added.Provider,
 		License:    added.License,
+		AccessLog:  accessLog,
 	}), collector, tasks, exports.Stop)
 }
 

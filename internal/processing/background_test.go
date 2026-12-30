@@ -409,6 +409,7 @@ func TestMIMEUpgrade(t *testing.T) {
 	if _, err := f.db.Writer.Exec(`
  DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update; DROP TABLE imap_journal_source;
  DROP TABLE smtp_source_network; DROP TABLE smtp_journal_source; DROP TABLE smtp_source_delivery; DROP TABLE smtp_source;
+ DROP TABLE access_record_message; DROP TABLE access_record; DROP TABLE access_log_state;
  DROP TABLE account_link; ALTER TABLE account DROP COLUMN disabled;
  ALTER TABLE message_summary DROP COLUMN unwrapped;
  PRAGMA user_version=4;

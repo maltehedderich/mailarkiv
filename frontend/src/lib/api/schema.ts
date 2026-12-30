@@ -56,6 +56,11 @@ export function refused<T extends { error: string }>(body: T): Refused<T> {
   return { kind: error, ...camel(rest) } as Refused<T>;
 }
 
+/** The query for a list's page, passed as typed, or none when null. */
+export function pageQuery(page: string | null): string {
+  return page === null ? "" : `?${new URLSearchParams({ page })}`;
+}
+
 /** The schema's output, or null when the value doesn't match it. */
 export function parseOrNull<T>(
   schema: v.GenericSchema<unknown, T>,

@@ -38,9 +38,10 @@ export interface ServerOptions {
   smtp?: boolean;
   /**
    * Connects a stand-in identity provider, with or without password sign-in
-   * beside it. It runs another program, so it can't be combined with `search`.
+   * beside it, and turns on the access log if asked. It runs another program,
+   * so it can't be combined with `search`.
    */
-  provider?: { passwords: boolean };
+  provider?: { passwords: boolean; accessLog?: boolean };
   /** The code that creating the first account in the browser asks for. */
   setupCode?: string;
 }
@@ -116,6 +117,9 @@ export async function startServer(
     program.provider = true;
     program.env.PROVIDERTEST_PUBLIC_URL = origin;
     program.env.PROVIDERTEST_PASSWORDS = String(options.provider.passwords);
+    program.env.PROVIDERTEST_ACCESS_LOG = String(
+      options.provider.accessLog ?? false,
+    );
   }
   if (options.setupCode !== undefined) {
     program.env.MAILARKIV_SETUP_CODE = options.setupCode;

@@ -1007,6 +1007,7 @@ func assertJournalUpgrade(t *testing.T, dataDir string, created map[string][]str
 	}
 	withIntake(want)
 	withProviderSignIn(want)
+	withAccessLog(want)
 	assertUpgraded(t, dataDir, want)
 }
 
@@ -1028,6 +1029,14 @@ func withProviderSignIn(want map[string][]string) {
 	for i := range want["account"] {
 		want["account"][i] += "|0"
 	}
+}
+
+// withAccessLog adds to want what migration 0010 does to every catalog:
+// recording is off, and nothing is recorded.
+func withAccessLog(want map[string][]string) {
+	want["access_log_state"] = []string{"1|0"}
+	want["access_record"] = []string{}
+	want["access_record_message"] = []string{}
 }
 
 // assertUpgraded opens an earlier catalog and checks the rows of every table.
@@ -1102,6 +1111,7 @@ func TestMigrateVersion7Catalog(t *testing.T) {
 	delete(want, "journal_source")
 	withIntake(want)
 	withProviderSignIn(want)
+	withAccessLog(want)
 
 	assertUpgraded(t, dataDir, want)
 }

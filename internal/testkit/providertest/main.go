@@ -1,5 +1,6 @@
 // Command providertest is the MailArkiv server with a stand-in identity
-// provider and a made-up license added through the hook, for the browser tests.
+// provider, a made-up license, and the access log added through the hook, for
+// the browser tests.
 // It signs in whoever the provider's page names, and checks nothing, so it must
 // never run anywhere else.
 //
@@ -8,9 +9,10 @@
 // provider. Its address is logged as "provider listening" before the server
 // listens.
 //
-// It takes the public program's arguments, and two settings of its own from the
-// environment: PROVIDERTEST_PUBLIC_URL, such as http://localhost:8080, and
-// PROVIDERTEST_PASSWORDS, which keeps password sign-in on when it is "true".
+// It takes the public program's arguments, and three settings of its own from
+// the environment: PROVIDERTEST_PUBLIC_URL, such as http://localhost:8080,
+// PROVIDERTEST_PASSWORDS, which keeps password sign-in on when it is "true", and
+// PROVIDERTEST_ACCESS_LOG, which turns the access log on when it is "true".
 package main
 
 import (
@@ -63,6 +65,8 @@ type provider struct {
 	mu      sync.Mutex
 	offer   offer
 	license web.LicenseStatus
+	// logClosed keeps the access log from being read.
+	logClosed bool
 }
 
 func extend(logger *slog.Logger, accounts *identity.Identity) (cli.Additions, error) {
@@ -86,12 +90,18 @@ func extend(logger *slog.Logger, accounts *identity.Identity) (cli.Additions, er
 	mux.HandleFunc("GET /authorize", p.authorize)
 	mux.HandleFunc("PUT /control", p.replaceOffer)
 	mux.HandleFunc("PUT /license", p.replaceLicense)
+	mux.HandleFunc("PUT /access-log", p.openOrCloseLog)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	// It ends with the process.
 	go func() { _ = server.Serve(listener) }()
 	logger.Info("provider listening", "addr", listener.Addr().String())
 
+	var accessLog *cli.AccessLog
+	if os.Getenv("PROVIDERTEST_ACCESS_LOG") == "true" {
+		accessLog = &cli.AccessLog{Open: p.logOpen}
+	}
 	return cli.Additions{
+		AccessLog: accessLog,
 		Provider: &web.ProviderSignIn{
 			Passwords: os.Getenv("PROVIDERTEST_PASSWORDS") == "true",
 			Offer:     p.currentOffer,
@@ -122,6 +132,26 @@ func (p *provider) replaceLicense(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.license = next
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *provider) logOpen() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.logClosed
+}
+
+// openOrCloseLog lets the access log be read when the body is true, and closes
+// it when it is false.
+func (p *provider) openOrCloseLog(w http.ResponseWriter, r *http.Request) {
+	var open bool
+	if err := json.NewDecoder(r.Body).Decode(&open); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.logClosed = !open
 	w.WriteHeader(http.StatusNoContent)
 }
 
