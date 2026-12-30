@@ -56,8 +56,8 @@
     start: SmtpSourceInput;
     /** The source exists, so closing discards changes and not a source. */
     editing?: boolean;
-    /** Stands above the fields. */
-    intro?: Snippet;
+    /** Stands above the fields. Gets a function that fills them in. */
+    intro?: Snippet<[(values: SmtpSourceInput) => void]>;
     /** Gets what the fields held when the drawer opened, too. */
     save: (input: SmtpSourceInput, opened: SmtpSourceInput) => Promise<Saved>;
     /** Leaves the drawer, which counts as saving until then. */
@@ -127,6 +127,14 @@
     onClose: () => onclose(),
     onScrimClose: guard.close,
   });
+
+  /** Fills in the fields. A name that was typed stays. */
+  function fill(values: SmtpSourceInput) {
+    if (trimSourceField(name) === "") name = values.name;
+    networks = values.networks.join("\n");
+    journalReports = values.journalReports;
+    refused = [];
+  }
 
   function problem(field: SmtpSourceField): string | null {
     return refused.includes(field) ? SMTP_FIELD_PROBLEMS[field] : null;
@@ -213,7 +221,7 @@
         novalidate
         onsubmit={submit}
       >
-        {@render intro?.()}
+        {@render intro?.(fill)}
         <FormField
           label="Name"
           bind:value={name}

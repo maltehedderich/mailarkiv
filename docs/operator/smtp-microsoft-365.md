@@ -2,6 +2,8 @@
 
 This page has Exchange Online send MailArkiv a [journal report](journal-reports.md) about every message, straight over SMTP. Read it to archive new mail from Microsoft 365, or when its reports don't arrive. You create two DNS records and a source, and run a few commands in Exchange Online PowerShell.
 
+Releases after 2026.12.9 show these steps in MailArkiv too. To follow them there, [turn intake on](smtp.md#turn-intake-on), open **Sources → Add a mail server**, choose **Fill in for Microsoft 365**, and save. The source's page then has all the other steps. Enter your domain in the first one, and the commands contain it and the source's address.
+
 Exchange Online delivered reports this way from a real tenant on 2026-12-29, most of them within seconds. The reports cover mail from the day you create the rule. For older mail, and for a server that Exchange Online can't reach, see [Microsoft 365](bring-mail-in.md#microsoft-365).
 
 ## What you need
@@ -53,7 +55,7 @@ On 2026-12-29 these were:
 2a01:111:f403::/48
 ```
 
-[Add a mail server](smtp.md#add-the-mail-server) with these networks, and check **Sends journal reports**. Then limit port 25 in your firewall to the same networks. Microsoft [announces changes 30 days ahead](https://learn.microsoft.com/en-us/microsoft-365/networking/urls-and-ip-address-ranges), and MailArkiv doesn't follow them by itself.
+[Add a mail server](smtp.md#add-the-mail-server) with these networks, and check **Sends journal reports**. In releases after 2026.12.9, **Fill in for Microsoft 365** does both, with the networks that Microsoft listed on 2026-12-30. Then limit port 25 in your firewall to the same networks. Microsoft [announces changes 30 days ahead](https://learn.microsoft.com/en-us/microsoft-365/networking/urls-and-ip-address-ranges), and MailArkiv doesn't follow them by itself.
 
 **Keep the source's address secret.** Every Microsoft 365 customer sends from these networks, so anyone among them who learns the address could put a made-up report in your archive. If it leaks, [replace it](smtp.md#changing-the-address).
 
@@ -91,7 +93,9 @@ You need no connector. Exchange Online finds MailArkiv by the `MX` record, and e
 
 Send a message from one mailbox in the tenant to another, with a third one in Bcc. Within a minute or so, **Messages** shows it, and its page lists the Bcc recipient.
 
-If it doesn't arrive, look at **SMTP intake** and **Problems** on [the status screen](status.md), and at what Exchange Online says about the report:
+The source's page says **Nothing delivered yet** until the first report arrives. In releases after 2026.12.9, it also lists [refused deliveries](smtp.md#wait-for-the-first-delivery) while it waits, and shows the first report without a reload.
+
+If the report doesn't arrive, look at **SMTP intake** and **Problems** on [the status screen](status.md), and at what Exchange Online says about it:
 
 ```powershell
 Get-MessageTraceV2 -RecipientAddress "ADDRESS@archive.example.test" | Get-MessageTraceDetailV2 | Format-List Date, Event, Detail
@@ -100,7 +104,7 @@ Get-MessageTraceV2 -RecipientAddress "ADDRESS@archive.example.test" | Get-Messag
 - **Connections turned away,** and **Latest from** is one of Microsoft's addresses: the source doesn't allow that network. Compare its networks with Microsoft's list.
 - **`Encryption is required` in the trace,** and `tls_failed` in [MailArkiv's log](logs.md): the TLS handshake failed. The `error` in that log line says why.
 - **Unknown address** under **Problems:** the address in the rule isn't the source's. Copy it again from the source's page, and set it with `Set-JournalRule "MailArkiv" -JournalEmailAddress "ADDRESS@archive.example.test"`.
-- **The trace has the report, and the status screen shows nothing:** Exchange Online doesn't reach MailArkiv. Check the DNS records and port 25 again.
+- **The trace has the report, and the status screen shows nothing:** Exchange Online doesn't reach MailArkiv. Check the DNS records. Then open port 25 to everyone again while you repeat the test with `nc`, because the limit in your firewall blocks that test, and also any network that Microsoft has added since.
 - **The trace is empty:** Exchange Online has sent no report. `Get-JournalRule` must show the rule as enabled, with the right address.
 - **The message itself came back with `550 5.7.708`:** Microsoft [doesn't accept mail from the tenant yet](https://learn.microsoft.com/en-us/troubleshoot/exchange/email-delivery/ndr/fix-error-codes-550-5-7-703-550-5-7-705-550-5-7-708-550-5-7-750), which happens to new trial tenants. Ask Microsoft Support for an exception.
 

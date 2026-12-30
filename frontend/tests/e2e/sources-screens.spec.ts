@@ -3,7 +3,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { EMAIL, PASSWORD, signIn, tabTo } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
-import { answerWithQuietSources, deliver } from "./support/smtp";
+import {
+  answerWithQuietSources,
+  deliver,
+  expectEncryptionRequired,
+  expectRefused,
+} from "./support/smtp";
 import {
   connect,
   expectState,
@@ -57,6 +62,8 @@ async function toggleJournalMailbox(page: Page, checked: boolean) {
  * before and after a delivery, its edit form, the confirmations to replace its
  * address and to remove it, and the list with both kinds, while the mail server
  * is quiet and while SMTP intake is off. Its own page is checked in both, too.
+ * Last, a source for Microsoft 365 with its steps, while it waits for its first
+ * report and deliveries were refused.
  */
 async function visitSourceScreens(
   page: Page,
@@ -191,6 +198,22 @@ async function visitSourceScreens(
   await expect(page.getByText("Quiet", { exact: true })).toBeVisible();
   await check("a quiet mail server");
   await page.unrouteAll();
+  await page.goto(`${server.origin}/sources`);
+
+  await page.getByRole("link", { name: "Add a mail server" }).click();
+  await adding.getByRole("button", { name: /Microsoft 365/ }).click();
+  await adding
+    .getByLabel("Networks", { exact: true })
+    .fill("40.92.0.0/15\n127.0.0.1");
+  await check("the form for a mail server filled in for Microsoft 365");
+  await adding.getByRole("button", { name: "Save" }).click();
+  await expectRefused(server, "a".repeat(26));
+  await expectEncryptionRequired(server);
+  const refused = page.getByRole("list", { name: "Refused deliveries" });
+  await expect(refused.getByRole("listitem")).toHaveCount(2, {
+    timeout: 10_000,
+  });
+  await check("the steps for Microsoft 365 while deliveries are refused");
   await page.goto(`${server.origin}/sources`);
 
   await server.restart({ smtp: false });

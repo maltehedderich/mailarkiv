@@ -23,7 +23,39 @@ const MESSAGE =
   "From: Anna <anna@example.test>\r\nTo: ben@example.test\r\n" +
   "Subject: Lieferschein\r\n\r\nHallo Ben,\r\n.\r\nbis morgen.\r\n";
 
-/** How long the list waits between reloads while a mailbox syncs. */
+/** A journal report, as Exchange Online wraps a message in one. */
+const REPORT = [
+  "From: journal@example.test",
+  "To: archive@archive.example.test",
+  "Subject: Lieferschein",
+  "X-MS-Journal-Report:",
+  "MIME-Version: 1.0",
+  'Content-Type: multipart/mixed; boundary="report"',
+  "",
+  "--report",
+  "Content-Type: text/plain; charset=us-ascii",
+  "",
+  "Sender: anna@example.test",
+  "Subject: Lieferschein",
+  "Message-Id: <1@example.test>",
+  "To: ben@example.test",
+  "Bcc: carla@example.test",
+  "",
+  "--report",
+  "Content-Type: message/rfc822",
+  "",
+  `${MESSAGE}--report--`,
+  "",
+].join("\r\n");
+
+/** What a source without a delivery says. */
+const WAITING =
+  /^Nothing delivered yet, waiting since \d+ \w+ \d{4}, [\d:]+ \S+$/;
+
+/**
+ * How long a page waits between reloads while a mailbox syncs, or a mail
+ * server hasn't delivered yet.
+ */
 const REFRESH_MS = 3_000;
 
 /** As the server lists a mailbox during its first sync. */
@@ -133,10 +165,12 @@ test("an administrator adds a mail server and sees what it delivers", async ({
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Office Postfix",
     );
-    await expect(fact(page, "Last delivery")).toHaveText(
-      "Nothing delivered yet",
-    );
+    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
     await expect(fact(page, "Archived")).toHaveText("0 messages");
+    // Only a server that sends journal reports can be Microsoft 365.
+    await expect(
+      page.getByRole("region", { name: "Microsoft 365" }),
+    ).toHaveCount(0);
     await expect(fact(page, "Networks").getByRole("listitem")).toHaveText([
       "127.0.0.1/32",
       "2001:db8::/64",
@@ -207,6 +241,152 @@ test("an administrator adds a mail server and sees what it delivers", async ({
       "This mail server can't deliver to MailArkiv.",
     );
   });
+});
+
+test("an administrator follows the steps for Microsoft 365 until the first report", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // A reload would show anything, so what appears by itself needs time for one.
+  const appears = { timeout: REFRESH_MS + 7_000 };
+  const steps = page.getByRole("region", { name: "Microsoft 365" });
+  const deliveries = page.getByRole("region", { name: "Deliveries" });
+  const question = steps.getByRole("button", {
+    name: "How do I connect Microsoft 365?",
+  });
+  const domain = steps.getByLabel("Domain", { exact: true });
+
+  await test.step("the form takes Microsoft's networks with one button", async () => {
+    await page.goto(`${server.origin}/sources`);
+    await addLink(page).click();
+    await addDrawer(page)
+      .getByRole("button", { name: "Fill in for Microsoft 365" })
+      .click();
+    await expect(field(page, "Name")).toHaveValue("Microsoft 365");
+    await expect(
+      addDrawer(page).getByRole("checkbox", { name: "Sends journal reports" }),
+    ).toBeChecked();
+    const networks = field(page, "Networks");
+    await expect(networks).toHaveValue(/^40\.92\.0\.0\/15\n/);
+    // The test delivers from this host.
+    await networks.fill(`${await networks.inputValue()}\n127.0.0.1`);
+    await addDrawer(page).getByRole("button", { name: "Save" }).click();
+    await expect(page).toHaveURL(/\/sources\/smtp\/\d+$/);
+  });
+
+  const address = await page
+    .getByRole("region", { name: "Address" })
+    .getByRole("code")
+    .innerText();
+
+  await test.step("its page opens with the steps, and says that it waits", async () => {
+    await expect(question).toHaveAttribute("aria-expanded", "true");
+    await expect(steps.getByRole("heading", { level: 3 })).toHaveText([
+      "1. Point the domain to MailArkiv",
+      "2. Set the mailbox for undeliverable reports",
+      "3. Create the journal rule",
+      "4. Send a message, and wait for its report",
+    ]);
+    await expect(steps).toContainText(
+      "Without the mailbox, that report is lost",
+    );
+    await expect(steps).toContainText(
+      "Neither this mailbox nor the address in the rule can be in Exchange Online.",
+    );
+    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
+    await expect(fact(page, "Archived")).toHaveText("0 messages");
+  });
+
+  await test.step("the values to copy hold the domain and the address", async () => {
+    await expect(steps).toContainText(`"${address}@DOMAIN"`);
+    await domain.fill("archive.example.test");
+    await steps
+      .getByRole("button", { name: "Copy the journal address" })
+      .click();
+    await expect(steps.getByText("Journal address copied.")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      `${address}@archive.example.test`,
+    );
+    await steps
+      .getByRole("button", { name: "Copy the command that creates the rule" })
+      .click();
+    await expect(
+      steps.getByText("Command that creates the rule copied."),
+    ).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      `New-JournalRule -Name "MailArkiv" -JournalEmailAddress "${address}@archive.example.test" -Scope Global -Enabled $true`,
+    );
+  });
+
+  await test.step("a refused delivery shows its reason by itself", async () => {
+    await expectRefused(server, "a".repeat(26));
+    const refused = deliveries.getByRole("list", {
+      name: "Refused deliveries",
+    });
+    await expect(refused.getByRole("listitem")).toHaveCount(1, appears);
+    await expect(refused).toContainText("Unknown address");
+    await expect(refused.locator("time")).toBeVisible();
+    await expect(deliveries.getByRole("status")).toHaveText(
+      "Delivery refused: Unknown address.",
+    );
+    // Who sent the message, and to which address, stays out.
+    await expect(deliveries).not.toContainText("anna@example.test");
+    await expect(deliveries).not.toContainText("a".repeat(26));
+    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
+  });
+
+  await test.step("the first report shows its time by itself", async () => {
+    await deliver(server, { address, sender: "", message: REPORT });
+    await expect(fact(page, "Archived")).toHaveText("1 message", appears);
+    await expect(fact(page, "Last delivery")).not.toContainText("waiting");
+    await expect(fact(page, "Last delivery").locator("time")).toBeVisible();
+    await expect(deliveries.getByRole("status")).toHaveText(
+      "The first delivery has arrived.",
+    );
+    await expect(deliveries.getByRole("list")).toHaveCount(0);
+    // The page never reloaded as a whole, and the steps stayed open.
+    await expect(domain).toHaveValue("archive.example.test");
+  });
+
+  await test.step("the steps stay on the source's page", async () => {
+    await page.goto(`${server.origin}/sources`);
+    await page
+      .getByRole("list", { name: "Sources" })
+      .getByRole("link")
+      .filter({ hasText: "Microsoft 365" })
+      .click();
+    await expect(question).toHaveAttribute("aria-expanded", "false");
+    await expect(domain).toBeHidden();
+    await question.click();
+    await expect(domain).toBeVisible();
+  });
+
+  await test.step("the archive shows the message inside the report", async () => {
+    await openMessages(page);
+    await expect(
+      page.getByRole("list", { name: "Messages" }).getByRole("listitem"),
+    ).toContainText("Lieferschein");
+  });
+});
+
+test("the list shows a mail server's first delivery by itself", async ({
+  page,
+}) => {
+  const { address } = await addMailServer(page, server, "Office Postfix");
+  await page.goto(`${server.origin}/sources`);
+  await expect(fact(page, "Last delivery")).toContainText(
+    "Nothing delivered yet, waiting since",
+  );
+  await deliver(server, {
+    address,
+    sender: "anna@example.test",
+    message: MESSAGE,
+  });
+  await expect(fact(page, "Archived")).toHaveText("1 message", {
+    timeout: REFRESH_MS + 7_000,
+  });
+  await expect(fact(page, "Last delivery")).not.toContainText("waiting");
 });
 
 test("the form names what it can't take, and asks before it drops edits", async ({

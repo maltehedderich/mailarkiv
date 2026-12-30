@@ -22,7 +22,21 @@ import {
 /** `off` when the server started without an SMTP listen address. */
 export const intakeState = v.picklist(["listening", "off"]);
 
-/** What the list entry and the page share: all but `address`. */
+/** Why a mail server couldn't deliver, with the server's names. */
+export const REFUSAL_REASONS = [
+  "unknown_address",
+  "network_not_allowed",
+  "no_encryption",
+  "tls_failed",
+  "interrupted",
+  "storage_full",
+  "storage_write_failed",
+  "catalog_write_failed",
+] as const;
+
+export type RefusalReason = (typeof REFUSAL_REASONS)[number];
+
+/** What the list entry and the page share. */
 export const smtpSourceEntries = {
   type: v.literal("smtp"),
   id: count,
@@ -47,6 +61,16 @@ const SmtpSourceDetailSchema = v.pipe(
     ...smtpSourceEntries,
     /** The part before the @. It works like a password. */
     address: v.pipe(v.string(), v.regex(/^[a-z2-7]{26}$/)),
+    /**
+     * Why deliveries were refused since the source was added, one entry for
+     * each reason. Empty once the source has delivered.
+     */
+    refused: v.array(
+      v.pipe(
+        v.object({ reason: v.picklist(REFUSAL_REASONS), last_at: time }),
+        v.transform(camel),
+      ),
+    ),
   }),
   v.transform(camel),
 );

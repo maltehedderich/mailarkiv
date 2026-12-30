@@ -23,6 +23,7 @@ const POSTFIX = {
   last_delivery_at: "2026-12-23T15:04:05.000Z",
   quiet: false,
   address: ADDRESS,
+  refused: [],
 };
 
 const POSTFIX_PARSED = {
@@ -36,6 +37,7 @@ const POSTFIX_PARSED = {
   lastDeliveryAt: "2026-12-23T15:04:05.000Z",
   quiet: false,
   address: ADDRESS,
+  refused: [],
 };
 
 const NEW = {
@@ -133,6 +135,26 @@ describe("readSmtpSource", () => {
     expect(calls[0].init?.method).toBe("GET");
   });
 
+  test("reads what was refused while the source waits", async () => {
+    const { fetch } = answer(200, {
+      ...POSTFIX,
+      last_delivery_at: null,
+      refused: [
+        { reason: "unknown_address", last_at: "2026-12-23T09:01:00.000Z" },
+      ],
+    });
+    expect(await readSmtpSource("3", fetch)).toEqual({
+      kind: "ok",
+      value: {
+        ...POSTFIX_PARSED,
+        lastDeliveryAt: null,
+        refused: [
+          { reason: "unknown_address", lastAt: "2026-12-23T09:01:00.000Z" },
+        ],
+      },
+    });
+  });
+
   test("sends an ID as typed, without leaving its path", async () => {
     const { fetch, calls } = answer(404, { error: "not_found" });
     expect(await readSmtpSource("../3?x", fetch)).toEqual({
@@ -144,6 +166,14 @@ describe("readSmtpSource", () => {
   test.each([
     ["a mailbox", 200, { ...POSTFIX, type: "imap" }],
     ["an address of another length", 200, { ...POSTFIX, address: "k7q2" }],
+    [
+      "a refusal for an unknown reason",
+      200,
+      {
+        ...POSTFIX,
+        refused: [{ reason: "greylisted", last_at: POSTFIX.created_at }],
+      },
+    ],
     [
       "an address with a domain",
       200,

@@ -439,3 +439,43 @@ func TestReportNoExpiryOfTheTemporaryCertificate(t *testing.T) {
 		t.Errorf("the report has the expiry %+v, want none", report.CertificateExpiry)
 	}
 }
+
+// A source that waits for its first delivery gets its own refusals and those
+// that name no source, since it was added. Its first delivery ends that.
+func TestRefusalsWhileWaiting(t *testing.T) {
+	f := newFixture(t)
+	postfix := f.add(t, "Postfix", "192.0.2.1")
+	f.intake.Refused(smtpserver.NoEncryption, nil)
+	f.intake.Accepts(strings.Repeat("a", 26), allowedAddress)
+	f.clock.Advance(time.Minute)
+	exchange := f.add(t, "Exchange", "198.51.100.7")
+	assertWaiting := func(when string, source SourceDetails, want ...string) {
+		t.Helper()
+		read, err := f.intake.Source(context.Background(), source.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, refusal := range read.Refused {
+			got = append(got, fmt.Sprintf("%s, %s", refusal.Reason, refusal.LastAt.Sub(testNow)))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s, %s has the refusals %q, want %q", when, source.Name, got, want)
+		}
+	}
+	assertWaiting("before the second source was added", postfix, "no_encryption, 0s", "unknown_address, 0s")
+	assertWaiting("just added", exchange)
+
+	f.clock.Advance(time.Minute)
+	f.intake.Accepts(strings.Repeat("b", 26), allowedAddress)
+	f.intake.Accepts(exchange.Address, allowedAddress)
+	f.intake.recordForEach([]int64{postfix.ID}, interrupted, nil)
+	assertWaiting("after more refusals", postfix, "no_encryption, 0s", "unknown_address, 2m0s", "interrupted, 2m0s")
+	assertWaiting("after more refusals", exchange, "unknown_address, 2m0s", "network_not_allowed, 2m0s")
+
+	if outcome := f.store("first", postfix); outcome != smtpserver.Stored {
+		t.Fatalf("the delivery ended as %v, want stored", outcome)
+	}
+	assertWaiting("after its first delivery", postfix)
+	assertWaiting("after the other source's first delivery", exchange, "unknown_address, 2m0s", "network_not_allowed, 2m0s")
+}

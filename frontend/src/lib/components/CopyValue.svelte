@@ -4,22 +4,32 @@
 
   import { CopyState } from "#lib/ui/copy.svelte.js";
 
-  // The part of a mail server's delivery address that MailArkiv made up, with
-  // a copy button. Only that part, because any domain may follow it.
+  // A value to enter somewhere else, such as an address or a command, with a
+  // copy button.
 
-  let { address }: { address: string } = $props();
+  let {
+    value,
+    name,
+    block = false,
+  }: {
+    value: string;
+    /** What the value is, such as "address". Names the button and the result. */
+    name: string;
+    /** Set the value apart in a box as wide as the text, for a command. */
+    block?: boolean;
+  } = $props();
 
   let code: HTMLElement | undefined = $state();
   const copying = new CopyState(() => code);
 </script>
 
-<div class="address">
-  <code bind:this={code}>{address}</code>
+<div class={["copy", { block }]}>
+  <code bind:this={code}>{value}</code>
   <button
     class="button ghost icon-only"
     type="button"
-    aria-label="Copy the address"
-    onclick={() => copying.copy(address)}
+    aria-label="Copy the {name}"
+    onclick={() => copying.copy(value)}
   >
     {#if copying.result === "copied"}
       <CheckIcon />
@@ -29,23 +39,23 @@
   </button>
   <p class={["result", { problem: copying.result === "failed" }]} role="status">
     {#if copying.result === "copied"}
-      Address copied.
+      {name[0].toUpperCase()}{name.slice(1)} copied.
     {:else if copying.result === "failed"}
-      The address wasn't copied. {copying.byHand}
+      Couldn't copy the {name}. {copying.byHand}
     {/if}
   </p>
 </div>
 
 <style>
   /* The result sits beside the button, so it moves nothing. */
-  .address {
+  .copy {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     column-gap: var(--space-12);
   }
 
-  /* A click selects the whole address, as it's only useful whole. */
+  /* A click selects the whole value, as it's only useful whole. */
   code {
     min-width: 0;
     font-family: var(--font-mono);
@@ -66,8 +76,28 @@
     color: var(--state-bad-text);
   }
 
+  .block {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: var(--space-4);
+  }
+
+  /* As tall as the button for one line. */
+  .block code {
+    padding: var(--space-4) var(--space-10);
+    border-radius: var(--radius-medium);
+    background: var(--fill-1);
+    white-space: pre-wrap;
+  }
+
   /* There's no room beside the button, so the result has a line that is always
-     there. One that came and went would move Replace address under a finger. */
+     there. One that came and went would move what's below under a finger. */
+  .block .result {
+    grid-column: 1 / -1;
+    min-height: var(--leading-label);
+  }
+
   @media (max-width: 720px) {
     .result {
       flex-basis: 100%;

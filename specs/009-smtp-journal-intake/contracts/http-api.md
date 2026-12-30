@@ -43,7 +43,10 @@ Every route needs a session, and the general rules for answers, times, and error
 | `POST /api/sources/smtp/{id}/replace-address` | 200, the source with its new address. No body |
 | `DELETE /api/sources/smtp/{id}` | 204 |
 
-Each answer with a source has the fields of its list entry and `"address": "k7q2…"`, the 26 characters before the `@`. The list leaves the address out.
+Each answer with a source has the fields of its list entry and two more, which the list leaves out:
+
+- `"address": "k7q2…"`, the 26 characters before the `@`.
+- `"refused": [{ "reason": "unknown_address", "last_at": "2026-12-23T15:04:05.000Z" }]`, one entry for each reason why deliveries were refused since the source was added and the server started. It holds the refusals that name this source and those that name none. It is empty once the source has delivered.
 
 A removed or unknown ID gets 404 `not_found`. Changing, replacing, and removing also work while intake is off.
 
