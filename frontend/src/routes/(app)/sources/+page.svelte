@@ -94,7 +94,8 @@
   /** How many networks a row names before it counts the rest. */
   const NETWORKS_SHOWN = 3;
 
-  // While a source syncs, reload so its archived count climbs. Each load
+  // While a source syncs, reload so its archived count climbs, and while a
+  // mail server hasn't delivered yet, so its first delivery shows. Each load
   // gives a new result, so the next timer starts only once the last load
   // has finished. Not while something is being added: a failed load would take
   // the form. A failed reload shows the failed-load block, not the old
@@ -103,10 +104,13 @@
     const result = data.sources;
     if (asked !== null) return;
     if (result.kind !== "ok") return;
-    const syncing = result.value.sources.some(
-      (source) => source.type === "imap" && source.state === "syncing",
+    const { sources, intake } = result.value;
+    const changing = sources.some((source) =>
+      source.type === "imap"
+        ? source.state === "syncing"
+        : source.lastDeliveryAt === null && intake === "listening",
     );
-    if (!syncing) return;
+    if (!changing) return;
     const timer = setTimeout(() => void invalidate(SOURCES_DATA), REFRESH_MS);
     return () => clearTimeout(timer);
   });

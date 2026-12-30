@@ -74,9 +74,15 @@ func smtpEntryJSON(id int64, name, networks string, journalReports bool, archive
 		id, quote(name), networks, journalReports, testTime, archived, lastDeliveryAt)
 }
 
-// withAddress is an SMTP source's own answer: its list entry and its address.
+// withAddress is an SMTP source's own answer when nothing was refused: its
+// list entry and its address.
 func withAddress(entry, address string) string {
-	return strings.TrimSuffix(entry, "}") + fmt.Sprintf(`,"address":%q}`, address)
+	return withRefusals(entry, address, "[]")
+}
+
+// withRefusals is an SMTP source's own answer. refused is JSON.
+func withRefusals(entry, address, refused string) string {
+	return strings.TrimSuffix(entry, "}") + fmt.Sprintf(`,"address":%q,"refused":%s}`, address, refused)
 }
 
 // Contract: POST /api/sources/smtp saves a source and answers it with its
@@ -356,6 +362,37 @@ func TestQuietSMTPSource(t *testing.T) {
 	assert(strings.Replace(smtpEntryJSON(source.ID, "Postfix", `["192.0.2.1/32"]`, false, 0, "null"), `"quiet":false`, `"quiet":true`, 1))
 	h.deliver(t, mail("one"), "", source)
 	assert(smtpEntryJSON(source.ID, "Postfix", `["192.0.2.1/32"]`, false, 1, quote(formatTime(testNow.Add(24*time.Hour)))))
+}
+
+// Contract: until a source's first delivery, its own answer has the reasons why
+// deliveries were refused since it was added, and the list has none of them.
+func TestSMTPSourceRefusalsWhileWaiting(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	source := h.addSMTPSource(t, session, `{"name":"Exchange Online","networks":["192.0.2.1"],"journal_reports":true}`)
+	path := "/api/sources/smtp/" + strconv.FormatInt(source.ID, 10)
+	entry := func(archived int, lastDeliveryAt string) string {
+		return smtpEntryJSON(source.ID, "Exchange Online", `["192.0.2.1/32"]`, true, archived, lastDeliveryAt)
+	}
+	h.clock.Advance(time.Minute)
+	h.intake.Accepts(strings.Repeat("a", 26), netip.MustParseAddr("192.0.2.1"))
+	h.clock.Advance(time.Minute)
+	h.intake.Refused(smtpserver.NoEncryption, nil)
+
+	response, body := h.do(t, http.MethodGet, path, session)
+	assertJSONResponse(t, response, body, http.StatusOK, withRefusals(entry(0, "null"), source.Address,
+		fmt.Sprintf(`[{"reason":"unknown_address","last_at":%q},{"reason":"no_encryption","last_at":%q}]`,
+			formatTime(testNow.Add(time.Minute)), formatTime(testNow.Add(2*time.Minute)))))
+	response, body = h.do(t, http.MethodGet, "/api/sources", session)
+	assertJSONResponse(t, response, body, http.StatusOK,
+		`{"collection":"no_key","intake":"listening","sources":[`+entry(0, "null")+`]}`)
+
+	h.deliver(t, mail("one"), "", source)
+	response, body = h.do(t, http.MethodGet, path, session)
+	assertJSONResponse(t, response, body, http.StatusOK,
+		withAddress(entry(1, quote(formatTime(testNow.Add(2*time.Minute)))), source.Address))
 }
 
 // Contract: the list holds both kinds, sorted by name, then type, then ID.

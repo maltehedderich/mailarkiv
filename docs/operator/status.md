@@ -27,7 +27,7 @@ Its **License** section shows only in the enterprise edition. It gives the last 
 
 What goes wrong with SMTP is listed under **Problems**, with what to do about it:
 
-- **Refused deliveries,** one entry for each reason and source, with a count and the last time: Unknown address, Network not allowed, No encryption, Encryption failed, Delivery interrupted, Storage full, Storage write failed, or Catalog write failed. The mail server keeps such a message and [tries again](smtp-outages.md). A restart clears these entries.
+- **Refused deliveries,** one entry for each reason and source, with a count and the last time: Unknown address, Network not allowed, No encryption, Encryption failed, Delivery interrupted, Storage full, Storage write failed, or Catalog write failed. The mail server keeps such a message and [tries again](smtp-outages.md). A restart clears these entries. In releases after 2026.12.9, the page of a source that [waits for its first delivery](smtp.md#wait-for-the-first-delivery) shows them too.
 - **Quiet:** each source without a delivery [for 24 hours](smtp-outages.md), until its next delivery or its removal.
 - **Certificate not loaded:** [your certificate's files](smtp-certificate.md) changed and can't be used. MailArkiv keeps the earlier certificate until they can.
 - **Certificate expires soon** or **Certificate expired:** [your certificate](smtp-certificate.md) wasn't renewed in time, or the new files didn't reach MailArkiv.

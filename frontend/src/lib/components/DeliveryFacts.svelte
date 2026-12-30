@@ -10,7 +10,7 @@
     source,
     format = formatTime,
   }: {
-    source: Pick<SmtpSource, "archived" | "lastDeliveryAt">;
+    source: Pick<SmtpSource, "archived" | "createdAt" | "lastDeliveryAt">;
     /** Formats the time. The list drops today's date. */
     format?: (rfc3339: string) => string;
   } = $props();
@@ -21,7 +21,8 @@
     <dt>Last delivery</dt>
     <dd>
       {#if source.lastDeliveryAt === null}
-        Nothing delivered yet
+        Nothing delivered yet, waiting since
+        <time datetime={source.createdAt}>{format(source.createdAt)}</time>
       {:else}
         <time datetime={source.lastDeliveryAt}>
           {format(source.lastDeliveryAt)}

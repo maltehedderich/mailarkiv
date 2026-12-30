@@ -2,18 +2,20 @@
   import { goto, invalidate } from "$app/navigation";
   import { page } from "$app/state";
 
-  import { removeSmtpSource } from "#lib/api.js";
+  import { removeSmtpSource, type SmtpSourceDetail } from "#lib/api.js";
+  import CopyValue from "#lib/components/CopyValue.svelte";
   import DeliveryFacts from "#lib/components/DeliveryFacts.svelte";
   import EditMailServer from "#lib/components/EditMailServer.svelte";
   import Facts from "#lib/components/Facts.svelte";
   import IntakeOff from "#lib/components/IntakeOff.svelte";
   import RemoveSource from "#lib/components/RemoveSource.svelte";
   import ReplaceAddress from "#lib/components/ReplaceAddress.svelte";
-  import MailServerAddress from "#lib/components/MailServerAddress.svelte";
+  import Microsoft365Steps from "#lib/components/Microsoft365Steps.svelte";
   import SourcePage from "#lib/components/SourcePage.svelte";
   import StateLine from "#lib/components/StateLine.svelte";
-  import { SOURCES_DATA } from "#lib/sources/describe.js";
-  import { QUIET_WORDS } from "#lib/status/smtp.js";
+  import { formatTime } from "#lib/format/time.js";
+  import { REFRESH_MS, SOURCES_DATA } from "#lib/sources/describe.js";
+  import { QUIET_WORDS, REFUSAL_WORDS } from "#lib/status/smtp.js";
   import { isPlainClick } from "#lib/ui/click.js";
 
   import type { PageProps } from "./$types";
@@ -34,6 +36,42 @@
   // again.
   const editing = $derived(page.url.searchParams.has("edit"));
   let editLink: HTMLAnchorElement | undefined = $state();
+
+  /** The domain typed into the steps for Microsoft 365. */
+  let domain = $state("");
+
+  // Until the first delivery, reload so it shows by itself, and so does what
+  // was refused. Each load gives a new result, so the next timer starts only
+  // once the last load has finished. Not while editing: a failed load would
+  // take the form.
+  $effect(() => {
+    const result = data.source;
+    const listening =
+      data.sources.kind === "ok" && data.sources.value.intake === "listening";
+    if (editing || !listening) return;
+    if (result.kind !== "ok" || result.value.lastDeliveryAt !== null) return;
+    const timer = setTimeout(() => void invalidate(SOURCES_DATA), REFRESH_MS);
+    return () => clearTimeout(timer);
+  });
+
+  /** Said by the hidden status when a reload brings something new. */
+  let announcement = $state("");
+  let before: SmtpSourceDetail | null = null;
+  $effect(() => {
+    if (data.source.kind !== "ok") return;
+    const now = data.source.value;
+    if (before !== null) {
+      const known = before.refused.map(({ reason }) => reason);
+      const added = now.refused.filter(({ reason }) => !known.includes(reason));
+      if (before.lastDeliveryAt === null && now.lastDeliveryAt !== null) {
+        announcement = "The first delivery has arrived.";
+      } else if (added.length > 0) {
+        const names = added.map(({ reason }) => REFUSAL_WORDS[reason].name);
+        announcement = `Delivery refused: ${names.join(", ")}.`;
+      }
+    }
+    before = now;
+  });
 
   // A plain click keeps focus on the link, so the drawer gives it back there.
   function openEdit(event: MouseEvent) {
@@ -103,7 +141,7 @@
     <section aria-labelledby="address">
       <h2 id="address">Address</h2>
       <div class="content">
-        <MailServerAddress address={source.address} />
+        <CopyValue name="address" value={source.address} />
         <p class="note">
           Have your mail server send a copy of each message to this address. Add
           an @ and any domain that leads to this server. Keep the address
@@ -135,6 +173,20 @@
       </div>
     </section>
 
+    {#if source.journalReports}
+      <section aria-labelledby="microsoft-365">
+        <h2 id="microsoft-365">Microsoft 365</h2>
+        <div class="content">
+          <Microsoft365Steps
+            address={source.address}
+            networks={source.networks}
+            waiting={source.lastDeliveryAt === null}
+            bind:domain
+          />
+        </div>
+      </section>
+    {/if}
+
     <section aria-labelledby="deliveries">
       <h2 id="deliveries">Deliveries</h2>
       <div class="content">
@@ -145,6 +197,29 @@
           <p class="note">{QUIET_WORDS.nextStep}</p>
         {/if}
         <DeliveryFacts {source} />
+        {#if source.refused.length > 0}
+          <h3 id="refused">Refused deliveries</h3>
+          <p class="note">
+            Since this source was added or MailArkiv last started. If you have
+            several mail servers, another one may have sent them. They stay
+            listed after you fix the cause, until the first delivery.
+          </p>
+          <ul class="refused" aria-labelledby="refused">
+            {#each source.refused as { reason, lastAt } (reason)}
+              {const words = $derived(REFUSAL_WORDS[reason])}
+              <li>
+                <StateLine tone="bad" word={words.name}>
+                  {words.meaning}
+                </StateLine>
+                <p class="note">{words.nextStep}</p>
+                <p class="note">
+                  Latest at <time datetime={lastAt}>{formatTime(lastAt)}</time>
+                </p>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <p class="visually-hidden" role="status">{announcement}</p>
       </div>
     </section>
 
@@ -210,5 +285,26 @@
 
   li {
     overflow-wrap: anywhere;
+  }
+
+  h3 {
+    margin-top: var(--space-8);
+    color: var(--text-1);
+    font-weight: var(--weight-medium);
+  }
+
+  .refused {
+    display: grid;
+    gap: var(--space-12);
+  }
+
+  .refused li {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  time {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 </style>

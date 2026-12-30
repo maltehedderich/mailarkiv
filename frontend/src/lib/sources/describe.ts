@@ -82,3 +82,11 @@ export const KEY_GUIDE_URL = "https://docs.mailarkiv.com/key";
  * is off. The address comes from the file name docs/operator/smtp.md.
  */
 export const INTAKE_GUIDE_URL = "https://docs.mailarkiv.com/smtp";
+
+/**
+ * The documentation's page on Microsoft 365, which the steps on a source's
+ * page link. The address comes from the file name
+ * docs/operator/smtp-microsoft-365.md.
+ */
+export const MICROSOFT_365_GUIDE_URL =
+  "https://docs.mailarkiv.com/smtp-microsoft-365";

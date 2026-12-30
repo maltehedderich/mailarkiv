@@ -5,7 +5,7 @@ import * as v from "valibot";
 import { getJSON, sendJSON, type ApiResult, type Fetch } from "./http.js";
 import { RunningRebuildSchema } from "./search.js";
 import { camel, contentHash, count, parseValue, time } from "./schema.js";
-import { intakeState } from "./smtp-sources.js";
+import { intakeState, REFUSAL_REASONS } from "./smtp-sources.js";
 import { SOURCE_PROBLEM_CATEGORIES } from "./sources.js";
 
 /** Failure categories use the server's names. */
@@ -248,20 +248,6 @@ const IntegritySchema = v.pipe(
 );
 
 export type IntegrityCheck = v.InferOutput<typeof IntegritySchema>;
-
-/** Why a mail server couldn't deliver, with the server's names. */
-export const REFUSAL_REASONS = [
-  "unknown_address",
-  "network_not_allowed",
-  "no_encryption",
-  "tls_failed",
-  "interrupted",
-  "storage_full",
-  "storage_write_failed",
-  "catalog_write_failed",
-] as const;
-
-export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
 /** The deliveries that failed for one reason, by source. */
 const RefusedDeliveriesSchema = v.pipe(

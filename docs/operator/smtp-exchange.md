@@ -16,3 +16,11 @@ New-JournalRule -Name "MailArkiv" -JournalEmailAddress "MailArkiv journal" -Scop
 - **Checking the certificate:** once MailArkiv uses [your own certificate](smtp-certificate.md), run `Set-SendConnector "MailArkiv" -TlsAuthLevel DomainValidation -TlsDomain "smtp.archive.example.test"`, and replace `smtp.archive.example.test` with its host name. Exchange then also checks whether the certificate was revoked, so the Mailbox servers must be able to download the authority's revocation list.
 - **The rule** journals every message. A rule is premium journaling, which needs Enterprise client access licenses. Without them, journal each mailbox database: `Set-MailboxDatabase "Mailbox Database 01" -JournalRecipient "MailArkiv journal"`.
 - **`-JournalingReportNdrTo`** names the alternate journaling mailbox, which you need. See [Avoid losing mail in an outage](smtp-outages.md).
+
+Then send a message, and look for it in **Messages**. If it doesn't arrive, look at **Problems** and **SMTP intake** on [the status screen](status.md), and at what waits on the Exchange side. Run this on each server from `-SourceTransportServers`, because [`Get-Queue`](https://learn.microsoft.com/en-us/powershell/module/exchange/get-queue) lists only the queues of the server it runs on:
+
+```powershell
+Get-Queue | Format-List Identity, NextHopDomain, Status, MessageCount, LastError
+```
+
+`LastError` says why the latest try failed. After you fix the cause, `Retry-Queue -Filter "Status -eq 'Retry'"` [makes Exchange try again at once](https://learn.microsoft.com/en-us/exchange/mail-flow/queues/queue-procedures).

@@ -136,6 +136,28 @@ func (r *refusals) count(why Reason, sourceID *int64, at time.Time) {
 	r.refused[n].lastAt = at
 }
 
+// WaitingRefusal is a reason for refusals since a source was added that still
+// waits for its first delivery.
+type WaitingRefusal struct {
+	Reason Reason
+	LastAt time.Time
+}
+
+// whileWaiting returns the refusals that can concern a source added at
+// addedAt, one for each reason, in the order they first happened. A refusal
+// that names no source can be any mail server's, so every waiting source gets
+// it.
+func (r *refusals) whileWaiting(sourceID int64, addedAt time.Time) []WaitingRefusal {
+	refused, _ := r.snapshot()
+	var waiting []WaitingRefusal
+	for _, entry := range refused {
+		if (entry.sourceID == nil || *entry.sourceID == sourceID) && !entry.lastAt.Before(addedAt) {
+			waiting = append(waiting, WaitingRefusal{Reason: entry.reason, LastAt: entry.lastAt})
+		}
+	}
+	return waiting
+}
+
 func equalID(a, b *int64) bool {
 	if a == nil || b == nil {
 		return a == b

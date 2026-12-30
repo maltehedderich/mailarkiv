@@ -64,6 +64,9 @@ type SourceDetails struct {
 	// Address is the part before the @. Any domain that leads to this server
 	// works after it.
 	Address string
+	// Refused is what may keep the source from its first delivery. It is nil
+	// once there was one.
+	Refused []WaitingRefusal
 }
 
 // Add saves a new source with a new address, and accepts deliveries for it
@@ -143,7 +146,11 @@ func (i *Intake) Source(ctx context.Context, id int64) (SourceDetails, error) {
 	if len(sources) == 0 {
 		return SourceDetails{}, ErrNotFound
 	}
-	return sources[0], nil
+	source := sources[0]
+	if source.LastDeliveryAt == nil {
+		source.Refused = i.refusals.whileWaiting(source.ID, source.CreatedAt)
+	}
+	return source, nil
 }
 
 // load reads the sources that match filter, a condition on smtp_source s.

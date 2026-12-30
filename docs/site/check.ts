@@ -19,7 +19,7 @@ const linkedFromOutside = {
 };
 
 /** Operator pages that released versions link to on the site. */
-const pagesLinkedFromTheApp = ["key", "smtp"];
+const pagesLinkedFromTheApp = ["key", "smtp", "smtp-microsoft-365"];
 
 /** Names that the server logs, and the operator pages that explain each one. */
 const loggedNames = [

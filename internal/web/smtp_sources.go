@@ -144,7 +144,13 @@ type smtpSourceJSON struct {
 
 type smtpSourceDetailJSON struct {
 	smtpSourceJSON
-	Address string `json:"address"`
+	Address string               `json:"address"`
+	Refused []waitingRefusalJSON `json:"refused"`
+}
+
+type waitingRefusalJSON struct {
+	Reason string `json:"reason"`
+	LastAt string `json:"last_at"`
 }
 
 func newSMTPSourceJSON(source intake.Source) smtpSourceJSON {
@@ -166,5 +172,9 @@ func newSMTPSourceJSON(source intake.Source) smtpSourceJSON {
 }
 
 func newSMTPSourceDetailJSON(source intake.SourceDetails) smtpSourceDetailJSON {
-	return smtpSourceDetailJSON{newSMTPSourceJSON(source.Source), source.Address}
+	refused := make([]waitingRefusalJSON, len(source.Refused))
+	for i, refusal := range source.Refused {
+		refused[i] = waitingRefusalJSON{Reason: refusal.Reason.String(), LastAt: formatTime(refusal.LastAt)}
+	}
+	return smtpSourceDetailJSON{newSMTPSourceJSON(source.Source), source.Address, refused}
 }
