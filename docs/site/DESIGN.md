@@ -8,7 +8,9 @@ This guide says how the look of the docs site differs from the app's. Read it be
 | The site's own sizes                         | [`src/lib/styles/tokens.css`](src/lib/styles/tokens.css)                                   |
 | What Markdown looks like                     | [`src/lib/styles/content.css`](src/lib/styles/content.css)                                 |
 | Buttons, links, and page rules               | [`src/lib/styles/global.css`](src/lib/styles/global.css)                                   |
-| Header, menu, and footer                     | [`src/routes/+layout.svelte`](src/routes/+layout.svelte)                                   |
+| Header                                       | [`src/lib/HeaderBand.svelte`](src/lib/HeaderBand.svelte)                                   |
+| Footer                                       | [`src/lib/FooterBand.svelte`](src/lib/FooterBand.svelte)                                   |
+| Menu                                         | [`src/routes/+layout.svelte`](src/routes/+layout.svelte)                                   |
 
 ## Overview
 
@@ -26,7 +28,7 @@ The site never asks a page in `docs/operator/` to change for its sake. If someth
 - `--ground` is the one surface behind everything: the app's `--panel` in light and its `--canvas` in dark. The menu has no surface of its own.
 - `--raised` is only for the search results, which open over the page.
 - Blue is for links in the text and for focus. Links in the menu, the section list, the results, the header, and the footer use the text colours, because their place already says they are links.
-- The header and footer are dark in both themes. The `.band` class sets the brand's Ink and the dark theme's text colours.
+- The header and footer are dark in both themes. The `.band` class sets the brand's Ink and the dark theme's text colours, and smooths the text as mailarkiv.com does.
 - `--selection` colours selected text.
 
 A change to a colour in the app's `tokens.css` changes the docs site too, so check both.
@@ -66,6 +68,19 @@ A change to a colour in the app's `tokens.css` changes the docs site too, so che
 - A `##` heading has a 2 px rule above it in `--text-1`. It's the only heavy line.
 
 ## Components
+
+### Header and footer
+
+Both follow mailarkiv.com in sizes, spaces, link styles, and phone layout, so the logo stays in place when a reader moves between the sites. When one site changes, change the other. These things differ here:
+
+- "Docs" stands beside the logo, and both lead to the first page of the docs.
+- The header links only to mailarkiv.com and GitHub. The menu has its own "Get started".
+- The footer says "mailarkiv.com" where the website says "Overview", because the menu has that name for the first page of the docs.
+- The line under the footer's logo names only the license. Each page of the docs has its release under the title.
+
+A link that leaves the site ends in an arrow, also when it leads to mailarkiv.com. GitHub has its mark in front. Links in the text have neither.
+
+Below 600 px, and wherever the pointer is a finger, every link in the header and footer is at least 44 by 44 px.
 
 ### Tables
 

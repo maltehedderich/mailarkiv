@@ -11,6 +11,10 @@
   --ground: var(--panel);
   --selection: oklch(0.6 0.11 var(--hue-accent) / 0.24);
 
+  /* The brand's colours, the same in both themes. */
+  --ink: #161a20;
+  --paper: #fefeff;
+
   /* Type */
   --font-display: "Archivo Variable", var(--font-sans);
   --stretch-wide: 125%;
@@ -59,12 +63,17 @@
 }
 
 /* The header and footer are dark in both themes: the brand's Ink, with the
-   dark theme's text and focus colours, which a light page can't refer to. */
+   dark theme's text and focus colours, which a light page can't refer to.
+   macOS draws light text on Ink too bold without the smoothing. */
 .band {
   color-scheme: dark;
-  --ground: #161a20;
+  --ground: var(--ink);
   --text-1: oklch(0.965 0.002 var(--hue-neutral));
   --text-2: oklch(0.84 0.006 var(--hue-neutral));
+  --text-3: oklch(0.7 0.008 var(--hue-neutral));
   --line-strong: oklch(1 0 0 / 0.13);
   --focus: oklch(0.72 0.12 var(--hue-accent));
+  background: var(--ground);
+  color: var(--text-2);
+  -webkit-font-smoothing: antialiased;
 }
