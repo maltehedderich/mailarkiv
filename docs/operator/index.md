@@ -13,6 +13,8 @@ You can [search](search.md) the archive and [preview](messages.md) each message 
 
 MailArkiv [backs up](backup.md) the archive to one tar file while it runs, restores that file into a new data directory, and [checks every stored original](integrity.md) on request.
 
+If these pages don't answer your question, [ask it on GitHub](troubleshooting.md#ask-a-question-or-report-a-bug).
+
 ## Get started
 
 - [Quick start](quick-start.md): start MailArkiv on one computer, archive a message, and find it again

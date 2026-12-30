@@ -3,7 +3,7 @@
 
 services:
   mailarkiv:
-    # Name a release, such as :2026.12.1, so that MailArkiv changes only when
+    # Name a release, such as :2026.12.9, so that MailArkiv changes only when
     # you change it.
     image: ghcr.io/maltehedderich/mailarkiv:latest
     environment:

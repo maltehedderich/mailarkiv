@@ -149,3 +149,13 @@ Each value of `category`. The status screen shows most of them by name, such as 
 | `index_needs_rebuild`                  | The index is damaged or failed repeatedly               | [Needs rebuild](search-index.md#needs-rebuild)                             |
 | `low_disk_space`                       | Less than 2 GiB is free where the index lives           | [Low disk space](search-index.md#low-disk-space)                           |
 | `rebuild_failed`                       | A rebuild stopped. The old index still answers          | [Search and the index](logs.md#search-and-the-index)                       |
+
+## Ask a question or report a bug
+
+If this documentation doesn't have the answer, ask in [Q&A](https://github.com/maltehedderich/mailarkiv/discussions/categories/q-a) on GitHub. If MailArkiv does something wrong, open an [issue](https://github.com/maltehedderich/mailarkiv/issues). You need a GitHub account for both, and everyone can read what you write.
+
+Say how you installed MailArkiv, what you did, what you expected, and what happened instead. Add the error message or the log line, and the version, which the log names in the line with `"msg":"listening"`.
+
+Leave out real mail, mail addresses, and passwords. MailArkiv's log [has none of them](logs.md#what-the-log-leaves-out), but a mail server's log usually names senders and recipients.
+
+Report a security problem [privately](https://github.com/maltehedderich/mailarkiv/security/advisories/new) instead.

@@ -5,7 +5,7 @@ This page takes you to a newer version, in the container or as a Linux service, 
 ## Steps
 
 1. **Read the release notes** of every version after yours on the [releases page](https://github.com/maltehedderich/mailarkiv/releases).
-2. **[Back up the archive](backup.md)** with the version that runs now, and keep that backup until you're sure you'll stay on the new one. Versions up to `2026.12.2` have no backup command. For those, stop the server and copy the whole data directory.
+2. **[Back up the archive](backup.md)** with the version that runs now, and keep that backup until you're sure you'll stay on the new one.
 3. **Check the free space** on the disk that holds the data directory. See [Space for an upgrade](#space-for-an-upgrade).
 4. **Install the new version:**
 
@@ -47,5 +47,3 @@ An older version refuses to start once a newer one has updated the catalog. The 
 1. Stop the server, and install the old version the way you installed the new one. If the upgrade didn't update the catalog, the old version starts, and you're done.
 2. If it refuses to start, [restore the backup](restore.md) into a new data directory with the old version, and start the server on that one.
 3. Do what [After a restore](restore.md#after-a-restore) lists. The backup lacks everything that happened since: new mail, deletions, and changed passwords.
-
-If you copied the data directory instead, put the copy back in its place while the server is stopped.

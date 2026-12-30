@@ -10,7 +10,7 @@ sudo -u mailarkiv mailarkiv restore --data-dir /var/lib/mailarkiv-restored --inp
 zstd -dc /srv/backup/mailarkiv.tar.zst | sudo -u mailarkiv mailarkiv restore --data-dir /var/lib/mailarkiv-restored --stdin
 ```
 
-Into a new container volume, which starts empty and belongs to user 65532. Replace `VERSION` with the release you run. Releases up to `2026.12.2` have no backup or restore command:
+Into a new container volume, which starts empty and belongs to user 65532. Replace `VERSION` with the release you run:
 
 ```sh
 docker volume create mailarkiv-restored
