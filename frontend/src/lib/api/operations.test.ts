@@ -62,6 +62,16 @@ test("operation progress distinguishes remaining problems, failures and stale ID
   ).toEqual({ kind: "stale", removed: [9] });
 });
 
+test("a start that wasn't recorded is a refusal", async () => {
+  expect(
+    await problemOperation(
+      "key",
+      { action: "retry", ids: [7] },
+      answer(503, { error: "access_not_recorded" }).fetch,
+    ),
+  ).toEqual({ kind: "not_recorded" });
+});
+
 describe("deleteMessage", () => {
   const key = "f10c81f5588445cf9519c21c2f948bba";
   const accepted = {
@@ -119,6 +129,12 @@ describe("deleteMessage", () => {
       500,
       { error: "catalog_write_failed" },
       "rolled_back",
+    ],
+    [
+      "refusal without a record",
+      503,
+      { error: "access_not_recorded" },
+      "not_recorded",
     ],
   ] as const)(
     "reads a marked %s as a refusal",

@@ -52,6 +52,7 @@ const OperationErrorSchema = v.variant("error", [
     removed_ids: v.array(messageId),
   }),
   v.object({ error: v.literal("catalog_write_failed") }),
+  v.object({ error: v.literal("access_not_recorded") }),
 ]);
 
 const OPERATION_ERROR_STATUS = {
@@ -59,13 +60,16 @@ const OPERATION_ERROR_STATUS = {
   selection_busy: 409,
   stale_selection: 409,
   catalog_write_failed: 500,
+  access_not_recorded: 503,
 };
 
 type OperationResult =
   | ApiResult<ProblemOperation>
   | { kind: "stale"; removed: number[] }
   | { kind: "busy" }
-  | { kind: "missing" };
+  | { kind: "missing" }
+  /** The access log couldn't take it, so nothing started. */
+  | { kind: "not_recorded" };
 
 /**
  * Starts a retry or deletion of Processing problems under the key `id`, or,
@@ -109,6 +113,8 @@ export async function problemOperation(
       return { kind: "busy" };
     case "stale_selection":
       return { kind: "stale", removed: error.removed_ids };
+    case "access_not_recorded":
+      return { kind: "not_recorded" };
     default:
       return { kind: "unavailable" };
   }
@@ -124,7 +130,8 @@ type DeletionStart =
   | ApiResult<ProblemOperation>
   | { kind: "stale" }
   | { kind: "busy" }
-  | { kind: "rolled_back" };
+  | { kind: "rolled_back" }
+  | { kind: "not_recorded" };
 
 export async function deleteMessage(
   id: string,
@@ -164,6 +171,8 @@ export async function deleteMessage(
       return { kind: "busy" };
     case "catalog_write_failed":
       return { kind: "rolled_back" };
+    case "access_not_recorded":
+      return { kind: "not_recorded" };
     case "stale_selection":
       return error.removed_ids.length === 1 && error.removed_ids[0] === target
         ? { kind: "stale" }

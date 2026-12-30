@@ -98,7 +98,7 @@ func extend(logger *slog.Logger, accounts *identity.Identity) (cli.Additions, er
 
 	var accessLog *cli.AccessLog
 	if os.Getenv("PROVIDERTEST_ACCESS_LOG") == "true" {
-		accessLog = &cli.AccessLog{Open: p.logOpen}
+		accessLog = &cli.AccessLog{Days: 365, Open: p.logOpen}
 	}
 	return cli.Additions{
 		AccessLog: accessLog,

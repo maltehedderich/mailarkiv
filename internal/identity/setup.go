@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
@@ -131,20 +132,24 @@ func (id *Identity) SetUp(ctx context.Context, code, address, password string) (
 		return "", err
 	}
 	hash := newHash(password)
+	now := id.now()
 	err = sqlitedb.InTx(ctx, id.db.Writer, func(tx *sql.Tx) error {
 		var accountID int64
 		// Another setup or an account command may have come first.
 		err := tx.QueryRowContext(ctx,
 			`INSERT INTO account (email, password_hash, created_at)
 			 SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account)
-			 RETURNING id`, email, hash, id.now().UnixMilli()).Scan(&accountID)
+			 RETURNING id`, email, hash, now.UnixMilli()).Scan(&accountID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSetupClosed
 		}
 		if err != nil {
 			return fmt.Errorf("store the first account: %w", err)
 		}
-		token, err = id.storeSession(ctx, tx, accountID)
+		if err := accesslog.AddSetup(ctx, tx, now, accountID); err != nil {
+			return err
+		}
+		token, err = id.storeSession(ctx, tx, accountID, accesslog.SignInPassword)
 		return err
 	})
 	if err != nil {
@@ -166,7 +171,7 @@ func (id *Identity) checkSetupCode(ctx context.Context, code string) error {
 	if subtle.ConstantTimeCompare(hashSetupCode(code), id.setup.codeHash) == 1 {
 		return nil
 	}
-	if err := id.recordFailure(ctx, setupKey); err != nil {
+	if err := id.recordFailure(ctx, setupKey, ""); err != nil {
 		return err
 	}
 	return ErrSetupCode

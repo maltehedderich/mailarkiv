@@ -177,6 +177,13 @@ describe("a search that didn't answer with results says what to do", () => {
       },
     ],
     [
+      { kind: "access_not_recorded" },
+      {
+        what: "MailArkiv couldn't record this search in the access log, so it didn't run.",
+        next: "Try again. If this repeats, check the server log.",
+      },
+    ],
+    [
       { kind: "invalid_fields", fields: ["words"] },
       { what: "Search words can be at most 1,000 characters.", next: "" },
     ],

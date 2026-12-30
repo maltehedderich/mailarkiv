@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 )
 
@@ -75,6 +76,9 @@ func addIMAPSource(s *server, w http.ResponseWriter, r *http.Request) {
 		s.writeIMAPSourceError(w, r, err)
 		return
 	}
+	s.recordResult(r, func(ctx context.Context, record *accesslog.Record) error {
+		return record.SetIMAPSource(ctx, source.ID)
+	})
 	writeJSON(w, http.StatusCreated, newIMAPSourceJSON(source))
 }
 
@@ -246,7 +250,13 @@ func writeServerFolders(w http.ResponseWriter, folders []collect.ServerFolder) {
 // decodeBody reads one JSON object of known fields, at most limit bytes
 // long. Otherwise it answers 400 naming no field.
 func decodeBody[T any](w http.ResponseWriter, r *http.Request, limit int64) (T, bool) {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	// Past the limit, MaxBytesReader closes the connection, which only the
+	// server's own writer can do. The answer still goes to w.
+	own := w
+	if answer, ok := w.(*answerWriter); ok {
+		own = answer.ResponseWriter
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(own, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	var request, zero T
 	if err := decoder.Decode(&request); err != nil {

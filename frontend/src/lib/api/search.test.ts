@@ -184,6 +184,12 @@ describe("searchMessages", () => {
       { error: "search_did_not_answer" },
       { kind: "search_did_not_answer" },
     ],
+    [
+      "a search that wasn't recorded",
+      503,
+      { error: "access_not_recorded" },
+      { kind: "access_not_recorded" },
+    ],
   ])("reads %s", async (_name, status, body, expected) => {
     const { fetch } = answer(status, body);
     expect(await searchMessages(query, fetch)).toEqual(expected);
@@ -408,6 +414,12 @@ describe("selectAllResults", () => {
       503,
       { error: "search_did_not_answer" },
       { kind: "search_did_not_answer" },
+    ],
+    [
+      "a search that wasn't recorded",
+      503,
+      { error: "access_not_recorded" },
+      { kind: "access_not_recorded" },
     ],
   ])("reads %s", async (_name, status, body, expected) => {
     const { fetch } = answer(status, body);

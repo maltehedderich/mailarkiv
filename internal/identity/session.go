@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
 // SignOut ends the token's session by deleting its row. A token with no row
-// is already signed out, so it isn't an error.
+// is already signed out, so it isn't an error. The session ends even if the
+// client has left, because closing the tab right after signing out must not
+// leave it open.
 func (id *Identity) SignOut(ctx context.Context, token string) error {
+	ctx = context.WithoutCancel(ctx)
 	tokenHash := sha256.Sum256([]byte(token))
 	if _, err := id.db.Writer.ExecContext(ctx, "DELETE FROM session WHERE token_hash = ?", tokenHash[:]); err != nil {
 		return fmt.Errorf("delete the session: %w", err)
@@ -50,7 +54,10 @@ func (id *Identity) SetPassword(ctx context.Context, address, password string) (
 		if err := endSessions(ctx, tx, accountID); err != nil {
 			return err
 		}
-		return clearLimit(ctx, tx, addressKey(email))
+		if err := clearLimit(ctx, tx, addressKey(email)); err != nil {
+			return err
+		}
+		return accesslog.AddAccountCommand(ctx, tx, id.now(), accesslog.AccountSetPassword, accountID)
 	})
 	if err != nil {
 		return false, err

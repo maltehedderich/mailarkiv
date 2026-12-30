@@ -14,11 +14,22 @@ import {
   time,
 } from "./schema.js";
 
+/** The mailbox or mail server that an action was about. */
+const RecordedSourceSchema = v.object({
+  type: v.picklist(["imap", "smtp"]),
+  id: count,
+  /** Null when a request named a source that never existed. */
+  name: v.nullable(v.string()),
+  removed: v.boolean(),
+});
+
 const AccessRecordSchema = v.pipe(
   v.object({
     id: count,
     recorded_at: time,
-    /** Null when MailArkiv itself acted. */
+    /** A person, an account command on the server, or MailArkiv itself. */
+    actor: v.picklist(["person", "host", "server"]),
+    /** Null unless a person acted. */
     account_email: v.nullable(v.string()),
     /**
      * Any name, because a catalog may hold records from a newer version that
@@ -27,8 +38,13 @@ const AccessRecordSchema = v.pipe(
     action: v.string(),
     /** Unknown until the request has ended, and for good after a crash. */
     outcome: v.picklist(["unknown", "done", "refused", "failed", "cut"]),
-    /** Null when it was about no message. The message may be gone. */
+    /** How many messages it was about. They may be gone. */
+    messages: count,
+    /** The message, when it was about exactly one. */
     message_id: v.nullable(messageId),
+    /** The account that was changed, or null. */
+    about_account_email: v.nullable(v.string()),
+    source: v.nullable(RecordedSourceSchema),
   }),
   v.transform(camel),
 );

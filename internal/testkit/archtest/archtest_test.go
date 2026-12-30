@@ -104,9 +104,10 @@ var allowedImports = map[string][]string{
 		"internal/fault",
 	},
 	// These read untrusted bytes, so they import no other module.
-	"internal/mailparse":   {},
-	"internal/smtpserver":  {},
-	"internal/identity":    {"internal/sqlitedb"},
+	"internal/mailparse":  {},
+	"internal/smtpserver": {},
+	// Adds the access log's records in the transactions they are about.
+	"internal/identity":    {"internal/accesslog", "internal/sqlitedb"},
 	"internal/accesslog":   {"internal/sqlitedb"},
 	"internal/opstatus":    {},
 	"internal/sqlitedb":    {},

@@ -306,6 +306,9 @@ export async function startOperation(action: ProblemAction, ids: number[]) {
     void refreshAll();
     return "Some messages disappeared or no longer have problems. No action was taken. Review the updated selection and try again.";
   }
+  if (result.kind === "not_recorded") {
+    return "MailArkiv couldn't record this in the access log, so nothing changed. Try again. If this repeats, check the server log.";
+  }
   return "A selected message is in use. Wait for the export or processing to finish, then try again.";
 }
 
@@ -336,6 +339,8 @@ export const DELETION_REFUSED = {
   busy: "Couldn't delete. An export or processing is using this message. Wait for it to finish, then try again.",
   rolled_back:
     "Couldn't delete. MailArkiv couldn't save the deletion, so nothing changed. Try again. If this repeats, check the server log.",
+  not_recorded:
+    "Couldn't delete. MailArkiv couldn't record the deletion in the access log, so nothing changed. Try again. If this repeats, check the server log.",
 } as const;
 
 /**

@@ -8,12 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
-
-const address = "admin@example.test"
 
 var start = time.Date(2026, 11, 6, 15, 50, 52, 123_000_000, time.UTC)
 
@@ -32,7 +29,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 	clock := testutil.NewFakeClock(start)
-	if err := identity.New(db, clock.Now).SeedTestAccount(t.Context(), address, "correct horse battery"); err != nil {
+	if _, err := db.Writer.Exec("INSERT INTO account (email, created_at) VALUES ('admin@example.test', 0)"); err != nil {
 		t.Fatal(err)
 	}
 	f := &fixture{Log: New(db, clock.Now), clock: clock}
@@ -91,16 +88,50 @@ func TestRecordOfARequest(t *testing.T) {
 	if entry.ID != record.ID() || !entry.At.Equal(start) || entry.Action != "message_open" || entry.Outcome != Unknown {
 		t.Errorf("entry = %+v, want message_open at %v with the outcome unknown", entry, start)
 	}
-	if entry.AccountEmail == nil || *entry.AccountEmail != address {
-		t.Errorf("account = %v, want %s", entry.AccountEmail, address)
+	if entry.Actor != Person || entry.AccountID == nil || *entry.AccountID != 1 {
+		t.Errorf("%s %v acted, want person 1", entry.Actor, entry.AccountID)
 	}
-	if entry.MessageID == nil || *entry.MessageID != 17 {
-		t.Errorf("message = %v, want 17", entry.MessageID)
+	if entry.Messages != 1 || entry.MessageID == nil || *entry.MessageID != 17 {
+		t.Errorf("%d messages, %v, want only 17", entry.Messages, entry.MessageID)
+	}
+	if entry.AboutAccountID != nil || entry.IMAPSourceID != nil || entry.SMTPSourceID != nil {
+		t.Errorf("entry = %+v, want it to be about no account or source", entry)
 	}
 
 	f.finish(t, record, Refused)
 	if got := f.entries(t)[0].Outcome; got != Refused {
 		t.Errorf("outcome = %s, want refused", got)
+	}
+}
+
+// Some requests learn what they are about only after they began.
+func TestRecordLearnsWhatItIsAbout(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	source := func(t *testing.T, action Action, set func(*Record) error) Entry {
+		t.Helper()
+		if err := set(f.begin(t, Request{AccountID: 1, Action: action})); err != nil {
+			t.Fatal(err)
+		}
+		return f.entries(t)[0]
+	}
+	if got := source(t, IMAPSourceAdd, func(r *Record) error { return r.SetIMAPSource(t.Context(), 4) }); got.IMAPSourceID == nil || *got.IMAPSourceID != 4 || got.SMTPSourceID != nil {
+		t.Errorf("entry = %+v, want IMAP source 4", got)
+	}
+	if got := source(t, SMTPSourceAdd, func(r *Record) error { return r.SetSMTPSource(t.Context(), 4) }); got.SMTPSourceID == nil || *got.SMTPSourceID != 4 || got.IMAPSourceID != nil {
+		t.Errorf("entry = %+v, want SMTP source 4", got)
+	}
+	if got := source(t, MessageDelete, func(r *Record) error { return r.AddMessages(t.Context(), ids(3, 10_000)) }); got.Messages != 10_000 || got.MessageID != nil {
+		t.Errorf("entry = %+v, want 10,000 messages and none singled out", got)
+	}
+
+	f.begin(t, Request{AccountID: 1, Action: IMAPSourceEdit, IMAPSourceID: 5})
+	if got := f.entries(t)[0]; got.IMAPSourceID == nil || *got.IMAPSourceID != 5 {
+		t.Errorf("entry = %+v, want IMAP source 5", got)
+	}
+	f.begin(t, Request{AccountID: 1, Action: SMTPSourceEdit, SMTPSourceID: 6})
+	if got := f.entries(t)[0]; got.SMTPSourceID == nil || *got.SMTPSourceID != 6 {
+		t.Errorf("entry = %+v, want SMTP source 6", got)
 	}
 }
 
@@ -276,8 +307,8 @@ func TestSetRecording(t *testing.T) {
 		t.Fatalf("entries = %+v, want %v", page.Entries, want)
 	}
 	for i, entry := range page.Entries {
-		if entry.Action != want[i] || entry.Outcome != Done || entry.AccountEmail != nil || entry.MessageID != nil {
-			t.Errorf("entry %d = %+v, want %s by nobody", i, entry, want[i])
+		if entry.Action != want[i] || entry.Outcome != Done || entry.Actor != Server || entry.AccountID != nil || entry.Messages != 0 || entry.MessageID != nil {
+			t.Errorf("entry %d = %+v, want %s by the server", i, entry, want[i])
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
@@ -82,7 +83,7 @@ func (id *Identity) LinkAndSignIn(ctx context.Context, who ProviderIdentity, add
 			accountID, who.Issuer, who.Subject); err != nil {
 			return fmt.Errorf("store the link: %w", err)
 		}
-		token, err = id.storeSession(ctx, tx, accountID)
+		token, err = id.storeSession(ctx, tx, accountID, accesslog.SignInProvider)
 		return err
 	})
 	if err != nil {
@@ -101,7 +102,7 @@ func (id *Identity) signInLinked(ctx context.Context, tx *sql.Tx, who ProviderId
 	if err != nil {
 		return "", fmt.Errorf("read the link: %w", err)
 	}
-	return id.storeSession(ctx, tx, accountID)
+	return id.storeSession(ctx, tx, accountID, accesslog.SignInProvider)
 }
 
 // linkableAccount returns the account with this address if who, whom no account

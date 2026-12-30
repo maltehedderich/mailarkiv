@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -33,12 +34,53 @@ const (
 type Action struct{ name string }
 
 var (
+	SignInPassword     = Action{"sign_in_password"}
+	SignInProvider     = Action{"sign_in_provider"}
+	SignOut            = Action{"sign_out"}
+	Search             = Action{"search"}
 	MessageOpen        = Action{"message_open"}
 	OriginalDownload   = Action{"original_download"}
 	AttachmentDownload = Action{"attachment_download"}
-	LogOpen            = Action{"access_log_open"}
+	ExportDownload     = Action{"export_download"}
+	MessageImport      = Action{"message_import"}
+	MessageDelete      = Action{"message_delete"}
+	ProcessingRetry    = Action{"processing_retry"}
+
+	IMAPSourceAdd    = Action{"imap_source_add"}
+	IMAPSourceEdit   = Action{"imap_source_edit"}
+	IMAPSourcePause  = Action{"imap_source_pause"}
+	IMAPSourceResume = Action{"imap_source_resume"}
+	IMAPSourceSync   = Action{"imap_source_sync"}
+	IMAPSourceRemove = Action{"imap_source_remove"}
+
+	SMTPSourceAdd            = Action{"smtp_source_add"}
+	SMTPSourceEdit           = Action{"smtp_source_edit"}
+	SMTPSourceReplaceAddress = Action{"smtp_source_replace_address"}
+	SMTPSourceRemove         = Action{"smtp_source_remove"}
+
+	IntegrityCheckStart = Action{"integrity_check_start"}
+	SearchRebuildStart  = Action{"search_rebuild_start"}
+	LogOpen             = Action{"access_log_open"}
+
+	AccountCreate      = Action{"account_create"}
+	AccountSetPassword = Action{"account_set_password"}
+	AccountDisable     = Action{"account_disable"}
+	AccountEnable      = Action{"account_enable"}
+	accountBlocked     = Action{"account_blocked"}
 	recordingOn        = Action{"recording_on"}
 	recordingOff       = Action{"recording_off"}
+)
+
+// Actor is who acted.
+type Actor string
+
+const (
+	// Person is someone with an account.
+	Person Actor = "person"
+	// Host is whoever ran an account command on the server's host.
+	Host Actor = "host"
+	// Server is MailArkiv itself.
+	Server Actor = "server"
 )
 
 // isShared reports whether repeated requests count once. The interface reads a
@@ -64,9 +106,11 @@ type Request struct {
 	Session   [sha256.Size]byte
 	AccountID int64
 	Action    Action
-	// MessageID is the message as the request named it, which may not exist, or
-	// 0 for an action that is about none.
-	MessageID int64
+	// MessageID, IMAPSourceID, and SMTPSourceID are what the request named,
+	// which may not exist, or 0 for an action that is about none.
+	MessageID    int64
+	IMAPSourceID int64
+	SMTPSourceID int64
 }
 
 // Log is safe for concurrent use.
@@ -103,9 +147,10 @@ func (l *Log) SetRecording(ctx context.Context, on bool) error {
 		if on {
 			action = recordingOn
 		}
+		// Turning it off is recorded too, so this doesn't ask the state.
 		_, err := tx.ExecContext(ctx,
-			"INSERT INTO access_record (recorded_at, actor, action, outcome) VALUES (?, 'server', ?, ?)",
-			l.now().UnixMilli(), action.name, string(Done))
+			"INSERT INTO access_record (recorded_at, actor, action, outcome) VALUES (?, ?, ?, ?)",
+			l.now().UnixMilli(), string(Server), action.name, string(Done))
 		return err
 	})
 	if err != nil {
@@ -184,10 +229,11 @@ func (l *Log) save(ctx context.Context, request Request, at time.Time) (int64, e
 	var id int64
 	err := sqlitedb.InTx(ctx, l.db.Writer, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO access_record (recorded_at, actor, account_id, action, outcome)
-			 SELECT ?, 'person', ?, ?, ? FROM access_log_state WHERE recording = 1
+			`INSERT INTO access_record (recorded_at, actor, account_id, action, outcome, imap_source_id, smtp_source_id)
+			 SELECT ?, ?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, 0) FROM access_log_state WHERE recording = 1
 			 RETURNING id`,
-			at.UnixMilli(), request.AccountID, request.Action.name, string(Unknown)).Scan(&id)
+			at.UnixMilli(), string(Person), request.AccountID, request.Action.name, string(Unknown),
+			request.IMAPSourceID, request.SMTPSourceID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("the catalog says that recording is off")
 		}
@@ -201,6 +247,26 @@ func (l *Log) save(ctx context.Context, request Request, at time.Time) (int64, e
 	return id, err
 }
 
+// AddMessages names messages that the request's path didn't. No ID may repeat.
+func (r *Record) AddMessages(ctx context.Context, ids []int64) error {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return fmt.Errorf("name the messages of access record %d: %w", r.id, err)
+	}
+	return r.write(ctx, "name the messages",
+		"INSERT INTO access_record_message (message_id, record_id) SELECT value, ? FROM json_each(?)", r.id, string(list))
+}
+
+// SetIMAPSource names the source that the request added.
+func (r *Record) SetIMAPSource(ctx context.Context, sourceID int64) error {
+	return r.write(ctx, "name the source", "UPDATE access_record SET imap_source_id = ? WHERE id = ?", sourceID, r.id)
+}
+
+// SetSMTPSource is SetIMAPSource for a mail server.
+func (r *Record) SetSMTPSource(ctx context.Context, sourceID int64) error {
+	return r.write(ctx, "name the source", "UPDATE access_record SET smtp_source_id = ? WHERE id = ?", sourceID, r.id)
+}
+
 // Finish saves how a request ended. A shared record keeps Done once one of its
 // requests succeeded.
 func (r *Record) Finish(ctx context.Context, outcome Outcome) error {
@@ -209,25 +275,41 @@ func (r *Record) Finish(ctx context.Context, outcome Outcome) error {
 	if r.done {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveLimit)
-	defer cancel()
-	if _, err := r.log.db.Writer.ExecContext(ctx,
-		"UPDATE access_record SET outcome = ? WHERE id = ?", string(outcome), r.id); err != nil {
-		return fmt.Errorf("save the outcome of access record %d: %w", r.id, err)
+	if err := r.write(ctx, "save the outcome", "UPDATE access_record SET outcome = ? WHERE id = ?", string(outcome), r.id); err != nil {
+		return err
 	}
 	r.done = outcome == Done
 	return nil
 }
 
-// Entry is a record as the screen shows it.
+// write runs a statement about the record, also after the caller has left.
+// what says what it does, for the error.
+func (r *Record) write(ctx context.Context, what, statement string, args ...any) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveLimit)
+	defer cancel()
+	if _, err := r.log.db.Writer.ExecContext(ctx, statement, args...); err != nil {
+		return fmt.Errorf("%s of access record %d: %w", what, r.id, err)
+	}
+	return nil
+}
+
+// Entry is a record as the log lists it.
 type Entry struct {
-	ID int64
-	At time.Time
-	// AccountEmail is nil when the server itself acted.
-	AccountEmail *string
-	Action       string
-	Outcome      Outcome
-	// MessageID is nil when the action was about no message.
+	ID    int64
+	At    time.Time
+	Actor Actor
+	// AccountID is the person's account, or nil for another actor.
+	AccountID *int64
+	Action    string
+	Outcome   Outcome
+	// AboutAccountID is the account that was changed, or nil.
+	AboutAccountID *int64
+	// IMAPSourceID and SMTPSourceID may name a source that never existed.
+	IMAPSourceID *int64
+	SMTPSourceID *int64
+	// Messages is how many messages the action was about.
+	Messages int
+	// MessageID is the message when there is one, and nil otherwise.
 	MessageID *int64
 }
 
@@ -251,10 +333,10 @@ func (l *Log) List(ctx context.Context, page int) (Page, error) {
 	// One read transaction, so the entries and the total come from one snapshot.
 	err := sqlitedb.InTx(ctx, l.db.Reader, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx,
-			`SELECT r.id, r.recorded_at, account.email, r.action, r.outcome,
-			        (SELECT MIN(m.message_id) FROM access_record_message m WHERE m.record_id = r.id)
-			 FROM access_record r LEFT JOIN account ON account.id = r.account_id
-			 ORDER BY r.id DESC LIMIT ? OFFSET ?`, PageSize, offset)
+			`SELECT id, recorded_at, actor, account_id, action, outcome, about_account_id, imap_source_id, smtp_source_id,
+			        (SELECT COUNT(*) FROM access_record_message WHERE record_id = access_record.id),
+			        (SELECT MIN(message_id) FROM access_record_message WHERE record_id = access_record.id)
+			 FROM access_record ORDER BY id DESC LIMIT ? OFFSET ?`, PageSize, offset)
 		if err != nil {
 			return err
 		}
@@ -262,10 +344,14 @@ func (l *Log) List(ctx context.Context, page int) (Page, error) {
 		for rows.Next() {
 			var entry Entry
 			var at int64
-			if err := rows.Scan(&entry.ID, &at, &entry.AccountEmail, &entry.Action, &entry.Outcome, &entry.MessageID); err != nil {
+			if err := rows.Scan(&entry.ID, &at, &entry.Actor, &entry.AccountID, &entry.Action, &entry.Outcome,
+				&entry.AboutAccountID, &entry.IMAPSourceID, &entry.SMTPSourceID, &entry.Messages, &entry.MessageID); err != nil {
 				return err
 			}
 			entry.At = time.UnixMilli(at).UTC()
+			if entry.Messages > 1 {
+				entry.MessageID = nil
+			}
 			result.Entries = append(result.Entries, entry)
 		}
 		if err := rows.Err(); err != nil {

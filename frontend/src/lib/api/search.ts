@@ -93,6 +93,7 @@ const SearchErrorSchema = v.variant("error", [
   }),
   v.object({ error: v.literal("deletion_pending") }),
   v.object({ error: v.literal("search_did_not_answer") }),
+  v.object({ error: v.literal("access_not_recorded") }),
 ]);
 
 const SEARCH_ERROR_STATUS = {
@@ -102,6 +103,7 @@ const SEARCH_ERROR_STATUS = {
   search_unavailable: 503,
   deletion_pending: 503,
   search_did_not_answer: 503,
+  access_not_recorded: 503,
 };
 
 export type SearchResult =

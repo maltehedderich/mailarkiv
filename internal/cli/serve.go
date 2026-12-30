@@ -76,6 +76,9 @@ const (
 	// causeSignIn is an error from a program built outside this repository
 	// about the identity provider it signs people in through.
 	causeSignIn = "sign_in"
+	// causeAccessLog is a setting of the access log that such a program can't
+	// use, or that serve can't.
+	causeAccessLog = "access_log"
 )
 
 // serveOptions are serve's settings besides the data directory.
@@ -300,8 +303,16 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 	var added Additions
 	if options.extend != nil {
 		if added, err = options.extend(logger, accounts); err != nil {
+			if errors.Is(err, ErrAccessLog) {
+				return startupFailed(logger, causeAccessLog, err)
+			}
 			return startupFailed(logger, causeSignIn, err)
 		}
+	}
+	// Checked before anything is removed or recorded.
+	if log := added.AccessLog; log != nil && (log.Days < accesslog.MinDays || log.Days > accesslog.MaxDays) {
+		return startupFailed(logger, causeAccessLog,
+			fmt.Errorf("%w: records can stay from %d to %d days, not %d", ErrAccessLog, accesslog.MinDays, accesslog.MaxDays, log.Days))
 	}
 	// Setup makes an account with a password, which a server that takes no
 	// passwords would refuse at the next sign-in.
@@ -319,6 +330,7 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 	var accessLog *web.AccessLog
 	if added.AccessLog != nil {
 		accessLog = &web.AccessLog{Records: records, Open: added.AccessLog.Open}
+		tasks = append(tasks, func(ctx context.Context) { records.RemoveDaily(ctx, added.AccessLog.Days, logger) })
 	}
 	if added.Background != nil {
 		tasks = append(tasks, added.Background)

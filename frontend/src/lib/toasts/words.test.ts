@@ -121,6 +121,11 @@ describe("an import's toast", () => {
       "Import the same file again. If this repeats, check the server log.",
     ],
     [
+      "access_not_recorded",
+      "MailArkiv couldn't record the import in the access log.",
+      TRY_AGAIN,
+    ],
+    [
       "proxy_limit",
       "The reverse proxy's upload limit refused it.",
       "Ask the operator to let the reverse proxy accept uploads up to 150 MB.",

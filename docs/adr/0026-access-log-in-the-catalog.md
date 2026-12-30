@@ -30,12 +30,13 @@ The enterprise edition will offer an access log. The table and the screen belong
 | Person | `imap_source_` with `add`, `edit`, `pause`, `resume`, `sync`, or `remove` | The IMAP source |
 | Person | `smtp_source_` with `add`, `edit`, `replace_address`, or `remove` | The SMTP source |
 | Person | `integrity_check_start`, `search_rebuild_start` | |
+| Person | `account_create`, when they set up the archive's first account | The account |
 | Person | `access_log_open`, `access_log_download` | |
 | Host | `account_create`, `account_set_password`, `account_disable`, `account_enable` | The account |
 | Server | `account_blocked`, after 10 wrong passwords | The account |
 | Server | `recording_on`, `recording_off` | |
 
-The host is whoever runs a `mailarkiv account` command. MailArkiv can't tell who that is.
+The host is whoever runs a `mailarkiv account` command. MailArkiv can't tell who that is. Whoever sets up the first account in the browser counts as the person who gets it, and their sign-in is the next record.
 
 Not recorded: message lists, the status screen, reading a source, checking a mailbox's connection, progress polling, and mail that arrives without a person. A single wrong password isn't recorded either, because strangers could fill the table. An export is recorded when the browser fetches the file, because no mail leaves before that. The record names the whole selection, including messages the file then leaves out.
 
@@ -81,15 +82,19 @@ CREATE INDEX access_record_message_by_record ON access_record_message (record_id
 
 **Each entry in the route table names its action or says that it isn't recorded.** An entry with neither answers 403 to everyone, like one without an access rule. A new route therefore can't be forgotten.
 
-**The guard saves the record with the outcome `unknown`, runs the handler, and then sets the outcome:** `done`, `refused` for a 4xx answer, `failed` for a 5xx one, or `cut` when a transfer broke off. After a crash it stays `unknown`. When the messages are named in the body, the handler adds them before it acts on them.
+**The guard saves the record with the outcome `unknown`, runs the handler, and then sets the outcome:** `done`, `refused` for a 4xx answer, `failed` for a 5xx one, or `cut` when a transfer broke off. After a crash it stays `unknown`.
+
+**What only the body or the result names is added by the handler.** Messages in a body, and those of an export, are added before anything happens to them, or the request is refused. An imported message or a new source has its ID only once it's stored. If that ID can't be added, the import stands, and the server log says that the record is incomplete.
 
 **Opening a message counts once.** The interface asks for its details, history, and body separately. Requests of one session for the same message within a minute share a record, and its outcome is `done` if any of them succeeded. The same goes for the pages of the access log.
 
-**Sign-ins, account changes, and blocks are recorded in the transaction that makes them,** in `internal/identity`. That covers every way to start a session or create an account. A block is written by the same statements whether or not the address has an account, so the answer gives nothing away.
+**Sign-ins, account changes, and blocks are recorded in the transaction that makes them,** in `internal/identity`. That covers every way to start a session or create an account. If the transaction fails, so does the sign-in or the command, with the errors they already had. A block is written by the same statements whether or not the address has an account, so the answer gives nothing away.
 
 **The state is in the catalog, because the `account` commands see neither the setting nor the license.** `serve` sets it at each start. A start that changes it adds `recording_on` or `recording_off`, so a reader can tell a quiet week from one without recording. The public program does this too, which can only turn recording off.
 
-**Old records are removed at the start and once a day,** in small batches, so the catalog's one writer stays free for incoming mail.
+**Old records are removed at the start and once a day,** in transactions of at most 100 records or 1,000 message rows, so the catalog's one writer stays free for incoming mail.
+
+**A wrong setting stops the start with cause `access_log`.** The hook wraps `cli.ErrAccessLog` for a value it can't read, and `serve` checks the number of days itself. Every other error from the hook keeps the cause `sign_in`.
 
 We rejected:
 
@@ -114,6 +119,8 @@ A recorded request adds two durable commits, one before the handler and one afte
 
 A download took 0.4 ms longer, or 5.8 ms longer when the drive had to have the data. Linux always waits for the drive, so the second row is the closer one for a server. A slow disk costs more.
 
+Removing 100,000 old records with 200,000 message rows took 2.6 s, or 7.8 s when the drive had to have the data. Another write in that time waited 0.14 s at most, or 0.08 s in the second case.
+
 ## Consequences
 
 - With a full disk, nobody can read mail while recording is on.
@@ -122,6 +129,5 @@ A download took 0.4 ms longer, or 5.8 ms longer when the drive had to have the d
 - A restore brings back the access log as it was at the backup. Later records are lost.
 - It isn't tamper-proof. Whoever can write to the data directory can change it, like the rest of the archive.
 - The deletion record in `problem_operation` stays. It also drives the cleanup, and it exists in both editions.
-- An error from the hook always stops the start with cause `sign_in` today. The hook has to name the cause, so that a wrong number of days shows as `access_log`.
 - The log can grow by 10,000 rows with one export, because each message is a row.
 - A change to the new field can break the private build, and this repository's CI won't notice.
