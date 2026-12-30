@@ -9,14 +9,13 @@
   import inter from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2";
   import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
+  import FooterBand from "#lib/FooterBand.svelte";
+  import HeaderBand from "#lib/HeaderBand.svelte";
   import Search from "#lib/Search.svelte";
   import favicon from "../../../brand/favicon/favicon.svg";
   import faviconIco from "../../../brand/favicon/favicon.ico";
-  import logo from "../../../brand/logo/lockup-horizontal-on-dark.svg";
 
   let { data, children } = $props();
-
-  const repository = "https://github.com/maltehedderich/mailarkiv";
 
   let menu: HTMLElement;
 
@@ -60,22 +59,9 @@
 </svelte:head>
 
 <!-- The site's own ids have a capital letter, which a heading's never has. -->
-<a class="skip-link" href="#siteText">Skip to the text</a>
+<a class="skip-link band" href="#siteText">Skip to content</a>
 
-<header class="band">
-  <div class="page bar">
-    <a class="home" href="/">
-      <img src={logo} alt="MailArkiv" width="114" height="24" />
-      <span>Docs</span>
-    </a>
-    <nav aria-label="MailArkiv">
-      <ul>
-        <li><a href="https://mailarkiv.com">mailarkiv.com</a></li>
-        <li><a href={repository}>GitHub</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+<HeaderBand />
 
 <div class="page columns">
   <div class="side">
@@ -123,30 +109,24 @@
   </main>
 </div>
 
-<footer class="band">
-  <div class="page bar">
-    <img src={logo} alt="MailArkiv" width="114" height="24" />
-    <ul>
-      <li><a href={repository}>Source on GitHub</a></li>
-      <li><a href="{repository}/blob/main/LICENSE">License</a></li>
-      <li><a href="https://mailarkiv.com/impressum">Impressum</a></li>
-      <li><a href="https://mailarkiv.com/privacy">Privacy</a></li>
-    </ul>
-  </div>
-</footer>
+<FooterBand />
 
 <style>
+  /* Hidden until focused, then inside the header, where it covers the logo. */
   .skip-link {
     position: absolute;
-    top: var(--space-8);
-    left: var(--space-8);
+    top: var(--space-12);
+    left: max(var(--gutter), (100% - var(--page-width)) / 2);
     z-index: 3;
-    padding: var(--space-8) var(--space-12);
-    border: 1px solid var(--line-strong);
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    padding-inline: var(--space-12);
     border-radius: var(--radius-medium);
-    background: var(--ground);
-    color: var(--text-1);
+    background: var(--paper);
+    color: var(--ink);
     font-weight: var(--weight-medium);
+    text-decoration: none;
     translate: 0 -200%;
   }
 
@@ -154,74 +134,10 @@
     translate: 0;
   }
 
-  /* Header and footer */
-
-  .band {
-    background: var(--ground);
-    color: var(--text-2);
-    font-size: var(--size-small);
-  }
-
-  .bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4) var(--space-32);
-    min-height: 64px;
-    padding-block: var(--space-12);
-  }
-
-  .band ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-4) var(--space-24);
-    padding: 0;
-    list-style: none;
-  }
-
-  .band a {
-    display: inline-block;
-    padding-block: var(--space-6);
-    color: inherit;
-    text-decoration: none;
-  }
-
-  .band a:hover {
-    color: var(--text-1);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-  }
-
-  .band img {
-    display: block;
-    width: auto;
-    height: 24px;
-  }
-
-  header a {
-    font-weight: var(--weight-medium);
-  }
-
-  .band .home {
-    display: flex;
-    align-items: center;
-    gap: var(--space-16);
-    color: var(--text-1);
-  }
-
-  .home span {
-    padding-left: var(--space-16);
-    border-left: 1px solid var(--line-strong);
-  }
-
-  footer {
-    margin-top: auto;
-    border-top: 1px solid var(--line-strong);
-  }
-
-  footer .bar {
-    padding-block: var(--space-32) var(--space-40);
+  @media (width < 600px), (pointer: coarse) {
+    .skip-link {
+      min-height: 44px;
+    }
   }
 
   /* Menu, text, and the page's sections */
