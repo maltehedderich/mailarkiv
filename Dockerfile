@@ -41,6 +41,12 @@ COPY frontend/ frontend/
 ARG VERSION=""
 RUN MAILARKIV_VERSION="$VERSION" mise run server:build
 
+# Rust is here only to list the search program's crates and Rust's own notices.
+FROM server AS licenses
+RUN mise install rust
+COPY mailarkiv-search/ mailarkiv-search/
+RUN mise run licenses
+
 # Distroless has no shell, so the data volume directory is made here.
 FROM base AS dirs
 RUN mkdir -p /out/data
@@ -53,6 +59,7 @@ COPY --from=search /src/bin/mailarkiv-search /usr/local/bin/mailarkiv-search
 # read it. COPY would otherwise make the directory 0755.
 COPY --from=dirs --chown=65532:65532 --chmod=0700 /out/data /data
 COPY LICENSE /usr/share/doc/mailarkiv/LICENSE
+COPY --from=licenses /src/bin/THIRD-PARTY-LICENSES /usr/share/doc/mailarkiv/THIRD-PARTY-LICENSES
 LABEL org.opencontainers.image.title="MailArkiv" \
       org.opencontainers.image.description="A self-hosted email archive with IMAP collection, EML import, full-text search, and export through a web interface." \
       org.opencontainers.image.source="https://github.com/maltehedderich/mailarkiv" \

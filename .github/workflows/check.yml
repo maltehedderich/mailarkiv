@@ -78,7 +78,7 @@ jobs:
           - part: static
             arch: amd64
             runner: ubuntu-24.04
-            tasks: "lint ::: typecheck ::: audit ::: docs:build"
+            tasks: "lint ::: typecheck ::: audit ::: licenses ::: docs:build"
           - part: unit
             arch: amd64
             runner: ubuntu-24.04

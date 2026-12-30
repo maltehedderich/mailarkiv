@@ -71,6 +71,13 @@ run = [
   "mkdir -p ../bin/faults && cp target/{{vars.search_target}}/debug/mailarkiv-search ../bin/faults/mailarkiv-search.new && mv -f ../bin/faults/mailarkiv-search.new ../bin/faults/mailarkiv-search",
 ]
 
+# It fails when a component has no license text, or a license that
+# internal/licenses/approve.go doesn't list.
+[tasks.licenses]
+description = "Write the license texts of everything built into a release to bin/THIRD-PARTY-LICENSES"
+depends = ["frontend:build"]
+run = "go run ./internal/licenses bin/THIRD-PARTY-LICENSES"
+
 [tasks.build]
 description = "Build the web interface, the server binary, and the search program"
 depends = ["frontend:build", "server:build", "search:build"]
@@ -231,7 +238,7 @@ depends = ["search:test", "server:test", "frontend:test", "test:e2e"]
 # .github/workflows/check.yml too.
 [tasks.check]
 description = "Run everything CI gates on"
-depends = ["lint", "typecheck", "test", "audit", "docs:build", "docs:check"]
+depends = ["lint", "typecheck", "test", "audit", "licenses", "docs:build", "docs:check"]
 
 [tasks."image:build"]
 description = "Build the release container image as mailarkiv:dev"

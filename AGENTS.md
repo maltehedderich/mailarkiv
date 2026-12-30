@@ -19,7 +19,7 @@ Read [the design guide](frontend/DESIGN.md) before you build or change a screen.
 | A user journey, or the API behind one | `mise run test:e2e` |
 | A command, an option, an error message, or a log line | `mise run docs:check`, which compares the operator guide with the code |
 | `docs/operator/` or `docs/site/` | `mise run docs:build` and `mise run docs:check`, and for the site's code also `mise run lint` and `mise run typecheck` |
-| Dependencies | `mise run audit` |
+| Dependencies | `mise run audit` and `mise run licenses`, which fails on a license nobody has approved |
 | `internal/smtpserver/` | `mise run server:test`, then `mise run image:build` and `mise run postfix:test` |
 | `Dockerfile`, `deploy/`, or `scripts/` | `mise run image:build`, `mise run image:test`, and `mise run postfix:test`, which need Docker and aren't part of `check` |
 | Other documentation | `mise run docs:check`, which checks the links. Check yourself that scope and behavior agree across documents |

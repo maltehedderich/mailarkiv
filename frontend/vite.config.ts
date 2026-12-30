@@ -4,6 +4,10 @@ import Icons from "unplugin-icons/vite";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  build: {
+    // internal/licenses reads this report of the bundled packages.
+    license: { fileName: ".vite/license.json" },
+  },
   plugins: [
     sveltekit({
       adapter: adapter({ fallback: "app.html" }),

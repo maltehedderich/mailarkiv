@@ -111,12 +111,14 @@ jobs:
           install: false
           cache: false
       - run: mise run image:test "$IMAGE"
-      - name: Take the programs out of the image
+      - name: Take the programs and the license texts out of the image
         run: |
           mkdir "$PACKAGE"
           container=$(docker create "$IMAGE")
           docker cp "$container:/usr/local/bin/mailarkiv" "$PACKAGE/"
           docker cp "$container:/usr/local/bin/mailarkiv-search" "$PACKAGE/"
+          docker cp "$container:/usr/share/doc/mailarkiv/LICENSE" "$PACKAGE/"
+          docker cp "$container:/usr/share/doc/mailarkiv/THIRD-PARTY-LICENSES" "$PACKAGE/"
           docker rm "$container"
           chmod 0755 "$PACKAGE/mailarkiv" "$PACKAGE/mailarkiv-search"
           install -m 0644 deploy/mailarkiv.service "$PACKAGE/"
