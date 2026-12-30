@@ -61,6 +61,7 @@ func routes() []route {
 		{method: http.MethodPost, path: "/api/session", access: public, handler: signIn},
 		{method: http.MethodGet, path: "/api/session", access: signedIn, handler: readSession, noSession: answerNoSessionWithOffer},
 		{method: http.MethodDelete, path: "/api/session", access: signedIn, handler: signOut},
+		{method: http.MethodPost, path: "/api/setup", access: public, handler: setUp},
 		{method: http.MethodPost, path: "/api/imports", access: signedIn, handler: importFile},
 		{method: http.MethodGet, path: "/api/messages", access: signedIn, handler: listMessages},
 		{method: http.MethodGet, path: "/api/processing-problems", access: signedIn, handler: listProcessingProblems},

@@ -54,6 +54,10 @@ terminal, they read one line from stdin. The password is never an argument.
 With --no-password, account create asks for nothing, and until a password is
 set, the account can sign in only through a provider.
 
+The first account can also be created in the browser. If MAILARKIV_SETUP_CODE is
+set, serve asks for that code there. Without it, whoever comes first can create
+the account.
+
 restore fills a new or empty data directory. A backup holds no IMAP password
 key: keep the key file apart, and pass it to serve after a restore.
 `

@@ -108,6 +108,10 @@ type harnessOptions struct {
 	provider *ProviderSignIn
 	// license, if set, is what such a program says about its license.
 	license func() LicenseStatus
+	// setup allows setup, as serve does, with setupCode unless it's empty.
+	// Otherwise setup is closed, whatever the archive holds.
+	setup     bool
+	setupCode string
 }
 
 func newHarness(t *testing.T, table []route) *harness {
@@ -290,6 +294,15 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 	}
 	h.archive = files
 	h.status = status
+	if options.setup {
+		code := &options.setupCode
+		if options.setupCode == "" {
+			code = nil
+		}
+		if err := h.identity.AllowSetup(code, files.HasMessages); err != nil {
+			t.Fatal(err)
+		}
+	}
 	collector := h.openCollector(t, options)
 	if h.intake, err = intake.Open(context.Background(), intake.Deps{
 		DB: db, Archive: files, Logger: logger, Now: now, Listening: !options.smtpOff,

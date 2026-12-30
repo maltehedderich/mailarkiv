@@ -1,6 +1,6 @@
 # Install on Linux without Docker
 
-MailArkiv runs on Linux without a container, as a systemd service. This page covers installing a release, setting up the user, the data directory, and the first account, and running the service. Read it to install MailArkiv without Docker, or to change how the service starts.
+MailArkiv runs on Linux without a container, as a systemd service. This page covers installing a release, setting up the user and the data directory, running the service, and creating the first account. Read it to install MailArkiv without Docker, or to change how the service starts.
 
 ## Install a release without containers
 
@@ -36,10 +36,9 @@ sudo useradd --system --home-dir /var/lib/mailarkiv --shell /usr/sbin/nologin ma
 sudo install -d -o mailarkiv -g mailarkiv -m 0700 /var/lib/mailarkiv /etc/mailarkiv
 ```
 
-As that user, create the first account and the key. The first command asks for the password twice:
+As that user, create the key:
 
 ```sh
-sudo -u mailarkiv mailarkiv account create --data-dir /var/lib/mailarkiv admin@example.test
 sudo -u mailarkiv mailarkiv key create --data-dir /var/lib/mailarkiv /etc/mailarkiv/mailarkiv.key
 ```
 
@@ -49,7 +48,7 @@ Create the key before the service starts: the service names it, and the server d
 
 ## Run it as a service
 
-The systemd unit, [`mailarkiv.service`](../../deploy/mailarkiv.service), was installed with the programs. Start it:
+The systemd unit, [`mailarkiv.service`](../../deploy/mailarkiv.service), was installed with the programs. Until there's an account, anyone who can open MailArkiv can create it. At first that's only the users of this server. If you don't trust them all, [create the account with a command](accounts.md#use-the-account-commands) before you start the service. Start it:
 
 ```sh
 sudo systemctl daemon-reload
@@ -57,7 +56,7 @@ sudo systemctl enable --now mailarkiv
 journalctl -u mailarkiv
 ```
 
-The server listens on `127.0.0.1:8080`, so nothing outside the host can reach it. Open `http://localhost:8080` on the server and sign in. Then [set up HTTPS](https.md) to reach MailArkiv from other machines, and [choose how to bring mail in](bring-mail-in.md).
+The server listens on `127.0.0.1:8080`, so nothing outside the host can reach it. When the log has a line with `"msg":"listening"`, open `http://localhost:8080` on the server and [create the first account](accounts.md#create-the-first-account). From another machine, first forward the port with `ssh -L 8080:127.0.0.1:8080 you@server`. Then [set up HTTPS](https.md) to reach MailArkiv from other machines, and [choose how to bring mail in](bring-mail-in.md).
 
 - **Restarting:** systemd starts the server again 5 seconds after a crash or any other exit, and collection carries on. After `sudo systemctl stop mailarkiv` it stays stopped until you start it or the host boots. `sudo systemctl disable mailarkiv` keeps it from starting at boot.
 - **When it can't start:** systemd tries again every 5 seconds and doesn't give up. `journalctl -u mailarkiv` shows a `startup failed` line with its [cause](startup.md#startup) for each try. `status=217/USER` there means the `mailarkiv` user is missing, and `status=226/NAMESPACE` that `/var/lib/mailarkiv` is.

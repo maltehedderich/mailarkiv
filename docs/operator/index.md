@@ -21,14 +21,14 @@ If these pages don't answer your question, [ask it on GitHub](troubleshooting.md
 
 - [Quick start](quick-start.md): start MailArkiv on one computer, archive a message, and find it again
 - [System requirements](requirements.md): the system, memory, and disk MailArkiv needs, the 5,000,000 messages it was tested with, and the browsers it's tested in
-- [Install with Docker](container.md): start MailArkiv with Docker Compose, with the first account and the key
+- [Install with Docker](container.md): start MailArkiv with Docker Compose, with the key and the first account
 - [Install on Linux without Docker](linux-service.md): install a release without containers, and run it with systemd
 - [Build from source](build-from-source.md): build and install a version that has no Linux archive, or your own changes
 
 ## Set up
 
 - [Set up HTTPS](https.md): reach MailArkiv from other machines, with settings for nginx
-- [Accounts and passwords](accounts.md): create, disable, and enable accounts, and set their passwords
+- [Accounts and passwords](accounts.md): create the first account in the browser, create, disable, and enable others, and set their passwords
 - [Sign in through an identity provider](identity-provider.md): **Enterprise edition.** Connect Cloudflare Access or another OpenID Connect provider
 - [Renew the enterprise license](enterprise-license.md): **Enterprise edition.** See its last day, what stops after it, and how to put a new file in place
 - [The IMAP password key](key.md): create, back up, and replace the key that encrypts the saved IMAP passwords

@@ -1,4 +1,4 @@
-// Signing in and out, and the session's own state.
+// Signing in and out, creating the first account, and the session's own state.
 
 import * as v from "valibot";
 
@@ -11,7 +11,14 @@ import {
   type ApiResult,
   type Fetch,
 } from "./http.js";
-import { camel, count, parseOrNull } from "./schema.js";
+import {
+  camel,
+  count,
+  parseOrNull,
+  readError,
+  refused,
+  type Refused,
+} from "./schema.js";
 
 /**
  * How long the sign-in page waits to learn what it may offer. After that it
@@ -60,6 +67,8 @@ const SessionSchema = v.pipe(
 const NoSessionSchema = v.object({
   error: v.literal("no_session"),
   sign_in: v.optional(SignInOfferSchema),
+  /** Left out unless the archive still waits for its first account. */
+  setup: v.optional(v.picklist(["open", "code_required"])),
 });
 
 export type SessionInfo = v.InferOutput<typeof SessionSchema>;
@@ -71,6 +80,8 @@ export type SessionInfo = v.InferOutput<typeof SessionSchema>;
 export type SignInState =
   | { kind: "session"; offer: SignInOffer | null }
   | { kind: "no_session"; offer: SignInOffer | null }
+  /** Nobody can sign in yet: the first account has to be created. */
+  | { kind: "setup"; needsCode: boolean }
   /** A proxy in front of MailArkiv wants a sign-in of its own first. */
   | { kind: "redirected" }
   | { kind: "unavailable" };
@@ -119,6 +130,9 @@ export async function getSignInState(
   }
   if (reply.status === 401) {
     const answer = parseOrNull(NoSessionSchema, reply.body);
+    if (answer?.setup !== undefined) {
+      return { kind: "setup", needsCode: answer.setup === "code_required" };
+    }
     if (answer !== null) {
       return { kind: "no_session", offer: answer.sign_in ?? null };
     }
@@ -151,6 +165,49 @@ export async function signIn(
     default:
       return { kind: "unavailable" };
   }
+}
+
+const SetupErrorSchema = v.variant("error", [
+  v.object({ error: v.literal("invalid_code") }),
+  v.object({
+    error: v.literal("invalid_fields"),
+    fields: v.pipe(v.array(v.picklist(["email", "password"])), v.minLength(1)),
+  }),
+  v.object({ error: v.literal("setup_blocked") }),
+  /** Someone created an account since the page opened. */
+  v.object({ error: v.literal("setup_closed") }),
+]);
+
+const SETUP_ERROR_STATUS = {
+  invalid_code: 401,
+  invalid_fields: 400,
+  setup_blocked: 429,
+  setup_closed: 403,
+};
+
+export type SetupResult =
+  | { kind: "ok" }
+  | Refused<v.InferOutput<typeof SetupErrorSchema>>
+  | { kind: "unavailable" };
+
+/** Creates the archive's first account and signs it in. */
+export async function setUp(
+  { code, email, password }: { code: string; email: string; password: string },
+  fetch: Fetch = globalThis.fetch,
+): Promise<SetupResult> {
+  const reply = await sendJSON(fetch, "POST", "/api/setup", {
+    body: { code, email, password },
+    authenticated: false,
+  });
+  if (reply.kind !== "answer") return { kind: "unavailable" };
+  if (reply.status === 204) return { kind: "ok" };
+  const error = readError(
+    SetupErrorSchema,
+    SETUP_ERROR_STATUS,
+    reply.status,
+    reply.body,
+  );
+  return error === null ? { kind: "unavailable" } : refused(error);
 }
 
 /**

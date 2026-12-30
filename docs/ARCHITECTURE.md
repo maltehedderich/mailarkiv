@@ -85,6 +85,7 @@ The [architecture decision records](adr/) explain why each dependency was adopte
 ## Security and privacy from the first slice
 
 - Require authentication for archived content. Enforce authorization server-side on every operation and deny by default, including direct API requests. Limit administration and source ingestion separately, and give credentials only the permissions they need.
+- Whoever opens a new archive first creates its first account, in the browser and without proving that they run the server. The archive is empty then, and the server listens only on the loopback address unless the operator changes that. The operator can set a code that setup asks for. Setup closes for good once there is an account or mail.
 - Every account is an administrator's and sees the whole archive. Source observations already record the source, so per-source access can come later with an index rebuild.
 - People sign in with a password or, in the enterprise edition, through an OpenID Connect provider. That edition is a second program, which adds the provider through a hook ([ADR 0021](adr/0021-sign-in-routes-from-another-program.md)). It proves who someone is, and `internal/identity` decides which account that opens. Both ways store the session through one function, which refuses disabled accounts ([ADR 0024](adr/0024-provider-sign-in-and-account-links.md)).
 - Parse untrusted API and protocol input into precise types at the boundary. Treat email headers, HTML, attachments, and filenames as untrusted content. Preserve raw bytes even when content parsing fails.

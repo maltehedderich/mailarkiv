@@ -7,9 +7,11 @@ export { isMarked, MARKER, type ApiResult, type Fetch } from "./api/http.js";
 export {
   getSession,
   getSignInState,
+  setUp,
   signIn,
   signOut,
   type SessionInfo,
+  type SetupResult,
   type SignInOffer,
   type SignInResult,
   type SignInState,
