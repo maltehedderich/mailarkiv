@@ -79,10 +79,10 @@ We rejected:
 
 ## Checks on 2026-12-30
 
-- `mise run licenses` on macOS and the image build on Linux (arm64) wrote the same file, byte for byte. It names Go and 33 modules, 9 parts of the web interface, and 115 crates with musl and Rust's standard library. It has 1.9 MB, or 98 KB compressed.
-- Without the approvals for OFL-1.1 and for one Go module's wording, the program named the three components concerned, exited with code 1, and wrote no file.
-- `mise run image:test` and `mise run postfix:test` passed. On an image whose file lacked the line for `tantivy`, `image:test` failed with "the third-party licenses don't name tantivy".
-- The release's packaging steps, run by hand on that image, gave an archive with both programs, the unit, `LICENSE`, and `THIRD-PARTY-LICENSES`. The workflow itself hasn't run with this change.
+- `mise run licenses` on macOS and the image build on Linux (arm64) wrote the same file, byte for byte. It names Go and 33 modules, 8 parts of the web interface, and 115 crates with musl and Rust's standard library. It has 1.9 MB, or 98 KB compressed.
+- Without the approval for OFL-1.1 and the text for `htmlescape`, the image build stopped and named both fonts and `htmlescape`.
+- `mise run image:test` and `mise run postfix:test` passed. `image:test` failed on the image of `2026.12.8`, which has no such file, and on images whose file lacked `modernc.org/sqlite`, `svelte`, or `tantivy`.
+- The release's packaging steps, run by hand on that image, gave an archive with both programs, the unit, `LICENSE`, and `THIRD-PARTY-LICENSES`. Release `2026.12.9` was the first with this change. On amd64 and arm64, its archive and its image hold the same two license files, byte for byte.
 - In that image build, installing Rust a second time took 16 s and writing the file 12 s, both while the search program was still compiling, which took 74 s.
 - `docker export` of the pinned base image shows a `copyright` file for each of its six Debian packages, and `/usr/share/common-licenses/`.
 
