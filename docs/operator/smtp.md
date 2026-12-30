@@ -14,9 +14,9 @@ For Microsoft 365, turn intake on and then follow [Connect Microsoft 365](smtp-m
 
 ## Turn intake on
 
-MailArkiv listens for mail only when `serve` has `--smtp-listen` with an address and port. Without it, no SMTP port opens. Mail servers added earlier then stay listed, and none can be added. SMTP needs no [key file](key.md).
+MailArkiv listens for mail only when `serve` has `--smtp-listen` with an address and port. Without it, no SMTP port opens. Mail servers added earlier then stay listed, and none can be added. SMTP needs no [key file](key.md), but the shipped systemd unit and Compose file name one, and the server doesn't start when that file is missing.
 
-**With the systemd unit,** put this in a [drop-in](linux-service.md#changing-the-service) and restart the service. Port 25 is reserved for programs with the capability in the second line:
+**With the systemd unit,** put this in a [drop-in](linux-service.md#changing-the-service) and restart the service. Port 25 is reserved for programs with the capability in the second line. If you run without a key, leave out `--key-file` and its path:
 
 ```ini
 [Service]
@@ -41,7 +41,7 @@ services:
       - "25:2525"
 ```
 
-The startup log then has a line `smtp listening` with the address in `addr`. MailArkiv turns away every network that no source allows, before it reads anything from it. Open the port in your firewall for your mail servers only, all the same.
+The startup log then has a line `smtp listening` with the address in `addr`. MailArkiv turns away every network that no source allows, before it reads anything from it. Open the port in your firewall for your mail servers only, all the same. For Microsoft 365, open it to everyone at first: [its steps](smtp-microsoft-365.md#point-the-domain-to-mailarkiv) test the port from outside, and then limit it.
 
 ## Add the mail server
 
@@ -61,7 +61,7 @@ Until the first message arrives, the source's page says **Nothing delivered yet*
 
 While it waits, **Refused deliveries** on the same page lists why MailArkiv refused a delivery from an allowed network, such as **Unknown address** or **No encryption**, with the latest time and what to do. MailArkiv often can't tell which mail server a refused delivery came from, so every waiting source shows those, and another mail server may be the cause. A reason stays listed after you fix it, until the first delivery or a restart. Compare its time with the time of your change.
 
-If nothing is listed, look at **Connections turned away** on [the status screen](status.md). If **Latest from** is your mail server's address, add it to the source's networks. Otherwise, search [the log](logs.md) for `delivery refused`, because a few reasons are only there, and look at the mail server's own queue and log.
+If nothing is listed, look at **Connections turned away** on [the status screen](status.md). If **Latest from** is your mail server's address, add it to the source's networks. It shows only the latest connection, which can be a scanner's, so look right after your mail server has tried. Otherwise, search [the log](logs.md) for `delivery refused`, because a few reasons are only there, and look at the mail server's own queue and log.
 
 ## Real addresses in a container
 

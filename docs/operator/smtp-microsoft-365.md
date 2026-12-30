@@ -102,7 +102,7 @@ Get-MessageTraceV2 -RecipientAddress "ADDRESS@archive.example.test" | Get-Messag
 ```
 
 - **Connections turned away,** and **Latest from** is one of Microsoft's addresses: the source doesn't allow that network. Compare its networks with Microsoft's list.
-- **`Encryption is required` in the trace,** and `tls_failed` in [MailArkiv's log](logs.md): the TLS handshake failed. The `error` in that log line says why.
+- **`Encryption is required` in the trace,** and **No encryption** under **Problems:** the report came without encryption. If **Encryption failed** is listed too, a TLS handshake failed, and the `error` beside `tls_failed` in [MailArkiv's log](logs.md) says why.
 - **Unknown address** under **Problems:** the address in the rule isn't the source's. Copy it again from the source's page, and set it with `Set-JournalRule "MailArkiv" -JournalEmailAddress "ADDRESS@archive.example.test"`.
 - **The trace has the report, and the status screen shows nothing:** Exchange Online doesn't reach MailArkiv. Check the DNS records. Then open port 25 to everyone again while you repeat the test with `nc`, because the limit in your firewall blocks that test, and also any network that Microsoft has added since.
 - **The trace is empty:** Exchange Online has sent no report. `Get-JournalRule` must show the rule as enabled, with the right address.
