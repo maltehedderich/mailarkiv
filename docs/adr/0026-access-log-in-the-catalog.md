@@ -14,7 +14,7 @@ The enterprise edition will offer an access log. The table and the screen belong
 
 **Only another program turns it on.** `cli.Additions` gets a field for the access log. It holds how many days records stay, and a function that says whether the screen is open right now. `cmd/mailarkiv` passes nothing, so the public program records nothing and doesn't show the screen. The enterprise edition reads the days, 1 to 3650, from `MAILARKIV_ACCESS_LOG_DAYS`. When its license ends, it closes the screen and the CSV, and recording goes on, so the log has no gap.
 
-**No record, no access.** The server saves the record before it does what was asked. If the record can't be saved within 5 seconds, the request is refused with 503 `access_not_recorded`, and nothing is shown, sent, or changed. Signing out is the one exception: it always works, and the server log then says that the record is missing.
+**No record, no access.** The server saves the record before it does what was asked. If the record can't be saved within 5 seconds, the request is refused with 503 `access_not_recorded`, and nothing is shown, sent, or changed. Signing out is the one exception: it goes ahead without a record, and the server log then says that the record is missing.
 
 **A record never holds content.** It has no subject, file name, address, or search words, only IDs. The screen looks up a person's address in `account`, whose rows are never deleted.
 

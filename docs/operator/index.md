@@ -31,6 +31,7 @@ If these pages don't answer your question, [ask it on GitHub](troubleshooting.md
 - [Accounts and passwords](accounts.md): create the first account in the browser, create, disable, and enable others, and set their passwords
 - [Sign in through an identity provider](identity-provider.md): **Enterprise edition.** Connect Cloudflare Access or another OpenID Connect provider
 - [Renew the enterprise license](enterprise-license.md): **Enterprise edition.** See its last day, what stops after it, and how to put a new file in place
+- [Keep an access log](access-log.md): **Enterprise edition.** Record who opened, searched, downloaded, or deleted mail, and find out who saw a message
 - [The IMAP password key](key.md): create, back up, and replace the key that encrypts the saved IMAP passwords
 - [Security](security.md): what MailArkiv doesn't protect, encrypt, or check
 
@@ -76,5 +77,6 @@ If these pages don't answer your question, [ask it on GitHub](troubleshooting.md
 
 - [Commands and options](commands.md): every command, every option, and what the exit codes mean
 - [Identity provider settings](identity-provider-settings.md): **Enterprise edition.** Every environment variable, the automatic redirect, and passwords beside the provider
-- [The log](logs.md): what each failure category means for you, and the log lines about integrity checks, SMTP, sign-in through a provider, search, and processing
+- [Access log records](access-log-records.md): **Enterprise edition.** Every action the access log records, what each outcome means, and the columns of its CSV file
+- [The log](logs.md): what each failure category means for you, and the log lines about integrity checks, SMTP, sign-in through a provider, the access log, search, and processing
 - [Export file format](export-file.md): what the ZIP file holds, and every field of `manifest.json`

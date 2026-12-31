@@ -21,7 +21,7 @@ const linkedFromOutside = {
 /** Operator pages that released versions link to on the site. */
 const pagesLinkedFromTheApp = ["key", "smtp", "smtp-microsoft-365"];
 
-/** Names that the server logs, and the operator pages that explain each one. */
+/** Names that the server logs or records, and the operator pages that explain each one. */
 const loggedNames = [
   {
     kind: "startup cause",
@@ -52,6 +52,12 @@ const loggedNames = [
     file: "internal/smtpserver/server.go",
     pattern: /Refusal\{"(\w+)"\}/g,
     pages: ["logs"],
+  },
+  {
+    kind: "access log action",
+    file: "internal/accesslog/accesslog.go",
+    pattern: /Action\{"(\w+)"\}/g,
+    pages: ["access-log-records"],
   },
 ];
 

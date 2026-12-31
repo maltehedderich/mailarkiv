@@ -2,9 +2,14 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { LicenseStatus } from "#lib/api.js";
 
-import { licenseWords } from "./license";
+import { licenseWords, type Licensed } from "./license";
 
 const LAST_DAY = "2027-12-31";
+
+const NOTHING: Licensed = { provider: false, accessLog: false };
+const PROVIDER: Licensed = { provider: true, accessLog: false };
+const ACCESS_LOG: Licensed = { provider: false, accessLog: true };
+const BOTH: Licensed = { provider: true, accessLog: true };
 
 function expiring(daysLeft: number): LicenseStatus {
   return { state: "expiring", expires: LAST_DAY, daysLeft };
@@ -30,8 +35,8 @@ describe("licenseWords", () => {
     ],
     [{ state: "rejected" }, "The license file can't be used", "bad"],
   ])("%j reads %s", (license, word, tone) => {
-    for (const connected of [true, false]) {
-      expect(licenseWords(license, connected)).toMatchObject({ word, tone });
+    for (const licensed of [NOTHING, PROVIDER, ACCESS_LOG, BOTH]) {
+      expect(licenseWords(license, licensed)).toMatchObject({ word, tone });
     }
   });
 
@@ -39,8 +44,8 @@ describe("licenseWords", () => {
     { state: "none" },
     { state: "valid", expires: LAST_DAY },
   ])("%j asks for nothing", (license) => {
-    for (const connected of [true, false]) {
-      expect(licenseWords(license, connected)).toMatchObject({
+    for (const licensed of [NOTHING, PROVIDER, ACCESS_LOG, BOTH]) {
+      expect(licenseWords(license, licensed)).toMatchObject({
         what: null,
         next: null,
       });
@@ -52,20 +57,29 @@ describe("licenseWords", () => {
     expiring(0),
     { state: "expired", expires: LAST_DAY },
     { state: "rejected" },
-  ])("%j says how to renew, and what stops with a provider", (license) => {
-    const connected = licenseWords(license, true);
+  ])("%j says how to renew, and what stops", (license) => {
+    const connected = licenseWords(license, PROVIDER);
     expect(connected.what).toMatch(/nobody can sign in through the provider/i);
     expect(connected.what).toContain("until their session ends");
     expect(connected.next).toContain("restart the server");
 
+    const recorded = licenseWords(license, ACCESS_LOG);
+    expect(recorded.what).toMatch(/^The access log (closes|is closed)/);
+    expect(recorded.what).toContain("still records who does what");
+    expect(recorded.what).not.toContain("provider");
+
+    expect(licenseWords(license, BOTH).what).toBe(
+      `${connected.what} ${recorded.what}`,
+    );
+
     // Nothing else needs the license.
-    const alone = licenseWords(license, false);
+    const alone = licenseWords(license, NOTHING);
     expect(alone.what).toBeNull();
     expect(alone.next).toBe(connected.next);
   });
 
   test("a rejected file sends to the log for the reason", () => {
-    expect(licenseWords({ state: "rejected" }, false).next).toContain(
+    expect(licenseWords({ state: "rejected" }, NOTHING).next).toContain(
       "The server log names the reason.",
     );
   });
@@ -76,7 +90,7 @@ describe("licenseWords", () => {
       vi.stubEnv("TZ", zone);
       expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(zone);
       expect(
-        licenseWords({ state: "valid", expires: LAST_DAY }, false).word,
+        licenseWords({ state: "valid", expires: LAST_DAY }, NOTHING).word,
       ).toBe("Valid until 31 December 2027");
     },
   );

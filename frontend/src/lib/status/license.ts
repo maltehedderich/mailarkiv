@@ -21,15 +21,19 @@ const RENEW =
   "Put the new license file in place of the old one, then restart the server.";
 
 const SESSIONS_GO_ON = "Anyone signed in stays so until their session ends.";
-const STOPPED = `Nobody can sign in through the provider. ${SESSIONS_GO_ON}`;
+const RECORDING_GOES_ON = "but MailArkiv still records who does what.";
 
-/**
- * What the License section says. Only signing in through a provider needs a
- * license, so without one connected nothing stops.
- */
+/** What on this server needs the license. */
+export interface Licensed {
+  /** Whether people can sign in through a provider. */
+  provider: boolean;
+  accessLog: boolean;
+}
+
+/** What the License section says. Only what the server uses can stop. */
 export function licenseWords(
   license: LicenseStatus,
-  providerConnected: boolean,
+  licensed: Licensed,
 ): LicenseWords {
   switch (license.state) {
     case "none":
@@ -50,26 +54,40 @@ export function licenseWords(
       return {
         word: expiry(license.daysLeft, license.expires),
         tone: "warn",
-        what: providerConnected
-          ? `After that, nobody can sign in through the provider. ${SESSIONS_GO_ON}`
-          : null,
+        what: sentences(
+          licensed.provider &&
+            `After that, nobody can sign in through the provider. ${SESSIONS_GO_ON}`,
+          licensed.accessLog &&
+            `The access log closes after the last day, ${RECORDING_GOES_ON}`,
+        ),
         next: RENEW,
       };
     case "expired":
       return {
         word: `Expired on ${formatDay(license.expires)}`,
         tone: "bad",
-        what: providerConnected ? STOPPED : null,
+        what: stopped(licensed),
         next: RENEW,
       };
     case "rejected":
       return {
         word: "The license file can't be used",
         tone: "bad",
-        what: providerConnected ? STOPPED : null,
+        what: stopped(licensed),
         next: "The server log names the reason. Put a valid license file in its place, then restart the server.",
       };
   }
+}
+
+function stopped({ provider, accessLog }: Licensed): string | null {
+  return sentences(
+    provider && `Nobody can sign in through the provider. ${SESSIONS_GO_ON}`,
+    accessLog && `The access log is closed, ${RECORDING_GOES_ON}`,
+  );
+}
+
+function sentences(...parts: (string | false)[]): string | null {
+  return parts.filter((part) => part !== false).join(" ") || null;
 }
 
 function formatDay(day: string): string {
