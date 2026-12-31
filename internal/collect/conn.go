@@ -21,6 +21,8 @@ type config struct {
 	idle time.Duration
 	// check is the longest a request that signs in may take.
 	check time.Duration
+	// optional is the longest to wait for an answer that nothing depends on.
+	optional time.Duration
 	// commandBytes is the most a command's answer may read, and bodyBytes
 	// the most a body fetch may. The client reads a whole reply into memory,
 	// so these bound what a server can make it hold.
@@ -41,6 +43,7 @@ func productionConfig() config {
 		connect:      30 * time.Second,
 		idle:         60 * time.Second,
 		check:        120 * time.Second,
+		optional:     10 * time.Second,
 		commandBytes: 16 << 20,
 		// A body of the largest size stored, with room for the FETCH line
 		// around it.

@@ -28,7 +28,10 @@ const (
 
 func newMailbox(t *testing.T) *imaptest.Server {
 	t.Helper()
-	double, err := imaptest.New(imaptest.Options{Security: imaptest.ImplicitTLS, User: mailboxUser, Password: mailboxPassword})
+	double, err := imaptest.New(imaptest.Options{
+		Security: imaptest.ImplicitTLS, User: mailboxUser, Password: mailboxPassword,
+		Namespaces: `(("" "/")) (("shared/" "/")) NIL`,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,13 +552,16 @@ VALUES ('Anna', 'imap.example.test', 993, 'tls', ?, ?, X'00', ?)`, mailboxUser, 
 }
 
 // Contract: POST /api/sources/check signs in and lists the folders, INBOX
-// first. POST /api/sources/{id}/check does the same with the stored values
-// for each field it leaves out.
+// first, and says which are Trash, Spam, or shared by others. POST
+// /api/sources/{id}/check does the same with the stored values for each field
+// it leaves out.
 func TestCheckRoutes(t *testing.T) {
 	t.Parallel()
 	double := newMailbox(t)
-	if err := double.AddFolder("Archiv"); err != nil {
-		t.Fatal(err)
+	for _, folder := range []string{"Archiv", "Papierkorb", "Spamverdacht", "shared/ben/Trash"} {
+		if err := double.AddFolder(folder); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := double.AddMessage("INBOX", mail("counted"), testNow); err != nil {
 		t.Fatal(err)
@@ -564,7 +570,9 @@ func TestCheckRoutes(t *testing.T) {
 	mailbox := sourceBody(t, double)
 	delete(mailbox, "name")
 	delete(mailbox, "folders")
-	folders := `{"folders":[{"name":"INBOX","messages":1},{"name":"Archiv","messages":0}]}`
+	folders := `{"folders":[{"name":"INBOX","messages":1},{"name":"Archiv","messages":0},` +
+		`{"name":"Papierkorb","messages":0,"trash":true},{"name":"Spamverdacht","messages":0,"spam":true},` +
+		`{"name":"shared/ben/Trash","messages":0,"trash":true,"shared":true}]}`
 
 	t.Run("new details", func(t *testing.T) {
 		response, body := h.send(t, http.MethodPost, "/api/sources/check", bytes.NewReader(encode(t, mailbox)), session)

@@ -1,8 +1,8 @@
 // Command googletestserver runs the stand-ins for Google as a process, for the
-// browser tests: the sign-in service, and one mailbox with an empty INBOX and
-// an "All Mail" folder. It prints its address on stdout in the form that
-// MAILARKIV_TEST_GOOGLE takes, once the mailbox is filled and the CA is
-// written. It runs until SIGTERM or SIGINT.
+// browser tests: the sign-in service, and one mailbox with an empty INBOX, an
+// "All Mail" folder, and one message each in Trash and Spam. It prints its
+// address on stdout in the form that MAILARKIV_TEST_GOOGLE takes, once the
+// mailbox is filled and the CA is written. It runs until SIGTERM or SIGINT.
 //
 // A POST to /withdraw at the sign-in service's origin ends every access granted
 // so far.
@@ -25,15 +25,19 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
-// The name depends on the account's language, so this one isn't English.
-const allMail = "[Gmail]/Alle Nachrichten"
+// The names depend on the account's language, so these aren't English.
+const (
+	allMail = "[Gmail]/Alle Nachrichten"
+	trash   = "[Gmail]/Papierkorb"
+	spam    = "[Gmail]/Spam"
+)
 
 func main() {
 	caOut := flag.String("ca-out", "", "write the mail server's test CA here, for SSL_CERT_FILE")
 	user := flag.String("user", "", "the account's address")
 	clientID := flag.String("client-id", "", "the OAuth client's ID")
 	clientSecret := flag.String("client-secret", "", "the OAuth client's secret")
-	messages := flag.Int("messages", 0, "how many synthetic messages the mailbox holds")
+	messages := flag.Int("messages", 0, "how many synthetic messages All Mail holds")
 	flag.Parse()
 
 	// Registered before the address is printed, so a signal sent as soon as
@@ -65,15 +69,28 @@ func run(caOut, user, clientID, clientSecret string, messages int, stdout io.Wri
 	if err := mail.WriteCA(caOut); err != nil {
 		return fmt.Errorf("write the CA: %w", err)
 	}
-	if err := mail.AddFolder(allMail); err != nil {
-		return err
-	}
-	mail.SetSpecialUse(allMail, imap.MailboxAttrAll)
-	for n := 1; n <= messages; n++ {
-		body := fmt.Sprintf("From: sender@example.test\r\nTo: %s\r\nSubject: Synthetic Google message %d\r\n"+
-			"Message-ID: <google-%d@example.test>\r\n\r\nSynthetic Google message %d.\r\n", user, n, n, n)
-		if _, err := mail.AddMessage(allMail, []byte(body), time.Time{}); err != nil {
-			return fmt.Errorf("add message %d: %w", n, err)
+	// All Mail comes first, so its messages are numbered from 1.
+	number := 0
+	for _, folder := range []struct {
+		name     string
+		use      imap.MailboxAttr
+		messages int
+	}{
+		{allMail, imap.MailboxAttrAll, messages},
+		{trash, imap.MailboxAttrTrash, 1},
+		{spam, imap.MailboxAttrJunk, 1},
+	} {
+		if err := mail.AddFolder(folder.name); err != nil {
+			return err
+		}
+		mail.SetSpecialUse(folder.name, folder.use)
+		for range folder.messages {
+			number++
+			body := fmt.Sprintf("From: sender@example.test\r\nTo: %s\r\nSubject: Synthetic Google message %d\r\n"+
+				"Message-ID: <google-%d@example.test>\r\n\r\nSynthetic Google message %d.\r\n", user, number, number, number)
+			if _, err := mail.AddMessage(folder.name, []byte(body), time.Time{}); err != nil {
+				return fmt.Errorf("add message %d: %w", number, err)
+			}
 		}
 	}
 	origin := strings.TrimSuffix(google.Provider().Authorize, "/authorize")

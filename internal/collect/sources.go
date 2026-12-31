@@ -53,7 +53,8 @@ type Source struct {
 	// NextSyncAt is set while the source is Waiting, Retrying, or LimitReached.
 	NextSyncAt *time.Time
 	PausedAt   *time.Time
-	// Failure is set while the source is Retrying or needs attention.
+	// Failure is set while the source is Retrying or needs attention, and while
+	// it is Syncing after a failed sync, until one succeeds.
 	Failure  *Failure
 	Problems ProblemCounts
 }
@@ -391,7 +392,6 @@ func (c *Collector) setState(source *Source, row *stateRow) error {
 		progress := r.progress
 		source.State = Syncing
 		source.Progress = &progress
-		return nil
 	case unreadable:
 		source.State = NeedsAttention
 		source.Failure = &Failure{Category: PasswordUnreadable, Since: unreadableSince}
@@ -405,7 +405,7 @@ func (c *Collector) setState(source *Source, row *stateRow) error {
 	default:
 		source.State = Waiting
 	}
-	if running && source.State != NeedsAttention {
+	if running && source.State != Syncing && source.State != NeedsAttention {
 		due := r.due
 		source.NextSyncAt = &due
 	}

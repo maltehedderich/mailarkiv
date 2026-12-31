@@ -251,12 +251,15 @@ type serverFolderJSON struct {
 	Name     string `json:"name"`
 	Messages *int   `json:"messages"`
 	AllMail  bool   `json:"all_mail,omitempty"`
+	Trash    bool   `json:"trash,omitempty"`
+	Spam     bool   `json:"spam,omitempty"`
+	Shared   bool   `json:"shared,omitempty"`
 }
 
 func newServerFoldersJSON(folders []collect.ServerFolder) []serverFolderJSON {
 	entries := make([]serverFolderJSON, len(folders))
 	for i, folder := range folders {
-		entries[i] = serverFolderJSON{Name: folder.Name, Messages: folder.Messages, AllMail: folder.AllMail}
+		entries[i] = serverFolderJSON(folder)
 	}
 	return entries
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
 
@@ -22,6 +23,13 @@ type ServerFolder struct {
 	// which at Google leaves out spam and trash. Its name depends on the
 	// account's language.
 	AllMail bool
+	// Trash and Spam are true for the folder that holds deleted or junk mail,
+	// and for each folder below it.
+	Trash bool
+	Spam  bool
+	// Shared is true for a folder that another person or everybody shares with
+	// the mailbox. It can also be Trash or Spam, such as another person's.
+	Shared bool
 }
 
 // Check signs in with new details and lists the server's folders. It
@@ -165,7 +173,7 @@ func (c *Collector) listFolders(ctx context.Context, box mailbox) ([]ServerFolde
 	if err != nil {
 		return nil, checkFailed(err)
 	}
-	folders, err := session.folders()
+	folders, err := session.folders(c.cfg.optional)
 	if err != nil {
 		session.close()
 		return nil, checkFailed(err)
@@ -177,8 +185,9 @@ func (c *Collector) listFolders(ctx context.Context, box mailbox) ([]ServerFolde
 
 // folders lists every folder that can be opened, INBOX first, then in the
 // server's order, each with its message count. The counts come with LIST
-// when the server offers LIST-STATUS, and from STATUS otherwise.
-func (s *session) folders() ([]ServerFolder, error) {
+// when the server offers LIST-STATUS, and from STATUS otherwise. optional is
+// the longest to wait for what the list can do without.
+func (s *session) folders(optional time.Duration) ([]ServerFolder, error) {
 	var caps imap.CapSet
 	if err := s.do(func() error {
 		var err error
@@ -187,13 +196,15 @@ func (s *session) folders() ([]ServerFolder, error) {
 	}); err != nil {
 		return nil, err
 	}
-	var options *imap.ListOptions
+	options := &imap.ListOptions{}
 	listStatus := caps.Has(imap.CapListStatus)
 	if listStatus {
-		options = &imap.ListOptions{
-			ReturnStatus:     &imap.StatusOptions{NumMessages: true},
-			ReturnSpecialUse: caps.Has(imap.CapSpecialUse),
-		}
+		options.ReturnStatus = &imap.StatusOptions{NumMessages: true}
+	}
+	// A server may leave its marks out unless asked, and a server without the
+	// extended LIST refuses to be asked.
+	if listStatus || caps.Has(imap.CapListExtended) {
+		options.ReturnSpecialUse = caps.Has(imap.CapSpecialUse)
 	}
 	var listed []*imap.ListData
 	if err := s.do(func() error {
@@ -206,7 +217,7 @@ func (s *session) folders() ([]ServerFolder, error) {
 
 	folders := []ServerFolder{}
 	for _, data := range listed {
-		if slices.Contains(data.Attrs, imap.MailboxAttrNoSelect) || slices.Contains(data.Attrs, imap.MailboxAttrNonExistent) {
+		if !opens(data) {
 			continue
 		}
 		folder := ServerFolder{Name: data.Mailbox, AllMail: slices.Contains(data.Attrs, imap.MailboxAttrAll)}
@@ -221,16 +232,31 @@ func (s *session) folders() ([]ServerFolder, error) {
 		}
 		folders = append(folders, folder)
 	}
-	// INBOX's name is case-insensitive. The sort keeps the server's order
-	// for the rest.
+
+	// The list is complete, so it doesn't matter if the connection breaks here.
+	var spaces namespaces
+	if caps.Has(imap.CapNamespace) {
+		spaces = s.namespaces(optional)
+	}
+	uses := folderUses(listed, spaces.among(listed))
+	for i := range folders {
+		use := uses[folders[i].Name]
+		folders[i].Trash, folders[i].Spam, folders[i].Shared = use.trash, use.spam, use.shared
+	}
+	// The sort keeps the server's order for the rest.
 	slices.SortStableFunc(folders, func(a, b ServerFolder) int {
 		return inboxFirst(a.Name) - inboxFirst(b.Name)
 	})
 	return folders, nil
 }
 
+// opens reports whether a listed folder can be opened.
+func opens(data *imap.ListData) bool {
+	return !slices.Contains(data.Attrs, imap.MailboxAttrNoSelect) && !slices.Contains(data.Attrs, imap.MailboxAttrNonExistent)
+}
+
 func inboxFirst(name string) int {
-	if strings.EqualFold(name, "INBOX") {
+	if isInbox(name) {
 		return 0
 	}
 	return 1

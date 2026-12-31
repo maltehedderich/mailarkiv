@@ -66,8 +66,8 @@ type Options struct {
 	User     string
 	Password string
 	// Bearer makes the server sign in the way Google's does: with XOAUTH2 and
-	// an access token that Bearer accepts, and with no password. It also adds
-	// LIST-EXTENDED, LIST-STATUS, and SPECIAL-USE to the capabilities.
+	// an access token that Bearer accepts, and with no password. It also turns
+	// ListStatus and SpecialUse on, and gives Namespaces Google's answer.
 	Bearer      func(userName, token string) bool
 	Certificate Certificate
 	// OnlyTLS11 accepts TLS 1.1 and nothing else.
@@ -78,6 +78,14 @@ type Options struct {
 	// ListStatus adds LIST-EXTENDED and LIST-STATUS to the capabilities.
 	// The server answers LIST RETURN (STATUS ...) either way.
 	ListStatus bool
+	// SpecialUse adds LIST-EXTENDED and SPECIAL-USE to the capabilities, and
+	// lets SetSpecialUse mark folders.
+	SpecialUse bool
+	// Namespaces adds NAMESPACE to the capabilities, and is the answer to it,
+	// such as (("" "/")) NIL NIL. It goes to the client as it is, because the
+	// protocol layer puts a space between two namespaces of one kind, where the
+	// standard has none, and can't send a broken answer.
+	Namespaces string
 }
 
 // Command is one command that reached a session. CAPABILITY, NOOP,
@@ -131,6 +139,9 @@ type Server struct {
 	user      *imapmemserver.User
 	name      string
 	bearer    func(userName, token string) bool
+	// marksFolders is Options.SpecialUse, and namespaces Options.Namespaces.
+	marksFolders bool
+	namespaces   string
 
 	// closed ends every held fetch and stall when the server closes.
 	closed    chan struct{}
@@ -196,6 +207,10 @@ func New(options Options) (*Server, error) {
 	if options.NoStartTLS && options.Security != StartTLS {
 		return nil, errors.New("imaptest: NoStartTLS needs StartTLS")
 	}
+	if options.Bearer != nil {
+		options.ListStatus, options.SpecialUse = true, true
+		options.Namespaces = `(("" "/")) NIL NIL`
+	}
 	now := time.Now()
 	ca, caKey, err := newCA(now)
 	if err != nil {
@@ -207,22 +222,24 @@ func New(options Options) (*Server, error) {
 	}
 
 	s := &Server{
-		caPEM:       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}),
-		ca:          ca,
-		caKey:       caKey,
-		served:      make(chan error, 1),
-		closed:      make(chan struct{}),
-		name:        options.User,
-		bearer:      options.Bearer,
-		password:    options.Password,
-		folders:     map[string]bool{},
-		specialUses: map[string][]imap.MailboxAttr{},
-		added:       map[string][]addedMessage{},
-		raw:         map[messageKey]bool{},
-		faults:      map[messageKey]Fault{},
-		holds:       map[messageKey]*Hold{},
-		bodyFetches: map[messageKey]int{},
-		floods:      map[string]int{},
+		caPEM:        pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}),
+		ca:           ca,
+		caKey:        caKey,
+		served:       make(chan error, 1),
+		closed:       make(chan struct{}),
+		name:         options.User,
+		bearer:       options.Bearer,
+		marksFolders: options.SpecialUse,
+		namespaces:   options.Namespaces,
+		password:     options.Password,
+		folders:      map[string]bool{},
+		specialUses:  map[string][]imap.MailboxAttr{},
+		added:        map[string][]addedMessage{},
+		raw:          map[messageKey]bool{},
+		faults:       map[messageKey]Fault{},
+		holds:        map[messageKey]*Hold{},
+		bodyFetches:  map[messageKey]int{},
+		floods:       map[string]int{},
 		// The session checks the password itself, so the user's own is never
 		// used. A random one keeps it from matching anything.
 		user: imapmemserver.NewUser(options.User, rand.Text()),
@@ -242,12 +259,16 @@ func New(options Options) (*Server, error) {
 	}
 	s.tlsConfig = tlsConfig
 	caps := imap.CapSet{imap.CapIMAP4rev1: {}}
-	if options.ListStatus || options.Bearer != nil {
+	if options.ListStatus {
 		caps[imap.CapListExtended] = struct{}{}
 		caps[imap.CapListStatus] = struct{}{}
 	}
-	if options.Bearer != nil {
+	if options.SpecialUse {
+		caps[imap.CapListExtended] = struct{}{}
 		caps[imap.CapSpecialUse] = struct{}{}
+	}
+	if options.Namespaces != "" {
+		caps[imap.CapNamespace] = struct{}{}
 	}
 	serverOptions := &imapserver.Options{
 		NewSession: s.greet,
@@ -387,8 +408,8 @@ func (s *Server) FloodList(command string, size int) {
 }
 
 // SetSpecialUse gives an existing folder its special uses, which LIST returns
-// to a client that asks for them. It needs a server with Bearer, because the
-// in-memory server's own LIST knows no special use.
+// to a client that asks for them. It needs a server with SpecialUse, because
+// the in-memory server's own LIST knows no special use.
 func (s *Server) SetSpecialUse(folder string, attrs ...imap.MailboxAttr) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

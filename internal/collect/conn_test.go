@@ -31,6 +31,9 @@ func TestTimeoutValues(t *testing.T) {
 	if got.check != 120*time.Second {
 		t.Errorf("check limit = %v, want 120s", got.check)
 	}
+	if got.optional != 10*time.Second {
+		t.Errorf("limit of an optional answer = %v, want 10s", got.optional)
+	}
 }
 
 // script serves one TCP connection with serve, which reads the client's

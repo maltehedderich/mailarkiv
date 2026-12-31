@@ -202,7 +202,7 @@ func (s *session) List(w *imapserver.ListWriter, ref string, patterns []string, 
 		return err
 	}
 	list := s.inner.List
-	if s.server.bearer != nil {
+	if s.server.marksFolders {
 		list = s.listSpecialUses
 	}
 	if err := list(w, ref, patterns, options); err != nil {
@@ -277,7 +277,16 @@ func (s *session) Namespace() (*imap.NamespaceData, error) {
 	if err := s.record("NAMESPACE", ""); err != nil {
 		return nil, err
 	}
-	return s.inner.Namespace()
+	if s.server.namespaces == "" {
+		return s.inner.Namespace()
+	}
+	// Each response before this one ended with a flush, so nothing is left
+	// buffered.
+	if _, err := fmt.Fprintf(s.conn.NetConn(), "* NAMESPACE %s\r\n", s.server.namespaces); err != nil {
+		return nil, err
+	}
+	// An error is the only way to end the command without a second answer.
+	return nil, &imap.Error{Type: imap.StatusResponseTypeOK, Text: "NAMESPACE completed"}
 }
 
 // Unselect isn't logged. The protocol layer calls it itself before a SELECT

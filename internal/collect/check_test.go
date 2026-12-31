@@ -65,6 +65,18 @@ func describeFolders(folders []ServerFolder) string {
 		} else {
 			b.WriteString(":" + strconv.Itoa(*folder.Messages) + " ")
 		}
+		if folder.AllMail {
+			b.WriteString("(all mail) ")
+		}
+		if folder.Trash {
+			b.WriteString("(trash) ")
+		}
+		if folder.Spam {
+			b.WriteString("(spam) ")
+		}
+		if folder.Shared {
+			b.WriteString("(shared) ")
+		}
 	}
 	return b.String()
 }
