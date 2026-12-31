@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ApiResult, SessionInfo, SignInOffer, SignInState } from "./api";
 import {
   clearSignedIn,
+  markLedBack,
   markSignedIn,
   markSignedOut,
   planSignIn,
@@ -158,6 +159,37 @@ describe("signInPath", () => {
     expect(() => markSignedOut()).not.toThrow();
     expect(() => clearSignedIn()).not.toThrow();
     expect(signInPath(at("/"))).toBe("/sign-in");
+  });
+});
+
+describe("being led straight back", () => {
+  const START = Date.UTC(2026, 11, 31, 12);
+
+  test("twice within ten seconds is a circle, and later it isn't", () => {
+    expect(markLedBack(START)).toBe(true);
+    expect(markLedBack(START + 9_999)).toBe(false);
+    expect(markLedBack(START + 10_000)).toBe(true);
+  });
+
+  test("a clock that was set back by hours doesn't make it one", () => {
+    expect(markLedBack(START)).toBe(true);
+    expect(markLedBack(START - 3_600_000)).toBe(true);
+  });
+
+  test("with storage blocked, the first time counts as one", () => {
+    blockStorage();
+    expect(markLedBack(START)).toBe(false);
+  });
+
+  test("the sign-in page that ends a circle doesn't go to the provider", () => {
+    markSignedIn();
+    expect(signInPath(at("/status"), { stays: true })).toBe(
+      "/sign-in?ended=1&show=password&next=%2Fstatus",
+    );
+    markSignedOut();
+    expect(signInPath(at("/status"), { stays: true })).toBe(
+      "/sign-in?show=signed-out&next=%2Fstatus",
+    );
   });
 });
 

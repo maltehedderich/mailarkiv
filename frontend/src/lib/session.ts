@@ -23,6 +23,12 @@ const SIGNED_OUT = "mailarkiv:signed-out";
 /** Set in sessionStorage once the sign-in page has loaded itself again. */
 const RELOADED = "mailarkiv:sign-in-reloaded";
 
+/** When sign-in last led straight back to this tab's page, in sessionStorage. */
+const LED_BACK = "mailarkiv:led-back";
+
+/** Being led back twice within this time is a circle. */
+const CIRCLE_MS = 10_000;
+
 /** The signed-in layout calls this after each successful session read. */
 export function markSignedIn(): void {
   try {
@@ -77,17 +83,40 @@ function wasSignedIn(): boolean {
 }
 
 /**
+ * Notes that sign-in led straight back to this tab's page. Returns false if it
+ * did so a moment ago: the page and the server then disagree about whether the
+ * session ended, and would send the tab back and forth.
+ */
+export function markLedBack(now = Date.now()): boolean {
+  try {
+    const last = Number(sessionStorage.getItem(LED_BACK));
+    if (Math.abs(now - last) < CIRCLE_MS) return false;
+    sessionStorage.setItem(LED_BACK, String(now));
+    return true;
+  } catch {
+    // Storage is blocked, so the page couldn't tell a second time from a
+    // first, and might never stop.
+    return false;
+  }
+}
+
+/**
  * The sign-in page for a signed-in page whose session read answered a marked
  * 401. A first visit to `/` gets exactly `/sign-in`. After a sign-out in any
  * tab, a tab that had a signed-in page open gets the signed-out page. A new tab
- * doesn't, because someone who opens MailArkiv again wants to sign in.
+ * doesn't, because someone who opens MailArkiv again wants to sign in. With
+ * `stays`, the page waits for a click, whatever the provider remembers.
  */
-export function signInPath(current: Pick<URL, "href">): string {
+export function signInPath(
+  current: Pick<URL, "href">,
+  { stays = false }: { stays?: boolean } = {},
+): string {
   const params = new URLSearchParams();
   if (wasSignedIn()) {
     if (wasSignedOut()) params.set("show", "signed-out");
     else params.set("ended", "1");
   }
+  if (stays && !params.has("show")) params.set("show", "password");
   // SvelteKit load URLs forbid reading hash. Parse href to preserve the
   // fragment when these client-only pages redirect to sign-in.
   const url = new URL(current.href);

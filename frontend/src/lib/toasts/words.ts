@@ -131,6 +131,20 @@ export function toastWords(toast: Toast): ToastWords {
       return toast.words;
     case "import":
       return importWords(toast.fileName, toast.result);
+    case "interrupted":
+      return toast.what === "import"
+        ? {
+            tone: "bad",
+            word: "Not imported",
+            what: "The session had ended.",
+            next: "Choose the file again.",
+          }
+        : {
+            tone: "warn",
+            word: "Session ended",
+            what: "What you did last may not have gone through.",
+            next: "Check it, and do it again if needed.",
+          };
     case "downloading":
       return {
         tone: "neutral",

@@ -1,4 +1,5 @@
 import { MARKER } from "#lib/api.js";
+import { awaitAnswer } from "#lib/interrupted.js";
 
 import { classify, type Classified, type ImportResponse } from "./classify";
 
@@ -23,7 +24,7 @@ export function upload(
   file: File,
   { onProgress, onUploaded }: UploadCallbacks = {},
 ): Promise<Classified> {
-  return new Promise((resolve) => {
+  const answered = new Promise<Classified>((resolve) => {
     const xhr = new XMLHttpRequest();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
@@ -68,4 +69,5 @@ export function upload(
     xhr.send(file);
     wait();
   });
+  return awaitAnswer(answered);
 }

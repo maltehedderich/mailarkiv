@@ -36,6 +36,26 @@ const SENT = "synthetic.eml";
 const NOT_ARCHIVED = "The file is not archived.";
 const TRY_AGAIN = "Try again. If this repeats, check the server log.";
 
+describe("the toast about what the session's end cut off", () => {
+  test("a file that was refused wasn't imported", () => {
+    expect(toastWords({ kind: "interrupted", what: "import" })).toEqual({
+      tone: "bad",
+      word: "Not imported",
+      what: "The session had ended.",
+      next: "Choose the file again.",
+    });
+  });
+
+  test("anything else may have gone through", () => {
+    expect(toastWords({ kind: "interrupted", what: "unknown" })).toEqual({
+      tone: "warn",
+      word: "Session ended",
+      what: "What you did last may not have gone through.",
+      next: "Check it, and do it again if needed.",
+    });
+  });
+});
+
 describe("an import's toast", () => {
   // A stored message is named by its entry, and links to its history.
   test("Archived names the stored entry and gives its size", () => {

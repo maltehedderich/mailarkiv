@@ -5,6 +5,7 @@ import {
   type ProblemAction,
   type ProblemOperation,
 } from "#lib/api.js";
+import { takeInterruption } from "#lib/interrupted.js";
 import { selection } from "#lib/selection/selection.svelte.js";
 import { dismissToast, showToast } from "#lib/toasts/store.svelte.js";
 import type { ToastWords } from "#lib/toasts/words.js";
@@ -276,6 +277,15 @@ function begin(): string {
   return id;
 }
 
+/**
+ * After sign-in the tab asks for the key and says more than the note about
+ * what the session's end cut off, so it drops the note.
+ */
+function refusedForNow() {
+  takeInterruption();
+  ended();
+}
+
 /** The answer didn't prove either outcome, so the tab reads the key instead. */
 function follow(id: string) {
   unanswered(id, POLL_MS);
@@ -292,7 +302,7 @@ export async function startOperation(action: ProblemAction, ids: number[]) {
     return "";
   }
   if (result.kind === "session_ended") {
-    ended();
+    refusedForNow();
     return "";
   }
   if (result.kind === "unavailable") {
@@ -363,7 +373,7 @@ export async function startDeletion(
       accept(result.value);
       return { kind: "accepted" };
     case "session_ended":
-      ended();
+      refusedForNow();
       return { kind: "ended" };
     case "unavailable":
       follow(id);

@@ -47,9 +47,9 @@ func TestSignIn(t *testing.T) {
 	assertJSONResponse(t, response, read, http.StatusOK, `{"problem_count":1,"expires_in":43200}`)
 }
 
-// Contract: expires_in is the whole seconds left, rounded down, so the page
-// never counts on a session that has already ended.
-func TestReadSessionRoundsTheTimeLeftDown(t *testing.T) {
+// Contract: expires_in is the whole seconds left, rounded up, so a page never
+// opens sign-in while the session is still open. It would be led straight back.
+func TestReadSessionRoundsTheTimeLeftUp(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
@@ -58,11 +58,11 @@ func TestReadSessionRoundsTheTimeLeftDown(t *testing.T) {
 	h.clock.Advance(time.Hour + 500*time.Millisecond)
 	response, read := h.do(t, http.MethodGet, "/api/session", session)
 	// Search never starts in this harness, which counts as one problem.
-	assertJSONResponse(t, response, read, http.StatusOK, `{"problem_count":1,"expires_in":39599}`)
+	assertJSONResponse(t, response, read, http.StatusOK, `{"problem_count":1,"expires_in":39600}`)
 
-	h.clock.Advance(11*time.Hour - time.Second)
+	h.clock.Advance(11*time.Hour - 501*time.Millisecond)
 	response, read = h.do(t, http.MethodGet, "/api/session", session)
-	assertJSONResponse(t, response, read, http.StatusOK, `{"problem_count":1,"expires_in":0}`)
+	assertJSONResponse(t, response, read, http.StatusOK, `{"problem_count":1,"expires_in":1}`)
 }
 
 // A wrong password, an unknown address, and a malformed address get the same

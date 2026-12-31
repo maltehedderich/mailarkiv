@@ -6,7 +6,7 @@
   import MailIcon from "~icons/lucide/mail";
   import AccessLogIcon from "~icons/lucide/scroll-text";
 
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
 
   import { goto } from "$app/navigation";
   import { navigating, page } from "$app/state";
@@ -20,15 +20,22 @@
     stopFollowing,
   } from "#lib/export/follow.js";
   import { formatCount, formatPill } from "#lib/format/count.js";
+  import {
+    awaitsAnswer,
+    noteInterruption,
+    takeInterruption,
+  } from "#lib/interrupted.js";
   import { followOperation, forgetOperation } from "#lib/problems.svelte.js";
   import { selection } from "#lib/selection/selection.svelte.js";
   import {
     clearSignedIn,
+    markLedBack,
     markSignedOut,
     signInPath,
     watchSession,
   } from "#lib/session.js";
   import { forgetGoogleSignIn } from "#lib/sources/google-sign-in.js";
+  import { showToast } from "#lib/toasts/store.svelte.js";
 
   import type { LayoutProps } from "./$types";
 
@@ -87,11 +94,38 @@
   });
   $effect(() => () => stopWatching?.());
 
+  // Sign-in leads straight back once another tab has signed in. SvelteKit then
+  // keeps this layout and the page, with all that the last session left in
+  // them: a screen taken down, or a form that waits for its answer. So the
+  // browser loads the page as new, as it does after a trip to the provider.
+  let soughtSignIn = false;
+  $effect(() => {
+    const to = navigating.to;
+    if (to?.url.pathname === "/sign-in") soughtSignIn = true;
+    else if (to === null && soughtSignIn) void startAgain();
+  });
+
+  async function startAgain() {
+    // Without the page, no form in it asks whether to leave.
+    ended = true;
+    await tick();
+    if (markLedBack()) location.reload();
+    else void goto(signInPath(page.url, { stays: true }), { replace: true });
+  }
+
+  // The browser leaves for the provider, or loads the page again. What still
+  // runs is cut off, though the server may finish it.
+  function leaving() {
+    if (soughtSignIn && awaitsAnswer()) noteInterruption("unknown");
+  }
+
   // The exports this tab started show on every screen, and after a reload or
   // the next sign-in. Sign-in is outside this layout, so polling stops there.
   onMount(() => {
     restoreExports(sessionEnded);
     const stop = followOperation(sessionEnded);
+    const what = takeInterruption();
+    if (what !== null) showToast({ kind: "interrupted", what });
     return () => {
       stopFollowing();
       stop();
@@ -143,9 +177,12 @@
     forgetOperation();
     forgetExports();
     forgetGoogleSignIn();
+    takeInterruption();
     await goto(provider ? "/sign-in?show=signed-out" : "/sign-in");
   }
 </script>
+
+<svelte:window onpagehide={leaving} />
 
 {#if !ended}
   <div class="shell">
