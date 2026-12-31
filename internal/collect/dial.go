@@ -25,13 +25,31 @@ var (
 // String returns the name the API and the catalog share.
 func (s Security) String() string { return s.name }
 
+// SignInKind is how a source signs in to its mail server.
+type SignInKind struct{ name string }
+
+var (
+	WithPassword = SignInKind{"password"}
+	// WithGoogle signs in with OAuth at Google. Every kind but WithPassword is
+	// an OAuth provider.
+	WithGoogle = SignInKind{"google"}
+)
+
+// String returns the name the API and the catalog share.
+func (k SignInKind) String() string { return k.name }
+
 // mailbox is where a session signs in.
 type mailbox struct {
 	host     string
 	port     int
 	security Security
 	userName string
+	signIn   SignInKind
 	password string
+	// refreshToken takes the password's place with OAuth. Each sign-in
+	// gets an accessToken for it.
+	refreshToken string
+	accessToken  string
 }
 
 // failure is a sync or check that ended with a category. reply is the
@@ -52,11 +70,17 @@ type session struct {
 	ctx    context.Context
 	// stop cancels the close that the context's end would trigger.
 	stop func() bool
+	// renewAt is when to sign in again through signInAgain, because the server
+	// ends the session with its access token. Zero for a password.
+	renewAt     time.Time
+	signInAgain func() (*session, error)
+	// allowed is what the mailbox may still download.
+	allowed *allowance
 }
 
-// signIn connects, sets up TLS, waits for the greeting, and sends LOGIN.
-// Ending ctx closes the connection. roots nil means the system's trusted
-// certificates.
+// signIn connects, sets up TLS, waits for the greeting, and signs in with the
+// access token or, without one, the password. Ending ctx closes the
+// connection. roots nil means the system's trusted certificates.
 func signIn(ctx context.Context, cfg config, roots *x509.CertPool, box mailbox) (*session, error) {
 	deadline := time.Now().Add(cfg.connect)
 	dialCtx, cancel := context.WithDeadline(ctx, deadline)
@@ -77,9 +101,17 @@ func signIn(ctx context.Context, cfg config, roots *x509.CertPool, box mailbox) 
 	wrapped.connected()
 
 	s := &session{client: client, conn: wrapped, ctx: ctx, stop: stop}
-	if err := wrapped.command(func() error { return client.Login(box.userName, box.password).Wait() }); err != nil {
+	at = signingIn
+	login := func() error { return client.Login(box.userName, box.password).Wait() }
+	if box.accessToken != "" {
+		at = signingInWithToken
+		login = func() error {
+			return client.Authenticate(xoauth2{userName: box.userName, token: box.accessToken})
+		}
+	}
+	if err := wrapped.command(login); err != nil {
 		s.close()
-		return nil, classify(ctx, wrapped, signingIn, fmt.Errorf("sign in: %w", err))
+		return nil, classify(ctx, wrapped, at, fmt.Errorf("sign in: %w", err))
 	}
 	return s, nil
 }

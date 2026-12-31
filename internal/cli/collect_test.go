@@ -72,7 +72,7 @@ func createKey(t *testing.T, dataDir string) string {
 		t.Fatalf("key create = %d, stderr %q", res.code, res.stderr)
 	}
 	want := "Created the key at " + path + ". Back it up apart from the data directory. " +
-		"Without it, every IMAP password must be saved again.\n"
+		"Without it, every IMAP password must be saved again, and every Google mailbox connected again.\n"
 	if res.stdout != want {
 		t.Errorf("key create printed %q, want %q", res.stdout, want)
 	}

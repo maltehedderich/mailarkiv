@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import { isMarked, type Fetch } from "#lib/api.js";
+import { awaitAnswer, noteInterruption } from "#lib/interrupted.js";
 
 // The page fetches a file itself, so it learns why a download failed and can
 // say so in a toast. A file is saved only after every byte has arrived.
@@ -77,6 +78,19 @@ export async function fetchFile(
   address: string,
   onProgress: (fraction: number) => void,
   fetch: Fetch = globalThis.fetch,
+  signal?: AbortSignal,
+): Promise<Fetched> {
+  const fetched = await awaitAnswer(
+    fetchWhole(address, onProgress, fetch, signal),
+  );
+  if (fetched.kind === "session_ended") noteInterruption("unknown");
+  return fetched;
+}
+
+async function fetchWhole(
+  address: string,
+  onProgress: (fraction: number) => void,
+  fetch: Fetch,
   signal?: AbortSignal,
 ): Promise<Fetched> {
   const controller = new AbortController();

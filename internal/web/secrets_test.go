@@ -29,10 +29,11 @@ func encodedForms(marker string) []string {
 	return forms
 }
 
-// No answer carries a mailbox password. Every source route gets a request
-// that sends the marker password where the route takes one, and each answer's
-// body and headers are searched for it, as are the answers that show
-// collected mail, the session, and the status.
+// No answer carries a mailbox password, or a token, code, or client secret of a
+// sign-in at Google. Every source route gets a request that sends the marker
+// password where the route takes one, and each answer's body and headers are
+// searched for it, as are the answers that show collected mail, the session,
+// and the status.
 func TestSourceResponsesHaveNoPassword(t *testing.T) {
 	t.Parallel()
 	double := newMailbox(t)
@@ -42,7 +43,10 @@ func TestSourceResponsesHaveNoPassword(t *testing.T) {
 	if _, err := double.AddMessage("INBOX", mail("collected for the secrets test"), testNow); err != nil {
 		t.Fatal(err)
 	}
-	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
+	google := newGoogleMailbox(t)
+	roots := trusting(t, double)
+	roots.AppendCertsFromPEM(google.mail.CAPEM())
+	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: roots, google: google.provider(t), start: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
 
@@ -55,9 +59,11 @@ func TestSourceResponsesHaveNoPassword(t *testing.T) {
 		if err := response.Header.Write(&headers); err != nil {
 			t.Fatal(err)
 		}
-		for _, form := range encodedForms(mailboxPassword) {
-			if strings.Contains(body, form) || strings.Contains(headers.String(), form) {
-				t.Errorf("%s answers with %q, a form of the password", label, form)
+		for _, secret := range append(google.signIn.Secrets(), mailboxPassword) {
+			for _, form := range encodedForms(secret) {
+				if strings.Contains(body, form) || strings.Contains(headers.String(), form) {
+					t.Errorf("%s answers with %q, a form of a secret", label, form)
+				}
 			}
 		}
 	}
@@ -74,28 +80,41 @@ func TestSourceResponsesHaveNoPassword(t *testing.T) {
 	var id int64
 	waiting := func(t *testing.T) { h.waitUntilWaiting(t, session, id) }
 	marker := quote(mailboxPassword)
+	// Google's page and the sign-in that comes back from it, from the answers.
+	var page, signInID string
+	keep := func(field string, value *string) func(*testing.T, string) {
+		return func(t *testing.T, body string) { *value = stringField(t, body, field) }
+	}
 	steps := []struct {
 		pattern string
 		body    string
 		then    func(t *testing.T)
+		// bodyNow replaces body with one from an earlier answer.
+		bodyNow func() string
+		read    func(t *testing.T, body string)
 	}{
-		{"POST /api/sources", string(encode(t, sourceBody(t, double))), waiting},
-		{"POST /api/sources/check", string(encode(t, check)), nil},
+		{pattern: "POST /api/sources", body: string(encode(t, sourceBody(t, double))), then: waiting},
+		{pattern: "POST /api/sources/check", body: string(encode(t, check))},
+		{pattern: "POST /api/sources/google/client", body: oauthClientBody},
+		{pattern: "GET /api/sources/google"},
+		{pattern: "POST /api/sources/google/sign-in", body: `{}`, read: keep("url", &page)},
+		{pattern: "POST /api/sources/google/finish", bodyNow: func() string { return google.finishBody(t, page) }, read: keep("sign_in_id", &signInID)},
+		{pattern: "POST /api/sources/google", bodyNow: func() string { return googleSourceBody(signInID) }},
 		// The first of its kind too, so it has the ID of the mailbox.
-		{"POST /api/sources/smtp", smtpSourceBody, nil},
-		{"GET /api/sources/smtp/{id}", "", nil},
-		{"PATCH /api/sources/smtp/{id}", smtpSourceBody, nil},
-		{"POST /api/sources/smtp/{id}/replace-address", "", nil},
-		{"DELETE /api/sources/smtp/{id}", "", nil},
-		{"GET /api/sources", "", nil},
-		{"GET /api/sources/{id}", "", nil},
-		{"POST /api/sources/{id}/check", `{"password":` + marker + `}`, nil},
+		{pattern: "POST /api/sources/smtp", body: smtpSourceBody},
+		{pattern: "GET /api/sources/smtp/{id}"},
+		{pattern: "PATCH /api/sources/smtp/{id}", body: smtpSourceBody},
+		{pattern: "POST /api/sources/smtp/{id}/replace-address"},
+		{pattern: "DELETE /api/sources/smtp/{id}"},
+		{pattern: "GET /api/sources"},
+		{pattern: "GET /api/sources/{id}"},
+		{pattern: "POST /api/sources/{id}/check", body: `{"password":` + marker + `}`},
 		// Saves the marker password, which signs in and syncs.
-		{"PATCH /api/sources/{id}", `{"name":"Anna","password":` + marker + `}`, waiting},
-		{"POST /api/sources/{id}/pause", "", nil},
-		{"POST /api/sources/{id}/resume", "", waiting},
-		{"POST /api/sources/{id}/sync", "", waiting},
-		{"DELETE /api/sources/{id}", "", nil},
+		{pattern: "PATCH /api/sources/{id}", body: `{"name":"Anna","password":` + marker + `}`, then: waiting},
+		{pattern: "POST /api/sources/{id}/pause"},
+		{pattern: "POST /api/sources/{id}/resume", then: waiting},
+		{pattern: "POST /api/sources/{id}/sync", then: waiting},
+		{pattern: "DELETE /api/sources/{id}"},
 	}
 
 	byPattern := map[string]route{}
@@ -119,8 +138,14 @@ func TestSourceResponsesHaveNoPassword(t *testing.T) {
 		if !ok {
 			t.Fatalf("the step %s names no route", step.pattern)
 		}
-		response, body := h.send(t, r.method, concretePath(r.path, id), strings.NewReader(step.body), session)
+		if step.bodyNow != nil {
+			step.body = step.bodyNow()
+		}
+		response, body := h.send(t, r.method, concretePath(r.path, id), strings.NewReader(step.body), fromBrowser(session))
 		assertNoPassword(t, step.pattern, response, body)
+		if step.read != nil {
+			step.read(t, body)
+		}
 		if id == 0 {
 			id = createdID(t, body)
 		}

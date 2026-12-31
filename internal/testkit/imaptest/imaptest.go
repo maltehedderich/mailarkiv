@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math/big"
 	"net"
 	"os"
@@ -58,11 +59,16 @@ const (
 	OtherName
 )
 
-// Options configure a server. Security, User, and Password are required.
+// Options configure a server. Security, User, and Password or Bearer are
+// required.
 type Options struct {
-	Security    Security
-	User        string
-	Password    string
+	Security Security
+	User     string
+	Password string
+	// Bearer makes the server sign in the way Google's does: with XOAUTH2 and
+	// an access token that Bearer accepts, and with no password. It also turns
+	// ListStatus and SpecialUse on, and gives Namespaces Google's answer.
+	Bearer      func(userName, token string) bool
 	Certificate Certificate
 	// OnlyTLS11 accepts TLS 1.1 and nothing else.
 	OnlyTLS11 bool
@@ -72,11 +78,19 @@ type Options struct {
 	// ListStatus adds LIST-EXTENDED and LIST-STATUS to the capabilities.
 	// The server answers LIST RETURN (STATUS ...) either way.
 	ListStatus bool
+	// SpecialUse adds LIST-EXTENDED and SPECIAL-USE to the capabilities, and
+	// lets SetSpecialUse mark folders.
+	SpecialUse bool
+	// Namespaces adds NAMESPACE to the capabilities, and is the answer to it,
+	// such as (("" "/")) NIL NIL. It goes to the client as it is, because the
+	// protocol layer puts a space between two namespaces of one kind, where the
+	// standard has none, and can't send a broken answer.
+	Namespaces string
 }
 
 // Command is one command that reached a session. CAPABILITY, NOOP,
 // STARTTLS, LOGOUT, and UNSELECT don't, nor does any other command the
-// protocol layer answers itself.
+// protocol layer answers itself. AUTHENTICATE counts once per exchange.
 type Command struct {
 	// Session counts sessions from 1, in the order the server opened them.
 	Session int
@@ -124,6 +138,10 @@ type Server struct {
 	served    chan error
 	user      *imapmemserver.User
 	name      string
+	bearer    func(userName, token string) bool
+	// marksFolders is Options.SpecialUse, and namespaces Options.Namespaces.
+	marksFolders bool
+	namespaces   string
 
 	// closed ends every held fetch and stall when the server closes.
 	closed    chan struct{}
@@ -139,6 +157,8 @@ type Server struct {
 	// folders tracks the folder names, because the in-memory server lists
 	// them only to a session.
 	folders map[string]bool
+	// specialUses holds the attributes SetSpecialUse gave, by folder.
+	specialUses map[string][]imap.MailboxAttr
 	// added holds what AddMessage put in each folder, in UID order, because
 	// the in-memory server returns bodies only to a session.
 	added  map[string][]addedMessage
@@ -180,12 +200,16 @@ func New(options Options) (*Server, error) {
 	if options.Security != ImplicitTLS && options.Security != StartTLS {
 		return nil, fmt.Errorf("imaptest: unknown security %d", options.Security)
 	}
-	if options.User == "" || options.Password == "" {
-		return nil, errors.New("imaptest: a user and a password are required")
+	if options.User == "" || (options.Password == "") == (options.Bearer == nil) {
+		return nil, errors.New("imaptest: a user and either a password or Bearer are required")
 	}
 
 	if options.NoStartTLS && options.Security != StartTLS {
 		return nil, errors.New("imaptest: NoStartTLS needs StartTLS")
+	}
+	if options.Bearer != nil {
+		options.ListStatus, options.SpecialUse = true, true
+		options.Namespaces = `(("" "/")) NIL NIL`
 	}
 	now := time.Now()
 	ca, caKey, err := newCA(now)
@@ -198,20 +222,24 @@ func New(options Options) (*Server, error) {
 	}
 
 	s := &Server{
-		caPEM:       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}),
-		ca:          ca,
-		caKey:       caKey,
-		served:      make(chan error, 1),
-		closed:      make(chan struct{}),
-		name:        options.User,
-		password:    options.Password,
-		folders:     map[string]bool{},
-		added:       map[string][]addedMessage{},
-		raw:         map[messageKey]bool{},
-		faults:      map[messageKey]Fault{},
-		holds:       map[messageKey]*Hold{},
-		bodyFetches: map[messageKey]int{},
-		floods:      map[string]int{},
+		caPEM:        pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}),
+		ca:           ca,
+		caKey:        caKey,
+		served:       make(chan error, 1),
+		closed:       make(chan struct{}),
+		name:         options.User,
+		bearer:       options.Bearer,
+		marksFolders: options.SpecialUse,
+		namespaces:   options.Namespaces,
+		password:     options.Password,
+		folders:      map[string]bool{},
+		specialUses:  map[string][]imap.MailboxAttr{},
+		added:        map[string][]addedMessage{},
+		raw:          map[messageKey]bool{},
+		faults:       map[messageKey]Fault{},
+		holds:        map[messageKey]*Hold{},
+		bodyFetches:  map[messageKey]int{},
+		floods:       map[string]int{},
 		// The session checks the password itself, so the user's own is never
 		// used. A random one keeps it from matching anything.
 		user: imapmemserver.NewUser(options.User, rand.Text()),
@@ -234,6 +262,13 @@ func New(options Options) (*Server, error) {
 	if options.ListStatus {
 		caps[imap.CapListExtended] = struct{}{}
 		caps[imap.CapListStatus] = struct{}{}
+	}
+	if options.SpecialUse {
+		caps[imap.CapListExtended] = struct{}{}
+		caps[imap.CapSpecialUse] = struct{}{}
+	}
+	if options.Namespaces != "" {
+		caps[imap.CapNamespace] = struct{}{}
 	}
 	serverOptions := &imapserver.Options{
 		NewSession: s.greet,
@@ -314,13 +349,14 @@ func (s *Server) Commands() []Command {
 	return slices.Clone(s.commands)
 }
 
-// Logins counts the LOGIN commands that reached a session.
+// Logins counts the LOGIN commands that reached a session, and for a server
+// with Bearer the AUTHENTICATE commands.
 func (s *Server) Logins() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var n int
 	for _, command := range s.commands {
-		if command.Name == "LOGIN" {
+		if command.Name == "LOGIN" || command.Name == "AUTHENTICATE" {
 			n++
 		}
 	}
@@ -369,6 +405,26 @@ func (s *Server) FloodList(command string, size int) {
 		return
 	}
 	s.floods[command] = size
+}
+
+// SetSpecialUse gives an existing folder its special uses, which LIST returns
+// to a client that asks for them. It needs a server with SpecialUse, because
+// the in-memory server's own LIST knows no special use.
+func (s *Server) SetSpecialUse(folder string, attrs ...imap.MailboxAttr) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.specialUses[canonical(folder)] = slices.Clone(attrs)
+}
+
+// folderNames returns every folder, sorted, with its special uses.
+func (s *Server) folderNames() []listEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var entries []listEntry
+	for _, name := range slices.Sorted(maps.Keys(s.folders)) {
+		entries = append(entries, listEntry{name: name, attrs: s.specialUses[name]})
+	}
+	return entries
 }
 
 // AddListEntry makes LIST answer with name and attrs, after the folders
@@ -695,7 +751,7 @@ func (s *Server) waitForClose(conn net.Conn) {
 func (s *Server) accepts(userName, password string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return userName == s.name && password == s.password
+	return s.bearer == nil && userName == s.name && password == s.password
 }
 
 func (s *Server) newSession(conn *imapserver.Conn) *session {

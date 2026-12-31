@@ -2,7 +2,12 @@ import { describe, expect, test } from "vitest";
 
 import { SYNC_CATEGORIES } from "#lib/api.js";
 
-import { problemSummary, problemTone, stateTone } from "./describe";
+import {
+  problemSummary,
+  problemTone,
+  reloadDelay,
+  stateTone,
+} from "./describe";
 
 // The expected words and tones are written out in full, so changing a
 // state's word or dot takes a change in both places.
@@ -12,6 +17,7 @@ describe("stateTone", () => {
     ["waiting", "ok"],
     ["syncing", "neutral"],
     ["retrying", "warn"],
+    ["limit_reached", "neutral"],
     ["needs_attention", "bad"],
     ["paused", "neutral"],
   ] as const)("%s has a %s dot", (state, tone) => {
@@ -71,4 +77,48 @@ describe("problemSummary", () => {
       }),
     ).toBe("3 folders unavailable");
   });
+});
+
+describe("reloadDelay", () => {
+  const now = Date.parse("2026-12-31T09:00:00Z");
+
+  test("is 3 seconds while the mailbox syncs", () => {
+    expect(reloadDelay({ state: "syncing", nextSyncAt: null }, now)).toBe(
+      3_000,
+    );
+  });
+
+  test("ends a second after the next sync is due", () => {
+    expect(
+      reloadDelay(
+        { state: "waiting", nextSyncAt: "2026-12-31T09:05:00Z" },
+        now,
+      ),
+    ).toBe(301_000);
+  });
+
+  test("is 3 seconds when the next sync is overdue", () => {
+    expect(
+      reloadDelay(
+        { state: "retrying", nextSyncAt: "2026-12-31T08:00:00Z" },
+        now,
+      ),
+    ).toBe(3_000);
+  });
+
+  test("is a day at most, when the browser clock is far behind", () => {
+    expect(
+      reloadDelay(
+        { state: "waiting", nextSyncAt: "2027-12-31T09:00:00Z" },
+        now,
+      ),
+    ).toBe(86_400_000);
+  });
+
+  test.each(["paused", "needs_attention"] as const)(
+    "is null for %s, which waits for a person",
+    (state) => {
+      expect(reloadDelay({ state, nextSyncAt: null }, now)).toBeNull();
+    },
+  );
 });

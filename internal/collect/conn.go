@@ -21,11 +21,16 @@ type config struct {
 	idle time.Duration
 	// check is the longest a request that signs in may take.
 	check time.Duration
+	// optional is the longest to wait for an answer that nothing depends on.
+	optional time.Duration
 	// commandBytes is the most a command's answer may read, and bodyBytes
 	// the most a body fetch may. The client reads a whole reply into memory,
 	// so these bound what a server can make it hold.
 	commandBytes int64
 	bodyBytes    int64
+	// googleDailyBytes is the most to download from one Google mailbox in 24
+	// hours.
+	googleDailyBytes int64
 	// dial connects to address. Nil means a net.Dialer.
 	dial func(ctx context.Context, address string) (net.Conn, error)
 	// after returns a channel that receives once d has passed, and a func
@@ -38,10 +43,12 @@ func productionConfig() config {
 		connect:      30 * time.Second,
 		idle:         60 * time.Second,
 		check:        120 * time.Second,
+		optional:     10 * time.Second,
 		commandBytes: 16 << 20,
 		// A body of the largest size stored, with room for the FETCH line
 		// around it.
-		bodyBytes: archive.MaxSize + 1<<20,
+		bodyBytes:        archive.MaxSize + 1<<20,
+		googleDailyBytes: googleDailyBytes,
 	}
 }
 

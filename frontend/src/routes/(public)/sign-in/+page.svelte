@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+
   import { goto, refreshAll } from "$app/navigation";
   import { page } from "$app/state";
 
@@ -9,12 +11,16 @@
     safeNext,
     showsSessionEnded,
   } from "#lib/session.js";
+  import { forgetGoogleSignIn } from "#lib/sources/google-sign-in.js";
   import { focusRecoveredHeading } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
 
   let { data }: PageProps = $props();
   const { passwords, provider, notice } = $derived(data.plan);
+
+  // Whoever signs in here may be someone else than before.
+  onMount(forgetGoogleSignIn);
 
   type Problem = Exclude<SignInResult["kind"], "ok">;
 

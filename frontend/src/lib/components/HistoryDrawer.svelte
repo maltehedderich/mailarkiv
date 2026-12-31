@@ -11,13 +11,13 @@
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import FileName from "#lib/components/FileName.svelte";
   import FullHash from "#lib/components/FullHash.svelte";
+  import Time from "#lib/components/Time.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { startDownload } from "#lib/download/start.js";
   import { formatCount } from "#lib/format/count.js";
   import { entryName, NO_SENDER_GIVEN, REMOVED } from "#lib/format/row.js";
   import { formatBytes, formatSize } from "#lib/format/size.js";
-  import { formatTime } from "#lib/format/time.js";
   import { ModalDrawer } from "#lib/ui/modal-drawer.svelte.js";
 
   let {
@@ -156,9 +156,7 @@
             <ol>
               {#each observations as observation, index (index)}
                 <li>
-                  <time class="when" datetime={observation.observedAt}>
-                    {formatTime(observation.observedAt)}
-                  </time>
+                  <p class="when"><Time at={observation.observedAt} /></p>
                   {#if observation.sourceType === "manual_import"}
                     <p class="name">
                       <FileName name={observation.fileName} full />
@@ -192,9 +190,7 @@
                         {#if observation.receivedAt === null}
                           Unknown
                         {:else}
-                          <time datetime={observation.receivedAt}>
-                            {formatTime(observation.receivedAt)}
-                          </time>
+                          <Time at={observation.receivedAt} />
                         {/if}
                       </dd>
                     </dl>
@@ -444,14 +440,9 @@
 
   .when,
   .by {
-    display: block;
     color: var(--text-3);
     font-size: var(--size-label);
     line-height: var(--leading-label);
-  }
-
-  .when {
-    font-variant-numeric: tabular-nums;
   }
 
   /* The history shows a long name in full, so it wraps. */

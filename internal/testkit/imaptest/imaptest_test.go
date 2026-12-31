@@ -477,6 +477,34 @@ func TestListStatusAndListEntries(t *testing.T) {
 	}
 }
 
+// A server with special uses returns them only to a client that asks, with or
+// without LIST-STATUS.
+func TestSpecialUse(t *testing.T) {
+	server := newDoubleWith(t, imaptest.Options{Security: imaptest.ImplicitTLS, SpecialUse: true})
+	if err := server.AddFolder("Papierkorb"); err != nil {
+		t.Fatal(err)
+	}
+	server.SetSpecialUse("Papierkorb", imap.MailboxAttrTrash)
+	client := signIn(t, server, imaptest.ImplicitTLS)
+
+	caps, err := client.Capability().Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !caps.Has(imap.CapSpecialUse) || !caps.Has(imap.CapListExtended) || caps.Has(imap.CapListStatus) {
+		t.Errorf("capabilities = %v, want SPECIAL-USE and LIST-EXTENDED without LIST-STATUS", caps)
+	}
+	for _, asks := range []bool{true, false} {
+		listed, err := client.List("", "Papierkorb", &imap.ListOptions{ReturnSpecialUse: asks}).Collect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(listed) != 1 || slices.Contains(listed[0].Attrs, imap.MailboxAttrTrash) != asks {
+			t.Errorf("asked for special uses: %t, LIST = %+v", asks, listed)
+		}
+	}
+}
+
 func TestWithoutListStatus(t *testing.T) {
 	server := newDouble(t, imaptest.ImplicitTLS)
 	client := signIn(t, server, imaptest.ImplicitTLS)
@@ -486,5 +514,33 @@ func TestWithoutListStatus(t *testing.T) {
 	}
 	if caps.Has(imap.CapListStatus) {
 		t.Errorf("capabilities %v hold LIST-STATUS", caps)
+	}
+}
+
+// A server with namespaces offers NAMESPACE and sends the answer it was given,
+// and no other server offers it.
+func TestNamespaces(t *testing.T) {
+	server := newDoubleWith(t, imaptest.Options{
+		Security: imaptest.ImplicitTLS, Namespaces: `(("" "/")) (("shared/" "/")) NIL`,
+	})
+	client := signIn(t, server, imaptest.ImplicitTLS)
+	caps, err := client.Capability().Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !caps.Has(imap.CapNamespace) {
+		t.Errorf("capabilities = %v, want NAMESPACE", caps)
+	}
+	spaces, err := client.Namespace().Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spaces.Personal) != 1 || len(spaces.Other) != 1 || spaces.Other[0].Prefix != "shared/" || spaces.Shared != nil {
+		t.Errorf("namespaces = %+v, want the mailbox's own and shared/", spaces)
+	}
+
+	plain := signIn(t, newDouble(t, imaptest.ImplicitTLS), imaptest.ImplicitTLS)
+	if caps, err := plain.Capability().Wait(); err != nil || caps.Has(imap.CapNamespace) {
+		t.Errorf("capabilities = %v, %v, want none for namespaces", caps, err)
 	}
 }

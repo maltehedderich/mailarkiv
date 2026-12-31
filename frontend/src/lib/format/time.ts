@@ -28,43 +28,45 @@ export function formatDay(time: Date): string {
   return `${time.getDate()} ${MONTHS[time.getMonth()]} ${time.getFullYear()}`;
 }
 
-/** Formats an RFC 3339 time from the server in the viewer's time zone. */
+/** How much of a time a screen shows. */
+export interface TimeStyle {
+  /** To the minute, for a row in a list, so its times read at a glance. */
+  minute?: boolean;
+  /**
+   * Leaves out the date when the time falls on the viewer's current day, so
+   * today's times lead with the clock. The caller must renew it at midnight,
+   * or yesterday's times would read as today's.
+   */
+  now?: Date;
+}
+
+/**
+ * An RFC 3339 time from the server as a screen shows it, in the viewer's time
+ * zone: `2 Nov 2026, 09:14:55`. It leaves out the UTC offset, so in the hour
+ * that repeats when the clocks go back, two times can read alike. Time.svelte
+ * shows formatTime on hover, which tells them apart.
+ */
+export function formatLocalTime(
+  rfc3339: string,
+  { minute = false, now }: TimeStyle = {},
+): string {
+  const time = new Date(rfc3339);
+  const parts = [time.getHours(), time.getMinutes()];
+  if (!minute) parts.push(time.getSeconds());
+  const clock = parts.map(twoDigits).join(":");
+  const day = formatDay(time);
+  return now !== undefined && formatDay(now) === day
+    ? clock
+    : `${day}, ${clock}`;
+}
+
+/**
+ * The full time, with the UTC offset in force on its date, for the hover of a
+ * shown time: `2 Nov 2026, 09:14:55 +01:00`.
+ */
 export function formatTime(rfc3339: string): string {
-  const time = new Date(rfc3339);
-  const clock = [time.getHours(), time.getMinutes(), time.getSeconds()]
-    .map(twoDigits)
-    .join(":");
-  return `${formatDay(time)}, ${clock} ${formatOffset(-time.getTimezoneOffset())}`;
-}
-
-/**
- * A list row's date, to the minute and without the offset, so a column of
- * dates reads at a glance. The row shows formatTime when the pointer rests on
- * it, and times shown as evidence keep their seconds and offset.
- */
-export function formatListDate(rfc3339: string): string {
-  const time = new Date(rfc3339);
-  const clock = `${twoDigits(time.getHours())}:${twoDigits(time.getMinutes())}`;
-  return `${formatDay(time)}, ${clock}`;
-}
-
-/**
- * Like formatTime, but drops the date when the time falls on the viewer's
- * current day, so a list of today's times leads with the clock. The caller
- * passes `now` and must re-render at midnight, or yesterday's times would
- * read as today's.
- */
-export function formatTimeToday(rfc3339: string, now: Date): string {
-  const time = new Date(rfc3339);
-  const sameDay =
-    time.getFullYear() === now.getFullYear() &&
-    time.getMonth() === now.getMonth() &&
-    time.getDate() === now.getDate();
-  if (!sameDay) return formatTime(rfc3339);
-  const clock = [time.getHours(), time.getMinutes(), time.getSeconds()]
-    .map(twoDigits)
-    .join(":");
-  return `${clock} ${formatOffset(-time.getTimezoneOffset())}`;
+  const offset = -new Date(rfc3339).getTimezoneOffset();
+  return `${formatLocalTime(rfc3339)} ${formatOffset(offset)}`;
 }
 
 /** Milliseconds from `now` to the viewer's next midnight. */

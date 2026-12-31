@@ -12,7 +12,7 @@ import (
 
 // key create's output.
 const (
-	msgKeyCreated    = "Created the key at %s. Back it up apart from the data directory. Without it, every IMAP password must be saved again.\n"
+	msgKeyCreated    = "Created the key at %s. Back it up apart from the data directory. Without it, every IMAP password must be saved again, and every Google mailbox connected again.\n"
 	msgKeyInsideData = "The key must be outside the data directory."
 	msgKeyExists     = "A file already exists at %s. MailArkiv never replaces a key."
 	msgKeyNotWritten = "The key couldn't be written: %v"

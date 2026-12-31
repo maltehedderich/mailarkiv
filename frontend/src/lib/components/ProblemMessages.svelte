@@ -2,10 +2,10 @@
   import type { MessageProblemCategory, ProblemList } from "#lib/api.js";
   import CategoryFacts from "#lib/components/CategoryFacts.svelte";
   import Facts from "#lib/components/Facts.svelte";
+  import Time from "#lib/components/Time.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatBytes } from "#lib/format/size.js";
-  import { formatTime } from "#lib/format/time.js";
   import { CATEGORY_WORDS } from "#lib/sources/words.js";
 
   // One of a source's message lists, as a section of its page. It names each
@@ -62,14 +62,10 @@
               </span>
               <span>
                 {#if message.receivedAt === null}Received time unknown{:else}Received
-                  <time datetime={message.receivedAt}>
-                    {formatTime(message.receivedAt)}
-                  </time>{/if}
+                  <Time at={message.receivedAt} />{/if}
               </span>
               <span>
-                Recorded <time datetime={message.recordedAt}>
-                  {formatTime(message.recordedAt)}
-                </time>
+                Recorded <Time at={message.recordedAt} />
               </span>
             </p>
           </li>

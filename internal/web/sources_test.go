@@ -28,7 +28,10 @@ const (
 
 func newMailbox(t *testing.T) *imaptest.Server {
 	t.Helper()
-	double, err := imaptest.New(imaptest.Options{Security: imaptest.ImplicitTLS, User: mailboxUser, Password: mailboxPassword})
+	double, err := imaptest.New(imaptest.Options{
+		Security: imaptest.ImplicitTLS, User: mailboxUser, Password: mailboxPassword,
+		Namespaces: `(("" "/")) (("shared/" "/")) NIL`,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +96,7 @@ func (h *harness) sourceIDs(t *testing.T) int {
 // entryJSON is a source's list entry as the contract writes it, while
 // syncing or waiting. progress, lastSuccess, and nextSyncAt are JSON.
 func entryJSON(id int64, port int, state, progress, lastSuccess, nextSyncAt string, collected int) string {
-	return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"127.0.0.1","port":%d,"security":"tls","user_name":%q,`+
+	return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"127.0.0.1","port":%d,"security":"tls","user_name":%q,"sign_in":"password",`+
 		`"state":%q,"folders":["INBOX","Archiv"],"journal_mailbox":false,"progress":%s,"last_success":%s,"collected":%d,`+
 		`"next_sync_at":%s,"paused_at":null,"failure":null,`+
 		`"problems":{"unavailable_folders":0,"waiting_for_retry":0,"not_archived":0}}`,
@@ -277,6 +280,7 @@ func TestAddSourceInputRules(t *testing.T) {
 		{"missing name", "name", nil, []string{"name"}},
 		{"host with a space", "host", "imap example.test", []string{"host"}},
 		{"host of 254 bytes", "host", longHost, []string{"host"}},
+		{"host with a dot at its end", "host", "imap.example.test.", []string{"host"}},
 		{"host in brackets", "host", "[::1]", []string{"host"}},
 		{"host with a non-ASCII name", "host", "bücher.example", []string{"host"}},
 		{"empty host", "host", "", []string{"host"}},
@@ -549,13 +553,16 @@ VALUES ('Anna', 'imap.example.test', 993, 'tls', ?, ?, X'00', ?)`, mailboxUser, 
 }
 
 // Contract: POST /api/sources/check signs in and lists the folders, INBOX
-// first. POST /api/sources/{id}/check does the same with the stored values
-// for each field it leaves out.
+// first, and says which are Trash, Spam, or shared by others. POST
+// /api/sources/{id}/check does the same with the stored values for each field
+// it leaves out.
 func TestCheckRoutes(t *testing.T) {
 	t.Parallel()
 	double := newMailbox(t)
-	if err := double.AddFolder("Archiv"); err != nil {
-		t.Fatal(err)
+	for _, folder := range []string{"Archiv", "Papierkorb", "Spamverdacht", "shared/ben/Trash"} {
+		if err := double.AddFolder(folder); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := double.AddMessage("INBOX", mail("counted"), testNow); err != nil {
 		t.Fatal(err)
@@ -564,7 +571,9 @@ func TestCheckRoutes(t *testing.T) {
 	mailbox := sourceBody(t, double)
 	delete(mailbox, "name")
 	delete(mailbox, "folders")
-	folders := `{"folders":[{"name":"INBOX","messages":1},{"name":"Archiv","messages":0}]}`
+	folders := `{"folders":[{"name":"INBOX","messages":1},{"name":"Archiv","messages":0},` +
+		`{"name":"Papierkorb","messages":0,"trash":true},{"name":"Spamverdacht","messages":0,"spam":true},` +
+		`{"name":"shared/ben/Trash","messages":0,"trash":true,"shared":true}]}`
 
 	t.Run("new details", func(t *testing.T) {
 		response, body := h.send(t, http.MethodPost, "/api/sources/check", bytes.NewReader(encode(t, mailbox)), session)
@@ -1031,7 +1040,7 @@ func TestSourcePageListsProblems(t *testing.T) {
 		}
 	}
 	entry := func(folders, extra string) string {
-		return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"imap.example.test","port":993,"security":"tls","user_name":%q,`+
+		return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"imap.example.test","port":993,"security":"tls","user_name":%q,"sign_in":"password",`+
 			`"state":"waiting","folders":%s,"journal_mailbox":false,"progress":null,"last_success":null,"collected":0,"next_sync_at":null,`+
 			`"paused_at":null,"failure":null,"problems":{"unavailable_folders":1,"waiting_for_retry":1,"not_archived":1}%s}`,
 			id, mailboxUser, folders, extra)

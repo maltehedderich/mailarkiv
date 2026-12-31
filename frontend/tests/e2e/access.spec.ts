@@ -51,6 +51,13 @@ function rowLinks(page: Page) {
     .getByRole("link", { name: /^Open / });
 }
 
+/** The toasts on the page, whose list is empty without any. */
+function toasts(page: Page) {
+  return page
+    .getByRole("region", { name: "Notifications" })
+    .getByRole("listitem");
+}
+
 test.beforeEach(async () => {
   server = await startServer();
 });
@@ -468,6 +475,7 @@ test("a session ended by a new password opens sign-in, then returns to the page"
   await submitSignIn(page, EMAIL, NEW_PASSWORD);
   await expect(page).toHaveURL(`${server.origin}/import`);
   await expect(page.getByRole("heading", { name: "Import" })).toBeVisible();
+  await expect(toasts(page)).toHaveText([/Not imported/]);
 });
 
 // A page left open opens sign-in when the session's 12 hours run out, with no
@@ -566,6 +574,19 @@ test("a download after the session ended opens sign-in", async ({ page }) => {
 
   await submitSignIn(page, EMAIL, NEW_PASSWORD);
   await expect(page).toHaveURL(`${server.origin}/?page=1`);
+  await expect(toasts(page)).toHaveText([
+    /What you did last may not have gone through/,
+  ]);
+
+  // A sign-out leaves nothing to say to whoever comes next.
+  await server.setPassword(EMAIL, PASSWORD);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(`${server.origin}/sign-in`);
+  await submitSignIn(page, EMAIL, PASSWORD);
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await expect(toasts(page)).toHaveCount(0);
 });
 
 test("sign-out opens sign-in, and Back shows no list", async ({ page }) => {

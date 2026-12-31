@@ -55,9 +55,9 @@ const REPORT = [
   "",
 ].join("\r\n");
 
-/** What a source without a delivery says. */
-const WAITING =
-  /^Nothing delivered yet, waiting since \d+ \w+ \d{4}, [\d:]+ \S+$/;
+/** What the page of a source without a delivery says. */
+const UNDELIVERED =
+  /No delivery yet\s+Added \d+ \w+ \d{4}, \d\d:\d\d:\d\d(?!\s*[+-])/;
 
 /**
  * How long a page waits between reloads while a mailbox syncs, or a mail
@@ -74,6 +74,7 @@ const SYNCING_MAILBOX = {
   port: 993,
   security: "tls",
   user_name: "anna@example.test",
+  sign_in: "password",
   state: "syncing",
   journal_mailbox: false,
   folders: ["INBOX"],
@@ -170,8 +171,9 @@ test("an administrator adds a mail server and sees what it delivers", async ({
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Office Postfix",
     );
-    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
-    await expect(fact(page, "Archived")).toHaveText("0 messages");
+    const deliveries = page.getByRole("region", { name: "Deliveries" });
+    await expect(deliveries).toContainText(UNDELIVERED);
+    await expect(deliveries.getByRole("definition")).toHaveCount(0);
     // Only a server that sends journal reports can be Microsoft 365.
     await expect(
       page.getByRole("region", { name: "Microsoft 365" }),
@@ -232,7 +234,7 @@ test("an administrator adds a mail server and sees what it delivers", async ({
       page.getByRole("link", { name: "section on SMTP" }),
     ).toHaveAttribute("href", "https://docs.mailarkiv.com/smtp");
     await expect(sourceLink(page)).toBeVisible();
-    await expect(fact(page, "Archived")).toHaveText("1 message");
+    await expect(fact(page, "Last delivery").locator("time")).toBeVisible();
     await expect(addLink(page)).toHaveCount(0);
 
     // The add form's own address opens nothing either.
@@ -299,8 +301,7 @@ test("an administrator follows the steps for Microsoft 365 until the first repor
     await expect(steps).toContainText(
       "Neither this mailbox nor the address in the rule can be in Exchange Online.",
     );
-    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
-    await expect(fact(page, "Archived")).toHaveText("0 messages");
+    await expect(deliveries).toContainText(UNDELIVERED);
   });
 
   await test.step("the values to copy hold the domain and the address", async () => {
@@ -338,13 +339,13 @@ test("an administrator follows the steps for Microsoft 365 until the first repor
     // Who sent the message, and to which address, stays out.
     await expect(deliveries).not.toContainText("anna@example.test");
     await expect(deliveries).not.toContainText("a".repeat(26));
-    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
+    await expect(deliveries).toContainText(UNDELIVERED);
   });
 
   await test.step("the first report shows its time by itself", async () => {
     await deliver(server, { address, sender: "", message: REPORT });
     await expect(fact(page, "Archived")).toHaveText("1 message", appears);
-    await expect(fact(page, "Last delivery")).not.toContainText("waiting");
+    await expect(deliveries).not.toContainText("No delivery yet");
     await expect(fact(page, "Last delivery").locator("time")).toBeVisible();
     await expect(deliveries.getByRole("status")).toHaveText(
       "The first delivery has arrived.",
@@ -380,18 +381,42 @@ test("the list shows a mail server's first delivery by itself", async ({
 }) => {
   const { address } = await addMailServer(page, server, "Office Postfix");
   await page.goto(`${server.origin}/sources`);
-  await expect(fact(page, "Last delivery")).toContainText(
-    "Nothing delivered yet, waiting since",
-  );
+  const row = page
+    .getByRole("list", { name: "Sources" })
+    .getByRole("listitem")
+    .filter({ hasText: "Office Postfix" });
+  await expect(row).toContainText(/No delivery yet\s+Added/);
+  await expect(row.getByRole("definition")).toHaveCount(0);
   await deliver(server, {
     address,
     sender: "anna@example.test",
     message: MESSAGE,
   });
-  await expect(fact(page, "Archived")).toHaveText("1 message", {
+  await expect(fact(page, "Last delivery").locator("time")).toBeVisible({
     timeout: REFRESH_MS + 7_000,
   });
-  await expect(fact(page, "Last delivery")).not.toContainText("waiting");
+  await expect(row).not.toContainText("No delivery yet");
+  await expect(page.getByRole("main").getByRole("status").first()).toHaveText(
+    "Office Postfix: a delivery has arrived",
+  );
+});
+
+test("a mail server's page comes back by itself with the network", async ({
+  page,
+}) => {
+  const { id } = await addMailServer(page, server, "Office Postfix");
+  await page.goto(`${server.origin}/sources/smtp/${id}`);
+  const waiting = page.getByText(UNDELIVERED);
+  await expect(waiting).toBeVisible();
+
+  // The page reloads until the first delivery, and this one gets no answer.
+  await page.route("**/api/**", (route) => route.abort());
+  await expect(page.getByText("This page couldn't be loaded.")).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+
+  await page.unroute("**/api/**");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(waiting).toBeVisible();
 });
 
 test("the form names what it can't take, and asks before it drops edits", async ({
@@ -459,6 +484,56 @@ test("the form names what it can't take, and asks before it drops edits", async 
     await expect(page).toHaveURL(`${server.origin}/sources`);
     await expect(addLink(page)).toBeFocused();
   });
+});
+
+test("the form says when an address stands for a whole range", async ({
+  page,
+}) => {
+  await page.goto(`${server.origin}/sources`);
+  await addLink(page).click();
+  const save = addDrawer(page).getByRole("button", { name: "Save" });
+  await expect(field(page, "Name")).toBeFocused();
+  await page.keyboard.type("Office Postfix");
+  const note = addDrawer(page)
+    .getByRole("status")
+    .filter({ hasText: "is saved as" });
+
+  await field(page, "Networks").fill("192.0.2.0/24\n10.0.0.0/24");
+  await field(page, "Networks").press("End");
+  // Over the pause after which it looks at what was typed.
+  await page.waitForTimeout(600);
+  await expect(note).toHaveCount(0);
+
+  const before = await save.boundingBox();
+  await field(page, "Networks").fill("192.0.2.0/24\n10.0.0.5/24");
+  await expect(note).toHaveText(
+    /^\s*10\.0\.0\.5\/24 is saved as 10\.0\.0\.0\/24, a range of 256 addresses\.\s+To allow only 10\.0\.0\.5, leave out \/24\.\s*$/,
+  );
+  await expect(note).toBeInViewport({ ratio: 1 });
+  expect(await save.boundingBox()).toEqual(before);
+
+  await save.click();
+  await expect(fact(page, "Networks").getByRole("listitem")).toHaveText([
+    "192.0.2.0/24",
+    "10.0.0.0/24",
+  ]);
+});
+
+test("the field being typed in stays in view above a note on a small phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`${server.origin}/sources?add=smtp`);
+  const networks = field(page, "Networks");
+  // At the lower end of what shows, as while typing down the form.
+  await networks.evaluate((box) => box.scrollIntoView({ block: "end" }));
+  await networks.fill("10.0.0.5/24\n2001:db8::25/64");
+  await expect(networks).toBeInViewport({ ratio: 1 });
+  await expect(
+    addDrawer(page).getByText("10.0.0.5/24 is saved as"),
+  ).toBeVisible();
+  await expect(networks).toBeInViewport({ ratio: 1 });
+  await expect(networks).toBeFocused();
 });
 
 test("closing the form after a save without an answer shows what was saved", async ({
@@ -597,7 +672,8 @@ test("an administrator replaces an address, changes the networks, and removes th
     await drawer.getByRole("button", { name: "Save" }).click();
     await expect(drawer).toBeHidden();
     await expect(page).toHaveURL(path);
-    await expect(edit).toBeFocused();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect(page.getByText("Changes saved.")).toBeVisible();
     await expect(fact(page, "Networks")).toHaveText("192.0.2.0/24");
     await expectTurnedAway(server);
   });
@@ -730,12 +806,17 @@ test("a quiet mail server is marked on Sources, its page, and Status", async ({
     .filter({ hasText: "Office Postfix" });
   await expect(row).toContainText("Quiet");
   await expect(row).toContainText(normal);
+  // After a day without its first delivery, a source is quiet, not new.
+  await expect(row).not.toContainText("No delivery yet");
+  await expect(fact(page, "Last delivery")).toHaveText("None yet");
 
   await sourceLink(page).click();
   const deliveries = page.getByRole("region", { name: "Deliveries" });
   await expect(deliveries).toContainText("Quiet");
   await expect(deliveries).toContainText(normal);
   await expect(deliveries).toContainText("check that SMTP intake is on");
+  await expect(deliveries).not.toContainText("No delivery yet");
+  await expect(fact(page, "Last delivery")).toHaveText("None yet");
 
   await page.goto(`${server.origin}/status`);
   const quiet = page
@@ -748,7 +829,7 @@ test("a quiet mail server is marked on Sources, its page, and Status", async ({
     "/sources/smtp/1",
   );
   await expect(quiet.getByRole("listitem").nth(1)).toContainText(
-    "Nothing delivered yet, added",
+    "No delivery yet, added",
   );
 });
 

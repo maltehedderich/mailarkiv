@@ -542,8 +542,8 @@ func TestSchemaTables(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "access_log_state access_record access_record_message account account_link collected_message_count imap_folder imap_journal_source imap_message_problem imap_source index_update " +
-		"message message_problem message_summary problem_item problem_operation processing_counter reread search_generation search_needs_rebuild search_rebuild " +
+	want := "access_log_state access_record access_record_message account account_link collected_message_count imap_download imap_folder imap_journal_source imap_message_problem imap_source index_update " +
+		"message message_problem message_summary oauth_client problem_item problem_operation processing_counter reread search_generation search_needs_rebuild search_rebuild " +
 		"session sign_in_block sign_in_failure smtp_journal_source smtp_source smtp_source_delivery smtp_source_network source_observation"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("tables = %v, want %s", got, want)

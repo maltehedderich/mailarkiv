@@ -3,12 +3,15 @@
   import ChevronLeftIcon from "~icons/lucide/chevron-left";
   import ChevronRightIcon from "~icons/lucide/chevron-right";
 
+  import { afterNavigate } from "$app/navigation";
+  import { page } from "$app/state";
+
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   // The frame of one source's page, for both kinds: the way back to Sources,
-  // the source's name and actions, and its sections.
+  // the source's name, what was just saved, its actions, and its sections.
 
   let {
     name,
@@ -44,6 +47,15 @@
     () => loaded,
     () => heading,
   );
+
+  // The form that saved the source is gone, and focus with it, so focus moves
+  // to the heading and this says what happened. Only goto passes it on. Back
+  // leads to the same entry of the history, when it's no longer new.
+  let news = $state("");
+  afterNavigate(({ type }) => {
+    news = (type === "goto" ? page.state.news : undefined) ?? "";
+    if (news !== "") heading.focus();
+  });
 </script>
 
 <svelte:head>
@@ -67,6 +79,8 @@
         {/if}
       </h1>
     </div>
+    <!-- Always there, so the words are announced when they come. -->
+    <p class="news" role="status">{news}</p>
     {#if loaded && actions !== undefined}
       <div class="actions">{@render actions()}</div>
     {/if}
@@ -76,7 +90,7 @@
     {#if loaded}
       {@render children()}
     {:else}
-      <FailedLoad />
+      <FailedLoad recovers />
     {/if}
   </div>
 </main>
@@ -109,6 +123,12 @@
   header :global(.separator) {
     flex: none;
     color: var(--text-3);
+  }
+
+  /* Beside the name, where it moves neither the buttons nor the sections. */
+  .news {
+    flex: 1 0 auto;
+    color: var(--text-2);
   }
 
   .actions {
@@ -195,6 +215,23 @@
 
     header :global(.separator) {
       display: none;
+    }
+
+    /* The header is full, so it stands above the first section, which makes
+       room for it. */
+    header {
+      position: relative;
+    }
+
+    .news {
+      position: absolute;
+      top: calc(100% + var(--space-12));
+      left: var(--space-16);
+      line-height: var(--space-20);
+    }
+
+    header:has(.news:not(:empty)) + .body {
+      padding-top: calc(2 * var(--space-12) + var(--space-20));
     }
 
     .body > :global(section) {

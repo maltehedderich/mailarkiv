@@ -13,10 +13,10 @@ export function guardForm(form: {
   /** Asks, then calls `discard` once the administrator agrees. */
   ask: (discard: () => void) => void;
 }): {
-  /** Closes the drawer, for Close, Cancel, and a click on the scrim. */
+  /** Closes the drawer unless a save holds it, and asks first if need be. */
   close: () => void;
-  /** Handles `<dialog oncancel>`, which Escape fires. */
-  oncancel: (event: Event) => void;
+  /** Closing the drawer now would lose what was typed, or a save's answer. */
+  holds: () => boolean;
   /** Lets the next navigation pass, once the form is saved. */
   release: () => void;
   /** Guards again, for each opening. */
@@ -52,16 +52,19 @@ export function guardForm(form: {
   // drawer stays until it's answered.
   function close() {
     if (form.saving()) return;
-    if (form.dirty()) form.ask(() => form.dialog()?.close());
-    else form.dialog()?.close();
+    if (!form.dirty()) {
+      form.dialog()?.close();
+      return;
+    }
+    form.ask(() => {
+      released = true;
+      form.dialog()?.close();
+    });
   }
 
   return {
     close,
-    oncancel: (event) => {
-      event.preventDefault();
-      close();
-    },
+    holds: () => !released && (form.saving() || form.dirty()),
     release: () => (released = true),
     hold: () => (released = false),
   };

@@ -1,6 +1,6 @@
 // Package passwordkey creates and loads the key file that seals IMAP
-// passwords, and seals and opens them. ADR 0008 records the format and the
-// cipher. It imports no other module.
+// passwords and the secrets of OAuth sign-ins, and seals and opens them. ADR 0008
+// records the format and the cipher. It imports no other module.
 package passwordkey
 
 import (
@@ -24,9 +24,13 @@ const (
 	// maxFileSize bounds what Load reads. A valid file is 61 to 63 bytes
 	// (62 bytes as Create writes it).
 	maxFileSize = 1024
-	// additionalData starts the data each seal is bound to. The host and user
-	// name follow, each after a zero byte.
-	additionalData = "mailarkiv-imap-password-v1"
+
+	// Each starts the data a seal is bound to, so one kind of secret never
+	// opens as another. What the secret belongs to follows, each part after a
+	// zero byte.
+	passwordData     = "mailarkiv-imap-password-v1"
+	refreshTokenData = "mailarkiv-oauth-refresh-token-v1"
+	clientSecretData = "mailarkiv-oauth-client-secret-v1"
 )
 
 // Load returns an error matching exactly one of these.
@@ -37,11 +41,12 @@ var (
 	ErrInvalid = errors.New("the file isn't a MailArkiv key")
 )
 
-// ErrPasswordUnreadable means a sealed password didn't open: another key,
-// another host or user name, or damaged bytes.
+// ErrPasswordUnreadable means a sealed password or other secret didn't open:
+// another key, another owner, or damaged bytes.
 var ErrPasswordUnreadable = errors.New("the password doesn't open with this key")
 
-// Key seals and opens passwords. It is safe for concurrent use.
+// Key seals and opens passwords and the secrets of OAuth sign-ins. It is safe
+// for concurrent use.
 type Key struct {
 	aead cipher.AEAD
 }
@@ -168,23 +173,55 @@ func newKey(raw []byte) (*Key, error) {
 // so it opens only for that source. The result holds a random nonce, the
 // ciphertext, and the tag.
 func (k *Key) Seal(password, host, userName string) []byte {
-	return k.aead.Seal(nil, nil, []byte(password), boundTo(host, userName))
+	return k.seal(password, boundTo(passwordData, strings.ToLower(host), strings.ToLower(userName)))
 }
 
 // Open returns the password sealed for host and userName, or an error
 // matching ErrPasswordUnreadable.
 func (k *Key) Open(sealed []byte, host, userName string) (string, error) {
-	password, err := k.aead.Open(nil, nil, sealed, boundTo(host, userName))
+	return k.open(sealed, boundTo(passwordData, strings.ToLower(host), strings.ToLower(userName)))
+}
+
+// SealRefreshToken is Seal for the OAuth refresh token that signs in in place
+// of a password.
+func (k *Key) SealRefreshToken(token, host, userName string) []byte {
+	return k.seal(token, boundTo(refreshTokenData, strings.ToLower(host), strings.ToLower(userName)))
+}
+
+// OpenRefreshToken returns the token sealed for host and userName, or an error
+// matching ErrPasswordUnreadable.
+func (k *Key) OpenRefreshToken(sealed []byte, host, userName string) (string, error) {
+	return k.open(sealed, boundTo(refreshTokenData, strings.ToLower(host), strings.ToLower(userName)))
+}
+
+// SealClientSecret is Seal for the secret of the OAuth client clientID.
+func (k *Key) SealClientSecret(secret, clientID string) []byte {
+	return k.seal(secret, boundTo(clientSecretData, clientID))
+}
+
+// OpenClientSecret returns the secret sealed for clientID, or an error
+// matching ErrPasswordUnreadable.
+func (k *Key) OpenClientSecret(sealed []byte, clientID string) (string, error) {
+	return k.open(sealed, boundTo(clientSecretData, clientID))
+}
+
+func (k *Key) seal(secret string, additional []byte) []byte {
+	return k.aead.Seal(nil, nil, []byte(secret), additional)
+}
+
+func (k *Key) open(sealed, additional []byte) (string, error) {
+	secret, err := k.aead.Open(nil, nil, sealed, additional)
 	if err != nil {
 		return "", ErrPasswordUnreadable
 	}
-	return string(password), nil
+	return string(secret), nil
 }
 
-// boundTo is the additional data for a source. The input rules allow no zero
-// byte in a host or user name, so the parts can't run together.
-func boundTo(host, userName string) []byte {
-	return []byte(additionalData + "\x00" + strings.ToLower(host) + "\x00" + strings.ToLower(userName))
+// boundTo is the additional data for a kind of secret and its owner. The
+// input rules allow no zero byte in a host, user name, or client ID, so the
+// parts can't run together.
+func boundTo(kind string, owner ...string) []byte {
+	return []byte(kind + "\x00" + strings.Join(owner, "\x00"))
 }
 
 // Inside reports whether path is dataDir or lies under it, after making

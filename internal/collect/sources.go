@@ -19,6 +19,9 @@ var (
 	Waiting  = State{"waiting"}
 	Syncing  = State{"syncing"}
 	Retrying = State{"retrying"}
+	// LimitReached waits until the mail server's daily limit lets the source
+	// download more.
+	LimitReached = State{"limit_reached"}
 	// NeedsAttention waits for an administrator, such as after a rejected
 	// sign-in.
 	NeedsAttention = State{"needs_attention"}
@@ -35,6 +38,7 @@ type Source struct {
 	Port     int
 	Security Security
 	UserName string
+	SignIn   SignInKind
 	State    State
 	// Folders are the chosen folders, in the order the source syncs them.
 	Folders []Folder
@@ -46,10 +50,11 @@ type Source struct {
 	LastSuccess *Success
 	// Collected counts the distinct messages with an entry from this source.
 	Collected int
-	// NextSyncAt is set while the source is Waiting or Retrying.
+	// NextSyncAt is set while the source is Waiting, Retrying, or LimitReached.
 	NextSyncAt *time.Time
 	PausedAt   *time.Time
-	// Failure is set while the source is Retrying or needs attention.
+	// Failure is set while the source is Retrying or needs attention, and while
+	// it is Syncing after a failed sync, until one succeeds.
 	Failure  *Failure
 	Problems ProblemCounts
 }
@@ -81,6 +86,9 @@ func (e *CheckFailedError) Error() string { return "the sign-in failed: " + e.Ca
 
 // checkFailed turns a failed sign-in or listing into a *CheckFailedError.
 func checkFailed(err error) error {
+	if errors.Is(err, errPasswordUnreadable) {
+		return &CheckFailedError{Category: PasswordUnreadable}
+	}
 	if failed, ok := errors.AsType[*failure](err); ok {
 		return &CheckFailedError{Category: failed.category, Reply: failed.reply}
 	}
@@ -137,19 +145,24 @@ func (c *Collector) Add(ctx context.Context, in SourceInput) (Source, error) {
 	if c.deps.Key == nil {
 		return Source{}, ErrNoKey
 	}
-	if err := refuseDuplicate(ctx, c.deps.DB.Reader, source.box.host, source.userKey); err != nil {
+	if err := c.refuseDuplicate(ctx, c.deps.DB.Reader, source.box.host, source.userKey); err != nil {
 		return Source{}, err
 	}
 
 	check, cancel := context.WithTimeout(ctx, c.cfg.check)
 	defer cancel()
-	session, err := signIn(check, c.cfg, c.deps.Roots, source.box)
+	session, err := c.signIn(check, source.box)
 	if err != nil {
 		return Source{}, checkFailed(err)
 	}
 	// Sign-in worked, which is all the check needs to know.
 	_ = session.logout()
 
+	return c.saveAndStart(ctx, source)
+}
+
+// saveAndStart saves a source whose sign-in worked and starts its first sync.
+func (c *Collector) saveAndStart(ctx context.Context, source newSource) (Source, error) {
 	id, err := c.save(ctx, source)
 	if err != nil {
 		return Source{}, err
@@ -170,6 +183,7 @@ func (c *Collector) Add(ctx context.Context, in SourceInput) (Source, error) {
 		Port:           source.box.port,
 		Security:       source.box.security,
 		UserName:       source.box.userName,
+		SignIn:         source.box.signIn,
 		State:          Syncing,
 		Folders:        folders,
 		Progress:       &Progress{},
@@ -177,24 +191,34 @@ func (c *Collector) Add(ctx context.Context, in SourceInput) (Source, error) {
 	}, nil
 }
 
-// save inserts the source with its sealed password, its folders, and whether
-// it is a journal mailbox. It returns a *SourceExistsError when an active
+// seal seals the mailbox's password or refresh token.
+func (c *Collector) seal(box mailbox) []byte {
+	if box.signIn == WithPassword {
+		return c.deps.Key.Seal(box.password, box.host, box.userName)
+	}
+	return c.deps.Key.SealRefreshToken(box.refreshToken, box.host, box.userName)
+}
+
+// save inserts the source with its sealed password or refresh token, its
+// folders, and whether it is a journal mailbox. It returns a *SourceExistsError when an active
 // source has the mailbox.
 func (c *Collector) save(ctx context.Context, source newSource) (int64, error) {
 	box := source.box
-	sealed := c.deps.Key.Seal(box.password, box.host, box.userName)
+	sealed := c.seal(box)
+	subject := sql.NullString{String: source.oauthSubject, Valid: box.signIn != WithPassword}
 	var id int64
 	err := sqlitedb.InTx(ctx, c.deps.DB.Writer, func(tx *sql.Tx) error {
 		// The writer runs one transaction at a time, from BEGIN IMMEDIATE, so
 		// no other source can be saved between this check and the insert.
-		if err := refuseDuplicate(ctx, tx, box.host, source.userKey); err != nil {
+		if err := c.refuseDuplicate(ctx, tx, box.host, source.userKey); err != nil {
 			return err
 		}
 		inserted, err := tx.ExecContext(ctx,
-			`INSERT INTO imap_source (name, host, port, security, user_name, user_key, sealed_password, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO imap_source (name, host, port, security, user_name, user_key, sign_in, oauth_subject,
+			                          sealed_password, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			source.name, box.host, box.port, box.security.String(), box.userName, source.userKey,
-			sealed, c.deps.Now().UnixMilli())
+			box.signIn.String(), subject, sealed, c.deps.Now().UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -224,11 +248,18 @@ type querier interface {
 }
 
 // refuseDuplicate returns a *SourceExistsError when an active source has
-// host and userKey, which are both lowercase.
-func refuseDuplicate(ctx context.Context, db querier, host, userKey string) error {
+// userKey, and host or the same server's other name. All are lowercase. An
+// earlier release could save a mailbox under both names, so two can have it.
+func (c *Collector) refuseDuplicate(ctx context.Context, db querier, host, userKey string) error {
+	other := host
+	if google := c.deps.Google; google.HasIMAPServer(host) {
+		host, other = google.IMAPHost, google.IMAPAlias
+	}
 	var id int64
-	err := db.QueryRowContext(ctx,
-		"SELECT id FROM imap_source WHERE host = ? AND user_key = ? AND removed_at IS NULL", host, userKey).Scan(&id)
+	err := db.QueryRowContext(ctx, `
+SELECT id FROM imap_source
+WHERE host IN (?, ?) AND user_key = ? AND removed_at IS NULL
+ORDER BY id LIMIT 1`, host, other, userKey).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
@@ -265,9 +296,9 @@ func (c *Collector) load(ctx context.Context, filter string, args []any) ([]Sour
 	rows := map[int64]*stateRow{}
 	err := sqlitedb.InTx(ctx, c.deps.DB.Reader, func(tx *sql.Tx) error {
 		query, err := tx.QueryContext(ctx, `
-SELECT s.id, s.name, s.host, s.port, s.security, s.user_name, s.last_success_at, s.last_success_archived,
+SELECT s.id, s.name, s.host, s.port, s.security, s.user_name, s.sign_in, s.last_success_at, s.last_success_archived,
        s.sign_in_rejected_at, s.failed_attempts, s.failing_since, s.last_failure_category, s.last_failure_at,
-       s.last_server_reply, s.paused_at
+       s.last_server_reply, s.paused_at, s.resume_at
 FROM imap_source s
 WHERE s.removed_at IS NULL `+filter+`
 ORDER BY s.name, s.id`, args...)
@@ -278,14 +309,17 @@ ORDER BY s.name, s.id`, args...)
 		for query.Next() {
 			var source Source
 			var row stateRow
-			var security string
+			var security, signIn string
 			var successAt, successArchived sql.NullInt64
 			if err := query.Scan(&source.ID, &source.Name, &source.Host, &source.Port, &security, &source.UserName,
-				&successAt, &successArchived, &row.signInRejectedAt, &row.failedAttempts, &row.failingSince,
-				&row.lastFailureCategory, &row.lastFailureAt, &row.lastServerReply, &row.pausedAt); err != nil {
+				&signIn, &successAt, &successArchived, &row.signInRejectedAt, &row.failedAttempts, &row.failingSince,
+				&row.lastFailureCategory, &row.lastFailureAt, &row.lastServerReply, &row.pausedAt, &row.resumeAt); err != nil {
 				return err
 			}
 			if source.Security, err = parseSecurity(security); err != nil {
+				return err
+			}
+			if source.SignIn, err = parseSignInKind(signIn); err != nil {
 				return err
 			}
 			if successAt.Valid {
@@ -344,10 +378,12 @@ type stateRow struct {
 	lastFailureCategory sql.NullString
 	lastFailureAt       sql.NullInt64
 	lastServerReply     sql.NullString
+	resumeAt            sql.NullInt64
 }
 
 // setState sets the source's state from its row and its memory, taking the
-// first that applies: Paused, Syncing, Needs attention, Retrying, Waiting. An
+// first that applies: Paused, Syncing, Needs attention, Retrying, LimitReached,
+// Waiting. An
 // unreadable password comes before a rejected sign-in, because nothing can
 // sign in until the password opens. The caller holds mu.
 func (c *Collector) setState(source *Source, row *stateRow) error {
@@ -363,7 +399,6 @@ func (c *Collector) setState(source *Source, row *stateRow) error {
 		progress := r.progress
 		source.State = Syncing
 		source.Progress = &progress
-		return nil
 	case unreadable:
 		source.State = NeedsAttention
 		source.Failure = &Failure{Category: PasswordUnreadable, Since: unreadableSince}
@@ -372,10 +407,12 @@ func (c *Collector) setState(source *Source, row *stateRow) error {
 		source.State = NeedsAttention
 	case row.failedAttempts > 0:
 		source.State = Retrying
+	case row.resumeAt.Valid:
+		source.State = LimitReached
 	default:
 		source.State = Waiting
 	}
-	if running && source.State != NeedsAttention {
+	if running && source.State != Syncing && source.State != NeedsAttention {
 		due := r.due
 		source.NextSyncAt = &due
 	}
@@ -434,6 +471,15 @@ func parseSecurity(name string) (Security, error) {
 		}
 	}
 	return Security{}, fmt.Errorf("unknown security %q", name)
+}
+
+func parseSignInKind(name string) (SignInKind, error) {
+	for _, kind := range []SignInKind{WithPassword, WithGoogle} {
+		if kind.String() == name {
+			return kind, nil
+		}
+	}
+	return SignInKind{}, fmt.Errorf("unknown sign-in kind %q", name)
 }
 
 func optionalTime(ms sql.NullInt64) *time.Time {

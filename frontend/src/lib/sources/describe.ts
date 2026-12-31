@@ -1,4 +1,5 @@
 import type {
+  ImapSource,
   ProblemCounts,
   Security,
   SourceProblemCategory,
@@ -13,6 +14,7 @@ const STATE_TONES: Record<ImapSourceState, Tone> = {
   waiting: "ok",
   syncing: "neutral",
   retrying: "warn",
+  limit_reached: "neutral",
   needs_attention: "bad",
   paused: "neutral",
 };
@@ -67,6 +69,24 @@ function counted(
  */
 export const REFRESH_MS = 3000;
 
+/** A timer over 24.8 days ends at once, so a wrong clock can't ask for one. */
+const LONGEST_DELAY_MS = 24 * 3_600_000;
+
+/**
+ * Milliseconds until a mailbox's page has something new to load, or null when
+ * only a person changes it. The sync gets a second to start. While the browser
+ * clock runs ahead, a due sync makes it REFRESH_MS until the sync starts.
+ */
+export function reloadDelay(
+  source: Pick<ImapSource, "state" | "nextSyncAt">,
+  now: number,
+): number | null {
+  if (source.state === "syncing") return REFRESH_MS;
+  if (source.nextSyncAt === null) return null;
+  const delay = Date.parse(source.nextSyncAt) - now + 1000;
+  return Math.min(Math.max(REFRESH_MS, delay), LONGEST_DELAY_MS);
+}
+
 /** The dependency a sources page's load declares, so a reload reruns only it. */
 export const SOURCES_DATA = "app:sources";
 
@@ -78,10 +98,23 @@ export const SOURCES_DATA = "app:sources";
 export const KEY_GUIDE_URL = "https://docs.mailarkiv.com/key";
 
 /**
+ * The documentation's page on IMAP, which the form for a mailbox links. The
+ * address comes from the file name docs/operator/imap.md.
+ */
+export const IMAP_GUIDE_URL = "https://docs.mailarkiv.com/imap";
+
+/**
  * The documentation's page on SMTP intake, which the notice links while intake
  * is off. The address comes from the file name docs/operator/smtp.md.
  */
 export const INTAKE_GUIDE_URL = "https://docs.mailarkiv.com/smtp";
+
+/**
+ * The documentation's page on Google mailboxes, which the form for the OAuth
+ * client links. The address comes from the file name
+ * docs/operator/google-mailboxes.md.
+ */
+export const GOOGLE_GUIDE_URL = "https://docs.mailarkiv.com/google-mailboxes";
 
 /**
  * The documentation's page on Microsoft 365, which the steps on a source's

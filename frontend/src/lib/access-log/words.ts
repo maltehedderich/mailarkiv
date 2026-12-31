@@ -72,6 +72,11 @@ export const ACTION_GROUPS: {
       imap_source_resume: { verb: "Resumed", about: "a mailbox" },
       imap_source_sync: { verb: "Started a sync of", about: "a mailbox" },
       imap_source_remove: { verb: "Removed", about: "a mailbox" },
+      imap_source_sign_in: {
+        verb: "Signed in at Google for",
+        about: "a mailbox",
+      },
+      oauth_client_save: { verb: "Saved the Google client" },
     },
   },
   {

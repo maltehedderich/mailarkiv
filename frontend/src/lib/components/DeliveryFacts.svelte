@@ -1,18 +1,23 @@
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
+
   import type { SmtpSource } from "#lib/api.js";
   import Facts from "#lib/components/Facts.svelte";
+  import Time from "#lib/components/Time.svelte";
   import { formatCount } from "#lib/format/count.js";
-  import { formatTime } from "#lib/format/time.js";
 
   // What a mail server delivered, on the list and on its page.
 
   let {
     source,
-    format = formatTime,
+    brief = false,
+    times = {},
   }: {
-    source: Pick<SmtpSource, "archived" | "createdAt" | "lastDeliveryAt">;
-    /** Formats the time. The list drops today's date. */
-    format?: (rfc3339: string) => string;
+    source: Pick<SmtpSource, "archived" | "lastDeliveryAt">;
+    /** Only the last delivery, for a row with nothing to look into. */
+    brief?: boolean;
+    /** How the list shows its times. */
+    times?: Omit<ComponentProps<typeof Time>, "at">;
   } = $props();
 </script>
 
@@ -21,27 +26,19 @@
     <dt>Last delivery</dt>
     <dd>
       {#if source.lastDeliveryAt === null}
-        Nothing delivered yet, waiting since
-        <time datetime={source.createdAt}>{format(source.createdAt)}</time>
+        None yet
       {:else}
-        <time datetime={source.lastDeliveryAt}>
-          {format(source.lastDeliveryAt)}
-        </time>
+        <Time at={source.lastDeliveryAt} {...times} />
       {/if}
     </dd>
   </div>
-  <div>
-    <dt>Archived</dt>
-    <dd>
-      {formatCount(source.archived)}
-      {source.archived === 1 ? "message" : "messages"}
-    </dd>
-  </div>
+  {#if !brief}
+    <div>
+      <dt>Archived</dt>
+      <dd>
+        {formatCount(source.archived)}
+        {source.archived === 1 ? "message" : "messages"}
+      </dd>
+    </div>
+  {/if}
 </Facts>
-
-<style>
-  /* A line breaks before a time, never inside it. */
-  time {
-    white-space: nowrap;
-  }
-</style>

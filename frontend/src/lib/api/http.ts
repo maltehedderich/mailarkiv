@@ -4,6 +4,8 @@
 
 import * as v from "valibot";
 
+import { awaitAnswer, noteInterruption } from "#lib/interrupted.js";
+
 /**
  * Default timeout for API calls other than uploads, views, mail sign-ins, and
  * edits of a mail server.
@@ -103,9 +105,11 @@ export async function request(
     redirect,
   }: RequestOptions & Partial<UnfollowedOptions> = {},
 ): Promise<RawReply | Redirected> {
+  // What someone asked for, unlike a read, which the next page repeats.
+  const asked = authenticated && method !== "GET";
   let response: Response;
   try {
-    response = await fetch(path, {
+    const sent = fetch(path, {
       method,
       ...(body === undefined
         ? {}
@@ -116,6 +120,7 @@ export async function request(
       ...(redirect === undefined ? {} : { redirect }),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    response = await (asked ? awaitAnswer(sent) : sent);
   } catch (error) {
     return isTimeout(error) ? { kind: "timed_out" } : { kind: "unavailable" };
   }
@@ -126,6 +131,7 @@ export async function request(
     return { kind: "unavailable" };
   }
   if (authenticated && response.status === 401) {
+    if (asked) noteInterruption("unknown");
     await discard(response);
     return { kind: "session_ended" };
   }

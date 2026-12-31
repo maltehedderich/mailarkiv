@@ -1,13 +1,17 @@
 <script lang="ts">
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import UntrustedText from "./UntrustedText.svelte";
 
   // Asks before a form for a source drops what was typed.
 
   let {
     editing = false,
+    added = null,
   }: {
     /** The source is saved already, and only the changes to it go. */
     editing?: boolean;
+    /** The source that the same form saved just before, which stays. */
+    added?: string | null;
   } = $props();
 
   let dialog: ConfirmDialog;
@@ -31,8 +35,12 @@
     {editing ? "Discard your changes?" : "Discard this source?"}
   {/snippet}
   <p>
-    {editing ? "The changes" : "The details"} you entered will be lost. Nothing has
-    been saved.
+    {editing ? "The changes" : "The details"} you entered will be lost.
+    {#if added === null}
+      Nothing has been saved.
+    {:else}
+      <UntrustedText value={added} full /> is already saved and stays.
+    {/if}
   </p>
   {#snippet action()}
     <button class="button large primary" type="button" onclick={discard}>

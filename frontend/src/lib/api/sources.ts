@@ -29,6 +29,7 @@ export const IMAP_SOURCE_STATES = [
   "waiting",
   "syncing",
   "retrying",
+  "limit_reached",
   "needs_attention",
   "paused",
 ] as const;
@@ -77,6 +78,14 @@ const SECURITY = ["tls", "starttls"] as const;
 
 export type Security = (typeof SECURITY)[number];
 
+/**
+ * How MailArkiv signs in to a mailbox: with its password, or with the access
+ * its owner gave at Google.
+ */
+const SIGN_IN_KINDS = ["password", "google"] as const;
+
+export type SignInKind = (typeof SIGN_IN_KINDS)[number];
+
 /** The run of failed syncs a source is in, or its unreadable password. */
 const SyncFailureSchema = v.pipe(
   v.object({
@@ -118,6 +127,7 @@ const imapSourceEntries = {
   port: v.pipe(count, v.minValue(1), v.maxValue(65535)),
   security: v.picklist(SECURITY),
   user_name: v.string(),
+  sign_in: v.picklist(SIGN_IN_KINDS),
   state: v.picklist(IMAP_SOURCE_STATES),
   /** Marked as receiving nothing but journal reports. */
   journal_mailbox: v.boolean(),
@@ -130,7 +140,10 @@ const imapSourceEntries = {
   /** Null while paused, syncing, or in Needs attention. */
   next_sync_at: v.nullable(time),
   paused_at: v.nullable(time),
-  /** Set while retrying or in Needs attention. */
+  /**
+   * Set while retrying or in Needs attention, and while syncing after a failed
+   * sync, until one succeeds.
+   */
   failure: v.nullable(SyncFailureSchema),
   problems: ProblemCountsSchema,
 };
@@ -216,22 +229,64 @@ const ImapSourceDetailSchema = v.pipe(
 
 export type ImapSourceDetail = v.InferOutput<typeof ImapSourceDetailSchema>;
 
+const ServerFolderSchema = v.pipe(
+  v.object({
+    /** Untrusted. */
+    name: v.string(),
+    /** Null when the server didn't report a count. */
+    messages: v.nullable(count),
+    /** The server says this folder holds all of the mailbox's mail. */
+    all_mail: v.optional(v.boolean()),
+    /** It holds deleted mail, or is below the folder that does. */
+    trash: v.optional(v.boolean()),
+    /** It holds junk mail, or is below the folder that does. */
+    spam: v.optional(v.boolean()),
+    /** Others share it with the mailbox. It can also be trash or spam. */
+    shared: v.optional(v.boolean()),
+  }),
+  v.transform(camel),
+);
+
+export type ServerFolder = v.InferOutput<typeof ServerFolderSchema>;
+
 /** The folders a sign-in check found, in the server's order. */
 const ServerFoldersSchema = v.pipe(
-  v.object({
-    folders: v.array(
-      v.object({
-        /** Untrusted. */
-        name: v.string(),
-        /** Null when the server didn't report a count. */
-        messages: v.nullable(count),
-      }),
-    ),
-  }),
+  v.object({ folders: v.array(ServerFolderSchema) }),
   v.transform(({ folders }) => folders),
 );
 
-export type ServerFolder = v.InferOutput<typeof ServerFoldersSchema>[number];
+/** The OAuth client saved for Google, or null when there is none to use. */
+const OAuthClientSchema = v.pipe(
+  v.object({ client_id: v.nullable(v.string()) }),
+  v.transform(({ client_id }) => client_id),
+);
+
+/** The page at Google where the mailbox's owner signs in. */
+const OAuthPageSchema = v.pipe(
+  v.object({ url: v.pipe(v.string(), v.url()) }),
+  v.transform(({ url }) => url),
+);
+
+/** A mailbox that its owner has just opened at Google. Not saved yet. */
+const OAuthMailboxSchema = v.pipe(
+  v.object({
+    sign_in_id: v.string(),
+    /** Untrusted. */
+    user_name: v.string(),
+    folders: v.array(ServerFolderSchema),
+  }),
+  v.transform(camel),
+);
+
+export type OAuthMailbox = v.InferOutput<typeof OAuthMailboxSchema>;
+
+/** Exactly one is set: a source connected again, or a new mailbox. */
+const FinishedOAuthSchema = v.union([
+  v.object({ reconnected: ImapSourceSchema, mailbox: v.null() }),
+  v.object({ reconnected: v.null(), mailbox: OAuthMailboxSchema }),
+]);
+
+type FinishedOAuth = v.InferOutput<typeof FinishedOAuthSchema>;
 
 /**
  * A call that signs in to the mail server waits this long. The server has 120
@@ -261,6 +316,8 @@ const IMAP_SOURCE_FIELDS = [
   "user_name",
   "password",
   "folders",
+  "client_id",
+  "client_secret",
 ] as const;
 
 export type ImapSourceField = (typeof IMAP_SOURCE_FIELDS)[number];
@@ -276,6 +333,21 @@ export interface Connection {
 }
 
 interface NewImapSource extends Connection {
+  name: string;
+  /** In sync order. */
+  folders: string[];
+  journalMailbox: boolean;
+}
+
+/** An OAuth client as the administrator got it from Google. */
+interface NewOAuthClient {
+  clientId: string;
+  clientSecret: string;
+}
+
+interface NewOAuthSource {
+  /** The `OAuthMailbox`'s. */
+  signInId: string;
   name: string;
   /** In sync order. */
   folders: string[];
@@ -312,6 +384,15 @@ const ImapSourceErrorSchema = v.variant("error", [
   }),
   v.object({ error: v.literal("already_syncing") }),
   v.object({ error: v.literal("paused") }),
+  v.object({ error: v.literal("no_oauth_client") }),
+  /** It took too long, was finished already, or belongs to another session. */
+  v.object({ error: v.literal("sign_in_over") }),
+  v.object({ error: v.literal("no_mail_access") }),
+  v.object({
+    error: v.literal("other_account"),
+    /** The account that signed in, which isn't the source's. Untrusted. */
+    user_name: v.string(),
+  }),
 ]);
 
 const IMAP_SOURCE_ERROR_STATUS = {
@@ -321,6 +402,10 @@ const IMAP_SOURCE_ERROR_STATUS = {
   invalid_fields: 400,
   already_syncing: 409,
   paused: 409,
+  no_oauth_client: 409,
+  sign_in_over: 409,
+  no_mail_access: 422,
+  other_account: 422,
 };
 
 type Refusal = Refused<v.InferOutput<typeof ImapSourceErrorSchema>>;
@@ -335,6 +420,13 @@ export type NewImapSourceResult<T> =
   | ApiResult<T>
   | RefusalOf<"check_failed" | "source_exists" | "no_key" | "invalid_fields">
   | TimedOut;
+
+/** What a sign-in at Google, or saving its mailbox, ends in. */
+export type OAuthResult<T> =
+  | NewImapSourceResult<T>
+  | RefusalOf<
+      "no_oauth_client" | "sign_in_over" | "no_mail_access" | "other_account"
+    >;
 
 /** What an edit, or a check while editing, ends in. */
 type ChangeResult<T> =
@@ -402,6 +494,86 @@ export async function addImapSource(
   ]);
 }
 
+/** Reads the ID of the OAuth client saved for Google. */
+export async function readOAuthClient(
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<string | null>> {
+  return getJSON(fetch, "/api/sources/google", OAuthClientSchema);
+}
+
+/** Replaces the OAuth client that every Google mailbox signs in with. */
+export async function saveOAuthClient(
+  client: NewOAuthClient,
+  fetch: Fetch = globalThis.fetch,
+): Promise<OAuthResult<string | null>> {
+  const reply = await send(fetch, "POST", "/api/sources/google/client", {
+    body: { client_id: client.clientId, client_secret: client.clientSecret },
+  });
+  return withoutTimedOut(
+    read(reply, 200, OAuthClientSchema, ["no_key", "invalid_fields"]),
+  );
+}
+
+/**
+ * Starts a sign-in at Google and returns the page to open there, for the
+ * source to connect again, or null for a new mailbox.
+ */
+export async function startOAuthSignIn(
+  sourceId: number | null,
+  fetch: Fetch = globalThis.fetch,
+): Promise<ApiResult<string> | RefusalOf<"no_oauth_client" | "no_key">> {
+  const reply = await send(fetch, "POST", "/api/sources/google/sign-in", {
+    body: sourceId === null ? {} : { source_id: sourceId },
+  });
+  return withoutTimedOut(
+    read(reply, 200, OAuthPageSchema, ["no_oauth_client", "no_key"]),
+  );
+}
+
+/** Finishes a sign-in with what Google added to the return address. */
+export async function finishOAuthSignIn(
+  state: string,
+  code: string,
+  fetch: Fetch = globalThis.fetch,
+): Promise<OAuthResult<FinishedOAuth>> {
+  const reply = await send(fetch, "POST", "/api/sources/google/finish", {
+    body: { state, code },
+    signsIn: true,
+  });
+  return read(reply, 200, FinishedOAuthSchema, [
+    "check_failed",
+    "source_exists",
+    "no_key",
+    "invalid_fields",
+    "sign_in_over",
+    "no_mail_access",
+    "other_account",
+  ]);
+}
+
+/** Saves the mailbox of a finished sign-in. Its first sync starts. */
+export async function addOAuthSource(
+  source: NewOAuthSource,
+  fetch: Fetch = globalThis.fetch,
+): Promise<OAuthResult<ImapSource>> {
+  const reply = await send(fetch, "POST", "/api/sources/google", {
+    body: {
+      sign_in_id: source.signInId,
+      name: source.name,
+      folders: source.folders,
+      journal_mailbox: source.journalMailbox,
+    },
+  });
+  return withoutTimedOut(
+    read(reply, 201, ImapSourceSchema, [
+      "source_exists",
+      "no_key",
+      "invalid_fields",
+      "sign_in_over",
+    ]),
+  );
+}
+
 /**
  * Changes a source. A new port, security, or password signs in first, so
  * the call waits as long as a sign-in.
@@ -467,7 +639,7 @@ export async function syncImapSource(
   );
 }
 
-/** Removes a source and its password. Its messages and history stay. */
+/** Removes a source and its stored sign-in. Its messages and history stay. */
 export async function removeImapSource(
   id: string,
   fetch: Fetch = globalThis.fetch,

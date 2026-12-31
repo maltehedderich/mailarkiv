@@ -26,6 +26,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/export"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/intake"
+	"github.com/maltehedderich/mailarkiv/internal/oauth"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
 	"github.com/maltehedderich/mailarkiv/internal/processing"
@@ -69,6 +70,8 @@ type harnessOptions struct {
 	key bool
 	// roots are the CAs the collector trusts, for a double's certificate.
 	roots *x509.CertPool
+	// google is the stand-in for Google, if the test has one.
+	google oauth.Provider
 	// start starts the collector. It stops when the test ends.
 	start bool
 	// smtpOff is a server without an SMTP listen address. Otherwise SMTP
@@ -204,6 +207,7 @@ func (h *harness) openCollector(t *testing.T, options harnessOptions) *collect.C
 		Logger:  slog.New(slog.NewJSONHandler(h.log, nil)),
 		Now:     h.clock.Now,
 		Roots:   options.roots,
+		Google:  options.google,
 	})
 	if err != nil {
 		t.Fatal(err)

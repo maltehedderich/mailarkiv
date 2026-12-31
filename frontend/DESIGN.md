@@ -129,7 +129,7 @@ UI copy follows the Writing rules in [AGENTS.md](../AGENTS.md), in sentence case
 
 - **State, not verdict.** Name the state and its evidence (`Last successful sync`, `18,342 messages`), never a judgement such as "all good".
 - **Numbers.** Counts carry thousands separators and their noun (`1,284 messages`). Sizes use decimal units (`1.2 MB`), except one compared with a limit set in binary units (`1.5 GiB`). Use [`count.ts`](src/lib/format/count.ts) and [`size.ts`](src/lib/format/size.ts).
-- **Times.** Where people compare times, show `2 Nov 2026, 09:14:55 +01:00`, in the viewer's time zone with its offset. A list row reads `2 Nov 2026, 09:14` and shows the full time on hover. Use [`time.ts`](src/lib/format/time.ts).
+- **Times.** Show a time with [`Time.svelte`](src/lib/components/Time.svelte), in the viewer's time zone. A fact reads `2 Nov 2026, 09:14:55`. A list row reads to the minute, `2 Nov 2026, 09:14`, and can leave out today's date. The UTC offset shows only on hover, in `2 Nov 2026, 09:14:55 +01:00`. Touch and the keyboard don't get it, so no task may need it. Text that leaves the app, such as a file or a log line, keeps its offset or is in UTC.
 - **Missing values.** Use a placeholder in parentheses, such as `(no file name)`, in `--text-3`, so it can't pass for a real value.
 - **Work in progress.** A busy control says what it's doing: `Saving…`, `Connecting…`.
 - **Failures.** Say what happened, then the next step, then where to look if it repeats: `Connect didn't finish within 150 seconds. Nothing was saved. Try again. If this repeats, check the server log.`
@@ -152,7 +152,8 @@ UI copy follows the Writing rules in [AGENTS.md](../AGENTS.md), in sentence case
 | Icon | add `icon-only` | A square ghost or default button |
 | Large | add `large` | Forms, standalone pages, drawers, and dialogs |
 
-- A button that can't act is `disabled`. A link, or a busy button that must keep focus, uses `aria-disabled="true"`.
+- A button that can't act is `disabled`. A link, a busy button that must keep focus, or a button whose description says why it's off uses `aria-disabled="true"`, so the keyboard still reaches it.
+- A link that leaves the app uses [`DocsLink.svelte`](src/lib/components/DocsLink.svelte), which opens a new tab and says so.
 - Where a busy label would move the controls beside it, add `swap`, which keeps the width of the longer label.
 - An action that toggles, such as Pause and Resume, is one button whose label follows the state.
 - An on/off choice uses `aria-pressed` and shows a check before its label, so it doesn't rest on its fill alone.
@@ -176,6 +177,8 @@ A list's filters show all the time as a row of chips, so a narrowed list says so
 Days go through [`DateFilter.svelte`](src/lib/components/DateFilter.svelte), in the viewer's time zone and both included. A filter goes into the address unless it holds something private, as a search's words can.
 
 A popover edits one thing in place, with no scrim. Its button or `Enter` commits. `Escape`, a press outside, or `Tab` out of it drops what was typed. A refused value keeps it open, with the problem under the field.
+
+A button that stands for a choice opens a menu, [`MenuButton.svelte`](src/lib/components/MenuButton.svelte), where one short line under each item helps to choose. It needs two items at least: a single choice is a button of its own. A menu and a chip's editor open in the same [`Popover.svelte`](src/lib/components/Popover.svelte).
 
 ### Lists and rows
 
@@ -211,7 +214,7 @@ Status groups and toasts share one order: the dot and state word, the subject, w
 
 When a view or drawer can't load its data, [`FailedLoad.svelte`](src/lib/components/FailedLoad.svelte) takes the content's place, never an empty list.
 
-A view that refreshes itself starts each reload after the last one finishes, keeps focus where it was, and announces a new state through a visually hidden status. A failed reload shows the failed-load block, because old numbers could claim work that has ended.
+A view that refreshes itself starts each reload after the last one finishes, keeps focus where it was, and announces a new state through a visually hidden status. A failed reload shows the failed-load block, because old numbers could claim work that has ended. Nobody pressed anything before it, so on Sources and on a source's page the block has `recovers`: it tries again by itself every 30 seconds while the page is visible, and at once when the page is shown again or the network is back. Only a try that someone asked for is announced.
 
 ### Drawers and dialogs
 
@@ -220,6 +223,7 @@ A drawer is a `<dialog class="drawer">` on the right edge, run by [`ModalDrawer`
 - The address says which drawer is open, so Back closes it and a reload opens it again.
 - `Escape`, Close, Back, and a click on the scrim close it and return focus to what opened it.
 - A drawer with unsaved edits asks before discarding them. One with a save in flight stays open until the save is answered.
+- A form's buttons stay in view while its fields scroll, and what a wait or a warning says stands above them. On a screen up to 480 px high, the whole drawer scrolls instead. Use [`FormDrawer.svelte`](src/lib/components/FormDrawer.svelte), unless the form has steps.
 - An action that can't work for what the drawer shows stays in place, off.
 
 A confirmation uses [`ConfirmDialog.svelte`](src/lib/components/ConfirmDialog.svelte). Its title names exactly what it acts on, and `Cancel` takes focus first, so `Enter` alone changes nothing. It can't be closed while its action waits for an answer, and a failure keeps it open with a line below the buttons.

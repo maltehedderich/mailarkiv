@@ -8,10 +8,10 @@
   import LicenseStatus from "#lib/components/LicenseStatus.svelte";
   import RebuildConfirm from "#lib/components/RebuildConfirm.svelte";
   import SearchStatus from "#lib/components/SearchStatus.svelte";
+  import Time from "#lib/components/Time.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatBytes } from "#lib/format/size.js";
-  import { formatTime } from "#lib/format/time.js";
   import { problemTone } from "#lib/sources/describe.js";
   import { CATEGORY_WORDS } from "#lib/sources/words.js";
   import {
@@ -143,9 +143,7 @@
                   <p class="what">{CATEGORY_WORDS[source.category].label}</p>
                   <p class="when">
                     <span>
-                      Since <time datetime={source.since}>
-                        {formatTime(source.since)}
-                      </time>
+                      Since <Time at={source.since} />
                     </span>
                     {#if source.failedAttempts !== null}
                       <span>
@@ -180,11 +178,9 @@
                           </a>
                           <span>
                             {source.lastDeliveryAt === null
-                              ? "Nothing delivered yet, added"
+                              ? "No delivery yet, added"
                               : "Last delivery"}
-                            <time datetime={source.since}>
-                              {formatTime(source.since)}
-                            </time>
+                            <Time at={source.since} />
                           </span>
                         </p>
                       </li>
@@ -203,7 +199,7 @@
                   <p class="next">{CERTIFICATE_WORDS.nextStep}</p>
                   <p class="when">
                     <span>
-                      Since <time datetime={since}>{formatTime(since)}</time>
+                      Since <Time at={since} />
                     </span>
                   </p>
                 </li>
@@ -225,7 +221,7 @@
                   <p class="when">
                     <span>
                       {expired ? "Expired" : "Expires"}
-                      <time datetime={expiresAt}>{formatTime(expiresAt)}</time>
+                      <Time at={expiresAt} />
                     </span>
                   </p>
                 </li>
@@ -256,9 +252,7 @@
                             {#if entry.count > 1}
                               {formatCount(entry.count)} times, last
                             {/if}
-                            <time datetime={entry.lastAt}>
-                              {formatTime(entry.lastAt)}
-                            </time>
+                            <Time at={entry.lastAt} />
                           </span>
                         </p>
                       </li>
@@ -290,17 +284,13 @@
                     {#each group.events as event, index (index)}
                       <li class={{ full: event.contentHash !== null }}>
                         <p class="when">
-                          <time datetime={event.at}>
-                            {formatTime(event.at)}
-                          </time>
+                          <Time at={event.at} />
                           {#if event.repeats > 1}
                             <!-- The server keeps a run of one failure as one
                                  event, from its first time to its last. -->
                             <span>
                               {formatCount(event.repeats)} times, last
-                              <time datetime={event.lastAt}>
-                                {formatTime(event.lastAt)}
-                              </time>
+                              <Time at={event.lastAt} />
                             </span>
                           {/if}
                           {#each detailFacts(event.detail) as fact (fact)}
@@ -322,9 +312,7 @@
                           {/if}
                           {#if event.capturedAt !== null}
                             <span>
-                              Captured <time datetime={event.capturedAt}>
-                                {formatTime(event.capturedAt)}
-                              </time>
+                              Captured <Time at={event.capturedAt} />
                             </span>
                           {/if}
                           {#if event.size !== null}
@@ -479,9 +467,7 @@
           {/if}
           <p class="note">
             Finished at
-            <time datetime={recovery.finishedAt}>
-              {formatTime(recovery.finishedAt)}
-            </time>
+            <Time at={recovery.finishedAt} />
           </p>
         </div>
       </section>
@@ -490,8 +476,7 @@
            everything above rather than leading it. -->
       <p class="scope">
         This screen covers only the time since the server started at
-        <time datetime={startedAt}>{formatTime(startedAt)}</time>. Older
-        failures are in the server log.
+        <Time at={startedAt} />. Older failures are in the server log.
         {#if sources.length > 0}
           A source stays listed until a sync clears its problem, even one that
           began before the start.
@@ -558,15 +543,9 @@
     color: var(--text-1);
   }
 
-  time,
   dd,
   .count {
     font-variant-numeric: tabular-nums;
-  }
-
-  /* A line breaks before a time, never inside it. */
-  time {
-    white-space: nowrap;
   }
 
   .note {
@@ -668,9 +647,17 @@
     gap: var(--space-4);
   }
 
+  /* The hash's copy button is taller than its line. From the middle of a link
+     above it to the button are 12 px, so each can be hit (WCAG 2.5.8). */
+  .events li.full {
+    gap: calc(
+      (var(--control-height) - var(--leading-body)) / 2 + var(--space-4)
+    );
+  }
+
   .events li.full:not(:first-child),
   .events li.full + li {
-    margin-top: var(--space-8);
+    margin-top: var(--space-12);
   }
 
   /* A source name is untrusted text in --text-1, cut in its middle when the

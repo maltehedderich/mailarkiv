@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -168,4 +169,85 @@ func TestFailureRecord(t *testing.T) {
 			t.Errorf("next sync at %v while it needs attention, want none", source.NextSyncAt)
 		}
 	})
+}
+
+// A sync after a failed one is only an attempt, so the source keeps its
+// failure while that runs, whoever started it. Only a success ends it.
+func TestFailureStaysWhileSyncing(t *testing.T) {
+	ctx := context.Background()
+	double := newDouble(t, imaptest.ImplicitTLS)
+	m := newManaged(t, double)
+	id := addSource(t, m.fixture, m.collector, sourceFor(t, double, "tls", "INBOX"))
+
+	// hold keeps the next sync at the folder until the returned function
+	// answers the server's part with err.
+	hold := func(err error) (reached <-chan struct{}, answer func()) {
+		at, release := make(chan struct{}), make(chan struct{})
+		double.SetHook(func(command imaptest.Command) error {
+			if command.Name != "EXAMINE" {
+				return nil
+			}
+			close(at)
+			<-release
+			return err
+		})
+		return at, func() { close(release) }
+	}
+	// during starts a sync and returns the source while it runs.
+	during := func(reached <-chan struct{}) Source {
+		t.Helper()
+		m.clock.Advance(time.Second)
+		answered, err := m.collector.SyncNow(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-reached:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the sync never opened the folder")
+		}
+		source := m.get(t, m.collector, id)
+		if source.State != Syncing || source.Progress == nil || source.NextSyncAt != nil {
+			t.Errorf("source is %v with progress %v and next sync at %v, want syncing with progress alone",
+				source.State, source.Progress, source.NextSyncAt)
+		}
+		if !reflect.DeepEqual(answered.Failure, source.Failure) {
+			t.Errorf("SyncNow answered failure %+v, and the list has %+v", answered.Failure, source.Failure)
+		}
+		return source
+	}
+
+	reached, answer := hold(imaptest.Bad("", "Try later"))
+	if source := during(reached); source.Failure != nil {
+		t.Errorf("failure = %+v before any sync failed, want none", source.Failure)
+	}
+	answer()
+	m.waitForSyncFailure(t, 0)
+	waitFor(t, "the first failure", func() bool { return m.get(t, m.collector, id).State == Retrying })
+	first := m.get(t, m.collector, id).Failure
+	if first == nil || *first.FailedAttempts != 1 || *first.Reply != "Try later" {
+		t.Fatalf("failure = %+v, want the first", first)
+	}
+
+	reached, answer = hold(imaptest.Bad("", "Still busy"))
+	if source := during(reached); !reflect.DeepEqual(source.Failure, first) {
+		t.Errorf("while the second sync runs, failure = %+v, want %+v", source.Failure, first)
+	}
+	answer()
+	m.waitForSyncFailure(t, 1)
+	waitFor(t, "the second failure", func() bool { return m.get(t, m.collector, id).State == Retrying })
+	second := m.get(t, m.collector, id).Failure
+	if second == nil || *second.FailedAttempts != 2 || *second.Reply != "Still busy" || !second.Since.Equal(first.Since) {
+		t.Fatalf("failure = %+v, want the second of a run since %v", second, first.Since)
+	}
+
+	reached, answer = hold(nil)
+	if source := during(reached); !reflect.DeepEqual(source.Failure, second) {
+		t.Errorf("while the third sync runs, failure = %+v, want %+v", source.Failure, second)
+	}
+	answer()
+	if source := waitForSuccess(t, m.collector, id, m.clock); source.Failure != nil {
+		t.Errorf("failure = %+v after a success, want none", source.Failure)
+	}
+	double.SetHook(nil)
 }

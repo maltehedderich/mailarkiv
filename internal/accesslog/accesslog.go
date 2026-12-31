@@ -48,6 +48,12 @@ var (
 	IMAPSourceResume = Action{"imap_source_resume"}
 	IMAPSourceSync   = Action{"imap_source_sync"}
 	IMAPSourceRemove = Action{"imap_source_remove"}
+	// IMAPSourceSignIn is a finished sign-in at the OAuth provider. It names the
+	// source it connected again, and none for a new mailbox.
+	IMAPSourceSignIn = Action{"imap_source_sign_in"}
+	// OAuthClientSave replaces the client that every mailbox at the provider
+	// signs in with.
+	OAuthClientSave = Action{"oauth_client_save"}
 
 	SMTPSourceAdd            = Action{"smtp_source_add"}
 	SMTPSourceEdit           = Action{"smtp_source_edit"}
@@ -254,7 +260,7 @@ func (r *Record) AddMessages(ctx context.Context, ids []int64) error {
 		"INSERT INTO access_record_message (message_id, record_id) SELECT value, ? FROM json_each(?)", r.id, string(list))
 }
 
-// SetIMAPSource names the source that the request added.
+// SetIMAPSource names the source that the request added or connected again.
 func (r *Record) SetIMAPSource(ctx context.Context, sourceID int64) error {
 	return r.write(ctx, "name the source", "UPDATE access_record SET imap_source_id = ? WHERE id = ?", sourceID, r.id)
 }

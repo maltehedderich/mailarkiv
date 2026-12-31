@@ -21,6 +21,26 @@ export interface Connection {
   password?: string;
 }
 
+/**
+ * Opens an add form from the list: through the menu, or on an empty list by
+ * the form's own link.
+ */
+export async function openAdd(
+  page: Page,
+  choice: "IMAP mailbox" | "Google mailbox",
+): Promise<void> {
+  const menu = page.getByRole("button", { name: "Add a mailbox", exact: true });
+  const link = page.getByRole("main").getByRole("link", {
+    name: choice === "IMAP mailbox" ? "Add a mailbox" : "Add a Google mailbox",
+    exact: true,
+  });
+  await expect(menu.or(link)).toBeVisible();
+  if (await menu.isVisible()) {
+    await menu.click();
+    await page.getByRole("menuitem", { name: choice }).click();
+  } else await link.click();
+}
+
 /** Fills the add drawer's first step and presses Connect, by pointer. */
 export async function connect(
   page: Page,
@@ -43,27 +63,27 @@ export function folderChoice(page: Page): Locator {
 }
 
 /**
- * Adds a mailbox through the add drawer with the given folders checked, besides
- * INBOX, and returns once its page is open.
+ * Adds a mailbox through the add drawer and returns once its page is open. It
+ * collects the folders that the form checks at first, without those in uncheck.
  */
 export async function addMailbox(
   page: Page,
   server: TestServer,
   imap: ImapServer,
   connection: Connection,
-  folders: string[] = [],
+  uncheck: string[] = [],
 ): Promise<void> {
   await page.goto(`${server.origin}/sources?add`);
   await connect(page, imap, connection);
   await page
     .getByRole("textbox", { name: "Name", exact: true })
     .fill(connection.name);
-  for (const folder of folders) {
+  for (const folder of uncheck) {
     await folderChoice(page)
       .getByRole("checkbox", { name: folder, exact: true })
-      .check();
+      .uncheck();
   }
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/sources\/\d+$/);
   await expect(
     page.getByRole("heading", { name: connection.name, level: 1 }),

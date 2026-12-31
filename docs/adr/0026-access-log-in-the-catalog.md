@@ -28,6 +28,8 @@ The enterprise edition will offer an access log. The table and the screen belong
 | Person | `export_download`, `message_delete`, `processing_retry` | Every selected message |
 | Person | `message_import` | The message, once it's stored |
 | Person | `imap_source_` with `add`, `edit`, `pause`, `resume`, `sync`, or `remove` | The IMAP source |
+| Person | `imap_source_sign_in`, for each finished sign-in at Google ([ADR 0025](0025-oauth-sign-in-to-mailboxes.md)) | The IMAP source, if it was connected again |
+| Person | `oauth_client_save`, when they save the Google client | |
 | Person | `smtp_source_` with `add`, `edit`, `replace_address`, or `remove` | The SMTP source |
 | Person | `integrity_check_start`, `search_rebuild_start` | |
 | Person | `account_create`, when they set up the archive's first account | The account |
@@ -38,7 +40,7 @@ The enterprise edition will offer an access log. The table and the screen belong
 
 The host is whoever runs a `mailarkiv account` command. MailArkiv can't tell who that is. Whoever sets up the first account in the browser counts as the person who gets it, and their sign-in is the next record.
 
-Not recorded: message lists, the status screen, reading a source, checking a mailbox's connection, progress polling, and mail that arrives without a person. A single wrong password isn't recorded either, because strangers could fill the table. An export is recorded when the browser fetches the file, because no mail leaves before that. The record names the whole selection, including messages the file then leaves out.
+Not recorded: message lists, the status screen, reading a source, checking a mailbox's connection, starting a sign-in at Google, progress polling, and mail that arrives without a person. A single wrong password isn't recorded either, because strangers could fill the table. An export is recorded when the browser fetches the file, because no mail leaves before that. The record names the whole selection, including messages the file then leaves out.
 
 ### Tables
 

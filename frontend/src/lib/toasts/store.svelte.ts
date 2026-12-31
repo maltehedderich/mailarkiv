@@ -2,6 +2,7 @@ import type { ExportRecord, FailedOriginal } from "#lib/api.js";
 import type { DownloadFailure } from "#lib/download/save.js";
 import type { ExportNote, NotStarted } from "#lib/export/words.js";
 import type { ImportResult } from "#lib/import/classify.js";
+import type { Interruption } from "#lib/interrupted.js";
 
 // Results stay until dismissed or replaced by a newer toast with the same
 // key, so they can't disappear before the administrator reads them.
@@ -14,6 +15,8 @@ export type Toast =
     }
   /** The latest import's result, with the name of the file sent. */
   | { kind: "import"; fileName: string; result: ImportResult }
+  /** What the end of the last session cut off. */
+  | { kind: "interrupted"; what: Interruption }
   /** A download that has run long enough to show. */
   | {
       kind: "downloading";
@@ -101,6 +104,8 @@ function keyOf(toast: Toast): string {
       return "operation";
     case "import":
       return IMPORT_KEY;
+    case "interrupted":
+      return toast.what === "import" ? IMPORT_KEY : toast.kind;
     case "export":
       return exportKey(toast.export.id);
     case "export_not_started":

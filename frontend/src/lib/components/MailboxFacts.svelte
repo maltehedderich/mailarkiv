@@ -1,9 +1,11 @@
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
+
   import type { ImapSource } from "#lib/api.js";
   import Facts from "#lib/components/Facts.svelte";
+  import Time from "#lib/components/Time.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
-  import { formatTime } from "#lib/format/time.js";
   import { problemSummary, SECURITY_WORDS } from "#lib/sources/describe.js";
 
   // The facts the list and a mailbox's page share. The page lists folders in
@@ -16,7 +18,8 @@
     folders = null,
     problems = false,
     mailbox = true,
-    format = formatTime,
+    brief = false,
+    times = {},
   }: {
     source: Omit<ImapSource, "folders">;
     folders?: string[] | null;
@@ -24,11 +27,27 @@
     problems?: boolean;
     /** Show the Server, User name, and Journal mailbox rows. */
     mailbox?: boolean;
-    /** Formats each time. The list drops today's date. */
-    format?: (rfc3339: string) => string;
+    /**
+     * One fact, for a row with nothing to look into: the last sync, or before
+     * the first one has ended, the count of messages.
+     */
+    brief?: boolean;
+    /** How the list shows its times. */
+    times?: Omit<ComponentProps<typeof Time>, "at">;
   } = $props();
 
   const summary = $derived(problems ? problemSummary(source.problems) : null);
+
+  /**
+   * The state line counts the first sync's messages, and no earlier attempt
+   * has archived more. One can be archived but not in the state line yet.
+   */
+  const counted = $derived(
+    source.lastSuccess === null &&
+      source.failure === null &&
+      source.progress !== null &&
+      source.collected <= source.progress.archived + 1,
+  );
 </script>
 
 <Facts>
@@ -44,6 +63,12 @@
       <dt>User name</dt>
       <dd><UntrustedText value={source.userName} /></dd>
     </div>
+    {#if source.signIn === "google"}
+      <div>
+        <dt>Sign-in</dt>
+        <dd>With Google</dd>
+      </div>
+    {/if}
     <div>
       <dt>Journal mailbox</dt>
       <dd>{source.journalMailbox ? "Yes" : "No"}</dd>
@@ -61,27 +86,31 @@
       </dd>
     </div>
   {/if}
-  <div>
-    <dt>Last successful sync</dt>
-    <dd>
-      {#if source.lastSuccess === null}
-        None yet
-      {:else}
-        <time datetime={source.lastSuccess.at}>
-          {format(source.lastSuccess.at)}
-        </time>, {formatCount(source.lastSuccess.archived)} new
-      {/if}
-    </dd>
-  </div>
-  <div>
-    <!-- The syncing state's verb, as in "Archived 120 of 4,500 found", so
-         one act has one word. -->
-    <dt>Archived</dt>
-    <dd>
-      {formatCount(source.collected)}
-      {source.collected === 1 ? "message" : "messages"}
-    </dd>
-  </div>
+  {#if !brief || counted || source.lastSuccess !== null}
+    <div>
+      <dt>Last successful sync</dt>
+      <dd>
+        {#if source.lastSuccess === null}
+          None yet
+        {:else}
+          <Time at={source.lastSuccess.at} {...times} />, {formatCount(
+            source.lastSuccess.archived,
+          )} new
+        {/if}
+      </dd>
+    </div>
+  {/if}
+  {#if !counted && (!brief || source.lastSuccess === null)}
+    <div>
+      <!-- The syncing state's verb, as in "Archived 120 of 4,500 found", so
+           one act has one word. -->
+      <dt>Archived</dt>
+      <dd>
+        {formatCount(source.collected)}
+        {source.collected === 1 ? "message" : "messages"}
+      </dd>
+    </div>
+  {/if}
   {#if summary !== null}
     <div>
       <dt>Problems</dt>
@@ -92,14 +121,12 @@
 </Facts>
 
 <style>
-  /* A line breaks before a time, never inside it. */
-  time {
-    white-space: nowrap;
-  }
-
+  /* The one fact that someone may have to act on. */
   .problems {
     display: flex;
     gap: var(--space-8);
+    color: var(--text-1);
+    font-weight: var(--weight-medium);
   }
 
   /* Centred on the first line, as in the state line, so a summary that

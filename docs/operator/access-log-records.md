@@ -32,6 +32,8 @@ The first column is the name in the CSV file. The second is what the screen show
 | `imap_source_resume`          | Resumed a mailbox                     |                                                                                                                       |
 | `imap_source_sync`            | Started a sync of a mailbox           | Someone pressed **Sync now**. Syncs that MailArkiv starts itself aren't recorded                                        |
 | `imap_source_remove`          | Removed a mailbox                     |                                                                                                                       |
+| `imap_source_sign_in`         | Signed in at Google for a mailbox     | A sign-in at Google came back to MailArkiv. It names the mailbox only if that was connected again (after 2026.12.10)  |
+| `oauth_client_save`           | Saved the Google client               | The record doesn't say what was changed (after 2026.12.10)                                                            |
 | `smtp_source_add`             | Added a mail server                   |                                                                                                                       |
 | `smtp_source_edit`            | Changed a mail server                 | The record doesn't say what was changed                                                                               |
 | `smtp_source_replace_address` | Replaced the address of a mail server |                                                                                                                       |

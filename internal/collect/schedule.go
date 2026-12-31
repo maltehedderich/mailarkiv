@@ -80,6 +80,7 @@ func (c *Collector) sync(ctx context.Context, r *runner) bool {
 	logger := c.deps.Logger.With("source_id", r.id)
 
 	var failed *failure
+	limit, limited := errors.AsType[*limitReachedError](err)
 	switch {
 	case ctx.Err() != nil:
 		// Stopped. That isn't a failure, so nothing is recorded.
@@ -97,6 +98,13 @@ func (c *Collector) sync(ctx context.Context, r *runner) bool {
 			logger.Error("sync failed", "category", CatalogWriteFailed.String(), "error", err.Error())
 		}
 		c.finish(r, 0, ended.Add(successWait))
+		return true
+	case limited:
+		if err := c.recordLimit(record, r.id, limit.resumeAt); err != nil {
+			logger.Error("sync failed", "category", CatalogWriteFailed.String(), "error", err.Error())
+		}
+		c.finish(r, 0, limit.resumeAt)
+		logger.Info("daily limit reached", "archived", archived, "next_sync_at", limit.resumeAt.UTC())
 		return true
 	default:
 		var ok bool
@@ -187,7 +195,8 @@ func (c *Collector) attempts(r *runner) int {
 func (c *Collector) recordSuccess(ctx context.Context, sourceID int64, archived int, at time.Time) error {
 	_, err := c.deps.DB.Writer.ExecContext(ctx, `
 UPDATE imap_source SET failed_attempts = 0, failing_since = NULL, last_failure_category = NULL,
-       last_failure_at = NULL, last_server_reply = NULL, last_success_at = ?, last_success_archived = ?
+       last_failure_at = NULL, last_server_reply = NULL, last_success_at = ?, last_success_archived = ?,
+       resume_at = NULL
 WHERE id = ?`, at.UnixMilli(), archived, sourceID)
 	if err != nil {
 		return fmt.Errorf("record source %d's success: %w", sourceID, err)
@@ -205,7 +214,7 @@ func (c *Collector) recordFailure(ctx context.Context, sourceID int64, failed *f
 	reply := sql.NullString{String: failed.reply, Valid: failed.reply != ""}
 	_, err := c.deps.DB.Writer.ExecContext(ctx, `
 UPDATE imap_source SET failed_attempts = ?, failing_since = COALESCE(failing_since, ?),
-       last_failure_category = ?, last_failure_at = ?, last_server_reply = ?,
+       last_failure_category = ?, last_failure_at = ?, last_server_reply = ?, resume_at = NULL,
        sign_in_rejected_at = COALESCE(?, sign_in_rejected_at)
 WHERE id = ?`, attempts, at.UnixMilli(), failed.category.String(), at.UnixMilli(), reply, rejectedAt, sourceID)
 	if err != nil {

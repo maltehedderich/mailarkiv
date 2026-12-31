@@ -12,15 +12,18 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
+
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
-const usage = `Usage: imaptestserver --ca-out PATH --user NAME --password PASSWORD [--folder NAME=COUNT]... [--message FOLDER=PATH]... [--hold-from N]
+const usage = `Usage: imaptestserver --ca-out PATH --user NAME --password PASSWORD [--folder NAME=COUNT]... [--trash NAME] [--spam NAME] [--shared PREFIX] [--message FOLDER=PATH]... [--hold-from N]
 
   --ca-out PATH          write the test CA's certificate here, for SSL_CERT_FILE
   --user NAME            the mailbox's user name
@@ -28,6 +31,13 @@ const usage = `Usage: imaptestserver --ca-out PATH --user NAME --password PASSWO
   --folder NAME=COUNT    fill a folder with COUNT synthetic messages. Repeat it
                          for more folders. NAME may contain "=", because COUNT
                          follows the last one
+  --trash NAME           mark a folder that --folder names as Trash. With this
+                         or --spam, the server offers SPECIAL-USE. Without
+                         both, it marks nothing, as some real servers do
+  --spam NAME            mark a folder that --folder names as Spam
+  --shared PREFIX        say that others share the folders whose names start
+                         with PREFIX, such as "shared/". Without it, the
+                         server doesn't offer NAMESPACE
   --message FOLDER=PATH  add the file at PATH to INBOX or a folder --folder
                          names, after the synthetic messages. BODY[] returns
                          its bytes unchanged, even with no header or LF line
@@ -55,10 +65,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	release := make(chan os.Signal, 1)
 	signal.Notify(release, syscall.SIGUSR1)
 
+	namespaces := ""
+	if options.shared != "" {
+		namespaces = fmt.Sprintf(`(("" "/")) (("%s" "/")) NIL`, options.shared)
+	}
 	double, err := imaptest.New(imaptest.Options{
-		Security: imaptest.ImplicitTLS,
-		User:     options.user,
-		Password: options.password,
+		Security:   imaptest.ImplicitTLS,
+		User:       options.user,
+		Password:   options.password,
+		SpecialUse: options.trash != "" || options.spam != "",
+		Namespaces: namespaces,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "start the server: %v\n", err)
@@ -84,6 +100,12 @@ func serve(double *imaptest.Server, options options, stdout io.Writer, stop, rel
 	holds, err := fill(double, options.folders, options.holdFrom)
 	if err != nil {
 		return fmt.Errorf("fill the mailbox: %w", err)
+	}
+	if options.trash != "" {
+		double.SetSpecialUse(options.trash, imap.MailboxAttrTrash)
+	}
+	if options.spam != "" {
+		double.SetSpecialUse(options.spam, imap.MailboxAttrJunk)
 	}
 	for index, m := range options.messages {
 		body, err := os.ReadFile(m.path)
@@ -114,6 +136,11 @@ type options struct {
 	user     string
 	password string
 	folders  folderList
+	// trash and spam are empty to mark no folder.
+	trash string
+	spam  string
+	// shared is empty to offer no NAMESPACE.
+	shared   string
 	messages messageList
 	// holdFrom is 0 to hold nothing.
 	holdFrom int
@@ -127,6 +154,9 @@ func parseArgs(args []string) (options, error) {
 	flags.StringVar(&o.user, "user", "", "")
 	flags.StringVar(&o.password, "password", "", "")
 	flags.Var(&o.folders, "folder", "")
+	flags.StringVar(&o.trash, "trash", "", "")
+	flags.StringVar(&o.spam, "spam", "", "")
+	flags.StringVar(&o.shared, "shared", "", "")
 	flags.Var(&o.messages, "message", "")
 	flags.IntVar(&o.holdFrom, "hold-from", 0, "")
 	if err := flags.Parse(args); err != nil {
@@ -141,6 +171,8 @@ func parseArgs(args []string) (options, error) {
 		return options{}, errors.New("--user and --password are required")
 	case o.holdFrom < 0:
 		return options{}, errors.New("--hold-from can't be negative")
+	case !o.folders.has(o.trash) || !o.folders.has(o.spam):
+		return options{}, errors.New("--trash and --spam need a folder that --folder names")
 	}
 	return o, nil
 }
@@ -155,6 +187,11 @@ type folder struct {
 type folderList []folder
 
 func (l *folderList) String() string { return "" }
+
+// has reports whether name is empty or one of the folders.
+func (l *folderList) has(name string) bool {
+	return name == "" || slices.ContainsFunc(*l, func(f folder) bool { return f.name == name })
+}
 
 func (l *folderList) Set(value string) error {
 	at := strings.LastIndex(value, "=")

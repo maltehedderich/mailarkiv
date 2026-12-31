@@ -8,6 +8,7 @@
   import ImportBox from "#lib/components/ImportBox.svelte";
   import { choose, isBusy, type ImportStep } from "#lib/import/choose.js";
   import { upload } from "#lib/import/upload.js";
+  import { noteInterruption } from "#lib/interrupted.js";
   import { signInPath } from "#lib/session.js";
   import {
     dismissToast,
@@ -48,6 +49,7 @@
     const session = await getSession();
     if (!mounted) return;
     if (session.kind === "session_ended") {
+      noteInterruption("import");
       step = { kind: "chosen", file };
       await goto(signInPath(page.url));
       return;
@@ -63,6 +65,7 @@
       },
     });
     if (result.outcome === "session_ended") {
+      noteInterruption("import");
       if (!mounted) return;
       step = { kind: "chosen", file };
       await goto(signInPath(page.url));

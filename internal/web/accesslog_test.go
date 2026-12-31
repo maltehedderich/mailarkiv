@@ -112,6 +112,9 @@ func TestEveryRouteDecidesWhatItRecords(t *testing.T) {
 		"POST /api/sources/{id}/pause":                  recordedIMAPSource(accesslog.IMAPSourcePause),
 		"POST /api/sources/{id}/resume":                 recordedIMAPSource(accesslog.IMAPSourceResume),
 		"POST /api/sources/{id}/sync":                   recordedIMAPSource(accesslog.IMAPSourceSync),
+		"POST /api/sources/google":                      recorded(accesslog.IMAPSourceAdd),
+		"POST /api/sources/google/client":               recorded(accesslog.OAuthClientSave),
+		"POST /api/sources/google/finish":               recorded(accesslog.IMAPSourceSignIn),
 		"POST /api/sources/smtp":                        recorded(accesslog.SMTPSourceAdd),
 		"PATCH /api/sources/smtp/{id}":                  recordedSMTPSource(accesslog.SMTPSourceEdit),
 		"DELETE /api/sources/smtp/{id}":                 recordedSMTPSource(accesslog.SMTPSourceRemove),
@@ -431,6 +434,31 @@ func TestMailboxActionsLeaveRecords(t *testing.T) {
 		"imap_source_resume "+about+" done",
 		"imap_source_sync "+about+" done",
 		"imap_source_remove "+about+" done")
+}
+
+// Whoever opens a mailbox at Google leaves a record, and so does replacing the
+// access that a source has.
+func TestGoogleMailboxActionsLeaveRecords(t *testing.T) {
+	t.Parallel()
+	google := newGoogleMailbox(t)
+	h, session := recordingHarness(t, routes(), harnessOptions{
+		key: true, roots: trusting(t, google.mail), google: google.provider(t), start: true,
+	})
+	g := &googleHarness{harness: h, google: google, session: fromBrowser(session)}
+	g.saveClient(t)
+	g.post(t, "/finish", `{"state":"unknown","code":"code"}`)
+	g.add(t)
+	response, answer := g.post(t, "/finish", google.finishBody(t, g.page(t, `{"source_id":1}`)))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("connect again = %d %s", response.StatusCode, answer)
+	}
+
+	h.assertRecorded(t,
+		"oauth_client_save - done",
+		"imap_source_sign_in - refused",
+		"imap_source_sign_in - done",
+		"imap_source_add imap:1 done",
+		"imap_source_sign_in imap:1 done")
 }
 
 // The server stops reading a body that is over its limit, so it has to close

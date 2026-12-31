@@ -2,11 +2,13 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { EMAIL, PASSWORD, signIn, waitUntilIndexed } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
+import { messageSheet } from "./support/view";
 
 // A row's date starts on the edge of the "Date" head, marked or not, and
 // gives its full time with the UTC offset on hover. A date that is the
 // archive time is marked, and one note under the list says what the mark
-// means while a marked row is on the page.
+// means while a marked row is on the page. A message's own date shows its
+// seconds, and its offset on hover too.
 
 const NOTE = "Marked dates show when MailArkiv first archived the message";
 
@@ -94,4 +96,47 @@ test("dates line up with their head, and a note explains the mark", async ({
   for (const time of edges.times) {
     expect(time).toBeCloseTo(edges.head, 0);
   }
+});
+
+test.describe("in a known time zone", () => {
+  test.use({ timezoneId: "Europe/Berlin" });
+
+  test("a message's date shows its seconds, and its offset only on hover", async ({
+    page,
+  }) => {
+    await signIn(page, server);
+    // The hour that repeats when the clocks go back, first and second time.
+    await importMessage(
+      page,
+      "Summer",
+      "Date: Sun, 25 Oct 2020 02:30:09 +0200\r\n",
+    );
+    await importMessage(
+      page,
+      "Winter",
+      "Date: Sun, 25 Oct 2020 02:30:09 +0100\r\n",
+    );
+
+    for (const [subject, offset] of [
+      ["Summer", "+02:00"],
+      ["Winter", "+01:00"],
+    ]) {
+      await rowOf(page, subject)
+        .getByRole("link", { name: `Open ${subject}` })
+        .click();
+      const sheet = messageSheet(page);
+      const date = sheet
+        .locator("dl > div")
+        .filter({ has: page.getByText("Date", { exact: true }) })
+        .locator("time");
+      await expect(date).toHaveText("25 Oct 2020, 02:30:09");
+      await date.hover();
+      await expect(sheet.locator("time[title]:hover")).toHaveAttribute(
+        "title",
+        `25 Oct 2020, 02:30:09 ${offset}`,
+      );
+      await sheet.getByRole("button", { name: "Close" }).click();
+      await expect(sheet).toBeHidden();
+    }
+  });
 });

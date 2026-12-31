@@ -4,8 +4,7 @@
 </script>
 
 <script lang="ts">
-  import CloseIcon from "~icons/lucide/x";
-  import { tick, type Snippet } from "svelte";
+  import type { Snippet } from "svelte";
 
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -16,19 +15,21 @@
     SmtpSourceInput,
   } from "#lib/api.js";
   import { signInPath } from "#lib/session.js";
+  import { INTAKE_GUIDE_URL } from "#lib/sources/describe.js";
   import {
     isValidName,
+    networksProblem,
     SMTP_FIELD_PROBLEMS,
     splitNetworks,
     trimSourceField,
+    widenedNetworks,
+    type WidenedNetworks,
   } from "#lib/sources/form.js";
-  import { ModalDrawer } from "#lib/ui/modal-drawer.svelte.js";
-  import { guardForm } from "#lib/ui/unsaved.js";
 
   import CheckField from "./CheckField.svelte";
-  import DiscardSource from "./DiscardSource.svelte";
+  import DocsLink from "./DocsLink.svelte";
+  import FormDrawer from "./FormDrawer.svelte";
   import FormField from "./FormField.svelte";
-  import Toasts from "./Toasts.svelte";
 
   // The form for a mail server that may deliver over SMTP, in a drawer. Adding
   // and editing one share it, and differ in what saving does.
@@ -68,8 +69,6 @@
     onclose: () => void;
   } = $props();
 
-  const id = $props.id();
-
   let name = $state("");
   let networks = $state("");
   let journalReports = $state(false);
@@ -84,6 +83,8 @@
   let outcome: Failure | null = $state(null);
   /** The fields the last attempt refused, each with a line under it. */
   let refused: SmtpSourceField[] = $state([]);
+  /** Networks' line, about the entries that were sent. */
+  let networksLine = $state("");
 
   const dirty = $derived(
     name !== opened.name ||
@@ -91,66 +92,62 @@
       journalReports !== opened.journalReports,
   );
 
-  let dialog: HTMLDialogElement;
-  let discardDialog: DiscardSource;
-  let form: HTMLFormElement;
-  let outcomeBox: HTMLDivElement;
+  let drawer: FormDrawer;
 
-  const guard = guardForm({
-    dialog: () => dialog,
-    dirty: () => dirty,
-    saving: () => saving,
-    ask: (discard) => discardDialog.open(discard),
+  /**
+   * How long after the last change the form looks for ranges, because "/2" on
+   * the way to "/24" would name another one.
+   */
+  const TYPING_MS = 400;
+  let widened: WidenedNetworks | null = $state.raw(null);
+  $effect(() => {
+    const entries = splitNetworks(networks);
+    const timer = setTimeout(
+      () => (widened = widenedNetworks(entries)),
+      TYPING_MS,
+    );
+    return () => clearTimeout(timer);
   });
 
-  // The address decides whether the drawer is open, so Back and a direct
-  // address work.
-  const modal = new ModalDrawer({
-    dialog: () => dialog,
-    place: "drawer",
-    open: () => open,
-    onOpen: () => {
-      guard.hold();
-      opened = start;
-      ({ name, journalReports } = start);
-      networks = start.networks.join("\n");
-      saving = false;
-      outcome = null;
-      refused = [];
-    },
-    afterOpen: () => {
-      // showModal() would focus Close, the first control.
-      void tick().then(() => {
-        if (dialog.open) form.querySelector("input")?.focus();
-      });
-    },
-    onClose: () => onclose(),
-    onScrimClose: guard.close,
-  });
-
-  /** Fills in the fields. A name that was typed stays. */
-  function fill(values: SmtpSourceInput) {
-    if (trimSourceField(name) === "") name = values.name;
-    networks = values.networks.join("\n");
-    journalReports = values.journalReports;
+  function begin() {
+    opened = start;
+    ({ name, journalReports } = start);
+    networks = start.networks.join("\n");
+    widened = null;
+    saving = false;
+    outcome = null;
     refused = [];
   }
 
+  /** Fills in the fields. A name that was typed stays. */
+  function fill(values: SmtpSourceInput) {
+    if (trimSourceField(name) === "") {
+      name = values.name;
+      edited("name");
+    }
+    networks = values.networks.join("\n");
+    edited("networks");
+    journalReports = values.journalReports;
+  }
+
   function problem(field: SmtpSourceField): string | null {
-    return refused.includes(field) ? SMTP_FIELD_PROBLEMS[field] : null;
+    if (!refused.includes(field)) return null;
+    return field === "networks" ? networksLine : SMTP_FIELD_PROBLEMS[field];
+  }
+
+  /** Clears a field's line once someone changes the field. */
+  function edited(field: SmtpSourceField) {
+    refused = refused.filter((name) => name !== field);
   }
 
   /** Marks the fields and moves focus to the first, so its line is heard. */
-  async function refuse(fields: SmtpSourceField[]) {
+  async function refuse(fields: SmtpSourceField[], entries: string[]) {
     refused = fields;
-    await tick();
-    form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    networksLine = networksProblem(entries);
+    await drawer.focusRefused();
   }
 
-  async function submit(event: SubmitEvent) {
-    event.preventDefault();
-    // aria-disabled, not disabled, keeps focus on the button while it waits.
-    if (saving) return;
+  async function submit() {
     outcome = null;
     refused = [];
     name = trimSourceField(name);
@@ -159,7 +156,7 @@
     if (!isValidName(name)) missing.push("name");
     if (entries.length === 0) missing.push("networks");
     if (missing.length > 0) {
-      await refuse(missing);
+      await refuse(missing, entries);
       return;
     }
 
@@ -171,7 +168,7 @@
     );
     switch (result.kind) {
       case "ok":
-        guard.release();
+        drawer.release();
         await onsaved(result.value);
         return;
       case "session_ended":
@@ -179,175 +176,91 @@
         return;
       case "invalid_fields":
         saving = false;
-        await refuse(result.fields);
+        await refuse(result.fields, entries);
         return;
       default:
         saving = false;
         outcome = result.kind;
-        await tick();
-        outcomeBox.scrollIntoView({ block: "nearest" });
+        await drawer.showResult();
     }
   }
 </script>
 
-<dialog
-  bind:this={dialog}
-  class="drawer"
-  aria-labelledby="{id}-title"
-  onclose={modal.onclose}
-  oncancel={guard.oncancel}
-  onpointerdown={modal.onpointerdown}
-  onclick={modal.onclick}
+<FormDrawer
+  bind:this={drawer}
+  {open}
+  {title}
+  {editing}
+  {dirty}
+  {saving}
+  waiting={saving ? "save" : null}
+  onopen={begin}
+  onsubmit={submit}
+  {onclose}
 >
-  <header>
-    <h2 id="{id}-title">{title}</h2>
-    <button
-      class="button ghost icon-only"
-      type="button"
-      aria-label="Close"
-      aria-disabled={saving ? "true" : undefined}
-      onclick={guard.close}
-    >
-      <CloseIcon />
-    </button>
-  </header>
+  {@render intro?.(fill)}
+  <FormField
+    label="Name"
+    bind:value={name}
+    hint="Shown in the source list and in each message's history."
+    problem={problem("name")}
+    onedit={() => edited("name")}
+    autocomplete="off"
+  />
+  <FormField
+    label="Networks"
+    bind:value={networks}
+    rows={3}
+    hint="The IP addresses the mail server connects from, one per line. A range such as 192.0.2.0/24 or 2001:db8::/64 works too. MailArkiv accepts nothing from other addresses."
+    problem={problem("networks")}
+    onedit={() => edited("networks")}
+  />
+  <!-- A mark on a server that sends plain copies lets a forged report
+       from anyone pass as archived mail. -->
+  <CheckField label="Sends journal reports" bind:checked={journalReports}>
+    Turn this on only for a mail server that wraps every message in a journal
+    report. MailArkiv then shows the message inside each report. Leave it off
+    for Postfix or Google Workspace. They send plain copies, and anyone could
+    send a forged report through them.
+  </CheckField>
+  <p class="docs">
+    The documentation's
+    <DocsLink href={INTAKE_GUIDE_URL}>page on mail servers</DocsLink>
+    explains the networks and what to set up on the other side.
+  </p>
 
-  <div class="main">
-    <div class="body">
-      <form
-        id="{id}-form"
-        bind:this={form}
-        aria-labelledby="{id}-title"
-        novalidate
-        onsubmit={submit}
-      >
-        {@render intro?.(fill)}
-        <FormField
-          label="Name"
-          bind:value={name}
-          hint="Shown in the source list and in each message's history."
-          problem={problem("name")}
-          autocomplete="off"
-        />
-        <FormField
-          label="Networks"
-          bind:value={networks}
-          rows={3}
-          hint="The IP addresses the mail server connects from, one per line. A range such as 192.0.2.0/24 or 2001:db8::/64 works too. MailArkiv accepts nothing from other addresses."
-          problem={problem("networks")}
-        />
-        <!-- A mark on a server that sends plain copies lets a forged report
-             from anyone pass as archived mail. -->
-        <CheckField label="Sends journal reports" bind:checked={journalReports}>
-          Turn this on only for a mail server that wraps every message in a
-          journal report. MailArkiv then shows the message inside each report.
-          Leave it off for Postfix or Google Workspace. They send plain copies,
-          and anyone could send a forged report through them.
-        </CheckField>
-      </form>
-      <div class="result" bind:this={outcomeBox} role="status">
-        {#if outcome !== null}
-          {@render failure(outcome)}
-        {/if}
-      </div>
+  {#snippet note()}
+    {#if widened !== null}
+      {#each widened.lines as line, index (index)}
+        <p class="widened">{line}</p>
+      {/each}
+      <p class="next">{widened.nextStep}</p>
+    {/if}
+  {/snippet}
+
+  {#snippet result()}
+    <div class="failure" role="status">
+      {#if outcome !== null}
+        {@render failure(outcome)}
+      {/if}
     </div>
-    <!-- The page's toasts are inert behind this modal, so the drawer has its
-         own. -->
-    <Toasts place="drawer" />
-  </div>
-
-  <footer>
-    <div class="buttons">
-      <button
-        class="button large"
-        type="button"
-        aria-disabled={saving ? "true" : undefined}
-        onclick={guard.close}
-      >
-        Cancel
-      </button>
-      <button
-        class="button large primary swap"
-        type="submit"
-        form="{id}-form"
-        aria-disabled={saving ? "true" : undefined}
-      >
-        <span class={{ unused: saving }}>Save</span><span
-          class={{ unused: !saving }}
-        >
-          Saving…
-        </span>
-      </button>
-    </div>
-  </footer>
-</dialog>
-
-<DiscardSource bind:this={discardDialog} {editing} />
+  {/snippet}
+</FormDrawer>
 
 <style>
-  dialog {
-    grid-template-rows: auto minmax(0, 1fr) auto;
+  .docs,
+  .next {
+    color: var(--text-3);
+    text-wrap: pretty;
   }
 
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-12);
-    min-height: var(--header-height);
-    padding: var(--space-8) var(--space-12) var(--space-8) var(--space-16);
-    border-bottom: 1px solid var(--line);
-  }
-
-  h2 {
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
-  }
-
-  /* Holds the scrolling body and the toasts over its end. */
-  .main {
-    position: relative;
-    display: grid;
-    min-height: 0;
-  }
-
-  /* --toast-room is set by the toasts, so their stack never hides the end of
-     the form or a focused control in it. */
-  .body {
-    padding: var(--space-16);
-    padding-bottom: calc(var(--space-16) + var(--toast-room, 0px));
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scroll-padding-bottom: var(--toast-room, 0px);
-  }
-
-  form {
-    display: grid;
-    gap: var(--space-16);
-    min-width: 0;
-  }
-
-  /* Empty until an attempt fails, and only then apart from the fields. */
-  .result {
+  .failure {
     display: grid;
     gap: var(--space-4);
-    /* Scrolled into view, it keeps off the footer's line. */
-    scroll-margin-bottom: var(--space-16);
   }
 
-  .result:has(:global(p)) {
-    margin-top: var(--space-20);
-  }
-
-  footer {
-    padding: var(--space-12) var(--space-16);
-    border-top: 1px solid var(--line);
-  }
-
-  .buttons {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-8);
+  /* An IPv6 range has no spaces to break at. */
+  .widened {
+    overflow-wrap: anywhere;
   }
 </style>

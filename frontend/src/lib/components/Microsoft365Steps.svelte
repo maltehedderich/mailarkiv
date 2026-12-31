@@ -14,6 +14,7 @@
   } from "#lib/sources/microsoft-365.js";
 
   import CopyValue from "./CopyValue.svelte";
+  import DocsLink from "./DocsLink.svelte";
   import FormField from "./FormField.svelte";
 
   // The steps that connect Microsoft 365 to a source, with the source's
@@ -75,11 +76,11 @@
     </li>
     <li>
       An account with compliance admin permissions, to sign in to
-      <a
+      <DocsLink
         href="https://learn.microsoft.com/en-us/powershell/exchange/connect-to-exchange-online-powershell"
       >
         Exchange Online PowerShell
-      </a>.
+      </DocsLink>.
     </li>
   </ul>
 
@@ -124,9 +125,9 @@
         name doesn't lead here yet. If MailArkiv runs in a container, look at
         <a href="/status">Status</a> too: under SMTP intake, Latest from must be
         the address you connected from. If it isn't,
-        <a href="{INTAKE_GUIDE_URL}#real-addresses-in-a-container">
+        <DocsLink href="{INTAKE_GUIDE_URL}#real-addresses-in-a-container">
           fix the container's network
-        </a>
+        </DocsLink>
         first.
       </p>
       <p>
@@ -138,11 +139,11 @@
         {:else}
           They hold every network that Microsoft listed on
           {MICROSOFT_365_LISTED_ON}. MailArkiv doesn't follow changes to
-          <a
+          <DocsLink
             href="https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges"
           >
             Microsoft's list
-          </a>.
+          </DocsLink>.
         {/if}
       </p>
       {#if missing.length > 0}
@@ -236,9 +237,9 @@
         <li>
           Otherwise, see what Exchange Online says about the report. The
           documentation explains
-          <a href="{MICROSOFT_365_GUIDE_URL}#check-that-reports-arrive">
+          <DocsLink href="{MICROSOFT_365_GUIDE_URL}#check-that-reports-arrive">
             what the answers mean
-          </a>.
+          </DocsLink>.
         </li>
       </ul>
       <CopyValue

@@ -10,13 +10,13 @@
   import IntakeOff from "#lib/components/IntakeOff.svelte";
   import RemoveSource from "#lib/components/RemoveSource.svelte";
   import ReplaceAddress from "#lib/components/ReplaceAddress.svelte";
+  import MailServerState from "#lib/components/MailServerState.svelte";
   import Microsoft365Steps from "#lib/components/Microsoft365Steps.svelte";
   import SourcePage from "#lib/components/SourcePage.svelte";
   import StateLine from "#lib/components/StateLine.svelte";
-  import { formatTime } from "#lib/format/time.js";
+  import Time from "#lib/components/Time.svelte";
   import { REFRESH_MS, SOURCES_DATA } from "#lib/sources/describe.js";
   import { QUIET_WORDS, REFUSAL_WORDS } from "#lib/status/smtp.js";
-  import { isPlainClick } from "#lib/ui/click.js";
 
   import type { PageProps } from "./$types";
 
@@ -41,18 +41,28 @@
   let domain = $state("");
 
   // Until the first delivery, reload so it shows by itself, and so does what
-  // was refused. Each load gives a new result, so the next timer starts only
-  // once the last load has finished. Not while editing: a failed load would
-  // take the form.
+  // was refused. Not while editing: a failed load would take the form.
+  const reloads = $derived(
+    !editing &&
+      data.sources.kind === "ok" &&
+      data.sources.value.intake === "listening" &&
+      data.source.kind === "ok" &&
+      data.source.value.lastDeliveryAt === null,
+  );
+
+  // Each load gives a new result, so the next timer starts only once the last
+  // load has finished.
   $effect(() => {
-    const result = data.source;
-    const listening =
-      data.sources.kind === "ok" && data.sources.value.intake === "listening";
-    if (editing || !listening) return;
-    if (result.kind !== "ok" || result.value.lastDeliveryAt !== null) return;
+    void data.source;
+    if (!reloads) return;
     const timer = setTimeout(() => void invalidate(SOURCES_DATA), REFRESH_MS);
     return () => clearTimeout(timer);
   });
+
+  // A reload that is on its way when the network comes back is about to fail.
+  function online() {
+    if (reloads) void invalidate(SOURCES_DATA);
+  }
 
   /** Said by the hidden status when a reload brings something new. */
   let announcement = $state("");
@@ -73,28 +83,26 @@
     before = now;
   });
 
-  // A plain click keeps focus on the link, so the drawer gives it back there.
-  function openEdit(event: MouseEvent) {
-    if (!isPlainClick(event)) return;
-    event.preventDefault();
-    void goto("?edit", { reset: false });
-  }
-
   // Leaves the drawer's address, which closes the drawer if it's still open.
-  async function stopEditing() {
-    if (editing) await goto(page.url.pathname, { reset: false });
-  }
-
   async function closed() {
     const path = page.url.pathname;
-    await stopEditing();
-    // After a direct address, focus has no link to return to by itself.
-    if (page.url.pathname === path) editLink?.focus();
+    if (editing) await goto(path, { reset: false });
+    // Or the form was opened again meanwhile.
+    if (editing || page.url.pathname !== path) return;
+    // Closing gave focus back to the link that opened the drawer. After a
+    // direct address there is none.
+    if (document.activeElement === document.body) editLink?.focus();
+    // Nothing was loaded meanwhile, and a save without an answer may have
+    // changed the source.
+    await invalidate(SOURCES_DATA);
   }
 
   async function saved() {
     await invalidate(SOURCES_DATA);
-    await stopEditing();
+    await goto(page.url.pathname, {
+      reset: false,
+      state: { news: "Changes saved." },
+    });
   }
 
   async function showNewAddress() {
@@ -103,10 +111,18 @@
   }
 </script>
 
+<svelte:window ononline={online} />
+
 {#snippet actions()}
   {#if data.source.kind === "ok"}
     {const source = $derived(data.source.value)}
-    <a bind:this={editLink} class="button" href="?edit" onclick={openEdit}>
+    <!-- Focus stays on the link, so the drawer gives it back there. -->
+    <a
+      bind:this={editLink}
+      class="button"
+      href="?edit"
+      data-sveltekit-reset="false"
+    >
       Edit
     </a>
     <button class="button" type="button" onclick={() => removal?.open()}>
@@ -190,13 +206,14 @@
     <section aria-labelledby="deliveries">
       <h2 id="deliveries">Deliveries</h2>
       <div class="content">
+        <MailServerState {source} />
         {#if source.quiet}
-          <StateLine tone="warn" word={QUIET_WORDS.name}>
-            {QUIET_WORDS.meaning}
-          </StateLine>
           <p class="note">{QUIET_WORDS.nextStep}</p>
         {/if}
-        <DeliveryFacts {source} />
+        <!-- Before the first delivery the state line has said it all. -->
+        {#if source.quiet || source.lastDeliveryAt !== null}
+          <DeliveryFacts {source} />
+        {/if}
         {#if source.refused.length > 0}
           <h3 id="refused">Refused deliveries</h3>
           <p class="note">
@@ -213,7 +230,7 @@
                 </StateLine>
                 <p class="note">{words.nextStep}</p>
                 <p class="note">
-                  Latest at <time datetime={lastAt}>{formatTime(lastAt)}</time>
+                  Latest at <Time at={lastAt} />
                 </p>
               </li>
             {/each}
@@ -301,10 +318,5 @@
   .refused li {
     display: grid;
     gap: var(--space-4);
-  }
-
-  time {
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
 </style>

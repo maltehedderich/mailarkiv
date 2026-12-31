@@ -408,6 +408,8 @@ func TestMIMEUpgrade(t *testing.T) {
  DROP TABLE smtp_source_network; DROP TABLE smtp_journal_source; DROP TABLE smtp_source_delivery; DROP TABLE smtp_source;
  DROP TABLE access_record_message; DROP TABLE access_record; DROP TABLE access_log_state;
  DROP TABLE account_link; ALTER TABLE account DROP COLUMN disabled;
+ DROP TABLE oauth_client; ALTER TABLE imap_source DROP COLUMN oauth_subject; ALTER TABLE imap_source DROP COLUMN sign_in;
+ DROP TABLE imap_download; ALTER TABLE imap_source DROP COLUMN resume_at;
  ALTER TABLE message_summary DROP COLUMN unwrapped;
  PRAGMA user_version=4;
  UPDATE message SET processing_state='processed_with_problems' WHERE id=1;

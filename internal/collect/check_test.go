@@ -65,6 +65,18 @@ func describeFolders(folders []ServerFolder) string {
 		} else {
 			b.WriteString(":" + strconv.Itoa(*folder.Messages) + " ")
 		}
+		if folder.AllMail {
+			b.WriteString("(all mail) ")
+		}
+		if folder.Trash {
+			b.WriteString("(trash) ")
+		}
+		if folder.Spam {
+			b.WriteString("(spam) ")
+		}
+		if folder.Shared {
+			b.WriteString("(shared) ")
+		}
 	}
 	return b.String()
 }
@@ -95,7 +107,7 @@ func TestCheckListsFolders(t *testing.T) {
 			t.Fatalf("Check: %v", err)
 		}
 		assertFolders(t, folders, []ServerFolder{
-			{"INBOX", count(2)}, {"Archiv", count(1)}, {"Entwürfe", count(0)}, {"Zeta", count(3)}, {"Aaa/Projekt", nil},
+			{Name: "INBOX", Messages: count(2)}, {Name: "Archiv", Messages: count(1)}, {Name: "Entwürfe", Messages: count(0)}, {Name: "Zeta", Messages: count(3)}, {Name: "Aaa/Projekt", Messages: nil},
 		})
 		if got := statusCommands(double); len(got) != 0 {
 			t.Errorf("STATUS for %q, want none: LIST gave the counts", got)
@@ -118,7 +130,7 @@ func TestCheckListsFolders(t *testing.T) {
 			t.Fatalf("Check: %v", err)
 		}
 		assertFolders(t, folders, []ServerFolder{
-			{"INBOX", count(2)}, {"Archiv", count(1)}, {"Entwürfe", count(0)}, {"Zeta", nil}, {"Aaa/Projekt", nil},
+			{Name: "INBOX", Messages: count(2)}, {Name: "Archiv", Messages: count(1)}, {Name: "Entwürfe", Messages: count(0)}, {Name: "Zeta", Messages: nil}, {Name: "Aaa/Projekt", Messages: nil},
 		})
 		got := statusCommands(double)
 		slices.Sort(got)
@@ -215,7 +227,7 @@ func TestCheckSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckSource with stored values: %v", err)
 	}
-	assertFolders(t, folders, []ServerFolder{{"INBOX", count(0)}, {"Archiv", count(0)}})
+	assertFolders(t, folders, []ServerFolder{{Name: "INBOX", Messages: count(0)}, {Name: "Archiv", Messages: count(0)}})
 
 	_, err = collector.CheckSource(ctx, id, MailboxChange{Password: new("MARKER-PW-wrong")})
 	assertCheckFailed(t, err, SignInRejected, "[AUTHENTICATIONFAILED] Authentication failed")
@@ -232,7 +244,7 @@ func TestCheckSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckSource with a new port and security: %v", err)
 	}
-	assertFolders(t, folders, []ServerFolder{{"INBOX", count(0)}, {"Nur hier", count(0)}})
+	assertFolders(t, folders, []ServerFolder{{Name: "INBOX", Messages: count(0)}, {Name: "Nur hier", Messages: count(0)}})
 	if n := moved.Logins(); n != 1 {
 		t.Errorf("%d LOGIN commands on the new server, want 1", n)
 	}

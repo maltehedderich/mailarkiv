@@ -1,5 +1,5 @@
 // Package collect archives IMAP mailboxes. It owns the imap_source,
-// imap_folder, and imap_message_problem tables.
+// imap_folder, imap_message_problem, imap_download, and oauth_client tables.
 package collect
 
 import "fmt"

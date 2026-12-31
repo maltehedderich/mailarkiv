@@ -5,7 +5,7 @@ import {
   type SearchResult,
 } from "#lib/api.js";
 import { formatCount } from "#lib/format/count.js";
-import { formatTimeToday } from "#lib/format/time.js";
+import { formatLocalTime } from "#lib/format/time.js";
 import { CATEGORIES } from "#lib/status/categories.js";
 
 import { hasTerms } from "./form.js";
@@ -119,7 +119,7 @@ export function searchOutcome(
       const next =
         result.nextStartAt === null
           ? "Search is starting again now."
-          : `Search starts again at ${formatTimeToday(result.nextStartAt, now)}.`;
+          : `Search starts again at ${formatLocalTime(result.nextStartAt, { now })}.`;
       return {
         what: `Search is unavailable. ${CATEGORIES[result.cause].meaning}`,
         next: `${next} The list below still works.`,

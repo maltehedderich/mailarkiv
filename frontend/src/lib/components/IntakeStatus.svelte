@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { SmtpStatus } from "#lib/api.js";
+  import Time from "#lib/components/Time.svelte";
   import { formatCount } from "#lib/format/count.js";
-  import { formatTime } from "#lib/format/time.js";
   import { INTAKE_WORDS, TURNED_AWAY_NOTE } from "#lib/status/smtp.js";
 
   // Whether mail servers can deliver, and the connections from networks that
@@ -28,9 +28,7 @@
       <div>
         <dt>Latest at</dt>
         <dd>
-          <time datetime={smtp.turnedAway.lastAt}>
-            {formatTime(smtp.turnedAway.lastAt)}
-          </time>
+          <Time at={smtp.turnedAway.lastAt} />
         </dd>
       </div>
       <div>
@@ -101,11 +99,6 @@
   /* An IPv6 address has up to 39 characters and no space. */
   .address {
     overflow-wrap: anywhere;
-  }
-
-  /* A line breaks before a time, never inside it. */
-  time {
-    white-space: nowrap;
   }
 
   .note {

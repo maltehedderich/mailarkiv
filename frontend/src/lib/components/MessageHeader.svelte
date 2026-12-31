@@ -5,11 +5,11 @@
   import Facts from "#lib/components/Facts.svelte";
   import FullAddress from "#lib/components/FullAddress.svelte";
   import FullHash from "#lib/components/FullHash.svelte";
+  import Time from "#lib/components/Time.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { NO_SENDER_GIVEN, REMOVED } from "#lib/format/row.js";
   import { formatBytes } from "#lib/format/size.js";
-  import { formatTime } from "#lib/format/time.js";
   import { foldAddresses } from "#lib/message/view.js";
   import {
     archiveTimeReason,
@@ -203,9 +203,7 @@
               <ArchiveTimeIcon /><span class="visually-hidden">
                 Archive time
               </span>
-            </span>{/if}<time datetime={content.listDate}>
-            {formatTime(content.listDate)}
-          </time>
+            </span>{/if}<Time at={content.listDate} />
         </span>
         {#if archiveTime}
           <span class="note">

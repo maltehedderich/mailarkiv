@@ -73,6 +73,14 @@ func requestBody(t *testing.T, r route, messageID int64, addr string) io.Reader 
 		return bytes.NewReader(encode(t, mailbox))
 	case "PATCH /api/sources/{id}":
 		return strings.NewReader(`{"name":"Changed directly","folders":["INBOX","Sent directly"]}`)
+	case "POST /api/sources/google/client":
+		return strings.NewReader(oauthClientBody)
+	case "POST /api/sources/google/sign-in":
+		return strings.NewReader(`{}`)
+	case "POST /api/sources/google/finish":
+		return strings.NewReader(`{"state":"sent directly","code":"sent directly"}`)
+	case "POST /api/sources/google":
+		return strings.NewReader(`{"sign_in_id":"sent directly","name":"Sent directly","folders":["INBOX"]}`)
 	case "POST /api/sources/smtp":
 		return strings.NewReader(smtpSourceBody)
 	case "PATCH /api/sources/smtp/{id}":
@@ -98,7 +106,7 @@ func (h *harness) sourceState(t *testing.T) string {
 	t.Helper()
 	var dump strings.Builder
 	for _, table := range []string{
-		"imap_source", "imap_folder", "imap_message_problem", "imap_journal_source",
+		"imap_source", "imap_folder", "imap_message_problem", "imap_journal_source", "oauth_client",
 		"smtp_source", "smtp_source_network", "smtp_journal_source", "smtp_source_delivery",
 	} {
 		rows, err := h.db.Reader.Query("SELECT * FROM " + table + " ORDER BY rowid")

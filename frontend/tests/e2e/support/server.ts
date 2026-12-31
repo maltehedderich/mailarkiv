@@ -42,6 +42,11 @@ export interface ServerOptions {
    * so it can't be combined with `search`.
    */
   provider?: { passwords: boolean; accessLog?: boolean };
+  /**
+   * Runs the build with fault points, which uses the stand-in for Google that
+   * this setting names. It can't be combined with `search` or `provider`.
+   */
+  google?: string;
   /** The code that creating the first account in the browser asks for. */
   setupCode?: string;
 }
@@ -123,6 +128,10 @@ export async function startServer(
   }
   if (options.setupCode !== undefined) {
     program.env.MAILARKIV_SETUP_CODE = options.setupCode;
+  }
+  if (options.google !== undefined) {
+    program.binary = FAULTS_BINARY;
+    program.env.MAILARKIV_TEST_GOOGLE = options.google;
   }
   let running: Running;
   try {
