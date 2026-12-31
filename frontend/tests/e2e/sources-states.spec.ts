@@ -24,9 +24,9 @@ test.afterEach(async () => {
 async function start(
   page: Page,
   folders: { name: string; messages: number }[],
-  fetchDelayMs?: number,
+  holdFrom?: number,
 ): Promise<{ server: TestServer; imap: ImapServer }> {
-  imap = await startImap({ ...MAILBOX, folders, fetchDelayMs });
+  imap = await startImap({ ...MAILBOX, folders, holdFrom });
   server = await startServer({ collection: { caFile: imap.caFile } });
   await server.createAccount(EMAIL, PASSWORD);
   await signIn(page, server);
@@ -225,29 +225,30 @@ test("Status lists a source that can't reach its server, and leads to it", async
   await expect(page).toHaveURL(sourcePage);
 });
 
-for (const screen of ["list", "source"] as const) {
-  test(`a reload that fails during a sync shows the failed-load block on the ${screen} page`, async ({
+test("a reload that fails during a sync shows the failed-load block on the source page and the list", async ({
+  page,
+}) => {
+  // The first message is held, so the sync lasts as long as the test.
+  const { server, imap } = await start(
     page,
-  }) => {
-    // Each message's first fetch waits, so the sync outlasts the first reload.
-    const { server, imap } = await start(
-      page,
-      [{ name: "INBOX", messages: 4 }],
-      2_000,
-    );
-    await addMailbox(page, server, imap, { name: "Anna" });
-    if (screen === "list") await page.goto(`${server.origin}/sources`);
-    const syncing = page.getByRole("main").getByText("Syncing", {
-      exact: true,
-    });
-    await expect(syncing).toBeVisible();
+    [{ name: "INBOX", messages: 1 }],
+    1,
+  );
+  await addMailbox(page, server, imap, { name: "Anna" });
+  const syncing = page.getByRole("main").getByText("Syncing", { exact: true });
 
-    await page.route(
-      screen === "list" ? /\/api\/sources$/ : /\/api\/sources\/\d+$/,
-      (route) => route.abort(),
-    );
-    // Reloads come every 3 seconds while a source syncs.
-    await expect(page.getByText(FAILED_LOAD)).toBeVisible({ timeout: 6_000 });
-    await expect(syncing).toHaveCount(0);
-  });
-}
+  for (const { screen, api } of [
+    { screen: "the source page", api: /\/api\/sources\/\d+$/ },
+    { screen: "the list", api: /\/api\/sources$/ },
+  ]) {
+    await test.step(screen, async () => {
+      if (screen === "the list") await page.goto(`${server.origin}/sources`);
+      await expect(syncing).toBeVisible();
+      await page.route(api, (route) => route.abort());
+      // Reloads come every 3 seconds while a source syncs.
+      await expect(page.getByText(FAILED_LOAD)).toBeVisible();
+      await expect(syncing).toHaveCount(0);
+      await page.unroute(api);
+    });
+  }
+});

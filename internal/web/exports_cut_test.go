@@ -3,13 +3,10 @@ package web
 import (
 	"archive/zip"
 	"bytes"
-	"context"
-	"database/sql"
 	"fmt"
 	"slices"
 	"testing"
 
-	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
@@ -26,7 +23,11 @@ func TestCutFileHasNoManifest(t *testing.T) {
 	// Enough messages that the manifest and the central directory each hold
 	// far more than the small buffers, so the server is still sending when
 	// the client leaves in either.
-	ids := seedStored(t, h, 1_000)
+	bodies := make([][]byte, 1_000)
+	for i := range bodies {
+		bodies[i] = mail(fmt.Sprintf("cut %d", i))
+	}
+	ids := testutil.SeedMessages(t, h.db, h.dataDir, h.clock.Now(), bodies)
 
 	reference := h.fetchExport(t, admin, h.startExport(t, admin, ids...))
 	reader, err := zip.NewReader(bytes.NewReader(reference), int64(len(reference)))
@@ -87,46 +88,4 @@ func TestCutFileHasNoManifest(t *testing.T) {
 			h.assertNoFailures(t, admin)
 		})
 	}
-}
-
-// seedStored writes count messages as an import by admin@example.test leaves
-// them: the original in blobs/, a message row, and its history entry, with
-// all rows in one transaction. Real imports sync each file to disk, which
-// takes most of a minute for 1,000 under the race detector.
-func seedStored(t *testing.T, h *harness, count int) []int64 {
-	t.Helper()
-	ids := make([]int64, count)
-	at := h.clock.Now().UnixMilli()
-	err := sqlitedb.InTx(context.Background(), h.db.Writer, func(tx *sql.Tx) error {
-		message, err := tx.Prepare(`INSERT INTO message (id, content_hash, size, first_archived_at, list_date, processing_state)
-			VALUES (?, ?, ?, ?, ?, 'not_processed')`)
-		if err != nil {
-			return err
-		}
-		defer message.Close()
-		entry, err := tx.Prepare(`INSERT INTO source_observation (id, message_id, source_type, observed_at, account_email)
-			VALUES (?, ?, 'manual_import', ?, 'admin@example.test')`)
-		if err != nil {
-			return err
-		}
-		defer entry.Close()
-		for i := range ids {
-			body := mail(fmt.Sprintf("cut %d", i))
-			hash := testutil.SHA256Hex(body)
-			h.writeBlob(t, hash, body)
-			ids[i] = int64(i + 1)
-			if _, err := message.Exec(ids[i], hash, len(body), at, at); err != nil {
-				return err
-			}
-			if _, err := entry.Exec(ids[i], ids[i], at); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Exec("UPDATE message SET latest_observation_id = id")
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ids
 }

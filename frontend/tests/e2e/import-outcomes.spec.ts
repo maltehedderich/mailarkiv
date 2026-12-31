@@ -15,9 +15,9 @@ import { openHistory } from "./support/view";
 
 // Every import ends in exactly one of six outcomes. Unit tests cover how each
 // answer maps to an outcome and how each outcome is worded. Stubbed answers
-// here show a failure MailArkiv reported, two answers from a proxy, and a
-// request that got none. The real server then shows that Archived means
-// listed and Failed means not listed.
+// here show a failure MailArkiv reported and two answers from a proxy. The real
+// server then shows that Archived means listed and Failed means not listed, and
+// stops before it answers.
 
 const FILE = {
   name: "synthetic.eml",
@@ -146,30 +146,29 @@ const STUBS: Stub[] = [
     word: "Unconfirmed",
     lines: [UNCONFIRMED],
   },
-  {
-    name: "an aborted request",
-    answer: (route) => route.abort("aborted"),
-    word: "Unconfirmed",
-    lines: [UNCONFIRMED],
-  },
 ];
 
-for (const { name, answer, word, lines } of STUBS) {
-  test(`${name} shows ${word}`, async ({ page }) => {
-    await signIn(page, server);
-    await page.route("**/api/imports", answer);
+test("a failure MailArkiv reports and a proxy's own answers each show what they mean", async ({
+  page,
+}) => {
+  await signIn(page, server);
+  for (const { name, answer, word, lines } of STUBS) {
+    await test.step(`${name} shows ${word}`, async () => {
+      await page.route("**/api/imports", answer);
+      await importFile(page);
 
-    await importFile(page);
-
-    await expectOnly(page, word);
-    for (const line of lines) {
-      await expect(result(page)).toContainText(line);
-    }
-    if (word !== "Failed") {
-      await expect(result(page)).not.toContainText(PROXY_LIMIT);
-    }
-  });
-}
+      await expectOnly(page, word);
+      for (const line of lines) {
+        await expect(result(page)).toContainText(line);
+      }
+      if (word !== "Failed") {
+        await expect(result(page)).not.toContainText(PROXY_LIMIT);
+      }
+      await page.unroute("**/api/imports");
+      await result(page).getByRole("button", { name: "Dismiss" }).click();
+    });
+  }
+});
 
 // No Archived for a message that isn't listed, and no Failed for one that is.
 test("on the real server, Archived is listed and Failed isn't", async ({

@@ -79,7 +79,7 @@ export function stateSection(page: Page): Locator {
 export async function expectState(
   page: Page,
   word: string,
-  timeout = 5_000,
+  timeout?: number,
 ): Promise<void> {
   await expect(stateSection(page).getByText(word, { exact: true })).toBeVisible(
     { timeout },

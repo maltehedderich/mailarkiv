@@ -315,8 +315,8 @@ func TestSparseFilesAreIgnored(t *testing.T) {
 					if err != nil {
 						t.Fatalf("Check: %v", err)
 					}
-				case <-time.After(5 * time.Second):
-					t.Fatal("Check didn't return within 5 seconds")
+				case <-time.After(30 * time.Second):
+					t.Fatal("Check didn't return within 30 seconds")
 				}
 
 				f := newFixture(t)

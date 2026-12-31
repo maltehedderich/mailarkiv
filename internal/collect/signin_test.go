@@ -18,18 +18,15 @@ func failingDial(err error) func(context.Context, string) (net.Conn, error) {
 	return func(context.Context, string) (net.Conn, error) { return nil, err }
 }
 
-// closedPort returns an address on 127.0.0.1 where nothing listens.
+// closedPort returns an address on 127.0.0.1 that refuses connections until
+// the test ends.
 func closedPort(t *testing.T) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+	double := newDouble(t, imaptest.ImplicitTLS)
+	if err := double.StopAccepting(); err != nil {
 		t.Fatal(err)
 	}
-	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
+	return double.Addr()
 }
 
 // Each answer to LOGIN, and each way the server can't be reached, gives its
@@ -61,7 +58,7 @@ func TestSignInResults(t *testing.T) {
 			})
 			f := newFixture(t, double)
 
-			session, err := signIn(context.Background(), testConfig, f.roots, mailboxAt(t, double.Addr(), TLS))
+			session, err := signIn(context.Background(), productionConfig(), f.roots, mailboxAt(t, double.Addr(), TLS))
 
 			assertFailure(t, session, err, tt.category, tt.reply)
 		})
@@ -78,7 +75,7 @@ func TestSignInResults(t *testing.T) {
 	}
 	for _, tt := range unreachable {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := testConfig
+			cfg := productionConfig()
 			cfg.dial = tt.dial
 			addr := "127.0.0.1:993"
 			if tt.addr != nil {

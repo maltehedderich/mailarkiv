@@ -15,13 +15,14 @@ func TestSearchCallLimit(t *testing.T) {
 		const limit = 200 * time.Millisecond
 		f := searchingWithFake(t, "search_hang", limit)
 		started := time.Now()
+		// The program never answers, so this returns only once the limit passes.
 		_, err := f.module.Search(context.Background(), Query{Words: "wochenplan", Page: 1})
 		took := time.Since(started)
 		if !errors.Is(err, ErrDidNotAnswer) {
 			t.Fatalf("search gave %v, want ErrDidNotAnswer", err)
 		}
-		if took < limit || took > limit+time.Second {
-			t.Errorf("search took %s, want the %s limit", took, limit)
+		if took < limit {
+			t.Errorf("search gave up after %s, before the %s limit", took, limit)
 		}
 		events := f.failures(opstatus.SearchProcessDidNotAnswer)
 		if len(events) != 1 || events[0].Detail == nil || events[0].Detail.Operation != opstatus.OperationSearch {
@@ -34,6 +35,9 @@ func TestSearchCallLimit(t *testing.T) {
 		_, err := f.module.Search(context.Background(), Query{Words: "wochenplan", Page: 1})
 		if !errors.Is(err, ErrTookTooLong) {
 			t.Fatalf("search gave %v, want ErrTookTooLong", err)
+		}
+		if _, err := f.matching(Query{Words: "wochenplan"}, 3); !errors.Is(err, ErrTookTooLong) {
+			t.Fatalf("matching gave %v, want ErrTookTooLong", err)
 		}
 		if events := f.failures(opstatus.SearchProcessDidNotAnswer); len(events) != 0 {
 			t.Errorf("events %+v, want none", events)

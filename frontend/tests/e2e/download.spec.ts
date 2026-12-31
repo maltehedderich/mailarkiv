@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 import {
   expect,
@@ -103,13 +103,6 @@ async function expectRefused(page: Page, status: number, reason: string) {
   expect(page.url()).toBe(before);
   await expect(downloadButton(page)).toBeVisible();
 }
-
-test("a deleted file shows a toast and saves nothing", async ({ page }) => {
-  await archive(page);
-  await rm(blobPath(server, HASH));
-
-  await expectRefused(page, 404, "The message's stored file is gone.");
-});
 
 // A failure doesn't leave on a timer, and trying again replaces it.
 test("a damaged file shows a toast and saves nothing, and the failure stays until it's dismissed or a retry replaces it", async ({

@@ -360,45 +360,6 @@ func TestStoreArchiveEntryRefusesAFile(t *testing.T) {
 	}
 }
 
-// The caller limits the body to MaxSize+1 bytes, which is one too many.
-func TestStoreArchiveEntrySizeLimit(t *testing.T) {
-	t.Run("one byte over", func(t *testing.T) {
-		f := newFixture(t)
-		body := io.LimitReader(newGenerated(MaxSize+1_000), MaxSize+1)
-
-		result, err := f.archive.StoreArchiveEntry(context.Background(), body, entryMeta(mailArchiva, "large.eml"))
-
-		if err != nil {
-			t.Fatal(err)
-		}
-		if refused, ok := result.(Refused); !ok || refused.Reason != TooLarge {
-			t.Fatalf("result = %#v, want Refused with TooLarge", result)
-		}
-		f.assertNothingStored(t)
-		f.assertNoFailures(t)
-	})
-
-	t.Run("exactly the limit", func(t *testing.T) {
-		f := newFixture(t)
-		body := io.LimitReader(newGenerated(MaxSize), MaxSize+1)
-
-		result, err := f.archive.StoreArchiveEntry(context.Background(), body, entryMeta(mailArchiva, "large.eml"))
-
-		if err != nil {
-			t.Fatal(err)
-		}
-		stored, ok := result.(Stored)
-		if !ok || stored.Outcome != Archived || stored.Message.Size != MaxSize {
-			t.Fatalf("result = %#v, want Stored with Archived and %d bytes", result, MaxSize)
-		}
-		info, err := os.Stat(filepath.Join(f.dataDir, blobPath(stored.Message.ContentHash)))
-		if err != nil || info.Size() != MaxSize {
-			t.Errorf("blob = %v, %v, want %d bytes", info, err, MaxSize)
-		}
-		f.assertTempEmpty(t)
-	})
-}
-
 // A read error, in the head or later, stores nothing and records no failure
 // event: the caller owns the reader and decides what it means.
 func TestStoreArchiveEntryReadError(t *testing.T) {

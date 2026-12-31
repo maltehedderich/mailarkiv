@@ -402,19 +402,19 @@ func TestAddSourceWithoutKey(t *testing.T) {
 // with the category and the server's reply, which is absent when it sent
 // none, and saves nothing.
 func TestAddSourceCheckFailed(t *testing.T) {
+	t.Parallel()
 	double := newMailbox(t)
 	// The harness trusts only double's CA, so another double's certificate
 	// fails.
 	untrusted := newMailbox(t)
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	stopped := newMailbox(t)
+	if err := stopped.StopAccepting(); err != nil {
+		t.Fatal(err)
+	}
+	_, closedPort, err := net.SplitHostPort(stopped.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, closedPort, err := net.SplitHostPort(closed.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed.Close()
 	h := newHarnessWith(t, routes(), harnessOptions{key: true, roots: trusting(t, double), start: true})
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")

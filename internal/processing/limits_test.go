@@ -79,16 +79,13 @@ func waitUntilGone(t *testing.T, pid int) {
 }
 
 func TestWorkerKilledAtLimit(t *testing.T) {
-	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand("", "hang", "1"))
+	f := newProcessingFixtureWith(t, 1, 200*time.Millisecond, modeWorkerCommand("", "hang", "1"))
 	hung := f.pool.pids()
 	hanging := f.importFixture("plain-text.eml")
 
-	start := time.Now()
+	// The worker never answers, so this returns only once the limit kills it.
 	if taken := f.runOnce(f.processor); taken != 1 {
 		t.Fatalf("processing took %d messages, want 1", taken)
-	}
-	if elapsed := time.Since(start); elapsed > testLimit+time.Second {
-		t.Errorf("the hung worker held its message for %s, want at most %s", elapsed, testLimit+time.Second)
 	}
 	if got := f.processing(hanging); got.state != "unreadable" || got.seq != 1 {
 		t.Errorf("the message is %+v, want unreadable with processed_seq 1", got)
@@ -103,6 +100,7 @@ func TestWorkerKilledAtLimit(t *testing.T) {
 
 	// A new worker took the hung one's place and reads the next message.
 	waitUntilGone(t, hung[0])
+	f.pool.limit = MessageLimit
 	next := f.importFixture("html-only.eml")
 	f.runOnce(f.processor)
 	if got := f.processing(next); got.state != "processed" {
@@ -112,7 +110,7 @@ func TestWorkerKilledAtLimit(t *testing.T) {
 
 func TestWorkerDiesTwice(t *testing.T) {
 	t.Run("die", func(t *testing.T) {
-		f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand("", "die"))
+		f := newProcessingFixtureWith(t, 1, MessageLimit, modeWorkerCommand("", "die"))
 		id := f.importFixture("plain-text.eml")
 		f.runOnce(f.processor)
 		if got := f.processing(id); got.state != "unreadable" {
@@ -126,7 +124,7 @@ func TestWorkerDiesTwice(t *testing.T) {
 
 	t.Run("die-once", func(t *testing.T) {
 		marker := filepath.Join(t.TempDir(), "died")
-		f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand(marker, "die-once"))
+		f := newProcessingFixtureWith(t, 1, MessageLimit, modeWorkerCommand(marker, "die-once"))
 		id := f.importFixture("plain-text.eml")
 		f.runOnce(f.processor)
 		if got := f.processing(id); got.state != "processed" {

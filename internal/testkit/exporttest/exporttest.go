@@ -413,15 +413,16 @@ func extract(ctx context.Context, dir string, file []byte, entries []entry) erro
 		if err := compareTree(out, entries); err != nil {
 			return fmt.Errorf("%s extracted something else: %w", tool.name, err)
 		}
-		if emlCount == 0 {
-			// sha256sum -c refuses a file with no lines, and inspect already
-			// found this one empty.
-			continue
-		}
-		for _, command := range [][]string{{"sha256sum", "-c", sumsName}, {"shasum", "-a", "256", "-c", sumsName}} {
-			if err := run(ctx, out, command...); err != nil {
-				return fmt.Errorf("checking %s's extraction: %w", tool.name, err)
-			}
+	}
+	if emlCount == 0 {
+		// sha256sum -c refuses a file with no lines, and inspect already found
+		// this one empty.
+		return nil
+	}
+	// Both trees hold the same bytes by now, so one is enough.
+	for _, command := range [][]string{{"sha256sum", "-c", sumsName}, {"shasum", "-a", "256", "-c", sumsName}} {
+		if err := run(ctx, filepath.Join(dir, "unzip"), command...); err != nil {
+			return fmt.Errorf("checking the extracted files: %w", err)
 		}
 	}
 	return nil

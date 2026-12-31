@@ -467,60 +467,6 @@ func TestPreviewWithoutSession(t *testing.T) {
 	}
 }
 
-// Another site can't make a signed-in administrator's browser search, or
-// start a rebuild or a check. The same rebuild from this site starts one, so the refusal
-// is what kept the row out.
-func TestForgedSearchAndRebuildAreRefused(t *testing.T) {
-	t.Parallel()
-	// Room for a rebuild, so one that got through would start.
-	disk := &fakeDisk{free: 100 * gib}
-	h := newHarnessWith(t, routes(), harnessOptions{search: testutil.SearchBinary(t), freeSpace: disk.read})
-	h.createAccount(t, "admin@example.test")
-	session := h.signIn(t, "admin@example.test")
-	h.importMail(t, session, leakMail(), "leak.eml")
-	h.waitUntilFound(t, session, leakSubject)
-
-	forgeries := []struct {
-		name   string
-		change func(*http.Request)
-	}{
-		{"Sec-Fetch-Site cross-site", withHeader("Sec-Fetch-Site", "cross-site")},
-		{"Origin of another site", withHeader("Origin", "http://elsewhere.test")},
-		{"both", both(withHeader("Sec-Fetch-Site", "cross-site"), withHeader("Origin", "http://elsewhere.test"))},
-	}
-	for _, route := range []struct{ path, body string }{
-		{"/api/search/rebuild", ""},
-		{"/api/integrity/check", ""},
-		{"/api/processing-problems/retry", exportBody(1)}, {"/api/processing-problems/delete", exportBody(1)},
-		{"/api/search", searchBody(leakSubject, 1)},
-	} {
-		for _, forgery := range forgeries {
-			t.Run(route.path+"/"+forgery.name, func(t *testing.T) {
-				response, body := h.send(t, http.MethodPost, route.path, strings.NewReader(route.body), both(session, forgery.change))
-
-				assertJSONResponse(t, response, body, http.StatusForbidden, crossOrigin)
-				if strings.Contains(strings.ToLower(body), leakSubject) {
-					t.Errorf("the answer holds the subject: %s", body)
-				}
-			})
-		}
-	}
-	if n := h.rebuildCount(t); n != 0 {
-		t.Fatalf("%d rebuilds started, want none", n)
-	}
-	if state := h.integrity(t, session).State; state != "not_run" {
-		t.Errorf("the integrity check is %s, want not_run", state)
-	}
-
-	response, body := h.send(t, http.MethodPost, "/api/search/rebuild", nil, both(session, withHeader("Sec-Fetch-Site", "same-origin")))
-	if response.StatusCode != http.StatusAccepted {
-		t.Fatalf("a rebuild from this site = %d %s, want 202", response.StatusCode, body)
-	}
-	if n := h.rebuildCount(t); n != 1 {
-		t.Fatalf("%d rebuilds after one from this site, want 1", n)
-	}
-}
-
 // Only sign-in, setup, and the static application files are reachable without a
 // session. Adding another Public route, or one with no rule, fails here.
 func TestOnlyTheAllowlistIsPublic(t *testing.T) {
@@ -555,25 +501,6 @@ func TestOnlyTheAllowlistIsPublic(t *testing.T) {
 	}
 }
 
-// A route with no declared rule answers 403, even to a caller with a valid
-// session.
-func TestUndeclaredRouteRefusesASignedInCaller(t *testing.T) {
-	t.Parallel()
-	var ran atomic.Bool
-	h := newHarness(t, append(routes(),
-		route{method: http.MethodGet, path: "/api/undeclared", handler: recordRun(&ran)},
-	))
-	h.createAccount(t, "admin@example.test")
-	session := h.signIn(t, "admin@example.test")
-
-	response, body := h.do(t, http.MethodGet, "/api/undeclared", session)
-
-	assertJSONResponse(t, response, body, http.StatusForbidden, `{"error":"no_access_rule"}`)
-	if ran.Load() {
-		t.Fatal("the handler ran")
-	}
-}
-
 // Contract: a path under /api/ with no route answers 401 without a session and
 // 404 with one.
 func TestUnknownAPIPath(t *testing.T) {
@@ -588,6 +515,8 @@ func TestUnknownAPIPath(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/nothing-here"},
 		{http.MethodGet, "/api/messages/1/elsewhere"},
+		{http.MethodGet, "/api/"},
+		{http.MethodPost, "/api/nothing-here"},
 		{http.MethodPut, "/api/messages"},
 		{http.MethodPatch, "/api/session"},
 	} {

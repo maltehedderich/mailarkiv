@@ -55,7 +55,7 @@ var (
 
 func TestImportedReport(t *testing.T) {
 	malformed := storedProblem{kind: "malformed_journal_report"}
-	for _, tt := range []struct {
+	tests := []struct {
 		fixture  string
 		state    string
 		summary  *archive.Summary
@@ -73,12 +73,17 @@ func TestImportedReport(t *testing.T) {
 			[]storedProblem{malformed}},
 		{"unreadable-envelope.eml", "processed_with_problems", reportSummary("Journalbericht ohne Absenderzeile", true), reportDate,
 			[]storedProblem{malformed}},
-	} {
+	}
+	f := newProcessingFixture(t)
+	ids := make([]int64, len(tests))
+	for i, tt := range tests {
+		ids[i] = f.importBytes(journalFixture(t, tt.fixture)).Message.ID
+	}
+	f.runOnce(f.processor)
+	for i, tt := range tests {
 		t.Run(tt.fixture, func(t *testing.T) {
-			f := newProcessingFixture(t)
-			id := f.importBytes(journalFixture(t, tt.fixture)).Message.ID
-			f.runOnce(f.processor)
-			f.assertResult(id, tt.state, tt.summary, tt.listDate, tt.problems...)
+			f.t = t
+			f.assertResult(ids[i], tt.state, tt.summary, tt.listDate, tt.problems...)
 		})
 	}
 }

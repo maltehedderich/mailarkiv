@@ -3,7 +3,14 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { EMAIL, openMessages, PASSWORD, signIn, tabTo } from "./support/app";
+import {
+  EMAIL,
+  openMessages,
+  PASSWORD,
+  signIn,
+  tabTo,
+  waitUntilIndexed,
+} from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import {
   addMailServer,
@@ -496,6 +503,10 @@ test("a sync on the list doesn't take the form that covers it", async ({
     await route.fulfill({ response, json: answer });
   });
   await page.goto(`${server.origin}/sources`);
+  // The list sets its reload once it shows a sync.
+  await expect(
+    page.getByRole("main").getByText("Syncing", { exact: true }),
+  ).toBeVisible();
   await page.clock.fastForward(REFRESH_MS);
   await expect.poll(() => reads).toBe(2);
 
@@ -654,10 +665,9 @@ test("Status says what was refused, why, and what to do", async ({ page }) => {
 
   await test.step("a refusal counts once, however often it repeats", async () => {
     // Search counts as a problem until its program has started.
-    await expect(async () => {
-      await page.goto(`${server.origin}/status`);
-      await expect(statusItem).toBeVisible({ timeout: 1_000 });
-    }).toPass();
+    await waitUntilIndexed(page, server);
+    await page.goto(`${server.origin}/status`);
+    await expect(statusItem).toBeVisible();
     const address = problem("Unknown address");
     await expect(address).toContainText(
       "Compare the address in the mail server with the one on the source's page.",
@@ -758,12 +768,9 @@ test("a delivery names a message that can't be read", async ({ page }) => {
     sender: "",
     message: "Kein Kopf\r\nSubject: Zerlegt\r\n\r\nText.\r\n",
   });
-  await expect(async () => {
-    await page.reload();
-    await expect(page.getByText("Couldn't be read")).toBeVisible({
-      timeout: 1_000,
-    });
-  }).toPass();
+  await waitUntilIndexed(page, server);
+  await page.reload();
+  await expect(page.getByText("Couldn't be read")).toBeVisible();
 
   const named = /Office Postfix\s*\(no sender given\)/;
   const row = page

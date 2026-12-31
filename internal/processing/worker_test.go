@@ -454,18 +454,16 @@ func TestWorkerAttachment(t *testing.T) {
 	}
 }
 
-// The bytes come after the frame, so an attachment larger than a frame
-// reaches the server whole through the pipe.
-func TestWorkerAttachmentOf20MB(t *testing.T) {
-	// Every byte value, repeated in blocks: a loop over 20 million single
-	// bytes takes seconds under the race detector.
+// The bytes come after the frame, so an attachment many times larger than the
+// pipe's buffer, which holds 64 KiB, reaches the server whole.
+func TestWorkerSendsAnAttachmentLargerThanThePipe(t *testing.T) {
+	// Every byte value, in blocks.
 	block := make([]byte, 256)
 	for i := range block {
 		block[i] = byte(i * 7)
 	}
-	content := bytes.Repeat(block, 20_000_000/len(block))
+	content := bytes.Repeat(block, 1<<20/len(block))
 	original := attachmentMessage("gross.bin", base64.StdEncoding.EncodeToString(content))
-	// Parsing 27 MB under the race detector takes longer than testLimit.
 	pool, err := NewPool(1, MessageLimit, testutil.ParseWorkerCommand, slogDiscard())
 	if err != nil {
 		t.Fatal(err)

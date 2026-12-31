@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { EMAIL, PASSWORD, signIn } from "./support/app";
+import { EMAIL, PASSWORD, signIn, waitUntilIndexed } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 
 // A row's attachment mark ends on its subject cell's edge, so the marks down
@@ -60,14 +60,13 @@ async function importMessages(page: Page) {
     });
     expect(response.status()).toBe(201);
   }
-  await expect(async () => {
-    await page.reload();
-    for (const subject of SUBJECTS) {
-      await expect(
-        rowOf(page, subject).getByText("Has attachments"),
-      ).toHaveCount(1, { timeout: 1_000 });
-    }
-  }).toPass({ timeout: 30_000 });
+  await waitUntilIndexed(page, server);
+  await page.reload();
+  for (const subject of SUBJECTS) {
+    await expect(rowOf(page, subject).getByText("Has attachments")).toHaveCount(
+      1,
+    );
+  }
 }
 
 test("attachment marks line up", async ({ page }) => {

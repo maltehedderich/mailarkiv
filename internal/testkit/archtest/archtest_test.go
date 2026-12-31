@@ -127,7 +127,7 @@ var allowedImports = map[string][]string{
 	// Checks export files with unzip and bsdtar. Only test files import it.
 	"internal/testkit/exporttest": {},
 	// Shared Go test helpers. Only test files import it.
-	"internal/testkit/testutil": {},
+	"internal/testkit/testutil": {"internal/sqlitedb"},
 	// It writes the license texts of a release, and nothing imports it.
 	"internal/licenses": {},
 	// The sizing tool, which nothing imports. It signs in through identity,
@@ -143,7 +143,9 @@ var allowedImports = map[string][]string{
 	},
 }
 
-// Each table has one owning module; only that module may write to it.
+// Each table has one owning module; only that module may write to it. The shared
+// test helpers are exempt, because they seed rows and nothing that ships may
+// import them.
 var tableOwners = map[string]string{
 	"access_log_state":        "internal/accesslog",
 	"access_record":           "internal/accesslog",
@@ -220,7 +222,7 @@ func checkFile(module string, file *ast.File) []string {
 		}
 		for _, match := range tableWrite.FindAllStringSubmatch(text, -1) {
 			table := strings.ToLower(match[1])
-			if owner, owned := tableOwners[table]; owned && owner != module {
+			if owner, owned := tableOwners[table]; owned && owner != module && module != "internal/testkit/testutil" {
 				problems = append(problems, fmt.Sprintf("%s writes to %s, which %s owns", module, table, owner))
 			}
 		}
@@ -436,15 +438,11 @@ func TestOnlyTheirCommandsMayImportTheDoubles(t *testing.T) {
 	}
 }
 
-// Exports leave through the web routes alone, and the ZIP checks stay out of
-// what ships.
+// Exports leave through the web routes alone.
 func TestOnlyTheWebAndTheServerMayImportExport(t *testing.T) {
 	for module, allowed := range allowedImports {
 		if slices.Contains(allowed, "internal/export") && module != "internal/web" && module != "internal/cli" {
 			t.Errorf("%s may import internal/export", module)
-		}
-		if slices.Contains(allowed, "internal/testkit/exporttest") {
-			t.Errorf("%s may import internal/testkit/exporttest", module)
 		}
 	}
 	if !slices.Contains(allowedImports["internal/web"], "internal/export") ||

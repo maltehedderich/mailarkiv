@@ -278,10 +278,7 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 	if err := os.Mkdir(h.dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sqlitedb.Open(filepath.Join(h.dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(h.dataDir, "catalog.db"))
 	t.Cleanup(func() {
 		if err := db.Close(); err != nil {
 			t.Error(err)
@@ -391,10 +388,12 @@ func recordRun(ran *atomic.Bool) func(*server, http.ResponseWriter, *http.Reques
 func TestRouteWithNoDeclaredRuleAnswers403(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
-	h := newHarness(t, []route{
-		{method: http.MethodGet, path: "/api/undeclared", handler: recordRun(&ran)},
-		{method: http.MethodPost, path: "/api/undeclared", access: undeclared, handler: recordRun(&ran)},
-	})
+	h := newHarness(t, append(routes(),
+		route{method: http.MethodGet, path: "/api/undeclared", handler: recordRun(&ran)},
+		route{method: http.MethodPost, path: "/api/undeclared", access: undeclared, handler: recordRun(&ran)},
+	))
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
 
 	tests := []struct {
 		name   string
@@ -403,105 +402,20 @@ func TestRouteWithNoDeclaredRuleAnswers403(t *testing.T) {
 	}{
 		{"GET with no session", http.MethodGet, nil},
 		{"GET with a cookie", http.MethodGet, withGarbageCookie},
+		{"GET with a session", http.MethodGet, session},
 		{"POST with no session", http.MethodPost, nil},
 		{"POST with a cookie", http.MethodPost, withGarbageCookie},
+		{"POST with a session", http.MethodPost, session},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			response, _ := h.do(t, tt.method, "/api/undeclared", tt.change)
+			response, body := h.do(t, tt.method, "/api/undeclared", tt.change)
 
-			if response.StatusCode != http.StatusForbidden {
-				t.Fatalf("status = %d, want 403", response.StatusCode)
-			}
+			assertJSONResponse(t, response, body, http.StatusForbidden, `{"error":"no_access_rule"}`)
 			if ran.Load() {
 				t.Fatal("the handler ran")
 			}
 		})
-	}
-}
-
-func TestSignedInRouteWithoutSessionAnswers401(t *testing.T) {
-	t.Parallel()
-	var ran atomic.Bool
-	h := newHarness(t, []route{
-		{method: http.MethodGet, path: "/api/private", access: signedIn, record: notRecorded, handler: recordRun(&ran)},
-	})
-
-	for _, tt := range []struct {
-		name   string
-		change func(*http.Request)
-	}{
-		{"no cookie", nil},
-		{"garbage cookie", withGarbageCookie},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			response, body := h.do(t, http.MethodGet, "/api/private", tt.change)
-
-			if response.StatusCode != http.StatusUnauthorized {
-				t.Fatalf("status = %d, want 401", response.StatusCode)
-			}
-			if body != `{"error":"no_session"}` {
-				t.Fatalf("body = %q", body)
-			}
-			if got := response.Header.Get("Content-Type"); got != "application/json" {
-				t.Errorf("Content-Type = %q, want application/json", got)
-			}
-			if ran.Load() {
-				t.Fatal("the handler ran")
-			}
-		})
-	}
-}
-
-func TestUnknownAPIPathAnswers401WithoutSession(t *testing.T) {
-	t.Parallel()
-	var ran atomic.Bool
-	h := newHarness(t, []route{
-		{method: http.MethodGet, path: "/api/known", access: public, record: notRecorded, handler: recordRun(&ran)},
-	})
-
-	tests := []struct {
-		name   string
-		method string
-		path   string
-	}{
-		{"unknown path", http.MethodGet, "/api/nothing-here"},
-		{"unknown nested path", http.MethodGet, "/api/nothing/here/either"},
-		{"the bare prefix", http.MethodGet, "/api/"},
-		{"unknown path with POST", http.MethodPost, "/api/nothing-here"},
-		{"unknown method on a known path", http.MethodDelete, "/api/known"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			response, body := h.do(t, tt.method, tt.path, nil)
-
-			if response.StatusCode != http.StatusUnauthorized {
-				t.Fatalf("status = %d, want 401", response.StatusCode)
-			}
-			if body != `{"error":"no_session"}` {
-				t.Fatalf("body = %q", body)
-			}
-			if ran.Load() {
-				t.Fatal("the route's handler ran")
-			}
-		})
-	}
-}
-
-func TestPublicRouteRunsWithoutSession(t *testing.T) {
-	t.Parallel()
-	var ran atomic.Bool
-	h := newHarness(t, []route{
-		{method: http.MethodPost, path: "/api/open", access: public, record: notRecorded, handler: recordRun(&ran)},
-	})
-
-	response, _ := h.do(t, http.MethodPost, "/api/open", nil)
-
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", response.StatusCode)
-	}
-	if !ran.Load() {
-		t.Fatal("the handler didn't run")
 	}
 }
 
@@ -736,6 +650,12 @@ func TestCrossOriginRequestsAreRefused(t *testing.T) {
 	}
 	if n := double.Logins(); n != 1 {
 		t.Errorf("the double saw %d LOGIN commands, want 1: the source's own", n)
+	}
+	if n := h.rebuildCount(t); n != 0 {
+		t.Errorf("%d rebuilds started, want none", n)
+	}
+	if state := h.integrity(t, session).State; state != "not_run" {
+		t.Errorf("the integrity check is %s, want not_run", state)
 	}
 	// The forged sign-out didn't end the session.
 	response, body = h.do(t, http.MethodGet, "/api/session", session)

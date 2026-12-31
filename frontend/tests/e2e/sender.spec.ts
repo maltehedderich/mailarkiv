@@ -2,7 +2,14 @@ import { rm } from "node:fs/promises";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { blobPath, EMAIL, importFile, PASSWORD, signIn } from "./support/app";
+import {
+  blobPath,
+  EMAIL,
+  importFile,
+  PASSWORD,
+  signIn,
+  waitUntilIndexed,
+} from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import { messageSheet } from "./support/view";
 import { expectAccessible } from "./support/wcag";
@@ -68,12 +75,11 @@ async function importSenders(page: Page) {
     await importFile(page, server, `${name}.eml`, rawMessage(from, subject));
   }
   // A row names its message by the subject once processing has read it.
-  await expect(async () => {
-    await page.reload();
-    for (const { subject } of Object.values(SENDERS)) {
-      await expect(rowOf(page, subject)).toHaveCount(1, { timeout: 1_000 });
-    }
-  }).toPass({ timeout: 30_000 });
+  await waitUntilIndexed(page, server);
+  await page.reload();
+  for (const { subject } of Object.values(SENDERS)) {
+    await expect(rowOf(page, subject)).toHaveCount(1);
+  }
 }
 
 function rowOf(page: Page, subject: string): Locator {

@@ -6,7 +6,7 @@ import {
   type Request,
 } from "@playwright/test";
 
-import { EMAIL, hold, PASSWORD, signIn } from "./support/app";
+import { EMAIL, hold, PASSWORD, signIn, waitUntilIndexed } from "./support/app";
 import { importRead, type MailFile } from "./support/archive";
 import { startServer, type TestServer } from "./support/server";
 import { historyButton, messageSheet, settledSheet } from "./support/view";
@@ -378,14 +378,10 @@ test.describe("over the message list", () => {
 
     const field = page.getByLabel("Search messages", { exact: true });
     await field.fill(WORD);
-    // Processing and indexing may not have reached every message yet.
-    await expect(async () => {
-      await page.getByRole("button", { name: "Search", exact: true }).click();
-      await expect(page.getByText("52 messages match.")).toBeVisible({
-        timeout: 1_000,
-      });
-      await expect(page.getByText(/searched yet/)).toHaveCount(0);
-    }).toPass({ timeout: 60_000 });
+    await waitUntilIndexed(page, server);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("52 messages match.")).toBeVisible();
+    await expect(page.getByText(/searched yet/)).toHaveCount(0);
     await expect(links).toHaveCount(PAGE_SIZE);
     const first = await subjects();
 
@@ -693,13 +689,9 @@ test.describe("over the message list", () => {
     const address = `${server.origin}/?open=${ids.get("Message 2")}`;
 
     await page.getByLabel("Search messages", { exact: true }).fill(WORD);
-    // Processing and indexing may not have reached every message yet.
-    await expect(async () => {
-      await page.getByRole("button", { name: "Search", exact: true }).click();
-      await expect(page.getByText("52 messages match.")).toBeVisible({
-        timeout: 1_000,
-      });
-    }).toPass({ timeout: 60_000 });
+    await waitUntilIndexed(page, server);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("52 messages match.")).toBeVisible();
     await links.nth(PAGE_SIZE - 1).click();
     await expect(position(sheet)).toHaveText("Message 50 of 52");
     await stepButton(sheet, "Next").click();

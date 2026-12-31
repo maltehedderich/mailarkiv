@@ -8,6 +8,7 @@ package fault
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"syscall"
@@ -33,7 +34,7 @@ func parse(setting string) map[string]func() error {
 		case "kill":
 			parsed[point] = kill
 		case "hang":
-			parsed[point] = hang
+			parsed[point] = hang(point)
 		case "ENOSPC":
 			parsed[point] = returns(syscall.ENOSPC)
 		case "EACCES":
@@ -62,10 +63,14 @@ func kill() error {
 
 // hang blocks the caller for good, as a parse that never ends would. It sleeps
 // rather than waiting on nothing, because the runtime ends a process whose
-// goroutines all wait on nothing.
-func hang() error {
-	for {
-		time.Sleep(time.Hour)
+// goroutines all wait on nothing. Its log line tells a test that the point was
+// reached.
+func hang(point string) func() error {
+	return func() error {
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).Info("held at a fault point", "point", point)
+		for {
+			time.Sleep(time.Hour)
+		}
 	}
 }
 

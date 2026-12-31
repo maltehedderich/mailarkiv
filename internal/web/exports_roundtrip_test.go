@@ -39,7 +39,8 @@ func TestExportRoundTrip(t *testing.T) {
 			inputs[testutil.SHA256Hex(sample.content)] = sample.content
 		}
 		large := sha256.New()
-		stored := importForRoundTrip(t, h, admin, io.TeeReader(newGenerated(maxImport), large), maxImport)
+		// The collected mail below brings the message at the size limit.
+		stored := importForRoundTrip(t, h, admin, io.TeeReader(testutil.NewGenerated(1<<20), large), 1<<20)
 		ids = append(ids, stored.Message.ID)
 		// The harness runs no processing, so every message but the journal
 		// report and this one is Not processed yet. This one couldn't be read.
@@ -50,7 +51,7 @@ func TestExportRoundTrip(t *testing.T) {
 			t.Fatalf("GET /api/messages = %s, want one message unreadable, one processed, and the rest not processed", list)
 		}
 
-		assertExportRoundTrip(t, h, admin, ids, inputs, hex.EncodeToString(large.Sum(nil)))
+		assertExportRoundTrip(t, h, admin, ids, inputs, hex.EncodeToString(large.Sum(nil)), 1<<20)
 	})
 
 	t.Run("collected", func(t *testing.T) {
@@ -81,7 +82,7 @@ func TestExportRoundTrip(t *testing.T) {
 		for _, id := range byHash {
 			ids = append(ids, id)
 		}
-		assertExportRoundTrip(t, h, admin, ids, inputs, largeHash)
+		assertExportRoundTrip(t, h, admin, ids, inputs, largeHash, maxImport)
 	})
 }
 
@@ -90,7 +91,7 @@ func TestExportRoundTrip(t *testing.T) {
 func addGenerated(t *testing.T, double *imaptest.Server, size int64) string {
 	t.Helper()
 	body := make([]byte, size)
-	if _, err := io.ReadFull(newGenerated(size), body); err != nil {
+	if _, err := io.ReadFull(testutil.NewGenerated(size), body); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := double.AddRawMessage("INBOX", body, testNow); err != nil {
@@ -100,10 +101,10 @@ func addGenerated(t *testing.T, double *imaptest.Server, size int64) string {
 }
 
 // assertExportRoundTrip exports ids: one message for each input, by its hash,
-// and one generated message of maxImport bytes whose hash is largeHash. The
+// and one generated message of largeSize bytes whose hash is largeHash. The
 // large message is exported once. Importing a file again and the order of a
 // second export don't depend on size, so they use the other messages.
-func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request), ids []int64, inputs map[string][]byte, largeHash string) {
+func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request), ids []int64, inputs map[string][]byte, largeHash string, largeSize int) {
 	t.Helper()
 	var hashes []string
 	var small []int64
@@ -129,8 +130,8 @@ func assertExportRoundTrip(t *testing.T, h *harness, session func(*http.Request)
 				t.Errorf("messages/%s.eml differs from its input", hash)
 			case !ok && hash != largeHash:
 				t.Errorf("messages/%s.eml matches no input", hash)
-			case hash == largeHash && int64(len(exported)) != maxImport:
-				t.Errorf("the generated message has %d bytes, want %d", len(exported), maxImport)
+			case hash == largeHash && len(exported) != largeSize:
+				t.Errorf("the generated message has %d bytes, want %d", len(exported), largeSize)
 			}
 			delete(left, hash)
 			hashes = append(hashes, hash)

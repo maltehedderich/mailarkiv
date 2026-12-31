@@ -7,6 +7,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,6 +85,51 @@ func TestEditSignsInWithNewValues(t *testing.T) {
 	}
 	if n := double.Logins() - logins; n != 0 {
 		t.Errorf("%d LOGIN commands on the old server, want 0", n)
+	}
+}
+
+// failedWrites counts writes on its connections that failed.
+type failedWrites struct{ n atomic.Int64 }
+
+func (w *failedWrites) dial(ctx context.Context, address string) (net.Conn, error) {
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	return &countingConn{Conn: conn, failed: w}, nil
+}
+
+type countingConn struct {
+	net.Conn
+	failed *failedWrites
+}
+
+func (c *countingConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		c.failed.n.Add(1)
+	}
+	return n, err
+}
+
+// The check stays connected until it has sent LOGOUT.
+func TestEditLogsOutAfterTheCheck(t *testing.T) {
+	double := newDouble(t, imaptest.ImplicitTLS)
+	moved := newDouble(t, imaptest.ImplicitTLS)
+	f := newFixture(t, double, moved)
+	var writes failedWrites
+	cfg := productionConfig()
+	cfg.dial = writes.dial
+	collector := f.startWith(t, cfg)
+	id := addSource(t, f, collector, sourceFor(t, double, "tls", "INBOX"))
+	port := sourceFor(t, moved, "tls", "INBOX").Port
+
+	if _, err := collector.Edit(context.Background(), id, EditInput{MailboxChange: MailboxChange{Port: &port}}); err != nil {
+		t.Fatalf("Edit: %v", err)
+	}
+	if n := writes.n.Load(); n != 0 {
+		t.Errorf("%d writes failed, so the connection closed before LOGOUT", n)
 	}
 }
 
@@ -387,7 +433,7 @@ func TestEditWithoutKey(t *testing.T) {
 		UserName: testUser, Password: testPassword, Folders: []string{"INBOX"},
 	})
 	deps.Key = nil
-	collector, err := open(ctx, deps, testConfig)
+	collector, err := open(ctx, deps, productionConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

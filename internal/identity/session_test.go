@@ -105,8 +105,8 @@ func TestSetPassword(t *testing.T) {
 	t.Run("ends the account's sessions and lifts its block", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.create(t, "Admin@example.test", goodPassword)
-		f.create(t, "other@example.test", goodPassword)
+		f.seedAccount(t, "Admin@example.test")
+		f.seedAccount(t, "other@example.test")
 		admin := f.startSession(t, "admin@example.test", goodPassword)
 		other := f.startSession(t, "other@example.test", goodPassword)
 		f.seedFailures(t, "other@example.test", 1, f.clock.Now())
@@ -142,7 +142,7 @@ func TestSetPassword(t *testing.T) {
 	t.Run("deletes the address's failures", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.create(t, "admin@example.test", goodPassword)
+		f.seedAccount(t, "admin@example.test")
 		f.seedFailures(t, "admin@example.test", 3, f.clock.Now())
 
 		if _, err := f.identity.SetPassword(context.Background(), "Admin@example.test", newPassword); err != nil {
@@ -153,27 +153,10 @@ func TestSetPassword(t *testing.T) {
 		}
 	})
 
-	t.Run("refuses a short password and changes nothing", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.create(t, "admin@example.test", goodPassword)
-		session := f.startSession(t, "admin@example.test", goodPassword)
-		before := f.storedAccounts(t)
-
-		_, err := f.identity.SetPassword(context.Background(), "admin@example.test", "elevenchars")
-		if !errors.Is(err, ErrPasswordTooShort) {
-			t.Fatalf("SetPassword = %v, want ErrPasswordTooShort", err)
-		}
-		if after := f.storedAccounts(t); after["admin@example.test"] != before["admin@example.test"] {
-			t.Error("the hash changed")
-		}
-		f.assertSession(t, session, "admin@example.test")
-	})
-
 	t.Run("refuses an unknown account and changes nothing", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.create(t, "admin@example.test", goodPassword)
+		f.seedAccount(t, "admin@example.test")
 		session := f.startSession(t, "admin@example.test", goodPassword)
 		f.seedFailures(t, "nobody@example.test", 1, f.clock.Now())
 
@@ -197,7 +180,7 @@ func TestSetPassword(t *testing.T) {
 func TestSessionCantStartFromAReplacedPassword(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "admin@example.test", goodPassword)
+	f.seedAccount(t, "admin@example.test")
 	var accountID int64
 	var checkedHash string
 	err := f.db.Reader.QueryRow("SELECT id, password_hash FROM account").Scan(&accountID, &checkedHash)

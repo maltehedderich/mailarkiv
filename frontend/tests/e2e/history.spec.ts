@@ -294,69 +294,63 @@ function rowFill(page: Page) {
     .evaluate((item) => getComputedStyle(item).backgroundColor);
 }
 
-// Beside a history opened over the list, the row it's about stays marked.
-test("an address with the message opens its history and marks its row, and closing keeps the page", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
-  const id = await messageId(page);
-  await page.mouse.move(0, 0);
-  const rest = await rowFill(page);
-
-  await page.goto(`${server.origin}/?page=1&message=${id}`);
-  await expect(drawer(page)).toBeVisible();
-  await expect.poll(() => rowFill(page)).not.toBe(rest);
-  const marked = await rowFill(page);
-
-  await page.keyboard.press("Escape");
-  await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(`${server.origin}/?page=1`);
-  await expect(rowLink(page)).toBeFocused();
-  await expect.poll(() => rowFill(page)).not.toBe(marked);
-});
-
-// A direct address waits for the history and streams the list, so the drawer
-// can close before its row has arrived. Focus goes to the row when it does.
-test("closing before the list arrives still returns focus to the row", async ({
+test("an address with a message opens its history over the list", async ({
   page,
 }) => {
   await signInWithOneMessage(page);
   const id = await messageId(page);
 
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route(/\/api\/messages(\?.*)?$/, async (route) => {
-    await held;
-    await route.fallback();
+  // The row the history is about stays marked beside it.
+  await test.step("the row is marked, and closing keeps the page", async () => {
+    await page.mouse.move(0, 0);
+    const rest = await rowFill(page);
+
+    await page.goto(`${server.origin}/?page=1&message=${id}`);
+    await expect(drawer(page)).toBeVisible();
+    await expect.poll(() => rowFill(page)).not.toBe(rest);
+    const marked = await rowFill(page);
+
+    await page.keyboard.press("Escape");
+    await expect(drawer(page)).toBeHidden();
+    await expect(page).toHaveURL(`${server.origin}/?page=1`);
+    await expect(rowLink(page)).toBeFocused();
+    await expect.poll(() => rowFill(page)).not.toBe(marked);
   });
-  await page.goto(`${server.origin}/?message=${id}`);
-  await expect(drawer(page)).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(drawer(page)).toBeHidden();
-  await expect(rowLink(page)).toHaveCount(0);
 
-  release();
-  await expect(rowLink(page)).toBeFocused();
-});
+  // The drawer's data didn't arrive, so it says so, and Close still works. The
+  // server answers an unknown ID and one that isn't a number the same way.
+  await test.step("an unknown message shows the failed-load state", async () => {
+    await page.goto(`${server.origin}/?message=999`);
 
-// The drawer's data didn't arrive, so it says so, and Close still works. The
-// server answers an unknown ID and one that isn't a number the same way.
-test("an unknown message shows the failed-load state in the drawer", async ({
-  page,
-}) => {
-  await signInWithOneMessage(page);
+    await expect(drawer(page).getByText(FAILED_LOAD)).toBeVisible();
+    await expect(
+      drawer(page).getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+    await expect(drawer(page).getByRole("link")).toHaveCount(0);
 
-  await page.goto(`${server.origin}/?message=999`);
+    await drawer(page).getByRole("button", { name: "Close" }).click();
+    await expect(drawer(page)).toBeHidden();
+    await expect(page).toHaveURL(`${server.origin}/`);
+  });
 
-  await expect(drawer(page).getByText(FAILED_LOAD)).toBeVisible();
-  await expect(
-    drawer(page).getByRole("button", { name: "Try again" }),
-  ).toBeVisible();
-  await expect(drawer(page).getByRole("link")).toHaveCount(0);
+  // A direct address waits for the history and streams the list, so the drawer
+  // can close before its row has arrived. Focus goes to the row when it does.
+  await test.step("closing before the list arrives still returns focus to the row", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/api\/messages(\?.*)?$/, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.goto(`${server.origin}/?message=${id}`);
+    await expect(drawer(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer(page)).toBeHidden();
+    await expect(rowLink(page)).toHaveCount(0);
 
-  await drawer(page).getByRole("button", { name: "Close" }).click();
-  await expect(drawer(page)).toBeHidden();
-  await expect(page).toHaveURL(`${server.origin}/`);
+    release();
+    await expect(rowLink(page)).toBeFocused();
+  });
 });
 
 // History shows long names in full. At 360 px nothing scrolls sideways.

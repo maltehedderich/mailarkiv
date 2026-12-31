@@ -31,7 +31,6 @@ const REMOTE = "remote.eml";
 /** Images from the internet, and a plain text that shows the link. */
 const REMOTE_WITH_TEXT = "remote-with-text.eml";
 const LOADED = "Images from the internet are loaded for this view.";
-const SETTLE_MS = 1_500;
 
 test.use({ ignoreHTTPSErrors: true, launchOptions: IMAGE_HOST_LAUNCH });
 
@@ -199,7 +198,6 @@ test("images from the internet load only when asked, for that view", async ({
       .click();
     await expect(notice).toBeVisible();
     await expectRemoteImages(page, id, false);
-    await page.waitForTimeout(SETTLE_MS);
     expect((await host.requests()).length).toBe(before);
   });
 
@@ -220,7 +218,6 @@ test("images from the internet load only when asked, for that view", async ({
       .click();
     await expect(notice).toBeVisible();
     await expectRemoteImages(page, id, false);
-    await page.waitForTimeout(SETTLE_MS);
     expect((await host.requests()).length).toBe(before);
   });
 
@@ -259,7 +256,7 @@ test("images from the internet load only when asked, for that view", async ({
   await test.step("a step away and back, in the sheet", async () => {
     const unloaded = (await host.requests()).length;
     const { away, back } = await loadImages();
-    await page.waitForTimeout(SETTLE_MS);
+    await imagesSettled(page, id);
     const before = (await host.requests()).length;
     expect(before).toBeGreaterThan(unloaded);
 
@@ -268,7 +265,6 @@ test("images from the internet load only when asked, for that view", async ({
     await back.click();
     await expect(sheet).toHaveAccessibleName("Images from the internet");
     await expect(notice).toBeVisible();
-    await page.waitForTimeout(SETTLE_MS);
     await expectRemoteImages(page, id, false);
     expect((await host.requests()).length).toBe(before);
   });
@@ -359,46 +355,28 @@ test("Why don't links open? beside the switch says where a link's address is", a
   await expect(linksWhy(sheet)).toBeVisible();
 });
 
-test("at 1280 px the images fact, Why?, and Load images share one row, in that order", async ({
-  page,
-}) => {
-  const ids = await importRead(page, server, [await filled(REMOTE_WITH_TEXT)]);
-  await page.setViewportSize({ width: 1280, height: 800 });
-
-  /** Each is at most one line tall, and each starts after the one before. */
-  async function expectOneRow(parts: Locator[], what: string) {
-    const boxes = await Promise.all(
-      parts.map(async (part) => ({
-        ...(await box(part)),
-        line: await part.evaluate((element) =>
-          parseFloat(getComputedStyle(element).lineHeight),
-        ),
-      })),
-    );
-    for (const found of boxes) {
-      expect(found.height, what).toBeLessThan(2 * found.line);
-    }
-    const lowestTop = Math.max(...boxes.map(({ y }) => y));
-    const highestBottom = Math.min(...boxes.map((b) => b.y + b.height));
-    expect(lowestTop, what).toBeLessThan(highestBottom);
-    for (let i = 1; i < boxes.length; i++) {
-      expect(boxes[i].x, what).toBeGreaterThanOrEqual(
-        boxes[i - 1].x + boxes[i - 1].width,
-      );
-    }
-  }
-
-  const sheet = await openSettled(page, ids.get(REMOTE_WITH_TEXT));
-  const load = sheet.getByRole("button", { name: "Load images" });
-  await expectOneRow(
-    [sheet.getByText(HELD, { exact: true }), why(sheet), load],
-    "images held",
+/** Each is at most one line tall, and each starts after the one before. */
+async function expectOneRow(parts: Locator[], what: string) {
+  const boxes = await Promise.all(
+    parts.map(async (part) => ({
+      ...(await box(part)),
+      line: await part.evaluate((element) =>
+        parseFloat(getComputedStyle(element).lineHeight),
+      ),
+    })),
   );
-  await load.click();
-  const loaded = sheet.getByText(LOADED, { exact: true });
-  await expect(loaded).toBeVisible();
-  await expectOneRow([loaded, why(sheet)], "images loaded");
-});
+  for (const found of boxes) {
+    expect(found.height, what).toBeLessThan(2 * found.line);
+  }
+  const lowestTop = Math.max(...boxes.map(({ y }) => y));
+  const highestBottom = Math.min(...boxes.map((b) => b.y + b.height));
+  expect(lowestTop, what).toBeLessThan(highestBottom);
+  for (let i = 1; i < boxes.length; i++) {
+    expect(boxes[i].x, what).toBeGreaterThanOrEqual(
+      boxes[i - 1].x + boxes[i - 1].width,
+    );
+  }
+}
 
 for (const { width, how } of [
   { width: 1280, how: "a click" },
@@ -446,6 +424,11 @@ for (const { width, how } of [
       );
     }
 
+    if (width === 1280) {
+      const held = sheet.getByText(HELD, { exact: true });
+      await expectOneRow([held, why(sheet), load], "images held");
+    }
+
     const closed = await previewTop();
     await linksWhy(sheet).click();
     await why(sheet).click();
@@ -475,6 +458,10 @@ for (const { width, how } of [
     await expect(reason).toBeHidden();
     await expect(answer).toBeHidden();
     expect(await previewTop()).toBe(closed);
+    if (width === 1280) {
+      const loaded = sheet.getByText(LOADED, { exact: true });
+      await expectOneRow([loaded, why(sheet)], "images loaded");
+    }
   });
 }
 
@@ -486,7 +473,33 @@ async function expectRemoteImages(page: Page, id: number, loaded: boolean) {
     "src",
     loaded ? `/api/messages/${id}/html?images=1` : `/api/messages/${id}/html`,
   );
+  await imagesSettled(page, id);
   for (const image of await imagesIn(previewFrame(page, id))) {
     expect(image.naturalWidth, image.alt).toBe(0);
   }
+}
+
+/**
+ * Waits until every image in the preview has loaded or failed, so the host has
+ * got every request it will get. An image still loading has no width either.
+ */
+async function imagesSettled(page: Page, id: number) {
+  await expect
+    .poll(async () => {
+      // Loading images replaces the frame, so for a moment there is none, or
+      // the old one detaches while it's read.
+      const preview = page.frame({
+        url: new RegExp(`/api/messages/${id}/html`),
+      });
+      if (preview === null) return false;
+      return preview
+        .evaluate(
+          () =>
+            document.readyState === "complete" &&
+            document.images.length > 0 &&
+            [...document.images].every((image) => image.complete),
+        )
+        .catch(() => false);
+    })
+    .toBe(true);
 }

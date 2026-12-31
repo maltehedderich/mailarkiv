@@ -388,8 +388,15 @@ func TestSearchCallLimitAnswers(t *testing.T) {
 		waitFor(t, "the message in the index", func() bool {
 			return h.search.State().Indexing == search.IndexingUpToDate && h.search.State().Search == search.SearchAvailable
 		})
-		response, body := h.send(t, http.MethodPost, "/api/search", strings.NewReader(searchBody("wochenplan", 1)), session)
-		assertJSONResponse(t, response, body, http.StatusUnprocessableEntity, `{"error":"search_took_too_long"}`)
+		for path, query := range map[string]string{
+			"/api/search":     searchBody("wochenplan", 1),
+			"/api/search/ids": idsBody(t, map[string]any{"words": "wochenplan"}),
+		} {
+			t.Run(path, func(t *testing.T) {
+				response, body := h.send(t, http.MethodPost, path, strings.NewReader(query), session)
+				assertJSONResponse(t, response, body, http.StatusUnprocessableEntity, `{"error":"search_took_too_long"}`)
+			})
+		}
 	})
 
 	// The search module's tests make a search pass its call limit. Only the

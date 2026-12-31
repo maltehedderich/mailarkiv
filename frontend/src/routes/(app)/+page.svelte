@@ -158,8 +158,16 @@
 
   /** How the page was last reached, set before a snapshot is restored. */
   let arrival: NavigationType | null = null;
-  afterNavigate(({ type }) => {
+  /** Whether that only closed the sheet over this page, set as early. */
+  let closedSheet = false;
+  afterNavigate(({ from, to, type }) => {
     arrival = type;
+    // A tab's first navigation can have a `from` whose url is null.
+    const left = from?.url as URL | null | undefined;
+    closedSheet =
+      !!left?.searchParams.has("open") &&
+      to !== null &&
+      sheetHref(left, null) === to.url.pathname + to.url.search;
   });
 
   /** Whether the browser loaded this document by Back or Forward. */
@@ -191,6 +199,9 @@
       search: $state.snapshot(search),
     }),
     restore: (value) => {
+      // The page stayed under the sheet, so it holds this search already, and
+      // maybe words typed or a search started since the sheet closed.
+      if (closedSheet) return;
       searches++;
       form = value.form;
       dayProblem = null;

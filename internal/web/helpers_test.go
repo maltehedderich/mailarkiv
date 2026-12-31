@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -214,33 +213,6 @@ func mail(subject string) []byte {
 	return []byte("From: sender@example.test\r\nTo: admin@example.test\r\nSubject: " + subject + "\r\n\r\nBody.\r\n")
 }
 
-// generated is a mail-shaped reader of exactly size bytes, so a 150 MB body
-// never sits in memory.
-type generated struct {
-	size    int64
-	offset  int64
-	pattern []byte
-}
-
-func newGenerated(size int64) *generated {
-	return &generated{size: size, pattern: []byte("Subject: generated\r\n\r\n0123456789abcdefghijklmnopqrstuvwxyz\r\n")}
-}
-
-func (g *generated) Read(p []byte) (int, error) {
-	if g.offset >= g.size {
-		return 0, io.EOF
-	}
-	n := int64(len(p))
-	if remaining := g.size - g.offset; n > remaining {
-		n = remaining
-	}
-	for i := range n {
-		p[i] = g.pattern[(g.offset+i)%int64(len(g.pattern))]
-	}
-	g.offset += n
-	return int(n), nil
-}
-
 // blobFile is where the stored original with this hash lives.
 func (h *harness) blobFile(hash string) string {
 	return filepath.Join(h.dataDir, "blobs", hash[0:2], hash[2:4], hash)
@@ -288,10 +260,10 @@ func (h *harness) tempFileCount(t *testing.T) int {
 // waitFor polls until the condition holds, and fails the test at the deadline.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	waitWithin(t, what, 10*time.Second, condition)
+	waitWithin(t, what, time.Minute, condition)
 }
 
-// waitWithin is waitFor with its own limit, for work that moves 150 MB.
+// waitWithin is waitFor with its own limit.
 func waitWithin(t *testing.T, what string, limit time.Duration, condition func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(limit)

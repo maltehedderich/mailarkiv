@@ -15,6 +15,7 @@ import {
   PASSWORD,
   signIn as signInPage,
   tabTo,
+  waitUntilIndexed,
 } from "./support/app";
 import { importRead } from "./support/archive";
 import { startServer, type TestServer } from "./support/server";
@@ -575,15 +576,11 @@ test("Processing counts the messages waiting to be read again", async ({
 
 /** Opens Status once every message is indexed. */
 async function statusWhenIndexed(page: Page) {
+  await waitUntilIndexed(page, running());
+  await page.goto(`${running().origin}/status`);
   const search = section(page, "Search");
-  await statusUntil(page, async () => {
-    await expect(search).toContainText(fact("Indexing", "Up to date"), {
-      timeout: 1_000,
-    });
-    await expect(search).toContainText(fact("Waiting to be indexed", "0"), {
-      timeout: 1_000,
-    });
-  });
+  await expect(search).toContainText(fact("Indexing", "Up to date"));
+  await expect(search).toContainText(fact("Waiting to be indexed", "0"));
 }
 
 test("Status opens with the archive's counts, and Indexed is unknown while search is unavailable", async ({

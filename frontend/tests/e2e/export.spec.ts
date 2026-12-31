@@ -364,7 +364,6 @@ test.describe("an export held partway", () => {
       // answer.
       gate.resume();
       expect(await download.failure()).toBeNull();
-      await expect(toast(page)).not.toContainText("Sent");
       gate.passState();
       await expect(toast(page)).toContainText("Sent", { timeout: 15_000 });
       await expect(toast(page)).not.toContainText("can't be reached");

@@ -375,6 +375,7 @@ func assertFoundOnce(t *testing.T, answer searchAnswer, id int64) {
 // A message is found by a word from its body, with the sender and subject
 // processing read, and again after a restart.
 func TestSearchFirstMessage(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server := startServer(t, dataDir)
@@ -396,6 +397,7 @@ func TestSearchFirstMessage(t *testing.T) {
 // Without mailarkiv-search beside it, the server still captures, lists, and
 // downloads. Searches answer 503.
 func TestServeWithoutSearchProgram(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server := startServerWith(t, serverOpts{dataDir: dataDir, withoutSearch: true})

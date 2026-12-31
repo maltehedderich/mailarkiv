@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { EMAIL, PASSWORD, signIn } from "./app";
+import { EMAIL, PASSWORD, signIn, waitUntilIndexed } from "./app";
 import { startImap, type ImapServer } from "./imap";
 import { startServer, type TestServer } from "./server";
 import { addMailbox, MAILBOX } from "./sources";
@@ -74,17 +74,22 @@ export async function collectMalformedSet(
 ): Promise<Locator> {
   await signIn(page, set.server);
   await addMailbox(page, set.server, set.imap, { name: SOURCE });
+  await expect
+    .poll(
+      async () => {
+        const answer = await page.request.get(
+          `${set.server.origin}/api/messages`,
+        );
+        return ((await answer.json()) as { total: number }).total;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(FIXTURES.length);
+  await waitUntilIndexed(page, set.server);
   await page.goto(set.server.origin);
   const list = page.getByRole("list", { name: "Messages" });
-  await expect(async () => {
-    await page.reload();
-    await expect(list.getByRole("listitem")).toHaveCount(FIXTURES.length, {
-      timeout: 1_000,
-    });
-    await expect(list.getByText("Not processed yet")).toHaveCount(0, {
-      timeout: 1_000,
-    });
-  }).toPass({ timeout: 60_000 });
+  await expect(list.getByRole("listitem")).toHaveCount(FIXTURES.length);
+  await expect(list.getByText("Not processed yet")).toHaveCount(0);
   return list;
 }
 

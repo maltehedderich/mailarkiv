@@ -30,7 +30,7 @@ func newManaged(t *testing.T, double *imaptest.Server, more ...*imaptest.Server)
 	t.Helper()
 	other := newDoubleFor(t, imaptest.StartTLS, "ben@example.test")
 	f := newFixture(t, append([]*imaptest.Server{double, other}, more...)...)
-	cfg := testConfig
+	cfg := productionConfig()
 	cfg.after = f.clock.After
 	m := &managed{fixture: f, collector: f.startWith(t, cfg), double: double, other: other}
 	input := sourceFor(t, other, "starttls", "INBOX")
@@ -45,7 +45,7 @@ func (m *managed) restart(t *testing.T) {
 	t.Helper()
 	m.collector.Stop()
 	m.clock.Advance(time.Minute)
-	cfg := testConfig
+	cfg := productionConfig()
 	cfg.after = m.clock.After
 	m.collector = m.startWith(t, cfg)
 	waitForSuccess(t, m.collector, m.otherID, m.clock)
@@ -376,7 +376,7 @@ func TestSyncNowWithoutKey(t *testing.T) {
 		UserName: testUser, Password: testPassword, Folders: []string{"INBOX"},
 	})
 	deps.Key = nil
-	collector, err := open(context.Background(), deps, testConfig)
+	collector, err := open(context.Background(), deps, productionConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

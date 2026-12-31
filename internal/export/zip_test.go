@@ -151,6 +151,8 @@ func TestZipProperties(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Plain text for sha256sum -c: no byte order mark, and one line per
+	// original, in the order written.
 	var sums strings.Builder
 	for _, original := range originals {
 		fmt.Fprintf(&sums, "%s  messages/%s.eml\n", testutil.SHA256Hex(original), testutil.SHA256Hex(original))
@@ -226,27 +228,6 @@ func TestZipProperties(t *testing.T) {
 				t.Errorf("%s: the %s extended timestamp is %x, want %x", e.name, extra.where, got, wantTime)
 			}
 		}
-	}
-}
-
-// SHA256SUMS is plain text for sha256sum -c: no byte order mark, and one line
-// per original, in the order written.
-func TestZipChecksumLines(t *testing.T) {
-	var file bytes.Buffer
-	z := newZipWriter(&file, startedAt)
-	original := []byte("Subject: only\r\n\r\nBody\r\n")
-	if err := z.addOriginal(testutil.SHA256Hex(original), int64(len(original)), crc32.ChecksumIEEE(original), bytes.NewReader(original), nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := finishZip(z, []byte("{}\n")); err != nil {
-		t.Fatal(err)
-	}
-
-	entries := readRaw(t, file.Bytes())
-	sums := entries[len(entries)-2]
-	want := testutil.SHA256Hex(original) + "  messages/" + testutil.SHA256Hex(original) + ".eml\n"
-	if sums.name != "SHA256SUMS" || string(sums.data) != want {
-		t.Fatalf("%s holds %q, want SHA256SUMS holding %q", sums.name, sums.data, want)
 	}
 }
 

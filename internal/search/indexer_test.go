@@ -131,18 +131,6 @@ func TestUnreadableMessageGetsNoDocument(t *testing.T) {
 	}
 }
 
-func TestMessageCapturedAfterTheBuildIsFound(t *testing.T) {
-	f := newFixture(t, testutil.SearchBinary(t))
-	f.importFixture("plain-text.eml")
-	f.runProcessing()
-	f.runSearch()
-	f.waitForIndexing(IndexingUpToDate)
-	f.waitFor("the first message indexed", func() bool { return len(f.ids("wochenplan")) == 1 })
-
-	report := f.importFixture("html-only.eml")
-	f.waitFor("the new message in results", func() bool { return slices.Equal(f.ids("quartals"), []int64{report}) })
-}
-
 func TestMissingOriginalIsIndexedFromItsSummary(t *testing.T) {
 	f := newFixture(t, testutil.SearchBinary(t))
 	contract := f.importFixture("attachment.eml")
@@ -243,6 +231,8 @@ func TestFailedBatchWaitsAndIsSentAgain(t *testing.T) {
 	}
 }
 
+// A message archived after the index last caught up isn't in a search's answer
+// or in Select all's. Both count it as not included.
 func TestSearchCountsWhatIsNotIncluded(t *testing.T) {
 	f := newFixture(t, testutil.SearchBinary(t))
 	plan := f.importFixture("plain-text.eml")
@@ -268,6 +258,13 @@ func TestSearchCountsWhatIsNotIncluded(t *testing.T) {
 	}
 	if result.Rows[0].Summary == nil || *result.Rows[0].Summary.Subject != "Wochenplan" {
 		t.Errorf("row %+v, want the list row with its summary", result.Rows[0])
+	}
+	matching, err := f.matching(Query{Words: "wochenplan"}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(matching.IDs, []int64{plan}) || matching.Total != 1 || matching.NotIncluded != 1 {
+		t.Errorf("matching = %+v, want only %d, total 1, 1 not included", matching, plan)
 	}
 
 	// Words without letters or digits give the full list.
@@ -584,6 +581,8 @@ func TestDeletionWaitsForTheIndex(t *testing.T) {
 	}
 	next := f.importNote(3)
 	f.waitFor("the next capture in the index", func() bool { return slices.Equal(f.ids("notiz3"), []int64{next}) })
+	// A message is searchable just before the cursor that NotIncluded reads is saved.
+	f.waitForIndexing(IndexingUpToDate)
 	if result := f.search("notiz"); result.Total != 2 || result.NotIncluded != 0 {
 		t.Errorf("notiz finds %+v, want notes %d and %d", result, older, next)
 	}

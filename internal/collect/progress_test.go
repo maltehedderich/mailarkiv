@@ -1,6 +1,9 @@
 package collect
 
 import (
+	"context"
+	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,7 +40,7 @@ func walkHolds(t *testing.T, f *fixture, collector *Collector, id int64, holds [
 	for i, step := range steps {
 		select {
 		case <-holds[i].Reached():
-		case <-time.After(10 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatalf("the sync never fetched %s UID %d", step.folder, step.uid)
 		}
 		source := f.get(t, collector, id)
@@ -60,6 +63,32 @@ func holdAll(double *imaptest.Server, steps []heldStep) []*imaptest.Hold {
 		holds[i] = double.HoldBody(step.folder, step.uid)
 	}
 	return holds
+}
+
+// expiringConn is a connection whose limit passes when the test says so.
+type expiringConn struct {
+	net.Conn
+	mu      sync.Mutex
+	expired bool
+}
+
+func (c *expiringConn) SetDeadline(deadline time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.expired {
+		deadline = time.Unix(1, 0)
+	}
+	return c.Conn.SetDeadline(deadline)
+}
+
+func (c *expiringConn) expire(t *testing.T) {
+	t.Helper()
+	c.mu.Lock()
+	c.expired = true
+	c.mu.Unlock()
+	if err := c.SetDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The archived count rises only after a message's entry is committed, and
@@ -143,7 +172,18 @@ func TestProgressCountsDurable(t *testing.T) {
 		}
 		f := newFixture(t, double)
 		id := insertSource(t, f.deps(), sourceFor(t, double, "tls", "INBOX"))
-		collector := f.start(t)
+		dialed := make(chan *expiringConn, 1)
+		cfg := productionConfig()
+		cfg.dial = func(ctx context.Context, address string) (net.Conn, error) {
+			raw, err := new(net.Dialer).DialContext(ctx, "tcp", address)
+			if err != nil {
+				return nil, err
+			}
+			conn := &expiringConn{Conn: raw}
+			dialed <- conn
+			return conn, nil
+		}
+		collector := f.startWith(t, cfg)
 
 		// Each message passes through tmp/. Once the third one's fetch has
 		// begun, the first two are done, so a file there is its half literal.
@@ -158,6 +198,7 @@ func TestProgressCountsDurable(t *testing.T) {
 			t.Errorf("mid-literal the sync has %d entries, want 2", entries)
 		}
 
+		(<-dialed).expire(t)
 		waitFor(t, "the sync to fail", func() bool { return f.get(t, collector, id).State == Retrying })
 		source = f.get(t, collector, id)
 		now := f.clock.Now()

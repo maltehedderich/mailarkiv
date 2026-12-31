@@ -102,6 +102,7 @@ func assertNoProblems(t *testing.T, status statusAnswer) {
 // The server stops at each capture step, and what the archive holds after a
 // restart must match what the client was told.
 func TestCrashMatrix(t *testing.T) {
+	t.Parallel()
 	// Capture stopped before the original was stored.
 	beforeStored := []struct {
 		point string
@@ -266,6 +267,7 @@ func TestCrashMatrix(t *testing.T) {
 // A storage failure shows as Failed, lists nothing, leaves no partial file,
 // and reaches the status and the log.
 func TestStorageFailures(t *testing.T) {
+	t.Parallel()
 	const (
 		storageFull  = "storage_full"
 		storageWrite = "storage_write_failed"
@@ -351,6 +353,7 @@ func TestStorageFailures(t *testing.T) {
 // A failed catalog read records no failure event, because Catalog write
 // failed means the original was stored. The client shows Unconfirmed.
 func TestRowReadFailure(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server := startServerWith(t, serverOpts{dataDir: dataDir, faults: "row-read=EIO"})
@@ -393,6 +396,7 @@ func TestRowReadFailure(t *testing.T) {
 // Only the faults build obeys the setting, so what ships can't be made to crash
 // through its environment.
 func TestDefaultBuildIgnoresFaults(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server := startServerWith(t, serverOpts{
@@ -419,6 +423,7 @@ func TestDefaultBuildIgnoresFaults(t *testing.T) {
 // so the connection ends and the browser reports a failed download. It still
 // reaches the status and the log as a damaged original.
 func TestDownloadReadFailure(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server := startServerWith(t, serverOpts{dataDir: dataDir, faults: "download-read=EIO"})
@@ -558,6 +563,7 @@ func (c *collectCrash) hashes(indexes ...int) []string {
 // sync, the archive holds what the stop left. After it, the archive matches
 // the double's mailbox, with one entry and one stored copy per message.
 func TestCollectCrashMatrix(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		point string
 		// faults is MAILARKIV_FAULTS. A kill stops the process; otherwise the
@@ -660,6 +666,7 @@ func TestCollectCrashMatrix(t *testing.T) {
 // a confirmation before is there, and once the sender has tried again,
 // everything is there once, with one entry for each source.
 func TestDeliverCrashMatrix(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		point string
 		// listed is whether the message is listed after the crash, and
@@ -752,6 +759,7 @@ const importCrashSize = 256 << 10
 // rerun then leaves every entry archived once, with one history entry for
 // the label, and a server start finds nothing amiss.
 func TestImportCrashMatrix(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		point string
 		// leftover is the temp files the kill leaves for a server start to
@@ -1029,6 +1037,7 @@ var crashRows = []crashRow{
 // A crash at each stop point on the way from processing to a swapped index
 // loses no message and indexes none twice.
 func TestIndexCrashMatrix(t *testing.T) {
+	t.Parallel()
 	for _, row := range crashRows {
 		t.Run(row.point, func(t *testing.T) {
 			t.Parallel()
@@ -1320,6 +1329,7 @@ var deleteCrashStages = []struct {
 // restarted server finishes. Nothing reports the deletion done early, the
 // request key finds and replays it, and one audit row remains.
 func TestDeleteCrashMatrix(t *testing.T) {
+	t.Parallel()
 	broken, err := os.ReadFile("../../internal/mailparse/testdata/malformed/broken-base64.eml")
 	if err != nil {
 		t.Fatal(err)
@@ -1424,6 +1434,7 @@ func TestDeleteCrashMatrix(t *testing.T) {
 // A backup killed at any point leaves an output that restore refuses, and
 // the next server start removes its temp files, because its lock is gone.
 func TestBackupCrashMatrix(t *testing.T) {
+	t.Parallel()
 	dataDir, _ := seedArchive(t, 3, "absturz")
 	for _, point := range []string{"backup-after-snapshot", "backup-blob-write", "backup-before-completion"} {
 		t.Run(point, func(t *testing.T) {
@@ -1451,6 +1462,7 @@ func TestBackupCrashMatrix(t *testing.T) {
 }
 
 func TestBackupWriteFailures(t *testing.T) {
+	t.Parallel()
 	dataDir, _ := seedArchive(t, 3, "x")
 	for _, tt := range []struct{ fault, reason string }{
 		{"ENOSPC", "the disk is full"},
@@ -1498,6 +1510,7 @@ func (h *heldBackup) stop(signal syscall.Signal) cliResult {
 // A signal stops a backup even while it waits to write, and the backup
 // removes its snapshot before it exits.
 func TestBackupInterrupted(t *testing.T) {
+	t.Parallel()
 	dataDir := heldDataDir(t)
 	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(signal.String(), func(t *testing.T) {
@@ -1511,6 +1524,7 @@ func TestBackupInterrupted(t *testing.T) {
 // A reader that goes away stops the backup with a reason, not a silent
 // SIGPIPE.
 func TestBackupReaderGone(t *testing.T) {
+	t.Parallel()
 	dataDir := heldDataDir(t)
 	held := startHeldBackup(t, serverBinary, dataDir)
 	if err := held.stdout.Close(); err != nil {
@@ -1528,6 +1542,7 @@ func TestBackupReaderGone(t *testing.T) {
 // A restore killed before it finishes leaves its marker, and the server
 // refuses the directory. One killed after it removed the marker is done.
 func TestRestoreCrashMatrix(t *testing.T) {
+	t.Parallel()
 	dataDir, _ := seedArchive(t, 3, "x")
 	input := backupFile(t, dataDir)
 	for _, point := range []string{"restore-after-marker", "restore-blob-write", "restore-after-catalog", "restore-before-unmark"} {

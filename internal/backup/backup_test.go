@@ -43,10 +43,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.Mkdir(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(dataDir, "catalog.db"))
 	f := &fixture{dataDir: dataDir, db: db}
 	t.Cleanup(func() {
 		if !f.closed {
@@ -54,6 +51,7 @@ func newFixture(t *testing.T) *fixture {
 		}
 	})
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	var err error
 	f.archive, err = archive.Open(dataDir, db, opstatus.New(logger, time.Now), logger, time.Now)
 	if err != nil {
 		t.Fatal(err)

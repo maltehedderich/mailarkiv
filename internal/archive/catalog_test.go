@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 // importNew imports bytes no other message has and returns the message's ID.
@@ -75,9 +76,11 @@ func TestListOrder(t *testing.T) {
 func TestListPagesThroughEqualDates(t *testing.T) {
 	const messages = 120
 	f := newFixture(t)
-	for i := range messages {
-		f.importNew(t, fmt.Sprint(i))
+	bodies := make([][]byte, messages)
+	for i := range bodies {
+		bodies[i] = fmt.Appendf(nil, "Subject: %d\r\n\r\nBody\r\n", i)
 	}
+	testutil.SeedMessages(t, f.db, f.dataDir, testNow, bodies)
 
 	var walked []int64
 	for page, size := range []int{50, 50, 20, 0} {
@@ -95,28 +98,5 @@ func TestListPagesThroughEqualDates(t *testing.T) {
 		if walked[i] >= walked[i-1] {
 			t.Fatalf("message %d follows message %d, want each ID below the one before", walked[i], walked[i-1])
 		}
-	}
-}
-
-// Importing a message again adds an entry but doesn't move it in the list.
-func TestListKeepsAMessageImportedAgain(t *testing.T) {
-	f := newFixture(t)
-	var ids []int64
-	for i, label := range []string{"first", "second", "third"} {
-		f.archive.now = func() time.Time { return testNow.Add(time.Duration(i) * time.Minute) }
-		ids = append(ids, f.importNew(t, label))
-	}
-	want := []int64{ids[2], ids[1], ids[0]}
-	if got, _ := f.listedIDs(t, 1); !slices.Equal(got, want) {
-		t.Fatalf("list = %v, want %v", got, want)
-	}
-
-	f.archive.now = func() time.Time { return testNow.Add(time.Hour) }
-	again, ok := f.importBytes(t, []byte("Subject: first\r\n\r\nBody\r\n"), name("again.eml")).(Stored)
-	if !ok || again.Outcome != AlreadyArchived || again.Message.ID != ids[0] {
-		t.Fatalf("second import = %#v, want Stored with AlreadyArchived for message %d", again, ids[0])
-	}
-	if got, _ := f.listedIDs(t, 1); !slices.Equal(got, want) {
-		t.Fatalf("list after importing %d again = %v, want %v", ids[0], got, want)
 	}
 }

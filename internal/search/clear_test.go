@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 func countRows(t *testing.T, db *sql.DB, table string) int {
@@ -23,10 +24,7 @@ func countRows(t *testing.T, db *sql.DB, table string) int {
 // builds a new index from the start, with no rebuild left running and no
 // Needs rebuild mark.
 func TestClearIndexState(t *testing.T) {
-	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(t.TempDir(), "catalog.db"))
 	defer db.Close()
 	for _, statement := range []string{
 		"INSERT INTO account (id, email, password_hash, created_at) VALUES (1, 'a@example.test', 'x', 1)",

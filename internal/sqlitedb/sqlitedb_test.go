@@ -692,29 +692,6 @@ func deliveryEntry(messageID, sourceID int64) row {
 	}
 }
 
-func TestSourceTypeAcceptsTheFourKinds(t *testing.T) {
-	db, _ := openCatalog(t)
-	messageID := insertMessage(t, db, "hash")
-	smtpID := mustInsert(t, db, "smtp_source", activeSMTPSource("key"))
-	sourceID := mustInsert(t, db, "imap_source", activeSource("imap.example.test", "anna@example.test"))
-	folderID := mustInsert(t, db, "imap_folder", chosenFolder(sourceID, "INBOX"))
-
-	for _, sourceType := range []string{"imap", "mbox", "MANUAL_IMPORT", "IMAP_COLLECTION", "ARCHIVE_IMPORT", "archive", "SMTP_DELIVERY", "smtp", ""} {
-		t.Run(sourceType, func(t *testing.T) {
-			change := row{"source_type": sourceType}
-			refused(t, db, "source_observation", importEntry(messageID).with(change), "CHECK constraint")
-			refused(t, db, "source_observation", collectionEntry(messageID, sourceID, folderID).with(change), "CHECK constraint")
-			refused(t, db, "source_observation", archiveEntry(messageID).with(change), "CHECK constraint")
-			refused(t, db, "source_observation", deliveryEntry(messageID, smtpID).with(change), "CHECK constraint")
-		})
-	}
-
-	mustInsert(t, db, "source_observation", importEntry(messageID))
-	mustInsert(t, db, "source_observation", collectionEntry(messageID, sourceID, folderID))
-	mustInsert(t, db, "source_observation", archiveEntry(messageID))
-	mustInsert(t, db, "source_observation", deliveryEntry(messageID, smtpID))
-}
-
 func TestObservationColumnsMatchTheirType(t *testing.T) {
 	db, _ := openCatalog(t)
 	messageID := insertMessage(t, db, "hash")
@@ -773,6 +750,18 @@ func TestObservationColumnsMatchTheirType(t *testing.T) {
 			refused(t, db, "source_observation", tt.row, "CHECK constraint")
 		})
 	}
+
+	for _, sourceType := range []string{"imap", "mbox", "MANUAL_IMPORT", "IMAP_COLLECTION", "ARCHIVE_IMPORT", "archive", "SMTP_DELIVERY", "smtp", ""} {
+		t.Run("the unknown type "+sourceType, func(t *testing.T) {
+			for _, entry := range []row{imported, collected, archived, delivered} {
+				refused(t, db, "source_observation", entry.with(row{"source_type": sourceType}), "CHECK constraint")
+			}
+		})
+	}
+
+	t.Run("a message that doesn't exist", func(t *testing.T) {
+		refused(t, db, "source_observation", importEntry(999), "FOREIGN KEY constraint")
+	})
 
 	t.Run("one collection entry per folder and message", func(t *testing.T) {
 		mustInsert(t, db, "source_observation", collected.with(row{"received_at": 5}))
@@ -938,14 +927,6 @@ func TestFolderAndProblemRowRules(t *testing.T) {
 		mustInsert(t, db, "imap_message_problem", problem.with(row{"kind": kind, "uid": uid + 1}))
 	}
 	refused(t, db, "imap_message_problem", problem.with(row{"kind": "removed", "uid": 1}), "UNIQUE constraint")
-}
-
-func TestObservationNeedsAnExistingMessage(t *testing.T) {
-	db, _ := openCatalog(t)
-
-	if _, err := db.Writer.Exec(insertObservation, 999, "manual_import"); err == nil {
-		t.Fatal("the table accepted an observation of a message that doesn't exist")
-	}
 }
 
 // A stale message ID in a log or a failure report must never name another message.
