@@ -36,7 +36,7 @@ export function senderDisplay(sender: Sender | null): SenderDisplay {
   };
 }
 
-/** One line for screen readers, so a cut address doesn't read as two words. */
+/** One line for screen readers, so they don't read the parts box by box. */
 export function senderSpoken(shown: SenderDisplay): string {
   if (shown.kind === "missing") return shown.text;
   const who = [shown.name?.text, shown.address?.text]

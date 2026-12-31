@@ -118,12 +118,10 @@ function fact(page: Page, label: string) {
     .getByRole("definition");
 }
 
-/** By its text, because a long name's two parts don't join in a link's name. */
 function sourceLink(page: Page) {
   return page
     .getByRole("list", { name: "Sources" })
-    .getByRole("link")
-    .filter({ hasText: "Office Postfix" });
+    .getByRole("link", { name: "Office Postfix", exact: true });
 }
 
 function rowLink(page: Page) {

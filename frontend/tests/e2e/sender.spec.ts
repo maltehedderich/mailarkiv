@@ -120,8 +120,7 @@ function measureSender(container: Locator) {
     const nameEllipsis = nameBdi?.querySelector(".ellipsis") ?? null;
 
     // The address's last visible character, wherever the cut left it.
-    const ending = addrEnd.firstElementChild as HTMLElement;
-    const walker = document.createTreeWalker(ending, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(addrEnd, NodeFilter.SHOW_TEXT);
     let lastText: Text | null = null;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (node.parentElement?.closest(".rest")) continue;

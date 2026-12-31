@@ -101,7 +101,6 @@
   } = $props();
 
   const display = $derived(split ?? displayText(value ?? ""));
-  const hasSplit = $derived(display.start.length > 0 && display.end.length > 0);
 
   let root = $state<HTMLElement>();
   let fitted = $state<FittedText | null>(null);
@@ -159,10 +158,7 @@
 
 {#if full}<bdi class="full">
     {@render parts(display.start)}{@render parts(display.end)}
-  </bdi>{:else}<bdi
-    bind:this={root}
-    class={["cut", { split: hasSplit, fitted: fitted !== null }]}
-  >
+  </bdi>{:else}<bdi bind:this={root} class="cut">
     {#if fitted !== null}<span
         class="sizer"
         style:width="{Math.ceil(fitted.naturalWidth)}px"
@@ -184,17 +180,15 @@
               class="ellipsis"
               aria-hidden="true"
             ></span>{/if}<span class="end">
-            <span>
-              {#if fitted.hiddenEnd.length > 0}<span class="rest">
-                  {@render parts(fitted.hiddenEnd)}
-                </span>{/if}{@render parts(fitted.shownEnd)}
-            </span>
+            {#if fitted.hiddenEnd.length > 0}<span class="rest">
+                {@render parts(fitted.hiddenEnd)}
+              </span>{/if}{@render parts(fitted.shownEnd)}
           </span>{/if}
       </span>{:else}<span class="line">
         <span class="start">
           {@render parts(display.start)}
         </span>{#if display.end.length > 0}<span class="end">
-            <span>{@render parts(display.end)}</span>
+            {@render parts(display.end)}
           </span>{/if}
       </span>{/if}
   </bdi>{/if}
@@ -223,81 +217,28 @@
     pointer-events: none;
   }
 
-  /* Before measurement, CSS cuts the start first and hides it onto a second
-     line when it has less than 2em, so there is no overflow before hydration.
-     Spaces show as typed: a flex item drops a trailing space with nowrap, so
-     "zum 1. Dezember.eml" lost the space before "Dezember.eml". */
+  /* One line of inline boxes, whether the text is cut or not. Boxes side by
+     side, such as flex items, put a space into an accessible name and a line
+     break into copied text where they meet, and find-in-page matches no words
+     across them. Text too long shows its beginning until it is measured. */
   .line {
     grid-area: 1 / 1;
-    display: flex;
-    flex-flow: row-reverse wrap;
-    align-content: flex-start;
-    justify-content: flex-end;
     max-width: 100%;
     max-height: 1lh;
     min-width: 0;
     overflow: hidden;
   }
 
-  .start {
-    flex: 1 1 0;
-    order: 1;
-    max-width: max-content;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .split > .line > .start {
-    flex-basis: 2em;
-  }
-
+  /* Each half is laid out apart, in the text's direction, so neither
+     reorders the other. */
+  .start,
   .end {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .cut:not(.fitted):dir(ltr) > .line > .end {
-    direction: rtl;
-  }
-
-  .cut:not(.fitted):dir(rtl) > .line > .end {
-    direction: ltr;
-  }
-
-  .end > span {
     unicode-bidi: isolate;
-  }
-
-  .cut:not(.fitted):dir(ltr) > .line > .end > span {
-    direction: ltr;
-  }
-
-  .cut:not(.fitted):dir(rtl) > .line > .end > span {
-    direction: rtl;
   }
 
   /* Once fitted, only whole grapheme clusters and whole code badges sit on
      the line beside a CSS "…", so there is no gap between "…" and "@" and no
-     trailing space before "…". The cut text stays in the DOM at zero size so
-     screen readers and WCAG 2.5.3 label checks still see the whole text
-     without a synthetic "…". */
-  .fitted > .line {
-    flex-flow: row nowrap;
-    justify-content: flex-start;
-  }
-
-  .fitted > .line > .start,
-  .fitted > .line > .end,
-  .ellipsis {
-    flex: none;
-    order: 0;
-    overflow: visible;
-    text-overflow: clip;
-  }
-
+     trailing space before "…". */
   .ellipsis {
     user-select: none;
   }
@@ -306,6 +247,12 @@
     content: "…";
   }
 
+  /* The cut text stays in its place at zero size, so the text is on the page
+     once and whole. Screen readers and copying get all of it, and
+     find-in-page finds each word once, also one the cut runs through. Only a
+     match with a visible character is highlighted. hidden="until-found" could
+     show the others, but it needs a block, which splits words at the cut, and
+     it hides the text from screen readers. */
   .rest,
   .start.hidden {
     font-size: 0;
