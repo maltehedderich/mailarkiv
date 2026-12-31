@@ -1,7 +1,8 @@
 // Command imaptestserver runs the IMAP test double as a process, for the
 // browser tests. It serves one mailbox over implicit TLS on 127.0.0.1, on a
 // port the system picks, and prints the address on stdout once the mailbox
-// is filled and the CA is written. It runs until SIGTERM or SIGINT.
+// is filled and the CA is written. SIGUSR1 releases the bodies it holds. It
+// runs until SIGTERM or SIGINT.
 package main
 
 import (
@@ -19,7 +20,7 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
 
-const usage = `Usage: imaptestserver --ca-out PATH --user NAME --password PASSWORD [--folder NAME=COUNT]... [--message FOLDER=PATH]... [--fetch-delay DURATION]
+const usage = `Usage: imaptestserver --ca-out PATH --user NAME --password PASSWORD [--folder NAME=COUNT]... [--message FOLDER=PATH]... [--hold-from N]
 
   --ca-out PATH          write the test CA's certificate here, for SSL_CERT_FILE
   --user NAME            the mailbox's user name
@@ -32,7 +33,8 @@ const usage = `Usage: imaptestserver --ca-out PATH --user NAME --password PASSWO
                          its bytes unchanged, even with no header or LF line
                          ends. Repeat it for more. FOLDER can't contain "=",
                          because PATH follows the first one
-  --fetch-delay DURATION hold each message's first body fetch this long
+  --hold-from N          hold body fetches of each folder's synthetic messages
+                         from the Nth on, until SIGUSR1
 `
 
 func main() {
@@ -47,9 +49,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Registered before the address is printed, so a signal sent as soon as
-	// the address arrives still stops the server cleanly.
+	// the address arrives still does what it says.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	release := make(chan os.Signal, 1)
+	signal.Notify(release, syscall.SIGUSR1)
 
 	double, err := imaptest.New(imaptest.Options{
 		Security: imaptest.ImplicitTLS,
@@ -60,7 +64,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "start the server: %v\n", err)
 		return 1
 	}
-	err = serve(double, options, stdout, stop)
+	err = serve(double, options, stdout, stop, release)
 	if closeErr := double.Close(); closeErr != nil {
 		err = errors.Join(err, fmt.Errorf("close the server: %w", closeErr))
 	}
@@ -73,11 +77,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // serve fills the mailbox, writes the CA, prints the address, and waits for
 // a signal.
-func serve(double *imaptest.Server, options options, stdout io.Writer, stop <-chan os.Signal) error {
+func serve(double *imaptest.Server, options options, stdout io.Writer, stop, release <-chan os.Signal) error {
 	if err := double.WriteCA(options.caOut); err != nil {
 		return fmt.Errorf("write the CA: %w", err)
 	}
-	if err := fill(double, options.folders, options.fetchDelay); err != nil {
+	holds, err := fill(double, options.folders, options.holdFrom)
+	if err != nil {
 		return fmt.Errorf("fill the mailbox: %w", err)
 	}
 	for index, m := range options.messages {
@@ -92,17 +97,26 @@ func serve(double *imaptest.Server, options options, stdout io.Writer, stop <-ch
 	if _, err := fmt.Fprintln(stdout, double.Addr()); err != nil {
 		return fmt.Errorf("print the address: %w", err)
 	}
-	<-stop
-	return nil
+	for {
+		select {
+		case <-stop:
+			return nil
+		case <-release:
+			for _, hold := range holds {
+				hold.Release()
+			}
+		}
+	}
 }
 
 type options struct {
-	caOut      string
-	user       string
-	password   string
-	folders    folderList
-	messages   messageList
-	fetchDelay time.Duration
+	caOut    string
+	user     string
+	password string
+	folders  folderList
+	messages messageList
+	// holdFrom is 0 to hold nothing.
+	holdFrom int
 }
 
 func parseArgs(args []string) (options, error) {
@@ -114,7 +128,7 @@ func parseArgs(args []string) (options, error) {
 	flags.StringVar(&o.password, "password", "", "")
 	flags.Var(&o.folders, "folder", "")
 	flags.Var(&o.messages, "message", "")
-	flags.DurationVar(&o.fetchDelay, "fetch-delay", 0, "")
+	flags.IntVar(&o.holdFrom, "hold-from", 0, "")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -125,8 +139,8 @@ func parseArgs(args []string) (options, error) {
 		return options{}, errors.New("--ca-out is required")
 	case o.user == "" || o.password == "":
 		return options{}, errors.New("--user and --password are required")
-	case o.fetchDelay < 0:
-		return options{}, errors.New("--fetch-delay can't be negative")
+	case o.holdFrom < 0:
+		return options{}, errors.New("--hold-from can't be negative")
 	}
 	return o, nil
 }
@@ -176,13 +190,15 @@ func (l *messageList) Set(value string) error {
 }
 
 // fill creates each folder and adds its messages. Every message has
-// different bytes, so each is its own entry in the archive.
-func fill(double *imaptest.Server, folders folderList, fetchDelay time.Duration) error {
+// different bytes, so each is its own entry in the archive. It returns the
+// holds on each folder's messages from holdFrom on.
+func fill(double *imaptest.Server, folders folderList, holdFrom int) ([]*imaptest.Hold, error) {
+	var holds []*imaptest.Hold
 	for index, f := range folders {
 		// The double starts with an INBOX.
 		if !strings.EqualFold(f.name, "INBOX") {
 			if err := double.AddFolder(f.name); err != nil {
-				return fmt.Errorf("add folder %d: %w", index+1, err)
+				return nil, fmt.Errorf("add folder %d: %w", index+1, err)
 			}
 		}
 		for n := 1; n <= f.count; n++ {
@@ -195,22 +211,12 @@ func fill(double *imaptest.Server, folders folderList, fetchDelay time.Duration)
 				n, index+1, n, index+1, n, index+1)
 			uid, err := double.AddMessage(f.name, []byte(body), time.Time{})
 			if err != nil {
-				return fmt.Errorf("add message %d to folder %d: %w", n, index+1, err)
+				return nil, fmt.Errorf("add message %d to folder %d: %w", n, index+1, err)
 			}
-			if fetchDelay > 0 {
-				delay(double.HoldBody(f.name, uid), fetchDelay)
+			if holdFrom > 0 && n >= holdFrom {
+				holds = append(holds, double.HoldBody(f.name, uid))
 			}
 		}
 	}
-	return nil
-}
-
-// delay releases hold once a body fetch has waited at it for d. Later
-// fetches of the message pass at once.
-func delay(hold *imaptest.Hold, d time.Duration) {
-	go func() {
-		<-hold.Reached()
-		time.Sleep(d)
-		hold.Release()
-	}()
+	return holds, nil
 }

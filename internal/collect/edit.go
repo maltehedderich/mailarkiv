@@ -37,11 +37,14 @@ func (c *Collector) Edit(ctx context.Context, id int64, in EditInput) (SourceDet
 		}
 		check, cancel := context.WithTimeout(ctx, c.cfg.check)
 		session, err := signIn(check, c.cfg, c.deps.Roots, box)
+		if err == nil {
+			_ = session.logout()
+		}
+		// Canceling closes the connection, so it waits for the logout.
 		cancel()
 		if err != nil {
 			return SourceDetail{}, checkFailed(err)
 		}
-		_ = session.logout()
 	}
 
 	c.manage.Lock()

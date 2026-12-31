@@ -39,7 +39,7 @@ func TestReplyBounds(t *testing.T) {
 		addMessages(t, double, mail)
 		double.FloodList("EXAMINE", 128<<10)
 		f := newFixture(t, double)
-		cfg := testConfig
+		cfg := productionConfig()
 		cfg.commandBytes = 64 << 10
 		collector := f.startWith(t, cfg)
 
@@ -66,7 +66,7 @@ func TestReplyBounds(t *testing.T) {
 		}
 		addMessages(t, double, mail)
 		f := newFixture(t, double)
-		cfg := testConfig
+		cfg := productionConfig()
 		cfg.commandBytes = 64 << 10
 		cfg.bodyBytes = 192 << 10
 		collector := f.startWith(t, cfg)
@@ -96,7 +96,7 @@ func TestReplyBounds(t *testing.T) {
 			name = "bytes between commands"
 		}
 		t.Run(name, func(t *testing.T) {
-			cfg := testConfig
+			cfg := productionConfig()
 			cfg.commandBytes = 1000
 			// Once the test has seen the first NOOP's answer, the server
 			// sends filler and an EXPUNGE, whose arrival the client reports.
@@ -113,7 +113,11 @@ func TestReplyBounds(t *testing.T) {
 				silent(conn, lines)
 			})
 			expunged := make(chan struct{}, 1)
-			client, wrapped := plainClientWith(t, addr, cfg, &imapclient.Options{
+			raw, err := net.Dial("tcp", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, wrapped := clientOn(t, raw, cfg, &imapclient.Options{
 				UnilateralDataHandler: &imapclient.UnilateralDataHandler{
 					Expunge: func(uint32) { expunged <- struct{}{} },
 				},
@@ -126,7 +130,7 @@ func TestReplyBounds(t *testing.T) {
 			if between {
 				<-expunged
 			}
-			err := wrapped.command(func() error { return client.Noop().Wait() })
+			err = wrapped.command(func() error { return client.Noop().Wait() })
 
 			if !between {
 				if err != nil {

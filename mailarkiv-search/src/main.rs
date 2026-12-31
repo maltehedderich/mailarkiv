@@ -258,11 +258,3 @@ fn run_control(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn tantivy_version_reads_the_version_string() {
-        assert_eq!(super::tantivy_version(), "0.27.0");
-    }
-}

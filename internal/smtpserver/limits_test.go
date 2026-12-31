@@ -3,6 +3,7 @@ package smtpserver
 import (
 	"bufio"
 	"crypto/tls"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -412,10 +413,16 @@ func TestStopWaitsForAMessageBeingStored(t *testing.T) {
 
 func TestStopClosesThePort(t *testing.T) {
 	t.Parallel()
-	server, addr := startServer(t, &fakeBackend{})
-	p := dialEncrypted(t, addr)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newTestServer(t, &fakeBackend{})
+	served := make(chan struct{})
+	go func() { defer close(served); server.Serve(listener) }()
+	p := dialEncrypted(t, listener.Addr().String())
 	stopped := make(chan struct{})
-	go func() { defer close(stopped); server.Stop(time.Minute) }()
+	go func() { defer close(stopped); server.Stop(time.Minute); <-served }()
 
 	p.expect("421 4.3.2 Shutting down. Try again later.")
 	p.expectClosed()
@@ -425,8 +432,8 @@ func TestStopClosesThePort(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("Stop didn't return after the last connection")
 	}
-	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-		conn.Close()
-		t.Error("the port still accepts connections")
+	// Another test may listen on the freed port by now, so a dial proves nothing.
+	if _, err := listener.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("Accept = %v, want the port closed", err)
 	}
 }

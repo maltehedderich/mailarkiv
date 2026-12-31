@@ -21,6 +21,7 @@ import {
   PASSWORD,
   signIn,
   tabTo,
+  waitUntilIndexed,
 } from "./support/app";
 import { packTarGz } from "./support/archivefile";
 import { runImport, startServer, type TestServer } from "./support/server";
@@ -193,43 +194,6 @@ async function importQuietly(page: Page, name: string, buffer: Buffer) {
   await importViaApi(page, server, name, buffer);
 }
 
-/**
- * Waits until a search for word finds one message and leaves none out, so
- * processing and indexing have reached every message. A new message is
- * searchable within 60 s.
- */
-async function waitUntilSearchable(page: Page, word: string) {
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.post(
-          `${server.origin}/api/search`,
-          {
-            data: {
-              words: word,
-              from: "",
-              to: "",
-              subject: "",
-              attachment: "",
-              list_date_from: null,
-              list_date_before: null,
-              has_attachments: false,
-              page: 1,
-            },
-          },
-        );
-        if (!response.ok()) return response.status();
-        const { total, not_included } = (await response.json()) as {
-          total: number;
-          not_included: number;
-        };
-        return `${total} found, ${not_included} left out`;
-      },
-      { timeout: 60_000 },
-    )
-    .toBe("1 found, 0 left out");
-}
-
 function drawer(page: Page) {
   return page.getByRole("dialog", { name: "History" });
 }
@@ -325,7 +289,7 @@ test("the whole flow works by keyboard", async ({ page }) => {
 test("search to a saved attachment works by keyboard", async ({ page }) => {
   await signIn(page, server);
   await importQuietly(page, "report.eml", REPORT);
-  await waitUntilSearchable(page, REPORT_WORD);
+  await waitUntilIndexed(page, server);
   await page.reload();
 
   await tabTo(page, words(page));
@@ -567,7 +531,7 @@ async function visitEveryScreen(
   await importQuietly(page, "unknown-charset.eml", UNKNOWN_CHARSET);
   await importQuietly(page, "report.eml", REPORT);
   await importQuietly(page, "journal-report.eml", JOURNAL_REPORT);
-  await waitUntilSearchable(page, REPORT_WORD);
+  await waitUntilIndexed(page, server);
   await words(page).fill(REPORT_WORD);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(results(page).getByRole("listitem")).toHaveCount(1);
@@ -746,7 +710,7 @@ async function visitExportScreens(
     Buffer.from("Subject: Long\r\n\r\nName.\r\n"),
   );
   await importQuietly(page, "short.eml", CONTENT);
-  await waitUntilSearchable(page, REPORT_WORD);
+  await waitUntilIndexed(page, server);
   await page.reload();
   const boxes = page
     .getByRole("list", { name: "Messages" })
@@ -799,11 +763,14 @@ async function visitExportScreens(
   await page.route(
     (url) => /^\/api\/exports\/[^/]+$/.test(url.pathname),
     async (route) => {
-      if (answer.kind === "unreachable") {
+      // A read under way when the test moves on keeps the answer it began
+      // with, not the export's real state.
+      const given = answer;
+      if (given.kind === "unreachable") {
         await route.fulfill({ status: 502, body: "Bad gateway" });
         return;
       }
-      if (answer.kind === "restarted") {
+      if (given.kind === "restarted") {
         await route.fulfill({
           status: 404,
           headers: { "MailArkiv-Response": "1" },
@@ -817,7 +784,7 @@ async function visitExportScreens(
       };
       await route.fulfill({
         response: real,
-        json: { export: { ...record, ...answer.changes } },
+        json: { export: { ...record, ...given.changes } },
       });
     },
   );
@@ -1107,16 +1074,17 @@ const SERVER_ERROR = {
   body: '{"error":"internal_error"}',
 };
 
-test.describe("after a server error", () => {
-  async function fail(page: Page, pattern: string) {
-    await page.route(pattern, (route) => route.fulfill(SERVER_ERROR));
-  }
+test("the list, the message sheet, Status, and the history each show the failed-load state and load again", async ({
+  page,
+}) => {
+  const serverError = (pattern: string) =>
+    page.route(pattern, (route) => route.fulfill(SERVER_ERROR));
+  const networkError = (pattern: string) =>
+    page.route(pattern, (route) => route.abort());
+  await signIn(page, server);
 
-  test("the list shows the failed-load state and loads again", async ({
-    page,
-  }) => {
-    await signIn(page, server);
-    await fail(page, "**/api/messages*");
+  await test.step("the list, after a server error", async () => {
+    await serverError("**/api/messages*");
 
     await page.reload();
     await expect(page.getByText(FAILED_LOAD)).toBeVisible();
@@ -1129,14 +1097,11 @@ test.describe("after a server error", () => {
     await expect(page.getByText(FAILED_LOAD)).toHaveCount(0);
   });
 
-  test("the message sheet shows the failed-load state and loads again", async ({
-    page,
-  }) => {
-    await signIn(page, server);
+  await test.step("the message sheet, after a server error", async () => {
     await importFile(page, "synthetic.eml");
     await openMessage(page, rowLink(page));
     const content = `**/api/messages/${viewedId(page)}/content`;
-    await fail(page, content);
+    await serverError(content);
 
     await page.reload();
     const sheet = messageSheet(page);
@@ -1152,38 +1117,8 @@ test.describe("after a server error", () => {
     ).toBeFocused();
   });
 
-  test("sign-in says it didn't finish, and not that the password is wrong", async ({
-    page,
-  }) => {
-    await page.goto(server.origin);
-    await fail(page, "**/api/session");
-
-    await page.getByLabel("Email address").fill(EMAIL);
-    await page.getByLabel("Password").fill(PASSWORD);
-    await page.getByRole("button", { name: "Sign in" }).click();
-
-    await expect(
-      page.getByText(
-        "Sign-in didn't finish. Try again. If this repeats, check the server log.",
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByText("That email address and password don't match."),
-    ).toHaveCount(0);
-    await expect(page).toHaveURL(`${server.origin}/sign-in`);
-  });
-});
-
-test.describe("after a network error", () => {
-  async function fail(page: Page, pattern: string) {
-    await page.route(pattern, (route) => route.abort());
-  }
-
-  test("status shows the failed-load state and loads again", async ({
-    page,
-  }) => {
-    await signIn(page, server);
-    await fail(page, "**/api/status");
+  await test.step("Status, after a network error", async () => {
+    await networkError("**/api/status");
 
     await page.goto(`${server.origin}/status`);
     await expect(page.getByText(FAILED_LOAD)).toBeVisible();
@@ -1199,14 +1134,11 @@ test.describe("after a network error", () => {
     ).toBeFocused();
   });
 
-  test("the history shows the failed-load state and loads again", async ({
-    page,
-  }) => {
-    await signIn(page, server);
-    await importFile(page, "synthetic.eml");
+  await test.step("the history, after a network error", async () => {
+    await page.goto(server.origin);
     await openHistory(page, rowLink(page));
     const id = viewedId(page);
-    await fail(page, `**/api/messages/${id}`);
+    await networkError(`**/api/messages/${id}`);
 
     await page.reload();
     await expect(drawer(page).getByText(FAILED_LOAD)).toBeVisible();
@@ -1221,23 +1153,44 @@ test.describe("after a network error", () => {
       drawer(page).getByRole("button", { name: "Close" }),
     ).toBeFocused();
   });
+});
 
-  test("sign-out says it didn't finish, and stays signed in", async ({
-    page,
-  }) => {
-    await signIn(page, server);
-    await page.route("**/api/session", (route) =>
-      route.request().method() === "DELETE" ? route.abort() : route.fallback(),
-    );
+test("after a server error, sign-in says it didn't finish, and not that the password is wrong", async ({
+  page,
+}) => {
+  await page.goto(server.origin);
+  await page.route("**/api/session", (route) => route.fulfill(SERVER_ERROR));
 
-    await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Email address").fill(EMAIL);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
 
-    await expect(
-      page.getByText(
-        "Sign-out didn't finish, so you're still signed in. Try again.",
-      ),
-    ).toBeVisible();
-    await expect(page).toHaveURL(`${server.origin}/`);
-    await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-  });
+  await expect(
+    page.getByText(
+      "Sign-in didn't finish. Try again. If this repeats, check the server log.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("That email address and password don't match."),
+  ).toHaveCount(0);
+  await expect(page).toHaveURL(`${server.origin}/sign-in`);
+});
+
+test("after a network error, sign-out says it didn't finish, and stays signed in", async ({
+  page,
+}) => {
+  await signIn(page, server);
+  await page.route("**/api/session", (route) =>
+    route.request().method() === "DELETE" ? route.abort() : route.fallback(),
+  );
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+
+  await expect(
+    page.getByText(
+      "Sign-out didn't finish, so you're still signed in. Try again.",
+    ),
+  ).toBeVisible();
+  await expect(page).toHaveURL(`${server.origin}/`);
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 });

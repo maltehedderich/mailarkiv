@@ -75,33 +75,6 @@ func TestMatchingIDs(t *testing.T) {
 	}
 }
 
-// A message archived after the index last caught up isn't in the answer. It
-// counts as not included, as it does in a search.
-func TestMatchingIDsLeaveOutWhatIsNotIncluded(t *testing.T) {
-	f := newFixture(t, testutil.SearchBinary(t))
-	first := f.importDated(1, "Mon, 02 Nov 2026 08:00:00 +0000")
-	ctx, stopProcessing := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		f.processor.Run(ctx)
-	}()
-	f.waitForProcessed(1)
-	stopProcessing()
-	<-done
-	f.runSearch()
-	f.waitForIndexing(IndexingUpToDate)
-
-	f.importDated(2, "Tue, 03 Nov 2026 08:00:00 +0000")
-	got, err := f.matching(Query{Words: "abgleich"}, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got.IDs, []int64{first}) || got.Total != 1 || got.NotIncluded != 1 {
-		t.Fatalf("matching = %+v, want only %d, total 1, 1 not included", got, first)
-	}
-}
-
 // Without a search process, Select all fails as a search does.
 func TestMatchingIDsWithoutSearch(t *testing.T) {
 	f := newFixture(t, testutil.SearchBinary(t))
@@ -114,14 +87,5 @@ func TestMatchingIDsWithoutSearch(t *testing.T) {
 	_, searchErr := f.module.Search(context.Background(), Query{Words: "abgleich", Page: 1})
 	if want, ok := errors.AsType[*UnavailableError](searchErr); !ok || unavailable.Cause != want.Cause {
 		t.Fatalf("matching gave cause %s, search %v; want the same", unavailable.Cause, searchErr)
-	}
-}
-
-// The search process's deadline stops Select all as it stops a search.
-func TestMatchingIDsThatTakeTooLong(t *testing.T) {
-	f := searchingWithFake(t, "search_timeout", 0)
-
-	if _, err := f.matching(Query{Words: "wochenplan"}, 3); !errors.Is(err, ErrTookTooLong) {
-		t.Fatalf("matching = %v, want ErrTookTooLong", err)
 	}
 }

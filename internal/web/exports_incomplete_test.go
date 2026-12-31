@@ -149,7 +149,7 @@ func failureOf(category string, id int64, content []byte) failure {
 // sizes differ.
 func (h *harness) importGenerated(t *testing.T, size int64) (int64, string) {
 	t.Helper()
-	result, err := h.archive.Import(context.Background(), newGenerated(size), archive.ImportMeta{AccountEmail: "admin@example.test"})
+	result, err := h.archive.Import(context.Background(), testutil.NewGenerated(size), archive.ImportMeta{AccountEmail: "admin@example.test"})
 	if err != nil {
 		t.Fatal(err)
 	}

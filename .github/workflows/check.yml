@@ -66,7 +66,7 @@ jobs:
   part:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
-    name: ${{ matrix.part }} (${{ matrix.arch }})
+    name: ${{ matrix.part }} (${{ matrix.arch }}${{ matrix.shard && format(', {0}', matrix.shard) }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -97,10 +97,18 @@ jobs:
             runner: ubuntu-24.04-arm
             tasks: server:test
             apt: "strace musl-tools unzip libarchive-tools"
+          # Two halves, because the browser tests take longer than any other part.
           - part: e2e
             arch: amd64
+            shard: 1 of 2
             runner: ubuntu-24.04
-            tasks: test:e2e
+            tasks: "test:e2e --shard=1/2"
+            apt: "musl-tools unzip"
+          - part: e2e
+            arch: amd64
+            shard: 2 of 2
+            runner: ubuntu-24.04
+            tasks: "test:e2e --shard=2/2"
             apt: "musl-tools unzip"
     steps:
       - uses: actions/checkout@v7
@@ -145,6 +153,15 @@ jobs:
         working-directory: frontend
         run: bunx playwright install-deps chromium
       - run: mise run ${{ matrix.tasks }}
+      # A test that fails only here can't be explained from its log alone. Open
+      # a trace with `bunx playwright show-trace`.
+      - name: Keep the traces of failed browser tests
+        if: failure() && matrix.part == 'e2e'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-traces-${{ strategy.job-index }}
+          path: frontend/test-results/
+          retention-days: 7
       # Only main saves caches. No other branch can read a pull request's, and
       # they would evict main's from the 10 GB GitHub allows.
       - name: Save Go builds and modules

@@ -11,6 +11,24 @@ import (
 // while no index was complete yet. While search is Unavailable or Needs
 // rebuild, the number can't be trusted, so there is none.
 func TestReportIndexed(t *testing.T) {
+	f := newFixture(t, "")
+	// The second message couldn't be read, and the last one waits.
+	for i, state := range []archive.ProcessingState{
+		archive.Processed, archive.Unreadable, archive.Processed, archive.ProcessedWithProblems, archive.NotProcessed,
+	} {
+		id := f.importNote(i)
+		if state == archive.NotProcessed {
+			continue
+		}
+		result := archive.ProcessingResult{Trusted: true, State: state, ListDate: f.now()}
+		if state != archive.Unreadable {
+			result.Summary = &archive.Summary{}
+		}
+		if _, err := f.archive.RecordProcessed(t.Context(), id, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	n := func(count int64) *int64 { return &count }
 	for _, tc := range []struct {
 		name        string
@@ -27,22 +45,8 @@ func TestReportIndexed(t *testing.T) {
 		{"needs rebuild", SearchNeedsRebuild, []generationRow{{1, roleActive, 4}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t, "")
-			// The second message couldn't be read, and the last one waits.
-			for i, state := range []archive.ProcessingState{
-				archive.Processed, archive.Unreadable, archive.Processed, archive.ProcessedWithProblems, archive.NotProcessed,
-			} {
-				id := f.importNote(i)
-				if state == archive.NotProcessed {
-					continue
-				}
-				result := archive.ProcessingResult{Trusted: true, State: state, ListDate: f.now()}
-				if state != archive.Unreadable {
-					result.Summary = &archive.Summary{}
-				}
-				if _, err := f.archive.RecordProcessed(t.Context(), id, result); err != nil {
-					t.Fatal(err)
-				}
+			if _, err := f.db.Writer.Exec("DELETE FROM search_generation"); err != nil {
+				t.Fatal(err)
 			}
 			for _, row := range tc.generations {
 				if _, err := f.db.Writer.Exec(

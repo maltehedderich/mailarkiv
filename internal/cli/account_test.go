@@ -41,6 +41,7 @@ func storedAccounts(t *testing.T, dataDir string) map[string]string {
 }
 
 func TestAccountCreate(t *testing.T) {
+	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "new", "archive")
 
 	t.Run("creates the data directory, the catalog, and the account", func(t *testing.T) {
@@ -123,6 +124,7 @@ func TestAccountCreate(t *testing.T) {
 // An account without a password starts an archive like any other, takes no
 // password, and opens to one that is set later.
 func TestAccountCreateWithoutPassword(t *testing.T) {
+	t.Parallel()
 	const address = "new@example.test"
 	dataDir := filepath.Join(t.TempDir(), "new", "archive")
 	silent, held, err := os.Pipe()
@@ -231,6 +233,7 @@ func TestCheckOwner(t *testing.T) {
 // set-password works while the server runs, ends the account's sessions at
 // once, and lifts a sign-in block.
 func TestAccountSetPassword(t *testing.T) {
+	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "archive")
 	if res := runCLI(t, cliOpts{
 		stdin: accountPassword + "\n",
@@ -343,6 +346,7 @@ func TestAccountSetPassword(t *testing.T) {
 // disable and enable work while the server runs, and a new password in between
 // opens nothing.
 func TestAccountDisableAndEnable(t *testing.T) {
+	t.Parallel()
 	const newPassword = "a brand new password"
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
@@ -399,6 +403,7 @@ func TestAccountDisableAndEnable(t *testing.T) {
 // disable and enable ask for nothing, so they end even when stdin stays open
 // and silent.
 func TestAccountDisableAndEnableReadNoInput(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	silent, held, err := os.Pipe()

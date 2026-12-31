@@ -189,20 +189,10 @@ test.describe("with the malformed set", () => {
     await collectMalformedSet(page, set);
 
     await test.step("Status shows the message counts and the search states", async () => {
-      // The screen shows what the server knew when it loaded, so it loads
-      // again until every message is indexed.
       await page.goto(`${set.server.origin}/status`);
       const search = page.getByRole("region", { name: "Search" });
-      await expect(async () => {
-        await page.reload();
-        await expect(search).toContainText(fact("Indexing", "Up to date"), {
-          timeout: 1_000,
-        });
-        await expect(search).toContainText(fact("Waiting to be indexed", "0"), {
-          timeout: 1_000,
-        });
-      }).toPass({ timeout: 20_000 });
-
+      await expect(search).toContainText(fact("Indexing", "Up to date"));
+      await expect(search).toContainText(fact("Waiting to be indexed", "0"));
       await expect(search).toContainText(fact("Search", "Available"));
       await expect(search).toContainText(fact("Search process restarts", "0"));
       // Search holds every message but the one that couldn't be read.
@@ -306,35 +296,35 @@ test.describe("with the malformed set", () => {
 
     await page.setViewportSize({ width: 360, height: 780 });
     await expectNoSidewaysScroll(page, "Processing problems");
-  });
+    await page.setViewportSize({ width: 1280, height: 720 });
 
-  test("Status links to the problem list when only an unreadable message is on it", async ({
-    page,
-  }) => {
-    await collectMalformedSet(page, set);
-    const api = `${set.server.origin}/api/processing-problems`;
-    const { items } = (await (await page.request.get(api)).json()) as {
-      items: { id: number; processing: string }[];
-    };
-    const readInPart = items.filter(
-      ({ processing }) => processing !== "unreadable",
-    );
-    expect(readInPart).toHaveLength(4);
-    const deleted = await page.request.post(`${api}/delete`, {
-      data: { message_ids: readInPart.map(({ id }) => id) },
+    await test.step("Status links to the list when only an unreadable message is on it", async () => {
+      const api = `${set.server.origin}/api/processing-problems`;
+      const { items } = (await (await page.request.get(api)).json()) as {
+        items: { id: number; processing: string }[];
+      };
+      const readInPart = items.filter(
+        ({ processing }) => processing !== "unreadable",
+      );
+      expect(readInPart).toHaveLength(4);
+      const deleted = await page.request.post(`${api}/delete`, {
+        data: { message_ids: readInPart.map(({ id }) => id) },
+      });
+      expect(deleted.status()).toBe(202);
+
+      await page.goto(`${set.server.origin}/status`);
+      const archive = page.getByRole("region", { name: "Archive" });
+      await expect(archive).toContainText(fact("Captured", "6"));
+      await expect(archive).toContainText(fact("Couldn't be read", "1"));
+      const processing = page.getByRole("region", { name: "Processing" });
+      await expect(processing).toContainText(
+        fact("Processed with problems", "0"),
+      );
+      await processing
+        .getByRole("link", { name: "Processing problems" })
+        .click();
+      await expect(page.getByText("1–1 of 1")).toBeVisible();
     });
-    expect(deleted.status()).toBe(202);
-
-    await page.goto(`${set.server.origin}/status`);
-    const archive = page.getByRole("region", { name: "Archive" });
-    await expect(archive).toContainText(fact("Captured", "6"));
-    await expect(archive).toContainText(fact("Couldn't be read", "1"));
-    const processing = page.getByRole("region", { name: "Processing" });
-    await expect(processing).toContainText(
-      fact("Processed with problems", "0"),
-    );
-    await processing.getByRole("link", { name: "Processing problems" }).click();
-    await expect(page.getByText("1–1 of 1")).toBeVisible();
   });
 
   test("selects and exports rows including an unreadable message, separate from Messages", async ({

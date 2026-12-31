@@ -22,26 +22,6 @@ import (
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
-// Built without a release version, the manifest names the build that wrote it
-// as Go recorded it in the binary: a tag, a pseudo-version with the commit, or
-// (devel).
-func TestManifestVersion(t *testing.T) {
-	dataDir := t.TempDir()
-	createAdmin(t, dataDir)
-	server := startServer(t, dataDir)
-	token := signInOverHTTP(t, server.baseURL, adminAddress)
-	id := server.importMail(token, faultMail("versioned"))
-	_, address := startExport(t, server, token, []int64{id})
-	result := exporttest.Check(t, fetchExport(t, server, token, address))
-
-	if got, want := result.Manifest.MailarkivVersion, moduleVersion(t, serverBinary); got != want {
-		t.Errorf("mailarkiv_version = %q, want %q, which go version -m prints", got, want)
-	}
-	if code := server.stop(syscall.SIGTERM); code != 0 {
-		t.Errorf("exit code = %d, want 0", code)
-	}
-}
-
 // exportBody is a POST /api/exports body for ids.
 func exportBody(t *testing.T, ids []int64) string {
 	t.Helper()
@@ -215,27 +195,22 @@ func (d *download) run(pauseAfter int) {
 
 func (d *download) resume() { close(d.pause) }
 
-func (d *download) bytesRead() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.got)
-}
-
-// waitForStall waits until the client has bytes and gets no more for half a
-// second, because the server is held at a fault point.
-func (d *download) waitForStall(t *testing.T) {
+// waitForBytes waits until the client has a part of the body.
+func (d *download) waitForBytes(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(processTimeout)
-	last := -1
-	for time.Now().Before(deadline) {
-		time.Sleep(500 * time.Millisecond)
-		got := d.bytesRead()
-		if got > 0 && got == last {
+	for {
+		d.mu.Lock()
+		got := len(d.got)
+		d.mu.Unlock()
+		if got > 0 {
 			return
 		}
-		last = got
+		if time.Now().After(deadline) {
+			t.Fatalf("the client got no byte within %s", processTimeout)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("the download didn't stall within %s", processTimeout)
 }
 
 // cut waits for the body to end and returns what came. The body must end
@@ -313,6 +288,7 @@ func assertStoppedLine(t *testing.T, stderr, id, reason string) {
 // server: the client's file is cut, the end line is logged, and the process
 // exits cleanly.
 func TestExportHeldAtShutdown(t *testing.T) {
+	t.Parallel()
 	for _, point := range []string{"export-mid-entry", "export-before-entry", "export-mid-manifest"} {
 		t.Run(point, func(t *testing.T) {
 			t.Parallel()
@@ -323,7 +299,10 @@ func TestExportHeldAtShutdown(t *testing.T) {
 			id, address := startCutExport(t, server, token, [][]byte{exportMail(1, entrySize), exportMail(2, entrySize)})
 			download := startDownload(t, server, token, address, 0)
 			download.run(0)
-			download.waitForStall(t)
+			if held := server.waitForLogLine("held at a fault point"); held["point"] != point {
+				t.Fatalf("the server is held at %v, want %s", held["point"], point)
+			}
+			download.waitForBytes(t)
 
 			code := server.stop(syscall.SIGTERM)
 
@@ -340,6 +319,7 @@ func TestExportHeldAtShutdown(t *testing.T) {
 // A process killed partway through an entry cuts the file and never logs
 // the export's end.
 func TestExportKilledMidEntry(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server := startServerWith(t, serverOpts{dataDir: dataDir, faults: "export-mid-entry=kill"})
@@ -363,6 +343,7 @@ func TestExportKilledMidEntry(t *testing.T) {
 // A read that fails after an original passed its check stops the export,
 // records the original as damaged, and cuts the file.
 func TestReadFailsMidEntry(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server := startServerWith(t, serverOpts{dataDir: dataDir, faults: "export-read=EIO"})

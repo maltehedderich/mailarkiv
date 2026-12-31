@@ -34,18 +34,6 @@ const (
 // testNow is where the fake clock starts.
 var testNow = time.Date(2026, 11, 6, 15, 50, 52, 123_000_000, time.UTC)
 
-// testConfig keeps each limit short, so a stall fails within two seconds
-// and a healthy step never comes near one.
-var testConfig = shortLimits(2*time.Second, time.Second)
-
-// shortLimits is the production config with the connect and idle limits
-// given and a check limit of 5 seconds.
-func shortLimits(connect, idle time.Duration) config {
-	cfg := productionConfig()
-	cfg.connect, cfg.idle, cfg.check = connect, idle, 5*time.Second
-	return cfg
-}
-
 // fixture is a data directory with a real catalog and archive, and a key
 // outside it.
 type fixture struct {
@@ -73,10 +61,7 @@ func newFixture(t *testing.T, doubles ...*imaptest.Server) *fixture {
 	if err := os.Mkdir(f.dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sqlitedb.Open(filepath.Join(f.dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(f.dataDir, "catalog.db"))
 	t.Cleanup(func() {
 		if err := db.Close(); err != nil {
 			t.Error(err)
@@ -86,6 +71,7 @@ func newFixture(t *testing.T, doubles ...*imaptest.Server) *fixture {
 
 	logger := slog.New(slog.NewJSONHandler(f.log, nil))
 	f.status = opstatus.New(logger, f.clock.Now)
+	var err error
 	f.archive, err = archive.Open(f.dataDir, db, f.status, logger, f.clock.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -114,11 +100,11 @@ func (f *fixture) deps() Deps {
 	}
 }
 
-// start opens a collector on the fixture's catalog with testConfig and
-// starts it. It stops when the test ends.
+// start opens a collector on the fixture's catalog with the limits serve
+// uses and starts it. It stops when the test ends.
 func (f *fixture) start(t *testing.T) *Collector {
 	t.Helper()
-	return f.startWith(t, testConfig)
+	return f.startWith(t, productionConfig())
 }
 
 // startWith is start with another config.
@@ -227,11 +213,11 @@ func sourceFor(t *testing.T, double *imaptest.Server, security string, folders .
 	}
 }
 
-// waitFor polls condition until it holds, and fails the test after ten
+// waitFor polls condition until it holds, and fails the test after 30
 // seconds.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !condition() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)

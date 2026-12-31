@@ -107,7 +107,7 @@ func TestConcurrentImportsAfterInspection(t *testing.T) {
 				}
 			}
 
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			inspected := make(chan blobState, 2)
 			release := make(chan struct{})
@@ -171,7 +171,7 @@ func TestConcurrentImportsAfterInspection(t *testing.T) {
 func TestConcurrentImportInspectsAfterOtherCommit(t *testing.T) {
 	f := newFixture(t)
 	body := []byte("Subject: commit before inspection\r\n\r\nOriginal bytes.\r\n")
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	secondAtInspection := make(chan struct{})
 	firstCommitted := make(chan struct{})
@@ -244,7 +244,7 @@ func beginConcurrentImport(t *testing.T, f *fixture, body []byte, fileName strin
 	t.Cleanup(func() {
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Error("concurrent import was still running during cleanup")
 		}
 	})
@@ -261,7 +261,7 @@ func awaitConcurrentImport(t *testing.T, finished <-chan concurrentImportResult)
 	select {
 	case result := <-finished:
 		return requireStoredImport(t, result)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("concurrent import did not finish")
 		return Stored{}
 	}

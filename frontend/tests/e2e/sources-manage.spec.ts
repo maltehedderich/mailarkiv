@@ -19,17 +19,17 @@ let imap: ImapServer;
 let server: TestServer;
 
 /**
- * Starts the mail server and MailArkiv, and signs in. With a delay, each
- * message's first fetch waits, so a sync lasts a few seconds.
+ * Starts the mail server and MailArkiv, and signs in. With holdFrom 1, a sync
+ * lasts until imap.release().
  */
-async function start(page: Page, fetchDelayMs?: number) {
+async function start(page: Page, holdFrom?: number) {
   imap = await startImap({
     ...MAILBOX,
     folders: [
       { name: "INBOX", messages: 3 },
       { name: "Projekte", messages: 2 },
     ],
-    fetchDelayMs,
+    holdFrom,
   });
   server = await startServer({ collection: { caFile: imap.caFile } });
   await server.createAccount(EMAIL, PASSWORD);
@@ -215,7 +215,7 @@ async function addAnna(page: Page) {
 test("Sync now, Pause, and Resume change the state, and a second sync is refused", async ({
   page,
 }) => {
-  await start(page, 1_500);
+  await start(page, 1);
   await addMailbox(page, server, imap, { name: "Anna" });
   const state = stateSection(page);
   const syncNow = state.getByRole("button", { name: "Sync now" });
@@ -240,6 +240,7 @@ test("Sync now, Pause, and Resume change the state, and a second sync is refused
   // Resuming starts a sync at once, which finishes what pausing stopped.
   await resume.click();
   await expectState(page, "Syncing");
+  imap.release();
   await expectState(page, "Waiting", 20_000);
   await expect(sourceSection(page)).toContainText(/\d+ new/);
   await expect(sourceSection(page)).toContainText(/Archived\s*3/);
@@ -249,9 +250,7 @@ test("Sync now, Pause, and Resume change the state, and a second sync is refused
   const lastSync = sourceSection(page).locator("time");
   const before = await lastSync.getAttribute("datetime");
   await syncNow.click();
-  await expect(lastSync).not.toHaveAttribute("datetime", before ?? "", {
-    timeout: 10_000,
-  });
+  await expect(lastSync).not.toHaveAttribute("datetime", before ?? "");
   await expectState(page, "Waiting");
   await expect(state.getByText("A sync is already running.")).toHaveCount(0);
 });

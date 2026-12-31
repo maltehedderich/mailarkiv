@@ -32,8 +32,8 @@ test.beforeEach(async ({ page }) => {
       { name: "Gesendete Objekte", messages: 2 },
       { name: "Entwürfe", messages: 1 },
     ],
-    // Slow enough that the page reloads at least once while it syncs.
-    fetchDelayMs: 1_500,
+    // The first message arrives, and the sync waits at the second.
+    holdFrom: 2,
   });
   server = await startServer({ collection: { caFile: imap.caFile } });
   await server.createAccount(EMAIL, PASSWORD);
@@ -186,9 +186,9 @@ test("an administrator adds a source and follows its first sync", async ({
   await expectState(page, "Syncing");
   await expect(stateSection(page)).toContainText(
     /Archived\s+[1-9]\d*\s+of\s+[1-9]\d*\s+found/,
-    { timeout: 10_000 },
   );
   await expectNoSidewaysScroll(page, "the source while it syncs");
+  imap.release();
   await expectState(page, "Waiting", 30_000);
   await expect(stateSection(page)).toContainText("Next sync");
   const facts = page.getByRole("region", { name: "Source" });

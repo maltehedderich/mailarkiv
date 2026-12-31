@@ -17,7 +17,6 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
-	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
@@ -43,10 +42,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(dataDir, "catalog.db"))
 	t.Cleanup(func() { db.Close() })
 	logger, log := testutil.NewLogger()
 	clock := func() time.Time { return testNow }

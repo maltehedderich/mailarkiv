@@ -17,6 +17,7 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/bulkimport"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/exporttest"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
@@ -223,6 +224,7 @@ func TestImportBadArguments(t *testing.T) {
 // Each refusal comes before any entry is read, in the contract's order, and
 // changes nothing.
 func TestImportRefusals(t *testing.T) {
+	t.Parallel()
 	archiveDir := t.TempDir()
 	createAdmin(t, archiveDir)
 	noCatalog := t.TempDir()
@@ -333,6 +335,7 @@ func zipFile(t *testing.T, name string, content []byte) []byte {
 // A finished import with rejections lists them, escaped for the terminal, and
 // exits 3. A rerun archives nothing new and adds no history entries.
 func TestImportReport(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	one, two, three := archivedMail(1, "x"), archivedMail(2, "x"), archivedMail(3, "x")
@@ -415,6 +418,7 @@ func lastLines(report string) string {
 // archives nothing new. Labels compare exactly once trimmed, so another
 // label adds its own history entries to the same messages.
 func TestImportRerun(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	mail := [][]byte{archivedMail(1, "x"), archivedMail(2, "x"), archivedMail(3, "x")}
@@ -452,6 +456,7 @@ func TestImportRerun(t *testing.T) {
 // stored. A plain tar has no checksum, so a cut one stops the import at the
 // damage, with what came before kept, and the whole file finishes it.
 func TestImportDamagedArchive(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	mail := [][]byte{archivedMail(1, "x"), append(archivedMail(2, "x"), bytes.Repeat([]byte("Line.\r\n"), 600)...), archivedMail(3, "x")}
@@ -498,6 +503,7 @@ func TestImportDamagedArchive(t *testing.T) {
 // contract's words, and is logged with its category. A normal rerun then
 // archives everything.
 func TestImportStorageFaults(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		fault    string
 		words    string
@@ -543,6 +549,7 @@ func TestImportStorageFaults(t *testing.T) {
 // A running server lists, processes, and finds imported mail without a
 // restart. Its export, imported into a new archive, gives the same messages.
 func TestImportWhileServing(t *testing.T) {
+	t.Parallel()
 	const word = "lagerbestandk8q2"
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
@@ -582,8 +589,8 @@ func TestImportWhileServing(t *testing.T) {
 		if processed == len(mail) {
 			break
 		}
-		if time.Since(imported) > 15*time.Second {
-			t.Fatalf("15 s after the import the list holds %+v, want every message processed", items)
+		if time.Since(imported) > processTimeout {
+			t.Fatalf("%s after the import the list holds %+v, want every message processed", processTimeout, items)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -592,6 +599,12 @@ func TestImportWhileServing(t *testing.T) {
 	_, address := startExport(t, server, token, ids)
 	exported := fetchExport(t, server, token, address)
 	stopServer(t, server)
+	// Built without a release version, the manifest names the build that wrote
+	// it as Go recorded it in the binary: a tag, a pseudo-version with the
+	// commit, or (devel).
+	if got, want := exporttest.Check(t, exported).Manifest.MailarkivVersion, moduleVersion(t, serverBinary); got != want {
+		t.Errorf("mailarkiv_version = %q, want %q, which go version -m prints", got, want)
+	}
 
 	fresh := t.TempDir()
 	createAdmin(t, fresh)
@@ -615,6 +628,7 @@ func TestImportWhileServing(t *testing.T) {
 // SIGINT stops the import after the entry in progress, so each entry is
 // either archived with its history entry or not read, and a rerun finishes.
 func TestImportInterrupted(t *testing.T) {
+	t.Parallel()
 	// Enough entries that the import still runs when the signal arrives.
 	const total = 200
 	dataDir := t.TempDir()

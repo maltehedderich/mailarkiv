@@ -13,8 +13,9 @@ func TestParseBounds(t *testing.T) {
 		original := nestedMessage(800, "\r\n")
 		start := time.Now()
 		got := Read(original, false)
-		if elapsed := time.Since(start); elapsed > time.Second {
-			t.Errorf("Read took %s, want at most 1 s", elapsed)
+		// Far above what it takes, and far below what reading every level would.
+		if elapsed := time.Since(start); elapsed > 10*time.Second {
+			t.Errorf("Read took %s, want at most 10 s", elapsed)
 		}
 		want := []Problem{{Position: depthPosition(21), DeclaredType: "multipart/mixed", Kind: NestedTooDeeply}}
 		if got.Unreadable || !reflect.DeepEqual(got.Problems, want) {

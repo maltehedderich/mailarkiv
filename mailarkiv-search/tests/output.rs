@@ -121,7 +121,7 @@ fn assert_reports_no_text(faults: &str) {
     if faults.ends_with("=panic") {
         let lines: Vec<&str> = run.stderr.lines().collect();
         assert!(
-            lines.len() == 1 && is_panic_line(lines[0]),
+            lines.len() == 1 && is_panic_line(lines[0]) && run.stderr.ends_with('\n'),
             "with faults {faults:?} standard error is {:?}, want one panic line",
             run.stderr
         );
@@ -166,23 +166,6 @@ reports_no_text! {
     reports_no_text_on_open_fail: "on-open=fail",
     reports_no_text_on_open_exit: "on-open=exit",
     reports_no_text_on_open_panic: "on-open=panic",
-}
-
-#[test]
-fn a_panic_writes_only_its_location_and_aborts() {
-    let dir = DataDir::new();
-    let mut search = Search::start_with_faults(&dir, "during-search=panic");
-    search.open(1, true);
-    search.index(1, vec![document(1, "Apfel")], true);
-    search.send(&search_request(100, 1, "apfel"));
-    let status = search.wait();
-    assert_eq!(status.signal(), Some(SIGABRT));
-    let stderr = search.stderr();
-    let lines: Vec<&str> = stderr.lines().collect();
-    assert!(
-        lines.len() == 1 && is_panic_line(lines[0]) && stderr.ends_with('\n'),
-        "standard error is {stderr:?}, want one panic line"
-    );
 }
 
 #[test]

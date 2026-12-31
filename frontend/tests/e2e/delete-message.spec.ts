@@ -11,6 +11,7 @@ import {
   PASSWORD,
   signIn,
   tabTo,
+  waitUntilFound,
 } from "./support/app";
 import { importRead, readMail } from "./support/archive";
 import {
@@ -78,34 +79,6 @@ function countDeletions(page: Page): { sent: number } {
   return count;
 }
 
-async function waitUntilFound(page: Page, word: string, found: number) {
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.post(
-          `${server.origin}/api/search`,
-          {
-            data: {
-              words: word,
-              from: "",
-              to: "",
-              subject: "",
-              attachment: "",
-              list_date_from: null,
-              list_date_before: null,
-              has_attachments: false,
-              page: 1,
-            },
-          },
-        );
-        if (!response.ok()) return response.status();
-        return ((await response.json()) as { total: number }).total;
-      },
-      { timeout: 60_000 },
-    )
-    .toBe(found);
-}
-
 test("deletes a processed search hit from its sheet and keeps the rest of the selection", async ({
   page,
 }) => {
@@ -115,7 +88,7 @@ test("deletes a processed search hit from its sheet and keeps the rest of the se
     { name: "erase.eml", content: ERASE },
     { name: "keep.eml", content: KEEP },
   ]);
-  await waitUntilFound(page, "quickboth1z", 2);
+  await waitUntilFound(page, server, "quickboth1z", 2);
   await page.reload();
 
   // The list has no Delete of its own, for rows or a selection.
@@ -365,7 +338,7 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
     { name: "erase.eml", content: ERASE },
     { name: "keep.eml", content: KEEP },
   ]);
-  await waitUntilFound(page, "quickboth1z", 2);
+  await waitUntilFound(page, server, "quickboth1z", 2);
   // The index commits each removal and never answers, so cleanup waits at
   // its first step.
   await server.restart({ searchFaults: "after-commit=hang" });
@@ -426,8 +399,7 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
 
   // While it runs, the tab can't start another. The confirmation says so as
   // it opens, without claiming a failed try, and Permanently delete stays
-  // off but focusable. Nothing is typed after this, because the sheet closes
-  // by going back, and the list's saved search form returns once that lands.
+  // off but focusable.
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await list(page)
     .getByRole("link", { name: /Keep me/ })
@@ -468,15 +440,25 @@ test("follows a deletion whose answer was lost until index and storage cleanup f
   await chmod(folder, 0o500);
   try {
     await server.restart({ searchFaults: "" });
-    await waitUntilFound(page, "quickkeep1z", 1);
-    await waitUntilFound(page, "quickerase1z", 0);
-    await expect(async () => {
-      await page.reload();
-      await expect(processing(page)).toContainText(
-        "MailArkiv couldn't remove 1 stored original. Check storage permissions.",
-        { timeout: 1_000 },
-      );
-    }).toPass({ timeout: 60_000 });
+    await waitUntilFound(page, server, "quickkeep1z", 1);
+    await waitUntilFound(page, server, "quickerase1z", 0);
+    await expect
+      .poll(
+        async () => {
+          const status = await page.request.get(`${server.origin}/api/status`);
+          return (
+            (await status.json()) as {
+              processing: { cleanup_failures?: number };
+            }
+          ).processing.cleanup_failures;
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(1);
+    await page.reload();
+    await expect(processing(page)).toContainText(
+      "MailArkiv couldn't remove 1 stored original. Check storage permissions.",
+    );
     await expect(processing(page)).toContainText("1 pending deletion.");
     await expect(said).toContainText("Deleting");
     await expect(said).toContainText("1 message is being deleted.");

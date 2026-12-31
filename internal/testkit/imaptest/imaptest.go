@@ -242,7 +242,7 @@ func New(options Options) (*Server, error) {
 		Logger: log.New(io.Discard, "", 0),
 	}
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := listen()
 	if err != nil {
 		return nil, err
 	}

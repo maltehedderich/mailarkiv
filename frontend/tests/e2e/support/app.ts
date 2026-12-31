@@ -81,6 +81,77 @@ export async function importMany(
   }
 }
 
+/**
+ * Waits until processing and indexing have reached every captured message and
+ * Status says so, so the page needs loading or searching only once. A loop that
+ * repeats the page's own action would drop an answer that is slower than its
+ * limit.
+ */
+export async function waitUntilIndexed(
+  page: Page,
+  target: TestServer | string,
+): Promise<void> {
+  async function left(): Promise<string> {
+    const response = await page.request.get(`${originOf(target)}/api/status`);
+    if (!response.ok()) return `GET /api/status = ${response.status()}`;
+    const { processing, search } = (await response.json()) as {
+      processing: { not_processed: number; rereads: number };
+      search: { indexing: { state: string; waiting: number } };
+    };
+    return (
+      `${processing.not_processed} to process, ` +
+      `${processing.rereads} to read again, ${search.indexing.waiting} to index, ` +
+      search.indexing.state
+    );
+  }
+  const none = "0 to process, 0 to read again, 0 to index, up_to_date";
+  // The server counts one after the other, so a message that moves on in
+  // between is in no count. The second answer has it.
+  await expect
+    .poll(
+      async () => {
+        const first = await left();
+        return first === none ? left() : first;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(none);
+}
+
+/** Waits until a search for word finds this many messages. */
+export async function waitUntilFound(
+  page: Page,
+  target: TestServer | string,
+  word: string,
+  found: number,
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.post(
+          `${originOf(target)}/api/search`,
+          {
+            data: {
+              words: word,
+              from: "",
+              to: "",
+              subject: "",
+              attachment: "",
+              list_date_from: null,
+              list_date_before: null,
+              has_attachments: false,
+              page: 1,
+            },
+          },
+        );
+        if (!response.ok()) return response.status();
+        return ((await response.json()) as { total: number }).total;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(found);
+}
+
 /** Presses Tab (or Shift+Tab) until `target` holds focus. */
 export async function tabTo(
   page: Page,

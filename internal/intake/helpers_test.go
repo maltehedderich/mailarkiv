@@ -35,18 +35,15 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.Mkdir(f.dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sqlitedb.Open(filepath.Join(f.dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.db = testutil.OpenCatalog(t, filepath.Join(f.dataDir, "catalog.db"))
 	t.Cleanup(func() {
 		if err := f.db.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	f.db = db
+	var err error
 	f.status = opstatus.New(logger, f.clock.Now)
-	if f.archive, err = archive.Open(f.dataDir, db, f.status, logger, f.clock.Now); err != nil {
+	if f.archive, err = archive.Open(f.dataDir, f.db, f.status, logger, f.clock.Now); err != nil {
 		t.Fatal(err)
 	}
 	f.intake = f.reopen(t, true)

@@ -3,7 +3,12 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { EMAIL, PASSWORD, signIn as signInPage } from "./support/app";
+import {
+  EMAIL,
+  PASSWORD,
+  signIn as signInPage,
+  waitUntilIndexed,
+} from "./support/app";
 import { packTarGz, type ArchiveFile } from "./support/archivefile";
 import { runImport, startServer, type TestServer } from "./support/server";
 import { messageSheet, openHistory, openMessage } from "./support/view";
@@ -18,9 +23,6 @@ const LABEL = "MailArchiva";
 const ARCHIVE_NAME = "export.tar.gz";
 /** Only the first message holds it. */
 const WORD = "zitronenfalter";
-/** The poll that finds another process's captures runs every 5 seconds. */
-const PROCESSED_WITHIN_MS = 30_000;
-const SEARCHABLE_WITHIN_MS = 60_000;
 
 function mail(subject: string, body: string): Buffer {
   return Buffer.from(
@@ -78,9 +80,6 @@ async function expectDownloadOf(page: Page, content: Buffer) {
 test("an archive imported beside the running server is listed, read, found, and downloaded whole", async ({
   page,
 }) => {
-  // Processing and search each get their own bound, which together pass the
-  // default 30 s, so the test gets both plus 30 s for everything else.
-  test.setTimeout(PROCESSED_WITHIN_MS + SEARCHABLE_WITHIN_MS + 30_000);
   await signIn(page);
 
   const run = await runImport(server, LABEL, archive.path);
@@ -91,12 +90,11 @@ test("an archive imported beside the running server is listed, read, found, and 
 
   // Rows show their subjects once processing has read them.
   const messages = page.getByRole("list", { name: "Messages" });
-  await expect(async () => {
-    await page.reload();
-    for (const subject of ["Quarterly figures", "Hostile entry name"]) {
-      await expect(rowLink(messages, subject)).toBeVisible({ timeout: 1_000 });
-    }
-  }).toPass({ timeout: PROCESSED_WITHIN_MS });
+  await waitUntilIndexed(page, server);
+  await page.reload();
+  for (const subject of ["Quarterly figures", "Hostile entry name"]) {
+    await expect(rowLink(messages, subject)).toBeVisible();
+  }
 
   const drawer = await openHistory(
     page,
@@ -121,17 +119,12 @@ test("an archive imported beside the running server is listed, read, found, and 
   await messageSheet(page).getByRole("button", { name: "Close" }).click();
   await expect(messageSheet(page)).toBeHidden();
 
-  // Searching until nothing is left out means indexing has reached both.
   await page.getByLabel("Search messages", { exact: true }).fill(WORD);
-  await expect(async () => {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(
-      page.getByText("1 message matches.", { exact: true }),
-    ).toBeVisible({
-      timeout: 1_000,
-    });
-    await expect(page.getByText(/searched yet/)).toHaveCount(0);
-  }).toPass({ timeout: SEARCHABLE_WITHIN_MS });
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(
+    page.getByText("1 message matches.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/searched yet/)).toHaveCount(0);
   const results = page.getByRole("list", { name: "Search results" });
   await expect(results.getByRole("listitem")).toHaveCount(1);
   await openMessage(page, rowLink(results, "Quarterly figures"));

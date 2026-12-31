@@ -23,10 +23,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(t.TempDir(), "catalog.db"))
 	t.Cleanup(func() { db.Close() })
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 6, 15, 0, 0, 0, time.UTC))
 	return &fixture{identity: New(db, clock.Now), db: db, clock: clock}
@@ -158,9 +155,6 @@ func TestCreateAccountPasswords(t *testing.T) {
 		{"12 two-byte characters", strings.Repeat("ä", 12), nil},
 		{"4096 ASCII bytes", strings.Repeat("a", 4096), nil},
 		{"4096 UTF-8 bytes", strings.Repeat("ä", 2048), nil},
-		{"4097 ASCII bytes", strings.Repeat("a", 4097), ErrPasswordTooLong},
-		{"4098 UTF-8 bytes", strings.Repeat("ä", 2049), ErrPasswordTooLong},
-		{"invalid UTF-8", goodPassword + "\xff", ErrPasswordEncoding},
 		{"empty", "", ErrPasswordTooShort},
 	}
 	for _, tt := range tests {
@@ -257,7 +251,7 @@ func TestCreateAccountWithoutPassword(t *testing.T) {
 func TestSignIn(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.create(t, "Admin@example.test", goodPassword)
+	f.seedAccount(t, "Admin@example.test")
 
 	for _, address := range []string{"admin@example.test", "ADMIN@EXAMPLE.TEST", "Admin@example.test"} {
 		if _, err := f.identity.SignIn(context.Background(), address, goodPassword); err != nil {

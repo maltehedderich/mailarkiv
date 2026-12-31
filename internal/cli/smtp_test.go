@@ -107,6 +107,7 @@ func (p *serverProcess) smtpSource(token, method, path, body string, status int)
 // bytes it sent. The source and its address survive a restart, and a repeated
 // delivery adds nothing.
 func TestDeliverOverSMTP(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server, smtpAddr := startSMTPServer(t, dataDir)
@@ -188,21 +189,17 @@ func TestDeliverOverSMTP(t *testing.T) {
 
 // A storage failure gets the sender a temporary refusal that says nothing
 // about the server, and the log says what failed. Nothing is stored that the
-// list would show.
+// list would show. TestStorageFailures fails every step of a capture, so this
+// has one fault for each reply and category.
 func TestDeliverStorageFailures(t *testing.T) {
+	t.Parallel()
 	const (
 		full      = "452 4.3.1 Not enough storage. Try again later."
 		notStored = "451 4.3.0 The message wasn't stored. Try again later."
 	)
 	for _, tt := range []struct{ fault, reply, category string }{
-		{"temp-create=ENOSPC", full, "storage_full"},
 		{"temp-write=ENOSPC", full, "storage_full"},
-		{"temp-fsync=ENOSPC", full, "storage_full"},
-		{"temp-create=EACCES", notStored, "storage_write_failed"},
 		{"temp-write=EACCES", notStored, "storage_write_failed"},
-		{"temp-fsync=EACCES", notStored, "storage_write_failed"},
-		{"rename=EACCES", notStored, "storage_write_failed"},
-		{"dir-fsync=EIO", notStored, "storage_write_failed"},
 		{"commit=EIO", notStored, "catalog_write_failed"},
 		{"row-read=EIO", notStored, "catalog_write_failed"},
 	} {
@@ -242,6 +239,7 @@ func TestDeliverStorageFailures(t *testing.T) {
 // While the disk is full, the sender keeps every message. Once there is space,
 // all of them arrive.
 func TestDeliverAfterAFullDisk(t *testing.T) {
+	t.Parallel()
 	const messages = 20
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
@@ -344,6 +342,7 @@ func TestShutdownDuringDelivery(t *testing.T) {
 // The operator's certificate reaches the sender, and a renewed one needs no
 // restart.
 func TestDeliverWithTheOperatorsCertificate(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	certPath, keyPath := filepath.Join(dataDir, "smtp-cert.pem"), filepath.Join(dataDir, "smtp-key.pem")

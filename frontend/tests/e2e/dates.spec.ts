@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { EMAIL, PASSWORD, signIn } from "./support/app";
+import { EMAIL, PASSWORD, signIn, waitUntilIndexed } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 
 // A row's date starts on the edge of the "Date" head, marked or not, and
@@ -42,10 +42,9 @@ async function importMessage(page: Page, subject: string, headers = "") {
   expect(response.status()).toBe(201);
   // A row names its message by the subject once processing has read it, and by
   // the file name, which starts with the subject here, until then.
-  await expect(async () => {
-    await page.reload();
-    await expect(rowOf(page, subject)).toHaveCount(1, { timeout: 1_000 });
-  }).toPass({ timeout: 30_000 });
+  await waitUntilIndexed(page, server);
+  await page.reload();
+  await expect(rowOf(page, subject)).toHaveCount(1);
 }
 
 test("dates line up with their head, and a note explains the mark", async ({

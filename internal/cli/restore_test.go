@@ -91,6 +91,7 @@ func TestRestoreBadArguments(t *testing.T) {
 
 // Each refusal comes before the target is created or changed.
 func TestRestoreRefusals(t *testing.T) {
+	t.Parallel()
 	dataDir, _ := seedArchive(t, 1, "x")
 	input := backupFile(t, dataDir)
 	backup, err := os.ReadFile(input)
@@ -172,6 +173,7 @@ func TestRestoreRefusals(t *testing.T) {
 }
 
 func TestRestoreReport(t *testing.T) {
+	t.Parallel()
 	dataDir, contents := seedArchive(t, 3, "x")
 	whole := backupFile(t, dataDir)
 	if err := os.Remove(blobPath(dataDir, testutil.SHA256Hex(contents[0]))); err != nil {
@@ -228,6 +230,7 @@ func assertRestored(t *testing.T, target string) {
 // A signal stops a restore even while it waits for more input, as from a
 // pipe whose writer hangs.
 func TestRestoreInterrupted(t *testing.T) {
+	t.Parallel()
 	dataDir, contents := seedArchive(t, 1, "x")
 	backup, err := os.ReadFile(backupFile(t, dataDir))
 	if err != nil {
@@ -324,6 +327,7 @@ func (p *serverProcess) assertSearchHealthy(token string) {
 // histories, and bytes. Search builds a new index by itself, and the backup's
 // password signs in while old sessions don't.
 func TestRestoreRoundTrip(t *testing.T) {
+	t.Parallel()
 	const word = "rundreise"
 	double, caFile := newProcessDouble(t)
 	received := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -396,6 +400,7 @@ func TestRestoreRoundTrip(t *testing.T) {
 // A backup holds no index state, so one taken during a rebuild or while
 // Needs rebuild is set restores to an archive whose index builds by itself.
 func TestRestoreOfABackupWithIndexState(t *testing.T) {
+	t.Parallel()
 	const word = "indexstand"
 	dataDir, _ := seedArchive(t, 3, word)
 	server := startServer(t, dataDir)
@@ -433,49 +438,12 @@ func TestRestoreOfABackupWithIndexState(t *testing.T) {
 	}
 }
 
-// What is captured after the backup's snapshot isn't in the backup.
-func TestRestoreLeavesOutMailCapturedAfterTheSnapshot(t *testing.T) {
-	dataDir := filepath.Join(t.TempDir(), "data")
-	createAdmin(t, dataDir)
-	builder := testutil.NewTar(t)
-	for i := range 5 {
-		builder.File(fmt.Sprintf("%d.eml", i+1), largeMail(i+1, "vorher"))
-	}
-	if result := importFileInto(t, dataDir, writeArchiveFile(t, "mail.tar", builder.Bytes())); result.code != 0 {
-		t.Fatalf("import = %d: %s", result.code, result.stderr)
-	}
-	server := startServer(t, dataDir)
-	token := signInOverHTTP(t, server.baseURL, adminAddress)
-
-	held := startHeldBackup(t, serverBinary, dataDir)
-	later := archivedMail(6, "nachher")
-	server.importMail(token, later)
-	backup, result := held.drain()
-
-	if result.code != 0 {
-		t.Fatalf("backup = %d:\n%s", result.code, result.stderr)
-	}
-	input := writeArchiveFile(t, "backup.tar", backup)
-	target := filepath.Join(t.TempDir(), "restored")
-	if result := restoreFrom(t, target, input); result.code != 0 {
-		t.Fatalf("restore = %d:\n%s", result.code, result.stderr)
-	}
-	hash := testutil.SHA256Hex(later)
-	if _, found := messageIDs(t, target)[hash]; found {
-		t.Error("the restored catalog holds the message captured after the snapshot")
-	}
-	if _, err := os.Stat(blobPath(target, hash)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the restored blobs/ holds the original captured after the snapshot: %v", err)
-	}
-	if ids := messageIDs(t, target); len(ids) != 5 {
-		t.Errorf("the restored catalog holds %d messages, want 5", len(ids))
-	}
-}
-
-// A message deleted while the backup ran is in the restored catalog without
-// its original. The check names it, and nothing about a message captured after
-// the snapshot, and deleting it settles it.
+// A message deleted while the backup ran is left out as deleted during backup.
+// It is in the restored catalog without its original, and what was captured
+// after the backup's snapshot isn't there at all. The check names the deleted
+// one alone, and deleting it settles it.
 func TestCheckAfterRestoringABackupWithADeletion(t *testing.T) {
+	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "data")
 	createAdmin(t, dataDir)
 	var contents [][]byte
@@ -497,16 +465,32 @@ func TestCheckAfterRestoringABackupWithADeletion(t *testing.T) {
 	if status, body := postDeletion(t, server.baseURL, token, path+"/delete", `{"request_id":"backup-deletion-key-0001"}`); status != http.StatusAccepted {
 		t.Fatalf("the deletion = %d %s", status, body)
 	}
-	server.importMail(token, archivedMail(6, "nachher"))
+	later := archivedMail(6, "nachher")
+	server.importMail(token, later)
 	waitForGone(t, blobPath(dataDir, deleted))
 	backup, result := held.drain()
 	if result.code != 3 {
 		t.Fatalf("backup = %d, want 3:\n%s", result.code, result.stderr)
 	}
+	report := parseBackupReport(t, withoutProgress(t, result.stderr))
+	omitted := fmt.Sprintf("\nOmitted originals (showing 1 of 1):\n  message %d: deleted during backup\n", id)
+	if report.messages != 5 || report.included != 4 || report.rest != omitted {
+		t.Errorf("report = %+v, want 5 messages, 4 originals, and %q", report, omitted)
+	}
+	if _, sealed := backupEntries(t, backup); sealed["omitted_by_reason"].(map[string]any)["deleted_during_backup"] != float64(1) {
+		t.Errorf("the completion record = %v, want one original deleted during the backup", sealed)
+	}
 	stopServer(t, server)
 	target := filepath.Join(t.TempDir(), "restored")
 	if result := restoreFrom(t, target, writeArchiveFile(t, "backup.tar", backup)); result.code != 0 {
 		t.Fatalf("restore = %d:\n%s", result.code, result.stderr)
+	}
+	hash := testutil.SHA256Hex(later)
+	if ids := messageIDs(t, target); len(ids) != 5 || ids[hash] != 0 {
+		t.Errorf("the restored catalog holds %v, want the 5 messages from before the snapshot", ids)
+	}
+	if _, err := os.Stat(blobPath(target, hash)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the restored blobs/ holds the original captured after the snapshot: %v", err)
 	}
 
 	restored := startServer(t, target)

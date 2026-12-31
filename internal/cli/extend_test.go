@@ -72,6 +72,7 @@ func startExtendedServer(t *testing.T, dataDir string) *serverProcess {
 // An extension's route signs someone in without a password, and the session it
 // starts opens the archive and shows the extension's license.
 func TestExtensionSignsIn(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	createAdmin(t, dataDir)
 	server := startExtendedServer(t, dataDir)
@@ -103,6 +104,7 @@ func TestExtensionSignsIn(t *testing.T) {
 // The background task runs as long as the server, which waits for it to end.
 // Otherwise its last line could be lost.
 func TestExtensionRunsInTheBackground(t *testing.T) {
+	t.Parallel()
 	server := startExtendedServer(t, t.TempDir())
 	server.waitForLogLine("background started")
 	if lines := server.logLines("background ended"); len(lines) != 0 {

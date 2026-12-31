@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { EMAIL, PASSWORD, signIn } from "./support/app";
+import { EMAIL, PASSWORD, signIn, waitUntilIndexed } from "./support/app";
 import { importRead, readMail, type MailFile } from "./support/archive";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
@@ -132,15 +132,11 @@ test("an imported journal report shows, is found, and is named for deletion as t
   }
 
   await test.step("a Bcc address, only in the envelope, finds both", async () => {
-    // A new message is searchable within 60 s.
+    await waitUntilIndexed(page, server);
     await searchTo(page, "revision@example.test");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
     const results = page.getByRole("list", { name: "Search results" });
-    await expect(async () => {
-      await page.getByRole("button", { name: "Search", exact: true }).click();
-      await expect(results.getByRole("listitem")).toHaveCount(2, {
-        timeout: 1_000,
-      });
-    }).toPass({ timeout: 60_000 });
+    await expect(results.getByRole("listitem")).toHaveCount(2);
   });
 });
 
@@ -176,24 +172,31 @@ test("a collected journal report shows as the message inside it only while its s
   await expect(page).toHaveURL(/\/sources\/\d+$/);
   const source = page.url();
   // A source also waits before its first sync starts, and the page reloads
-  // only during one, so load it until the sync's result shows.
-  await expect(async () => {
-    await page.goto(source);
-    await expect(lastSync).toContainText("1 new", { timeout: 1_000 });
-  }).toPass({ timeout: 30_000 });
+  // only during one, so load it once the sync has ended.
+  await expect
+    .poll(
+      async () => {
+        const answer = await page.request.get(`${server.origin}/api/sources`);
+        const { sources } = (await answer.json()) as {
+          sources: { last_success: unknown }[];
+        };
+        return sources[0].last_success;
+      },
+      { timeout: 30_000 },
+    )
+    .not.toBeNull();
+  await page.goto(source);
+  await expect(lastSync).toContainText("1 new");
   await expect(setting).toHaveText("No");
   const synced = await lastSync.innerText();
 
   /** Waits until the only row, read again in the background, names the mail. */
   async function expectRow(subject: string, sender: string) {
     const rows = page.getByRole("list", { name: "Messages" });
-    await expect(async () => {
-      await page.goto(`${server.origin}/`);
-      await expect(rows.getByRole("listitem")).toHaveCount(1, {
-        timeout: 1_000,
-      });
-      await expect(rows).toContainText(subject, { timeout: 1_000 });
-    }).toPass({ timeout: 30_000 });
+    await waitUntilIndexed(page, server);
+    await page.goto(`${server.origin}/`);
+    await expect(rows.getByRole("listitem")).toHaveCount(1);
+    await expect(rows).toContainText(subject);
     await expect(rows).toContainText(sender);
   }
 

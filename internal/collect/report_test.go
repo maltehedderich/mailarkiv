@@ -74,7 +74,7 @@ func (r *reportFixture) problem(folderID int64, uid int, kind string, size *int6
 // open opens a collector on the catalog at testNow without starting it.
 func (r *reportFixture) open() *Collector {
 	r.t.Helper()
-	collector, err := open(context.Background(), r.f.deps(), testConfig)
+	collector, err := open(context.Background(), r.f.deps(), productionConfig())
 	if err != nil {
 		r.t.Fatal(err)
 	}

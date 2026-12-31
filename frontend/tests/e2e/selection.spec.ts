@@ -13,6 +13,7 @@ import {
   openMessages,
   PASSWORD,
   signIn,
+  waitUntilIndexed,
 } from "./support/app";
 import { startServer, type TestServer } from "./support/server";
 import { openMessage } from "./support/view";
@@ -23,9 +24,6 @@ import { openMessage } from "./support/view";
 
 /** Every message has this many bytes, so a selection's size is known. */
 const SIZE = mail(1).length;
-
-/** A new search's messages are searchable within this time. */
-const SEARCHABLE_WITHIN_MS = 60_000;
 
 let server: TestServer;
 
@@ -94,16 +92,13 @@ async function expectChecked(page: Page, indexes: number[], list = "Messages") {
   }
 }
 
-/** Searches until every message is found, so all of them are indexed. */
-async function searchUntil(page: Page, words: string, total: string) {
+/** Searches once every message is indexed. */
+async function searchAll(page: Page, words: string, total: string) {
+  await waitUntilIndexed(page, server);
   await page.getByLabel("Search messages").fill(words);
-  await expect(async () => {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(page.getByText(total, { exact: true })).toBeVisible({
-      timeout: 1_000,
-    });
-    await expect(page.getByText(/searched yet/)).toHaveCount(0);
-  }).toPass({ timeout: SEARCHABLE_WITHIN_MS });
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText(total, { exact: true })).toBeVisible();
+  await expect(page.getByText(/searched yet/)).toHaveCount(0);
 }
 
 test("a selection lasts across pages, a message, other screens, a reload, and an export", async ({
@@ -272,7 +267,7 @@ test("a new search, a changed filter, Clear, and sign-out each empty the selecti
 
   // A search empties a selection made in the list, and the reload of a
   // search keeps one made in its results.
-  await searchUntil(page, "message", "5 messages match.");
+  await searchAll(page, "message", "5 messages match.");
   await expectSelected(page, 0);
   await check(page, [0, 3], "Search results");
   await expectSelected(page, 2);
@@ -338,19 +333,17 @@ test("Select all takes every result of a search, on pages not opened", async ({
   await importMany(page, 8);
   await page.reload();
 
-  // A sender search, retried until every order is indexed.
+  // A sender search, once every order is indexed.
+  await waitUntilIndexed(page, server);
   const filters = page.getByRole("group", { name: "Filters" });
   await filters.getByRole("button", { name: /^From(:|$)/ }).click();
   const editor = page.getByRole("dialog", { name: "From filter" });
   await editor.getByLabel("From", { exact: true }).fill("kunde");
   await editor.getByRole("button", { name: "Apply" }).click();
-  await expect(async () => {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(
-      page.getByText("62 messages match.", { exact: true }),
-    ).toBeVisible({ timeout: 1_000 });
-    await expect(page.getByText(/searched yet/)).toHaveCount(0);
-  }).toPass({ timeout: SEARCHABLE_WITHIN_MS });
+  await expect(
+    page.getByText("62 messages match.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/searched yet/)).toHaveCount(0);
   await expect(rows(page, "Search results")).toHaveCount(50);
   await check(page, [0], "Search results");
 

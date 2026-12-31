@@ -86,6 +86,7 @@ func TestJournalSearch(t *testing.T) {
 	}
 	expectAsReceived("before its source is marked")
 
+	notes := 0
 	setJournal := func(journal bool) {
 		t.Helper()
 		if err := sqlitedb.InTx(t.Context(), f.db.Writer, func(tx *sql.Tx) error {
@@ -93,6 +94,9 @@ func TestJournalSearch(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// A capture wakes processing, which would otherwise look again within 5 s.
+		notes++
+		f.importNote(notes)
 	}
 	bcc := Query{To: "revision@untrusted.test"}
 	waitForBcc := func(what string, want ...int64) {

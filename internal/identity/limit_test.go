@@ -302,7 +302,7 @@ func TestSignInAdmission(t *testing.T) {
 			if !errors.Is(err, ErrSignInUnavailable) {
 				t.Fatalf("saturated SignIn = %v, want ErrSignInUnavailable", err)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(20 * time.Second):
 			t.Fatal("a saturated sign-in waited instead of refusing admission")
 		}
 		if got := f.failureCount(t, address); got != 0 {

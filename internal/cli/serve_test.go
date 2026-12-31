@@ -32,6 +32,7 @@ func startupFailure(t *testing.T, stderr string) map[string]any {
 }
 
 func TestServeStartup(t *testing.T) {
+	t.Parallel()
 	t.Run("creates the data directory and catalog closed to other users", func(t *testing.T) {
 		dataDir := filepath.Join(t.TempDir(), "new", "archive")
 		startServer(t, dataDir)
@@ -190,17 +191,6 @@ func TestServeStartup(t *testing.T) {
 		}
 	})
 
-	t.Run("without an SMTP address no SMTP port opens", func(t *testing.T) {
-		server := startServer(t, t.TempDir())
-		stopServer(t, server)
-
-		for _, entry := range logEntries(t, server.stderr()) {
-			if strings.Contains(fmt.Sprint(entry["msg"]), "smtp") {
-				t.Errorf("the log has %v, want nothing about SMTP", entry)
-			}
-		}
-	})
-
 	t.Run("a database newer than the binary exits 1 and the log names it", func(t *testing.T) {
 		dataDir := t.TempDir()
 		db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
@@ -245,21 +235,21 @@ func TestServeStartup(t *testing.T) {
 		}
 	})
 
-	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
-		t.Run(fmt.Sprintf("exits 0 on %s", signal), func(t *testing.T) {
-			server := startServer(t, t.TempDir())
-
-			if code := server.stop(signal); code != 0 {
-				t.Fatalf("exit code = %d, want 0:\n%s", code, server.stderr())
-			}
-		})
-	}
-
-	t.Run("stderr holds only JSON lines with the contract's fields", func(t *testing.T) {
+	t.Run("exits 0 on SIGINT", func(t *testing.T) {
 		server := startServer(t, t.TempDir())
-		server.stop(syscall.SIGTERM)
 
-		entries := logEntries(t, server.stderr())
+		if code := server.stop(syscall.SIGINT); code != 0 {
+			t.Fatalf("exit code = %d, want 0:\n%s", code, server.stderr())
+		}
+	})
+
+	// stopServer sends SIGTERM and wants exit code 0.
+	t.Run("logs JSON lines alone, opens no SMTP port unasked, and reopens its own catalog", func(t *testing.T) {
+		dataDir := t.TempDir()
+		first := startServer(t, dataDir)
+		stopServer(t, first)
+
+		entries := logEntries(t, first.stderr())
 		if len(entries) == 0 {
 			t.Fatal("the server logged nothing")
 		}
@@ -269,16 +259,12 @@ func TestServeStartup(t *testing.T) {
 					t.Errorf("entry has no %s: %v", field, entry)
 				}
 			}
+			if strings.Contains(fmt.Sprint(entry["msg"]), "smtp") {
+				t.Errorf("the log has %v, want nothing about SMTP", entry)
+			}
 		}
-	})
 
-	t.Run("reopens its own catalog", func(t *testing.T) {
-		dataDir := t.TempDir()
-		first := startServer(t, dataDir)
-		stopServer(t, first)
-
-		second := startServer(t, dataDir)
-		stopServer(t, second)
+		stopServer(t, startServer(t, dataDir))
 	})
 }
 
@@ -327,21 +313,19 @@ func TestServeAnswers(t *testing.T) {
 			}
 		}
 	})
-}
 
-// Sign-in attempts and successful requests aren't logged, so nothing a client
-// sends can reach the log this way.
-func TestServeLogsNoRequests(t *testing.T) {
-	server := startServer(t, t.TempDir())
+	// Sign-in attempts and successful requests aren't logged, so nothing a
+	// client sends can reach the log this way.
+	t.Run("no request in the log", func(t *testing.T) {
+		const marker = "MARKERVALUE"
+		server.get("/" + marker + "?q=" + marker)
+		server.get("/api/" + marker)
+		stopServer(t, server)
 
-	const marker = "MARKERVALUE"
-	server.get("/" + marker + "?q=" + marker)
-	server.get("/api/" + marker)
-	server.stop(syscall.SIGTERM)
-
-	if stderr := server.stderr(); strings.Contains(stderr, marker) {
-		t.Fatalf("the log holds a request value:\n%s", stderr)
-	}
+		if stderr := server.stderr(); strings.Contains(stderr, marker) {
+			t.Fatalf("the log holds a request value:\n%s", stderr)
+		}
+	})
 }
 
 // A second server on one data directory would delete the first's temp files
@@ -518,8 +502,6 @@ func TestShutdownDuringImport(t *testing.T) {
 // grace period. The message isn't archived, and the next start archives it
 // once.
 func TestShutdownDuringSync(t *testing.T) {
-	// The 5 second grace period plus one second.
-	const limit = 6 * time.Second
 	double, caFile := newProcessDouble(t)
 	// Half of it is past capture's 4 KiB file check, so a temp file exists.
 	content := append(faultMail("held partway through"), bytes.Repeat([]byte("Body.\r\n"), 8<<10)...)
@@ -548,8 +530,8 @@ func TestShutdownDuringSync(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code = %d, want 0:\n%s", code, server.stderr())
 	}
-	if elapsed > limit {
-		t.Errorf("the server took %s to exit, want at most %s", elapsed, limit)
+	if elapsed > shutdownLimit {
+		t.Errorf("the server took %s to exit, want at most %s", elapsed, shutdownLimit)
 	}
 	assertNoTempFiles(t, dataDir)
 

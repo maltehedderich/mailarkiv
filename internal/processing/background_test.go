@@ -34,7 +34,7 @@ type processingFixture struct {
 
 func newProcessingFixture(t *testing.T) *processingFixture {
 	t.Helper()
-	return newProcessingFixtureWith(t, 2, testLimit, testutil.ParseWorkerCommand)
+	return newProcessingFixtureWith(t, 2, MessageLimit, testutil.ParseWorkerCommand)
 }
 
 func newProcessingFixtureWith(t *testing.T, workers int, limit time.Duration, command func() *exec.Cmd) *processingFixture {
@@ -67,10 +67,7 @@ func newProcessingFixtureOn(t *testing.T, pool *Pool, logger *slog.Logger, log *
 // that captures does for itself.
 func openArchive(t *testing.T, dataDir string, logger *slog.Logger) (*sqlitedb.DB, *archive.Archive, *opstatus.Status) {
 	t.Helper()
-	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(dataDir, "catalog.db"))
 	t.Cleanup(func() { db.Close() })
 	status := opstatus.New(logger, time.Now)
 	a, err := archive.Open(dataDir, db, status, logger, time.Now)
@@ -504,7 +501,7 @@ func TestAdminRetry(t *testing.T) {
 }
 
 func TestRetryWorkerFailureKeepsResult(t *testing.T) {
-	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand("", "die"))
+	f := newProcessingFixtureWith(t, 1, MessageLimit, modeWorkerCommand("", "die"))
 	ctx := t.Context()
 	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
@@ -536,7 +533,7 @@ func TestRetryWorkerFailureKeepsResult(t *testing.T) {
 // reported missing. Processing logs no error and records no failure.
 func TestDeletionDuringProcessing(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "reading")
-	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand(marker, "pause"))
+	f := newProcessingFixtureWith(t, 1, MessageLimit, modeWorkerCommand(marker, "pause"))
 	ctx := t.Context()
 	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)

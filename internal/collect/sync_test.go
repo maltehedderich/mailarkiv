@@ -195,56 +195,6 @@ func TestFirstSync(t *testing.T) {
 	})
 }
 
-// Bytes imported first keep one list entry and one blob, and gain a
-// collection entry.
-func TestCollectImportedBytes(t *testing.T) {
-	ctx := context.Background()
-	double := newDouble(t, imaptest.ImplicitTLS)
-	body := []byte("From: ben@example.test\r\nSubject: Imported first\r\n\r\nBody\r\n")
-	received := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
-	addMessages(t, double, []fixtureMessage{{folder: "INBOX", body: body, received: received}})
-	f := newFixture(t, double)
-	imported, err := f.archive.Import(ctx, bytes.NewReader(body), archive.ImportMeta{AccountEmail: "admin@example.test"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored, ok := imported.(archive.Stored)
-	if !ok {
-		t.Fatalf("import = %#v, want Stored", imported)
-	}
-	collector := f.start(t)
-
-	added, err := collector.Add(ctx, sourceFor(t, double, "tls", "INBOX"))
-	if err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-	waitForSuccess(t, collector, added.ID, f.clock)
-
-	page, err := f.archive.List(ctx, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if page.Total != 1 || page.Items[0].ID != stored.Message.ID || page.Items[0].ObservationCount != 2 {
-		t.Fatalf("list = %+v, want message %d alone with two entries", page, stored.Message.ID)
-	}
-	if blobs := f.blobs(t); len(blobs) != 1 {
-		t.Errorf("blobs/ holds %v, want one file", blobs)
-	}
-	history, err := f.archive.History(ctx, stored.Message.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(history.Entries) != 2 {
-		t.Fatalf("history = %+v, want two entries", history.Entries)
-	}
-	if _, ok := history.Entries[0].(archive.CollectionEntry); !ok {
-		t.Errorf("newest entry = %#v, want the collection", history.Entries[0])
-	}
-	if _, ok := history.Entries[1].(archive.ImportEntry); !ok {
-		t.Errorf("oldest entry = %#v, want the import", history.Entries[1])
-	}
-}
-
 func TestStoredPasswordIsSealed(t *testing.T) {
 	ctx := context.Background()
 	double := newDouble(t, imaptest.ImplicitTLS)

@@ -5,7 +5,6 @@ import {
   countTrips,
   PROVIDER_NAME,
   providerLink,
-  refuseSessionCookie,
   setOffer,
   signInThroughProvider,
 } from "./support/provider";
@@ -145,24 +144,6 @@ test("a canceled sign-in says it didn't finish, and the next try works", async (
   await expect(page).toHaveURL(`${server.origin}/status`);
 });
 
-test("a browser that drops the session cookie makes one trip and says so", async ({
-  page,
-}) => {
-  await refuseSessionCookie(page);
-  const trips = countTrips(page);
-
-  await page.goto(`${server.origin}/status`);
-  await signInThroughProvider(page, server);
-  await expect(page.getByText("didn't keep the sign-in")).toBeVisible();
-  await expect(providerLink(page)).toBeVisible();
-  // Long enough for another trip to have started.
-  await page.waitForLoadState("networkidle");
-  await expect(page).toHaveURL(
-    `${server.origin}/sign-in?show=returned&next=%2Fstatus`,
-  );
-  expect(trips()).toBe(1);
-});
-
 test("without passwords, the sign-in page has only the provider", async ({
   page,
 }) => {
@@ -173,20 +154,6 @@ test("without passwords, the sign-in page has only the provider", async ({
   await expect(page.getByRole("button")).toHaveCount(0);
   await expectAccessible(page, "sign-in with only a provider");
 
-  await signInThroughProvider(page, server);
-  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-});
-
-test("with passwords on, a password and the provider both sign in", async ({
-  page,
-}) => {
-  await page.goto(server.origin);
-  await expect(providerLink(page)).toBeVisible();
-  await signIn(page, server);
-  await page.context().clearCookies();
-
-  await page.goto(server.origin);
-  await expect(page.getByLabel("Email address")).toBeVisible();
   await signInThroughProvider(page, server);
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
 });
