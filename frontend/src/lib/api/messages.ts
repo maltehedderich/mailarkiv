@@ -14,6 +14,7 @@ import {
   camel,
   contentHash,
   count,
+  pageQuery,
   parseOrNull,
   parseValue,
   readError,
@@ -170,10 +171,6 @@ export async function listProcessingProblems(
     `/api/processing-problems${pageQuery(page)}`,
     MessagePageSchema,
   );
-}
-
-function pageQuery(page: string | null): string {
-  return page === null ? "" : `?${new URLSearchParams({ page })}`;
 }
 
 const HistorySchema = v.pipe(
@@ -400,6 +397,7 @@ const CONTENT_FAILURES = [
   "stored_original_damaged",
   "busy",
   "could_not_read",
+  "access_not_recorded",
 ] as const;
 
 export type ContentFailure = (typeof CONTENT_FAILURES)[number];
@@ -410,6 +408,7 @@ const CONTENT_FAILURE_STATUS: Record<ContentFailure, number> = {
   stored_original_damaged: 500,
   busy: 503,
   could_not_read: 500,
+  access_not_recorded: 503,
 };
 
 const ContentFailureSchema = v.object({ error: v.picklist(CONTENT_FAILURES) });

@@ -396,7 +396,7 @@ func TestSearchCallLimitAnswers(t *testing.T) {
 	// answer to that error is the handler's, so a route gives it the error.
 	t.Run("a search that doesn't answer", func(t *testing.T) {
 		h := newHarness(t, append(routes(),
-			route{method: http.MethodGet, path: "/api/unanswered", access: public, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
+			route{method: http.MethodGet, path: "/api/unanswered", access: public, record: notRecorded, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
 				s.writeSearchError(w, r, search.ErrDidNotAnswer)
 			}},
 		))

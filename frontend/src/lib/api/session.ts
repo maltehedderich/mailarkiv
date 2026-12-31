@@ -60,6 +60,8 @@ const SessionSchema = v.pipe(
     expires_in: count,
     /** Left out when no provider is connected. */
     sign_in: v.optional(SignInOfferSchema),
+    /** Left out when the server keeps no access log. */
+    access_log: v.optional(v.picklist(["open", "closed"])),
   }),
   v.transform(camel),
 );

@@ -59,6 +59,21 @@ describe("getSession", () => {
       value: { problemCount: 0, expiresIn: 60, signIn: offer },
     });
   });
+
+  test.each(["open", "closed"])(
+    "says that the access log is %s",
+    async (state) => {
+      const { fetch } = answer(200, {
+        problem_count: 0,
+        expires_in: 60,
+        access_log: state,
+      });
+      expect(await getSession(fetch)).toEqual({
+        kind: "ok",
+        value: { problemCount: 0, expiresIn: 60, accessLog: state },
+      });
+    },
+  );
 });
 
 describe("getSignInState", () => {

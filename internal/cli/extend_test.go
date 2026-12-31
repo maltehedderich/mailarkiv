@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,6 +52,7 @@ func extendForTest(logger *slog.Logger, accounts *identity.Identity) (Additions,
 		License: func() web.LicenseStatus {
 			return web.LicenseStatus{State: web.LicenseValid, Expires: "2027-12-31"}
 		},
+		AccessLog: &AccessLog{Open: func() bool { return true }},
 		Background: func(ctx context.Context) {
 			logger.Info("background started")
 			<-ctx.Done()
@@ -106,6 +109,55 @@ func TestExtensionSignsIn(t *testing.T) {
 	}
 	if want := map[string]any{"state": "valid", "expires": "2027-12-31"}; !maps.Equal(status.License, want) {
 		t.Errorf("license = %v, want %v", status.License, want)
+	}
+}
+
+// An extension turns the access log on. A later start without it turns recording
+// off, so the account commands don't go on adding records, and says so in the
+// log. Neither start says it twice.
+func TestExtensionTurnsOnTheAccessLog(t *testing.T) {
+	dataDir := t.TempDir()
+	createAdmin(t, dataDir)
+	server := startExtendedServer(t, dataDir)
+	response, _ := server.get("/api/test-sign-in")
+	token := response.Cookies()[0].Value
+	id := server.importMail(token, faultMail("recorded"))
+	if response, body := server.request(http.MethodGet, fmt.Sprintf("/api/messages/%d/original", id), "", token); response.StatusCode != http.StatusOK {
+		t.Fatalf("the download = %d %s, want 200", response.StatusCode, body)
+	}
+	assertActions(t, server, token, "access_log_open", "original_download", "recording_on")
+	stopServer(t, server)
+
+	server = startServer(t, dataDir)
+	if response, body := server.request(http.MethodGet, fmt.Sprintf("/api/messages/%d/original", id), "", token); response.StatusCode != http.StatusOK {
+		t.Fatalf("the download without the extension = %d %s, want 200", response.StatusCode, body)
+	}
+	if response, body := server.request(http.MethodGet, "/api/access-log", "", token); response.StatusCode != http.StatusNotFound {
+		t.Errorf("the access log without the extension = %d %s, want 404", response.StatusCode, body)
+	}
+	stopServer(t, server)
+	stopServer(t, startServer(t, dataDir))
+	stopServer(t, startExtendedServer(t, dataDir))
+
+	server = startExtendedServer(t, dataDir)
+	assertActions(t, server, token,
+		"access_log_open", "recording_on", "recording_off", "access_log_open", "original_download", "recording_on")
+}
+
+// assertActions checks what the access log shows, newest first.
+func assertActions(t *testing.T, server *serverProcess, token string, want ...string) {
+	t.Helper()
+	response, body := server.request(http.MethodGet, "/api/access-log", "", token)
+	var page struct{ Items []struct{ Action string } }
+	if err := json.Unmarshal([]byte(body), &page); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/access-log = %d %s: %v", response.StatusCode, body, err)
+	}
+	var got []string
+	for _, item := range page.Items {
+		got = append(got, item.Action)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the access log shows %v, want %v", got, want)
 	}
 }
 

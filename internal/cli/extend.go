@@ -22,6 +22,17 @@ type Additions struct {
 	// signed-in page, so it answers from memory. Nil means that the program
 	// needs no license, and the status screen then doesn't mention one.
 	License func() web.LicenseStatus
+	// AccessLog turns on the record of who does what. Nil keeps no records, and
+	// the interface then doesn't mention them.
+	AccessLog *AccessLog
 	// Background runs beside the server from its start until ctx ends.
 	Background func(ctx context.Context)
+}
+
+// AccessLog is how such a program wants the access log kept.
+// docs/adr/0026-access-log-in-the-catalog.md says what it records.
+type AccessLog struct {
+	// Open says whether administrators may read the log right now. It's asked at
+	// each session read, so it answers from memory. Recording goes on either way.
+	Open func() bool
 }

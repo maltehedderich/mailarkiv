@@ -19,6 +19,7 @@ describe("classifyRefusal", () => {
     [404, { error: "stored_original_missing" }, "stored_original_missing"],
     [404, { error: "not_found" }, "stored_original_missing"],
     [500, { error: "stored_original_damaged" }, "stored_original_damaged"],
+    [503, { error: "access_not_recorded" }, "access_not_recorded"],
     [500, { error: "internal_error" }, "unavailable"],
     [404, { error: "stored_original_damaged" }, "unavailable"],
     [500, null, "unavailable"],

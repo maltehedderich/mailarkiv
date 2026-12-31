@@ -95,6 +95,10 @@ const DOWNLOAD_FAILED: Record<
 > = {
   stored_original_missing: CATEGORIES.stored_original_missing,
   stored_original_damaged: CATEGORIES.stored_original_damaged,
+  access_not_recorded: {
+    meaning: "MailArkiv couldn't record the download.",
+    nextStep: TRY_AGAIN,
+  },
   interrupted: {
     meaning: "The download stopped before the whole file arrived.",
     nextStep: TRY_AGAIN,

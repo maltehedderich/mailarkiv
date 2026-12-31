@@ -1,0 +1,430 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
+	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
+)
+
+// openLog lets anyone signed in read the access log.
+func openLog() bool { return true }
+
+// recordingHarness serves table with the access log on, and returns a signed-in
+// administrator.
+func recordingHarness(t *testing.T, table []route, options harnessOptions) (*harness, func(*http.Request)) {
+	t.Helper()
+	if options.accessLog == nil {
+		options.accessLog = openLog
+	}
+	h := newHarnessWith(t, table, options)
+	h.createAccount(t, "admin@example.test")
+	return h, h.signIn(t, "admin@example.test")
+}
+
+// recorded lists what people did, oldest first, such as "message_open 1 done".
+// It reads the catalog, because reading over the API leaves a record too.
+func (h *harness) recorded(t *testing.T) []string {
+	t.Helper()
+	rows, err := h.db.Reader.Query(
+		`SELECT r.action || ' ' || COALESCE(m.message_id, '-') || ' ' || r.outcome
+		 FROM access_record r LEFT JOIN access_record_message m ON m.record_id = r.id
+		 WHERE r.actor = 'person' ORDER BY r.id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	records := []string{}
+	for rows.Next() {
+		var record string
+		if err := rows.Scan(&record); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return records
+}
+
+func (h *harness) assertRecorded(t *testing.T, want ...string) {
+	t.Helper()
+	// The outcome may be saved just after the client has read the answer.
+	var got []string
+	waitFor(t, "the records "+strings.Join(want, ", "), func() bool {
+		got = h.recorded(t)
+		return len(got) != len(want) || slices.Equal(got, want)
+	})
+	if !slices.Equal(got, want) {
+		t.Errorf("records = %q, want %q", got, want)
+	}
+}
+
+// A new route must say what it leaves in the access log. This list and the
+// table have to change together.
+func TestEveryRouteDecidesWhatItRecords(t *testing.T) {
+	t.Parallel()
+	want := map[string]accesslog.Action{
+		"GET /api/messages/{id}":                        accesslog.MessageOpen,
+		"GET /api/messages/{id}/content":                accesslog.MessageOpen,
+		"GET /api/messages/{id}/text":                   accesslog.MessageOpen,
+		"GET /api/messages/{id}/html":                   accesslog.MessageOpen,
+		"GET /api/messages/{id}/original":               accesslog.OriginalDownload,
+		"GET /api/messages/{id}/attachments/{position}": accesslog.AttachmentDownload,
+		"GET /api/access-log":                           accesslog.LogOpen,
+	}
+	provider := &ProviderSignIn{Routes: []PublicRoute{{Path: "/api/outside"}}}
+	for _, r := range append(routes(), added(provider)...) {
+		if r.record == undecided {
+			t.Errorf("%s doesn't say what it records", r.pattern())
+		}
+		if r.record.action != want[r.pattern()] {
+			t.Errorf("%s records %q, want %q", r.pattern(), r.record.action, want[r.pattern()])
+		}
+		if r.record.action != (accesslog.Action{}) && r.access != signedIn {
+			t.Errorf("%s records an action, and has no session that names the person", r.pattern())
+		}
+		if about := strings.HasPrefix(r.path, "/api/messages/{id}") && want[r.pattern()] != (accesslog.Action{}); r.record.aboutMessage != about {
+			t.Errorf("%s records a message: %t, want %t", r.pattern(), r.record.aboutMessage, about)
+		}
+	}
+}
+
+func TestRouteWithoutARecordRuleAnswers403(t *testing.T) {
+	t.Parallel()
+	var ran atomic.Bool
+	h := newHarness(t, append(routes(),
+		route{method: http.MethodGet, path: "/api/open", access: public, handler: recordRun(&ran)},
+		route{method: http.MethodGet, path: "/api/private", access: signedIn, handler: recordRun(&ran)},
+	))
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	for _, path := range []string{"/api/open", "/api/private"} {
+		for name, change := range map[string]func(*http.Request){"no session": nil, "a session": session} {
+			t.Run(path+" with "+name, func(t *testing.T) {
+				response, body := h.do(t, http.MethodGet, path, change)
+				assertJSONResponse(t, response, body, http.StatusForbidden, `{"error":"no_record_rule"}`)
+				if ran.Load() {
+					t.Fatal("the handler ran")
+				}
+			})
+		}
+	}
+}
+
+// Everything the interface asks for to show a message is one record, and each
+// file saved is another.
+func TestOpeningAndDownloadingLeaveRecords(t *testing.T) {
+	t.Parallel()
+	h, session := recordingHarness(t, routes(), harnessOptions{views: "1"})
+	id := h.importMail(t, session, richMail(), "report.eml")
+	h.assertRecorded(t)
+
+	message := fmt.Sprintf("/api/messages/%d", id)
+	for _, path := range []string{"", "/content", "/text", "/html", "/html?images=1", "/original", "/attachments/2", "/attachments/2"} {
+		response, body := h.do(t, http.MethodGet, message+path, session)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d %s, want 200", message+path, response.StatusCode, body)
+		}
+	}
+	h.assertRecorded(t,
+		fmt.Sprintf("message_open %d done", id),
+		fmt.Sprintf("original_download %d done", id),
+		fmt.Sprintf("attachment_download %d done", id),
+		fmt.Sprintf("attachment_download %d done", id))
+
+	// Another person's look at the same message is theirs.
+	h.createAccount(t, "second@example.test")
+	h.do(t, http.MethodGet, message+"/content", h.signIn(t, "second@example.test"))
+	var email string
+	if err := h.db.Reader.QueryRow(
+		`SELECT account.email FROM access_record r JOIN account ON account.id = r.account_id ORDER BY r.id DESC LIMIT 1`).Scan(&email); err != nil {
+		t.Fatal(err)
+	}
+	if email != "second@example.test" {
+		t.Errorf("the last record names %s, want second@example.test", email)
+	}
+}
+
+// A request that opens nothing leaves no record: one without a session, one
+// that names no message, and one to a server that keeps no log.
+func TestRequestsThatLeaveNoRecord(t *testing.T) {
+	t.Parallel()
+	h, session := recordingHarness(t, routes(), harnessOptions{})
+	id := h.importMail(t, session, mail("unseen"), "unseen.eml")
+	for _, r := range routes() {
+		if r.record.action == (accesslog.Action{}) {
+			continue
+		}
+		if response, body := h.do(t, r.method, concretePath(r.path, id), nil); response.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s without a session = %d %s, want 401", r.pattern(), response.StatusCode, body)
+		}
+		if !r.record.aboutMessage {
+			continue
+		}
+		for _, name := range []string{"0", "01", "-1", "word", "99999999999999999999"} {
+			path := concretePath(strings.Replace(r.path, "{id}", name, 1), 2)
+			response, body := h.do(t, r.method, path, session)
+			assertJSONResponse(t, response, body, http.StatusNotFound, `{"error":"not_found"}`)
+		}
+	}
+	h.assertRecorded(t)
+
+	public := newHarness(t, routes())
+	public.createAccount(t, "admin@example.test")
+	session = public.signIn(t, "admin@example.test")
+	id = public.importMail(t, session, mail("unrecorded"), "unrecorded.eml")
+	if response, body := public.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d", id), session); response.StatusCode != http.StatusOK {
+		t.Errorf("GET on a server without an access log = %d %s, want 200", response.StatusCode, body)
+	}
+	public.assertRecorded(t)
+}
+
+// If the record can't be saved, nothing from the message leaves the archive.
+func TestNoRecordNoAccess(t *testing.T) {
+	t.Parallel()
+	h, session := recordingHarness(t, routes(), harnessOptions{views: "1"})
+	id := h.importMail(t, session, leakMail(), "leak.eml")
+	if _, err := h.db.Writer.Exec(
+		"CREATE TRIGGER no_space BEFORE INSERT ON access_record BEGIN SELECT RAISE(ABORT, 'no space'); END"); err != nil {
+		t.Fatal(err)
+	}
+	var checked int
+	for _, r := range routes() {
+		if r.record.action == (accesslog.Action{}) {
+			continue
+		}
+		checked++
+		t.Run(r.pattern(), func(t *testing.T) {
+			before := h.log.String()
+			response, body := h.do(t, r.method, concretePath(strings.Replace(r.path, "{position}", "2", 1), id), session)
+			assertJSONResponse(t, response, body, http.StatusServiceUnavailable, `{"error":"access_not_recorded"}`)
+			text := answerText(response, body)
+			for _, marker := range leakMarkers {
+				if strings.Contains(text, marker) {
+					t.Errorf("the refusal holds %s: %s", marker, text)
+				}
+			}
+			if line := strings.TrimPrefix(h.log.String(), before); !strings.Contains(line, "no space") || !strings.Contains(line, quote(r.pattern())) {
+				t.Errorf("the log says %q, want the route and the reason", line)
+			}
+		})
+	}
+	if checked == 0 {
+		t.Fatal("no route records anything")
+	}
+	h.assertRecorded(t)
+	// What isn't recorded still works.
+	if response, body := h.do(t, http.MethodGet, "/api/messages", session); response.StatusCode != http.StatusOK {
+		t.Errorf("GET /api/messages = %d %s, want 200", response.StatusCode, body)
+	}
+}
+
+func TestOutcomes(t *testing.T) {
+	t.Parallel()
+	answers := func(path string, handler func(*server, http.ResponseWriter, *http.Request)) route {
+		return route{method: http.MethodGet, path: path, access: signedIn, record: recordedMessage(accesslog.OriginalDownload), handler: handler}
+	}
+	h, session := recordingHarness(t, append(routes(),
+		answers("/api/test/{id}/empty", func(*server, http.ResponseWriter, *http.Request) {}),
+		answers("/api/test/{id}/broken-off", func(_ *server, w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "half")
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}),
+		answers("/api/test/{id}/no-answer", func(*server, http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }),
+	), harnessOptions{})
+	id := h.importMail(t, session, mail("damaged"), "damaged.eml")
+	h.writeBlob(t, testutil.SHA256Hex(mail("damaged")), []byte("other bytes"))
+
+	for _, tt := range []struct {
+		path string
+		want string
+	}{
+		{fmt.Sprintf("/api/messages/%d/original", id), fmt.Sprintf("original_download %d failed", id)},
+		{"/api/messages/4711/original", "original_download 4711 refused"},
+		{"/api/test/1/empty", "original_download 1 done"},
+		{"/api/test/2/broken-off", "original_download 2 cut"},
+		{"/api/test/3/no-answer", "original_download 3 failed"},
+	} {
+		before := len(h.recorded(t))
+		request, err := http.NewRequest(http.MethodGet, h.server.URL+tt.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session(request)
+		if response, err := testClient.Do(request); err == nil {
+			_, _ = io.Copy(io.Discard, response.Body)
+			response.Body.Close()
+		}
+		waitFor(t, tt.want, func() bool {
+			got := h.recorded(t)
+			return len(got) == before+1 && got[before] == tt.want
+		})
+	}
+}
+
+// Someone who steps through messages leaves before the slow ones are read. That
+// isn't the server's failure.
+func TestLeavingCutsTheRecord(t *testing.T) {
+	t.Parallel()
+	h, session := recordingHarness(t, routes(), harnessOptions{views: "hang"})
+	id := h.importMail(t, session, mail("left"), "left.eml")
+	h.recordProcessed(t, id, processedResult(archive.Processed, testNow, &archive.Summary{Subject: text("left")}))
+
+	conn, err := net.Dial("tcp", h.server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodGet, h.server.URL+fmt.Sprintf("/api/messages/%d/content", id), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session(request)
+	if err := request.Write(conn); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the worker to hold the request", func() bool {
+		held, err := os.ReadDir(h.markers)
+		return err == nil && len(held) == 1
+	})
+	h.assertRecorded(t, fmt.Sprintf("message_open %d unknown", id))
+	conn.Close()
+	h.assertRecorded(t, fmt.Sprintf("message_open %d cut", id))
+}
+
+// Records say which message, and nothing that was in it.
+func TestRecordsHoldNoContent(t *testing.T) {
+	t.Parallel()
+	h, session := recordingHarness(t, routes(), harnessOptions{views: "1"})
+	id := h.importMail(t, session, leakMail(), leakFileName+".eml")
+	for _, path := range []string{"/content", "/text", "/html", "/original", "/attachments/2"} {
+		h.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d%s", id, path), session)
+	}
+	response, body := h.do(t, http.MethodGet, "/api/access-log", session)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/access-log = %d %s, want 200", response.StatusCode, body)
+	}
+	stored := strings.ToLower(body)
+	for _, table := range []string{"access_record", "access_record_message"} {
+		rows, err := h.db.Reader.Query("SELECT * FROM " + table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		columns, err := rows.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			values := make([]any, len(columns))
+			for i := range values {
+				values[i] = new(any)
+			}
+			if err := rows.Scan(values...); err != nil {
+				t.Fatal(err)
+			}
+			for _, value := range values {
+				stored += strings.ToLower(fmt.Sprintf(" %v", *value.(*any)))
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+	}
+	if !strings.Contains(stored, "attachment_download") {
+		t.Fatalf("the records lack the download, so a leak wouldn't show: %s", stored)
+	}
+	for _, marker := range leakMarkers {
+		if strings.Contains(stored, marker) {
+			t.Errorf("the access log holds %s:\n%s", marker, stored)
+		}
+	}
+}
+
+func TestReadingTheAccessLog(t *testing.T) {
+	t.Parallel()
+	h, session := recordingHarness(t, routes(), harnessOptions{})
+	id := h.importMail(t, session, mail("read"), "read.eml")
+	h.do(t, http.MethodGet, fmt.Sprintf("/api/messages/%d/original", id), session)
+	h.clock.Advance(1500 * time.Millisecond)
+
+	response, body := h.do(t, http.MethodGet, "/api/access-log", session)
+	// The request's own record comes first, and is done, because this answer
+	// arrived.
+	assertJSONResponse(t, response, body, http.StatusOK, fmt.Sprintf(`{"items":[
+		{"id":3,"recorded_at":"2026-11-06T15:50:53.623Z","account_email":"admin@example.test","action":"access_log_open","outcome":"done","message_id":null},
+		{"id":2,"recorded_at":"2026-11-06T15:50:52.123Z","account_email":"admin@example.test","action":"original_download","outcome":"done","message_id":%d},
+		{"id":1,"recorded_at":"2026-11-06T15:50:52.123Z","account_email":null,"action":"recording_on","outcome":"done","message_id":null}
+	],"page":1,"page_size":50,"total":3}`, id))
+
+	// Turning the page is the same look at the log.
+	response, body = h.do(t, http.MethodGet, "/api/access-log?page=2", session)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"items":[],"page":2,"page_size":50,"total":3}`)
+	for _, page := range []string{"0", "x", "1&page=2", ""} {
+		response, body = h.do(t, http.MethodGet, "/api/access-log?page="+page, session)
+		assertJSONResponse(t, response, body, http.StatusBadRequest, `{"error":"bad_page"}`)
+	}
+}
+
+// Whoever may not read the log still leaves a record of trying, and everything
+// else is recorded as before.
+func TestClosedAccessLog(t *testing.T) {
+	t.Parallel()
+	var open atomic.Bool
+	h, session := recordingHarness(t, routes(), harnessOptions{accessLog: open.Load})
+	id := h.importMail(t, session, mail("closed"), "closed.eml")
+
+	response, body := h.do(t, http.MethodGet, "/api/access-log", session)
+	assertJSONResponse(t, response, body, http.StatusForbidden, `{"error":"access_log_closed"}`)
+	h.do(t, http.MethodGet, "/api/messages/"+strconv.FormatInt(id, 10), session)
+	h.assertRecorded(t, "access_log_open - refused", fmt.Sprintf("message_open %d done", id))
+
+	for _, want := range []string{"closed", "open"} {
+		open.Store(want == "open")
+		if got := h.sessionAccessLog(t, session); got != want {
+			t.Errorf("the session says %q, want %q", got, want)
+		}
+	}
+	if response, body := h.do(t, http.MethodGet, "/api/access-log", session); response.StatusCode != http.StatusOK {
+		t.Errorf("GET once it's open again = %d %s, want 200", response.StatusCode, body)
+	}
+}
+
+func TestServerWithoutAnAccessLog(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, routes())
+	h.createAccount(t, "admin@example.test")
+	session := h.signIn(t, "admin@example.test")
+	response, body := h.do(t, http.MethodGet, "/api/access-log", session)
+	assertJSONResponse(t, response, body, http.StatusNotFound, `{"error":"not_found"}`)
+	if got := h.sessionAccessLog(t, session); got != "" {
+		t.Errorf("the session says %q, want nothing about an access log", got)
+	}
+}
+
+func (h *harness) sessionAccessLog(t *testing.T, session func(*http.Request)) string {
+	t.Helper()
+	response, body := h.do(t, http.MethodGet, "/api/session", session)
+	var answer struct {
+		AccessLog string `json:"access_log"`
+	}
+	if err := json.NewDecoder(bytes.NewReader([]byte(body))).Decode(&answer); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/session = %d %s: %v", response.StatusCode, body, err)
+	}
+	return answer.AccessLog
+}
