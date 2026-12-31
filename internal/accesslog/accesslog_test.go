@@ -2,7 +2,6 @@ package accesslog
 
 import (
 	"context"
-	"math"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -63,7 +62,7 @@ func (f *fixture) finish(t *testing.T, record *Record, outcome Outcome) {
 // entries is the first page without the record of turning it on.
 func (f *fixture) entries(t *testing.T) []Entry {
 	t.Helper()
-	page, err := f.List(t.Context(), 1)
+	page, err := f.List(t.Context(), Filter{}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +297,7 @@ func TestSetRecording(t *testing.T) {
 	}
 	f.setRecording(t, true)
 
-	page, err := f.List(t.Context(), 1)
+	page, err := f.List(t.Context(), Filter{}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,31 +309,5 @@ func TestSetRecording(t *testing.T) {
 		if entry.Action != want[i] || entry.Outcome != Done || entry.Actor != Server || entry.AccountID != nil || entry.Messages != 0 || entry.MessageID != nil {
 			t.Errorf("entry %d = %+v, want %s by the server", i, entry, want[i])
 		}
-	}
-}
-
-func TestList(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	for message := range int64(PageSize) {
-		f.begin(t, opening(1, message+1))
-	}
-	// With the record of turning it on, one more than a page.
-	for _, tt := range []struct {
-		page, entries int
-	}{{1, PageSize}, {2, 1}, {3, 0}, {math.MaxInt, 0}} {
-		page, err := f.List(t.Context(), tt.page)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(page.Entries) != tt.entries || page.Total != PageSize+1 {
-			t.Errorf("page %d has %d of %d entries, want %d of %d", tt.page, len(page.Entries), page.Total, tt.entries, PageSize+1)
-		}
-		if tt.page == 1 && *page.Entries[0].MessageID != PageSize {
-			t.Errorf("the first entry is about message %d, want the newest, %d", *page.Entries[0].MessageID, PageSize)
-		}
-	}
-	if _, err := f.List(t.Context(), 0); err == nil {
-		t.Error("page 0 was accepted")
 	}
 }

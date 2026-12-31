@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { listAccessRecords } from "./access-log";
+import { accessLogFileAddress, listAccessRecords } from "./access-log";
 import { answer, failing, networkError } from "./testing";
 
 const record = {
@@ -15,7 +15,8 @@ const record = {
   about_account_email: null,
   source: null,
 };
-const page = { items: [record], page: 2, page_size: 50, total: 51 };
+const accounts = [{ id: 1, email: "admin@example.test" }];
+const page = { items: [record], page: 2, page_size: 50, total: 51, accounts };
 
 describe("listAccessRecords", () => {
   test("reads a page, whoever acted and whatever it was about", async () => {
@@ -33,7 +34,7 @@ describe("listAccessRecords", () => {
       ...page,
       items: [record, byServer, { ...byServer, actor: "host", source }],
     });
-    expect(await listAccessRecords("2", fetch)).toEqual({
+    expect(await listAccessRecords("2", { message_id: "17" }, fetch)).toEqual({
       kind: "ok",
       value: {
         items: [
@@ -66,14 +67,15 @@ describe("listAccessRecords", () => {
         page: 2,
         pageSize: 50,
         total: 51,
+        accounts,
       },
     });
-    expect(calls[0].url).toBe("/api/access-log?page=2");
+    expect(calls[0].url).toBe("/api/access-log?message_id=17&page=2");
   });
 
-  test("asks for no page when none is given", async () => {
+  test("asks for every record when nothing narrows them", async () => {
     const { fetch, calls } = answer(200, page);
-    await listAccessRecords(null, fetch);
+    await listAccessRecords(null, {}, fetch);
     expect(calls[0].url).toBe("/api/access-log");
   });
 
@@ -113,21 +115,35 @@ describe("listAccessRecords", () => {
       "unavailable",
     ],
   ])("%s", async (_name, status, body, kind) => {
-    expect(await listAccessRecords(null, answer(status, body).fetch)).toEqual({
+    expect(
+      await listAccessRecords(null, {}, answer(status, body).fetch),
+    ).toEqual({
       kind,
     });
   });
 
   test("a proxy's 404 doesn't say that there is no access log", async () => {
     const { fetch } = answer(404, { error: "not_found" }, { marked: false });
-    expect(await listAccessRecords(null, fetch)).toEqual({
+    expect(await listAccessRecords(null, {}, fetch)).toEqual({
       kind: "unavailable",
     });
   });
 
   test("no answer", async () => {
-    expect(await listAccessRecords(null, failing(networkError))).toEqual({
+    expect(await listAccessRecords(null, {}, failing(networkError))).toEqual({
       kind: "unavailable",
     });
   });
+});
+
+test("the file's address holds the same filter", () => {
+  expect(accessLogFileAddress({})).toBe("/api/access-log/csv");
+  expect(
+    accessLogFileAddress({
+      account_id: "1",
+      from: "2026-11-06T00:00:00.000+01:00",
+    }),
+  ).toBe(
+    "/api/access-log/csv?account_id=1&from=2026-11-06T00%3A00%3A00.000%2B01%3A00",
+  );
 });

@@ -163,6 +163,8 @@ UI copy follows the Writing rules in [AGENTS.md](../AGENTS.md), in sentence case
 
 Use [`FormField.svelte`](src/lib/components/FormField.svelte): the label above the input, then the hint and the problem line below it. After a refused submit, focus moves to the first invalid field. An action's result goes below its submit button, so the fields never move.
 
+A choice from more than a few options is a native `select` in a `field` label, which every platform shows and searches its own way. A few options are radio buttons.
+
 Only a view's main search field has a placeholder. Elsewhere the hint does that job, because a placeholder is gone once someone types.
 
 A `notice` box says what happened in `--text-2`, then the next step in `--text-3`, then offers its action, if it has one. A rule that always holds for a view, such as links not opening in a preview, isn't a notice: put it behind a ghost disclosure that asks the question.
@@ -170,6 +172,8 @@ A `notice` box says what happened in `--text-2`, then the next step in `--text-3
 ### Filter chips and popovers
 
 A list's filters show all the time as a row of chips, so a narrowed list says so without anything being opened. Use [`FilterChip.svelte`](src/lib/components/FilterChip.svelte). An empty chip has a dashed edge, and one that holds a value has a fill and reads `From: anna`. Chips keep their order and wrap. They never scroll sideways, which would hide a set filter.
+
+Days go through [`DateFilter.svelte`](src/lib/components/DateFilter.svelte), in the viewer's time zone and both included. A filter goes into the address unless it holds something private, as a search's words can.
 
 A popover edits one thing in place, with no scrim. Its button or `Enter` commits. `Escape`, a press outside, or `Tab` out of it drops what was typed. A refused value keeps it open, with the problem under the field.
 

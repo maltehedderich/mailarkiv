@@ -48,7 +48,7 @@ func TestRemoveOld(t *testing.T) {
 	if err := f.RemoveOld(t.Context(), 30); err != nil {
 		t.Fatal(err)
 	}
-	page, err := f.List(t.Context(), 1)
+	page, err := f.List(t.Context(), Filter{}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -199,25 +199,20 @@ func TestNoRecordNoChange(t *testing.T) {
 	f.startSession(t, "admin@example.test", goodPassword)
 }
 
-func TestAddresses(t *testing.T) {
+func TestAccounts(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.seedAccount(t, "admin@example.test")
-	f.seedAccount(t, "second@example.test")
-	for _, tt := range []struct {
-		ids  []int64
-		want map[int64]string
-	}{
-		{nil, map[int64]string{}},
-		{[]int64{2, 7}, map[int64]string{2: "second@example.test"}},
-		{[]int64{1, 2}, map[int64]string{1: "admin@example.test", 2: "second@example.test"}},
-	} {
-		got, err := f.identity.Addresses(t.Context(), tt.ids)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(got) != len(tt.want) || got[1] != tt.want[1] || got[2] != tt.want[2] {
-			t.Errorf("Addresses(%v) = %v, want %v", tt.ids, got, tt.want)
-		}
+	for _, address := range []string{"second@example.test", "admin@example.test"} {
+		f.seedAccount(t, address)
+	}
+	if err := f.identity.Disable(t.Context(), "second@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.identity.Accounts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Account{{ID: 2, Email: "admin@example.test"}, {ID: 1, Email: "second@example.test"}}; !slices.Equal(got, want) {
+		t.Errorf("Accounts = %v, want %v", got, want)
 	}
 }

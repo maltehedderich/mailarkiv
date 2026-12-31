@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, test } from "vitest";
 
 import type { AccessRecord } from "#lib/api.js";
 
-import { actionWords } from "./words";
+import { ACTION_GROUPS, actionLabel, actionWords, matchWords } from "./words";
 
 const record: AccessRecord = {
   id: 3,
@@ -46,8 +48,12 @@ describe("actionWords", () => {
         aboutAccountEmail: "second@example.test",
       },
       {
-        verb: "Disabled the account",
-        about: { kind: "account", email: "second@example.test" },
+        verb: "Disabled",
+        about: {
+          kind: "account",
+          what: "the account",
+          email: "second@example.test",
+        },
       },
     ],
     [
@@ -112,4 +118,34 @@ describe("actionWords", () => {
   ])("%s", (_name, change, words) => {
     expect(actionWords({ ...record, ...change })).toEqual(words);
   });
+});
+
+test.each([
+  ["message_open", "Opened a message"],
+  ["account_set_password", "Set the password of an account"],
+  ["sign_out", "Signed out"],
+  ["mail_forward", "mail_forward"],
+])("the filter calls %s %j", (name, label) => {
+  expect(actionLabel(name)).toBe(label);
+});
+
+test.each([
+  [0, "No records match."],
+  [1, "1 record matches."],
+  [1284, "1,284 records match."],
+])("%d matches", (total, words) => {
+  expect(matchWords(total)).toBe(words);
+});
+
+test("the filter offers every action that the server records", () => {
+  const source = readFileSync(
+    new URL("../../../../internal/accesslog/accesslog.go", import.meta.url),
+    "utf8",
+  );
+  const recorded = [...source.matchAll(/Action\{"(\w+)"\}/g)].map(
+    ([, name]) => name,
+  );
+  const offered = ACTION_GROUPS.flatMap(({ actions }) => Object.keys(actions));
+  expect(recorded.length).toBeGreaterThan(0);
+  expect(offered.toSorted()).toEqual(recorded.toSorted());
 });
