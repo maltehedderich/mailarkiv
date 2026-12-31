@@ -65,6 +65,20 @@ func TestSignOut(t *testing.T) {
 	}
 }
 
+// Leaving cancels the request's context.
+func TestSignOutOutlastsTheClient(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.seedAccount(t, "admin@example.test")
+	token := f.startSession(t, "admin@example.test", goodPassword)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := f.identity.SignOut(ctx, token); err != nil {
+		t.Fatalf("SignOut = %v", err)
+	}
+	f.assertNoSession(t, token, "signing out and leaving at once")
+}
+
 // A session ends 12 hours after sign-in, and using it doesn't extend it.
 func TestSessionEndsAfterTwelveHours(t *testing.T) {
 	t.Parallel()

@@ -43,6 +43,9 @@ func startOperation(action archive.Action) func(*server, http.ResponseWriter, *h
 			writeError(w, http.StatusBadRequest, "bad_request_id")
 			return
 		}
+		if !s.recordMessages(w, r, ids) {
+			return
+		}
 		start := func() error {
 			return s.archive.StartOperation(r.Context(), req.ID, signedInSession(r).Account.ID, action, ids)
 		}

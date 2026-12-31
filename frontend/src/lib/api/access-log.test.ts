@@ -6,24 +6,32 @@ import { answer, failing, networkError } from "./testing";
 const record = {
   id: 3,
   recorded_at: "2026-11-06T15:50:52.123Z",
+  actor: "person",
   account_email: "admin@example.test",
   action: "message_open",
   outcome: "done",
+  messages: 1,
   message_id: 17,
+  about_account_email: null,
+  source: null,
 };
 const page = { items: [record], page: 2, page_size: 50, total: 51 };
 
 describe("listAccessRecords", () => {
-  test("reads a page, and records by nobody about nothing", async () => {
+  test("reads a page, whoever acted and whatever it was about", async () => {
     const byServer = {
       ...record,
+      actor: "server",
       account_email: null,
       action: "a_newer_action",
+      messages: 0,
       message_id: null,
+      about_account_email: "second@example.test",
     };
+    const source = { type: "smtp", id: 4, name: "Postfix", removed: true };
     const { fetch, calls } = answer(200, {
       ...page,
-      items: [record, byServer],
+      items: [record, byServer, { ...byServer, actor: "host", source }],
     });
     expect(await listAccessRecords("2", fetch)).toEqual({
       kind: "ok",
@@ -32,19 +40,28 @@ describe("listAccessRecords", () => {
           {
             id: 3,
             recordedAt: "2026-11-06T15:50:52.123Z",
+            actor: "person",
             accountEmail: "admin@example.test",
             action: "message_open",
             outcome: "done",
+            messages: 1,
             messageId: 17,
+            aboutAccountEmail: null,
+            source: null,
           },
           {
             id: 3,
             recordedAt: "2026-11-06T15:50:52.123Z",
+            actor: "server",
             accountEmail: null,
             action: "a_newer_action",
             outcome: "done",
+            messages: 0,
             messageId: null,
+            aboutAccountEmail: "second@example.test",
+            source: null,
           },
+          expect.objectContaining({ actor: "host", source }),
         ],
         page: 2,
         pageSize: 50,
@@ -81,6 +98,12 @@ describe("listAccessRecords", () => {
       "an unknown outcome",
       200,
       { ...page, items: [{ ...record, outcome: "fine" }] },
+      "unavailable",
+    ],
+    [
+      "an unknown actor",
+      200,
+      { ...page, items: [{ ...record, actor: "robot" }] },
       "unavailable",
     ],
     [

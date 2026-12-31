@@ -71,6 +71,10 @@ const FAILED: Record<FailedReason, { meaning: string; nextStep: string }> = {
   storage_full: CATEGORIES.storage_full,
   storage_write_failed: CATEGORIES.storage_write_failed,
   catalog_write_failed: CATEGORIES.catalog_write_failed,
+  access_not_recorded: {
+    meaning: "MailArkiv couldn't record the import in the access log.",
+    nextStep: "Try again. If this repeats, check the server log.",
+  },
   proxy_limit: {
     meaning: "The reverse proxy's upload limit refused it.",
     nextStep:

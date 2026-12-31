@@ -1,13 +1,21 @@
 <script lang="ts">
-  import { actionWords, CLOSED, OFF, OUTCOMES } from "#lib/access-log/words.js";
+  import {
+    actionWords,
+    ACTORS,
+    CLOSED,
+    OFF,
+    OUTCOMES,
+  } from "#lib/access-log/words.js";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import ListHeader from "#lib/components/ListHeader.svelte";
+  import UntrustedText from "#lib/components/UntrustedText.svelte";
+  import { REMOVED } from "#lib/format/row.js";
   import { formatListDate, formatTime } from "#lib/format/time.js";
   import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
 
-  // Who opened and downloaded what, a page at a time. The pointer on a time
+  // Who did what, a page at a time. The pointer on a time
   // shows its seconds and offset, for comparing with other systems' logs.
 
   let { data }: PageProps = $props();
@@ -56,7 +64,7 @@
     {:else if page === null}
       <FailedLoad />
     {:else}
-      <p class="intro">Who opened or downloaded which message, newest first.</p>
+      <p class="intro">Who did what in this archive, newest first.</p>
       <div class="table">
         <!-- Screen readers get no column names, since the values name
              themselves. -->
@@ -69,6 +77,7 @@
         <ul aria-label="Access log">
           {#each page.items as record (record.id)}
             {const outcome = $derived(OUTCOMES[record.outcome])}
+            {const action = $derived(actionWords(record))}
             <li>
               <time
                 datetime={record.recordedAt}
@@ -78,16 +87,32 @@
               </time>
               <!-- In full, however long, because it says who. -->
               <span class="person">
-                {#if record.accountEmail === null}MailArkiv{:else}<bdi>
+                {#if record.actor === "person"}<bdi>
                     {record.accountEmail}
-                  </bdi>{/if}
+                  </bdi>{:else}{ACTORS[record.actor]}{/if}
               </span>
               <span class="action">
-                {actionWords(record.action)}
-                {#if record.messageId !== null}
-                  <a href="/?open={record.messageId}">
-                    message {record.messageId}
+                {action.verb}
+                {#if action.about.kind === "words"}
+                  {action.about.text}
+                {:else if action.about.kind === "message"}
+                  <a class="message" href="/?open={action.about.id}">
+                    message {action.about.id}
                   </a>
+                {:else if action.about.kind === "account"}
+                  <bdi class="name">{action.about.email}</bdi>
+                {:else if action.about.kind === "source"}
+                  {action.about.what}
+                  {#if action.about.href === null}
+                    <span class="name">
+                      <UntrustedText value={action.about.name} full />
+                    </span>
+                  {:else}
+                    <a href={action.about.href}>
+                      <UntrustedText value={action.about.name} full />
+                    </a>
+                  {/if}
+                  {#if action.about.removed}{REMOVED}{/if}
                 {/if}
               </span>
               <span class="outcome">
@@ -178,8 +203,13 @@
     overflow-wrap: anywhere;
   }
 
-  .action a {
+  .message {
     white-space: nowrap;
+  }
+
+  /* Names can hold any character, so their colour marks where they end. */
+  .name {
+    color: var(--text-1);
   }
 
   .outcome {

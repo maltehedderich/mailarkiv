@@ -9,12 +9,14 @@ import {
 } from "./support/app";
 import { setAccessLogOpen } from "./support/provider";
 import { startServer, type TestServer } from "./support/server";
+import { addMailServer } from "./support/smtp";
 import { expectAccessible } from "./support/wcag";
 
-// A server that keeps an access log shows who opened and downloaded what. The
-// public program keeps none and doesn't mention one.
+// A server that keeps an access log shows who did what. The public program
+// keeps none and doesn't mention one.
 
 const SECOND = "second@example.test";
+const COMMAND = "Command on the server";
 
 let server: TestServer | null = null;
 
@@ -33,9 +35,26 @@ function records(page: Page) {
   return page.getByRole("list", { name: "Access log" }).getByRole("listitem");
 }
 
-async function startRecording(page: Page): Promise<TestServer> {
+/** Checks records from the newest: the action, who acted, and the outcome. */
+async function expectRecords(
+  page: Page,
+  expected: [action: string, who: string, outcome?: string][],
+): Promise<void> {
+  for (const [index, [action, who, outcome = "Done"]] of expected.entries()) {
+    const record = records(page).nth(index);
+    await expect(record).toContainText(action);
+    await expect(record).toContainText(who);
+    await expect(record).toContainText(outcome);
+  }
+}
+
+async function startRecording(
+  page: Page,
+  { smtp = false } = {},
+): Promise<TestServer> {
   const started = await startServer({
     provider: { passwords: true, accessLog: true },
+    smtp,
   });
   server = started;
   await started.createAccount(EMAIL, PASSWORD);
@@ -70,18 +89,16 @@ for (const width of [1280, 1000, 360]) {
     await expect(navItem(page)).toHaveAttribute("aria-current", "page");
     // Newest first. Opening the message took several requests, and is one
     // record.
-    await expect(records(page)).toHaveCount(4);
-    for (const [index, action] of [
-      "Opened the access log",
-      "Downloaded message 1",
-      "Opened message 1",
-      "Recording turned on",
-    ].entries()) {
-      const record = records(page).nth(index);
-      await expect(record).toContainText(action);
-      await expect(record).toContainText("Done");
-      await expect(record).toContainText(index === 3 ? "MailArkiv" : EMAIL);
-    }
+    await expect(records(page)).toHaveCount(7);
+    await expectRecords(page, [
+      ["Opened the access log", EMAIL],
+      ["Downloaded message 1", EMAIL],
+      ["Opened message 1", EMAIL],
+      ["Imported message 1", EMAIL],
+      ["Signed in with a password", EMAIL],
+      [`Created the account ${EMAIL}`, COMMAND],
+      ["Recording turned on", "MailArkiv"],
+    ]);
     // Short in the row, and exact under the pointer.
     const time = records(page).first().locator("time");
     await expect(time).toHaveText(
@@ -108,6 +125,61 @@ for (const width of [1280, 1000, 360]) {
   });
 }
 
+for (const width of [1280, 360]) {
+  test(`the access log says what each action was about at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const started = await startRecording(page, { smtp: true });
+    const api = `${started.origin}/api`;
+    for (const subject of ["First", "Second"]) {
+      await importFile(
+        page,
+        started,
+        `${subject}.eml`,
+        Buffer.from(`Subject: ${subject}\r\n\r\nText.\r\n`),
+      );
+    }
+    const post = (path: string, data?: object) =>
+      page.request.post(`${api}${path}`, { data });
+    // A name can hold any character, and it's as long as a name can get.
+    const kept = await addMailServer(page, started, "Postfix\u202E in Berlin");
+    const gone = await addMailServer(page, started, "W".repeat(100));
+    await page.request.delete(`${api}/sources/smtp/${gone.id}`);
+    await page.request.delete(`${api}/sources/smtp/99`);
+    await post("/integrity/check");
+    const { export: exported } = (await (
+      await post("/exports", { message_ids: [1, 2] })
+    ).json()) as { export: { file_address: string } };
+    await page.request.get(started.origin + exported.file_address);
+    await post("/messages/2/delete", { request_id: "a".repeat(20) });
+    await started.disableAccount(EMAIL);
+    await started.createAccount(SECOND, PASSWORD);
+    await signIn(page, `${started.origin}/sign-in`, { email: SECOND });
+
+    await navItem(page).click();
+    await expectRecords(page, [
+      ["Opened the access log", SECOND],
+      ["Signed in with a password", SECOND],
+      [`Created the account ${SECOND}`, COMMAND],
+      [`Disabled the account ${EMAIL}`, COMMAND],
+      ["Deleted message 2", EMAIL],
+      ["Exported 2 messages", EMAIL],
+      ["Started an integrity check", EMAIL],
+      ["Removed the mail server 99, which doesn't exist", EMAIL, "Refused"],
+      [`Removed the mail server ${"W".repeat(100)} (removed)`, EMAIL],
+      [`Added the mail server ${"W".repeat(100)} (removed)`, EMAIL],
+      ["Added the mail server PostfixU+202E in Berlin", EMAIL],
+      ["Imported message 2", EMAIL],
+    ]);
+    await expectNoSidewaysScroll(page, "Access log");
+    await expectAccessible(page, `Access log of many actions at ${width} px`);
+
+    await records(page).nth(10).getByRole("link").click();
+    await expect(page).toHaveURL(`${started.origin}/sources/smtp/${kept.id}`);
+  });
+}
+
 test("the access log has pages, and names each person", async ({ page }) => {
   const started = await startRecording(page);
   // Each message that isn't in the archive is a request of its own.
@@ -123,14 +195,17 @@ test("the access log has pages, and names each person", async ({ page }) => {
 
   await navItem(page).click();
   const pages = page.getByRole("navigation", { name: "Pages" });
-  await expect(pages).toContainText("1–50 of 52");
-  await expect(records(page).first()).toContainText(SECOND);
-  await expect(records(page).nth(1)).toContainText("Opened message 150");
-  await expect(records(page).nth(1)).toContainText("Refused");
-  await expect(records(page).nth(1)).toContainText(EMAIL);
+  await expect(pages).toContainText("1–50 of 57");
+  await expectRecords(page, [
+    ["Opened the access log", SECOND],
+    ["Signed in with a password", SECOND],
+    ["Signed out", EMAIL],
+    [`Created the account ${SECOND}`, COMMAND],
+    ["Opened message 150", EMAIL, "Refused"],
+  ]);
   await pages.getByRole("link", { name: "Next page" }).click();
   await expect(page).toHaveTitle("Access log, page 2 · MailArkiv");
-  await expect(records(page)).toHaveCount(2);
+  await expect(records(page)).toHaveCount(7);
   await expect(records(page).last()).toContainText("Recording turned on");
 
   await page.goto(`${started.origin}/access-log?page=9`);

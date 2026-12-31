@@ -30,6 +30,7 @@ If a step fails, the server exits with code 1 and logs `startup failed` with a `
 | `key`              | The key file can't be used. `reason` says why: `missing`, `unreadable`, `invalid`, or `inside_data_dir`                                                  |
 | `setup_code`       | `MAILARKIV_SETUP_CODE` is set and empty. Give it [a code](accounts.md#set-a-setup-code), or remove it                                                    |
 | `sign_in`          | **Enterprise edition.** [A setting for the identity provider](identity-provider-settings.md) is missing or wrong. `error` names it                       |
+| `access_log`       | **Enterprise edition.** A setting for the access log is wrong. `error` says which values it takes                                                        |
 | `workers`          | The server couldn't start its own program again as a [parse worker](processing.md#parse-workers). `error` has the system's reason                        |
 
 Code 2 means the arguments were wrong, and the usage text follows.

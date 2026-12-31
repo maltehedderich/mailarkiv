@@ -201,7 +201,18 @@ func downloadExport(s *server, w http.ResponseWriter, r *http.Request) {
 	if !s.setWriteDeadline(w, r, export.NoProgress) {
 		return
 	}
-	claimed, err := s.exports.Claim(r.PathValue("id"), signedInSession(r).Key)
+	// Named before the claim, so a refusal leaves the export claimable. The
+	// record then also names messages that the file leaves out.
+	id, key := r.PathValue("id"), signedInSession(r).Key
+	ids, err := s.exports.Selected(id, key)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if !s.recordMessages(w, r, ids) {
+		return
+	}
+	claimed, err := s.exports.Claim(id, key)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found")
 		return
