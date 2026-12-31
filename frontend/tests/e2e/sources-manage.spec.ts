@@ -1,12 +1,17 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { expect, test, type Page } from "@playwright/test";
 
-import { EMAIL, PASSWORD, signIn } from "./support/app";
+import { EMAIL, importFile, PASSWORD, signIn } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
 import {
   addMailbox,
   connect,
   expectState,
+  folderChoice,
   MAILBOX,
   REMOVAL_WARNING,
   stateSection,
@@ -206,9 +211,412 @@ test("a pending save blocks Back, Escape, Close, Cancel, and the scrim", async (
   expect(saves).toBe(1);
 });
 
-/** Adds Anna with INBOX and waits for the first sync to end. */
+test("a server that refuses passwords gets one warning, and its form for Google asks before it takes over", async ({
+  page,
+}) => {
+  await start(page);
+  // Without the slide, the field's place is final at once.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${server.origin}/sources?add`);
+  const drawer = page.getByRole("dialog", { name: /^Add a mailbox/ });
+  const host = page.getByLabel("Server", { exact: true });
+  await expect(host).toBeFocused();
+  const before = await host.boundingBox();
+
+  // Screen readers say what a status gains, so count how often it gains.
+  const warning = drawer
+    .getByRole("status")
+    .filter({ hasText: "Google refuses a mailbox's own password." });
+  await drawer.evaluate((element) => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    new MutationObserver((records) => {
+      const added = records.flatMap(({ addedNodes }) => [...addedNodes]);
+      const text = added.map((node) => node.textContent?.trim()).join("");
+      if (text !== "") said.push(text);
+    }).observe(element.querySelector("footer") as Element, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
+  const said = () =>
+    page.evaluate(() => (window as unknown as { said: string[] }).said.length);
+
+  await host.pressSequentially("IMAP.gmail.com");
+  await expect(warning).toBeVisible();
+  expect(await host.boundingBox()).toEqual(before);
+  await page.getByLabel("User name", { exact: true }).fill("anna@example.test");
+  expect(await said()).toBe(1);
+
+  await host.fill("imap.gmail.com.example.test");
+  await expect(warning).toHaveCount(0);
+
+  await host.fill("outlook.office365.com");
+  await expect(
+    drawer.getByText("Microsoft doesn't accept passwords over IMAP"),
+  ).toBeVisible();
+  const guide = drawer.getByRole("link", { name: /^page on Microsoft 365/ });
+  await expect(guide).toHaveAttribute("target", "_blank");
+  // SMTP intake is off, so the link would lead to nothing.
+  await expect(
+    drawer.getByRole("link", { name: "Add a mail server" }),
+  ).toHaveCount(0);
+
+  await host.fill("imap.googlemail.com");
+  await expect(warning).toBeVisible();
+  const google = warning.getByRole("link", { name: "Add a Google mailbox" });
+  const confirmation = page.getByRole("dialog", {
+    name: "Discard this source?",
+  });
+  await google.click();
+  await confirmation.getByRole("button", { name: "Keep editing" }).click();
+  await expect(host).toHaveValue("imap.googlemail.com");
+  await expect(google).toBeFocused();
+  await google.click();
+  await confirmation.getByRole("button", { name: "Discard source" }).click();
+  await expect(page).toHaveURL(`${server.origin}/sources?add=google`);
+  await expect(drawer).toBeHidden();
+  await expect(
+    page.getByRole("dialog", { name: /^Add a Google mailbox/ }),
+  ).toBeVisible();
+});
+
+test("the warning about Microsoft 365 leads to the form for a mail server", async ({
+  page,
+}) => {
+  await start(page);
+  await server.restart({ smtp: true });
+  await page.goto(`${server.origin}/sources?add`);
+  const drawer = page.getByRole("dialog", { name: /^Add a mailbox/ });
+  await page.getByLabel("Server", { exact: true }).fill("smtp.office365.com.");
+  await drawer.getByRole("link", { name: "Add a mail server" }).click();
+  await page.getByRole("button", { name: "Discard source" }).click();
+  await expect(page).toHaveURL(`${server.origin}/sources?add=smtp`);
+  await expect(drawer).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Fill in for Microsoft 365" }),
+  ).toBeVisible();
+});
+
+test("the folder step shows several folders on a phone", async ({ page }) => {
+  await start(page);
+  await page.route("**/api/sources/check", (route) =>
+    route.fulfill({
+      headers: { "MailArkiv-Response": "1" },
+      json: {
+        folders: Array.from({ length: 12 }, (_, index) => ({
+          name: `Ordner ${index + 1}`,
+          messages: index,
+        })),
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto(`${server.origin}/sources?add`);
+  await connect(page, imap);
+  const boxes = folderChoice(page).getByRole("checkbox");
+  await expect(boxes).toHaveCount(12);
+  await expect(boxes.nth(4)).toBeInViewport({ ratio: 1 });
+});
+
+test("a toast that comes once one drawer has led to another shows in the open one", async ({
+  page,
+}) => {
+  await start(page);
+  await importFile(page, server, "a.eml", Buffer.from("Subject: A\r\n\r\nA"));
+  await page.reload();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/messages/*/original", async (route) => {
+    await held;
+    await route.abort();
+  });
+  await page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("button", { name: /download/i })
+    .click();
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
+  await page.getByRole("link", { name: "Add a mailbox" }).click();
+  await page.getByLabel("Server", { exact: true }).fill("imap.gmail.com");
+  const first = page.getByRole("dialog", { name: /^Add a mailbox/ });
+  await first.getByRole("link", { name: "Add a Google mailbox" }).click();
+  await page.getByRole("button", { name: "Discard source" }).click();
+  await expect(first).toBeHidden();
+
+  answer();
+  const second = page.getByRole("dialog", { name: /^Add a Google mailbox/ });
+  await expect(
+    second.getByRole("region", { name: "Notifications" }),
+  ).toContainText("Download failed");
+  await page.keyboard.press("Escape");
+  await expect(second).toBeHidden();
+  await expect(
+    page.getByRole("region", { name: "Notifications" }),
+  ).toContainText("Download failed");
+});
+
+test("the limit and the missing All Mail folder show only for the host that has the limit", async ({
+  page,
+}) => {
+  await start(page);
+  await page.route("**/api/sources/check", (route) =>
+    route.fulfill({
+      headers: { "MailArkiv-Response": "1" },
+      json: {
+        folders: [
+          { name: "INBOX", messages: 12 },
+          { name: "Rechnungen", messages: 4 },
+          { name: "[Gmail]/Papierkorb", messages: 1, trash: true },
+        ],
+      },
+    }),
+  );
+  await page.goto(`${server.origin}/sources?add`);
+  const limit = page.getByText("at most 2,000 MB a day");
+  const missing = page.getByText("doesn't show MailArkiv the All Mail folder");
+  const host = page.getByLabel("Server", { exact: true });
+
+  await host.fill("imap.gmail.com");
+  await page.getByLabel("User name", { exact: true }).fill("anna@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("app password");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(limit).toBeVisible();
+  await expect(missing).toBeVisible();
+  await expect(
+    page.getByText("Then press Change details, then Connect."),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Change details" }).click();
+  await host.fill("imap.googlemail.com");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(
+    folderChoice(page).getByText("they look like trash or spam"),
+  ).toBeVisible();
+  await expect(limit).toHaveCount(0);
+  await expect(missing).toHaveCount(0);
+});
+
+test("a refused field's line goes when that field changes, and focus stays", async ({
+  page,
+}) => {
+  await start(page);
+  await page.goto(`${server.origin}/sources?add`);
+  const host = page.getByLabel("Server", { exact: true });
+  const port = page.getByLabel("Port", { exact: true });
+  const userName = page.getByLabel("User name", { exact: true });
+  const password = page.getByLabel("Password", { exact: true });
+  await port.fill("70000");
+  await page.getByRole("button", { name: "Connect" }).click();
+  for (const field of [host, port, userName, password]) {
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+  }
+  await expect(host).toBeFocused();
+
+  await page.keyboard.type("i");
+  await expect(host).not.toHaveAttribute("aria-invalid");
+  await expect(host).toBeFocused();
+  for (const field of [port, userName, password]) {
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+  }
+
+  // The typed port stays through the switch, and it's still wrong.
+  await page.getByRole("radio", { name: "STARTTLS" }).check();
+  await expect(port).toHaveValue("70000");
+  await expect(port).toHaveAttribute("aria-invalid", "true");
+  await port.fill("143");
+  await expect(port).not.toHaveAttribute("aria-invalid");
+  await expect(port).toBeFocused();
+  await expect(userName).toHaveAttribute("aria-invalid", "true");
+});
+
+test("Connect and Save say what they wait for after 10 seconds, until the answer", async ({
+  page,
+}) => {
+  await start(page);
+  await page.clock.install();
+  /** Holds the next request to this address until the returned call. */
+  const hold = async (url: string, method: string) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(url, async (route) => {
+      if (route.request().method() === method) await held;
+      await route.continue();
+    });
+    return answer;
+  };
+  const waiting = page.getByText("Still waiting for the mail server.");
+  const expectWaiting = async () => {
+    // The clock runs on, so both jumps keep well away from the 10 seconds.
+    await page.clock.fastForward(5_000);
+    await expect(waiting).toHaveCount(0);
+    await page.clock.fastForward(6_000);
+    await expect(waiting).toBeVisible();
+  };
+
+  const answerConnect = await hold("**/api/sources/check", "POST");
+  await page.goto(`${server.origin}/sources?add`);
+  await connect(page, imap, { password: "not the mailbox password" });
+  await expect(page.getByRole("button", { name: "Connecting…" })).toBeVisible();
+  await expectWaiting();
+  answerConnect();
+  await expect(
+    page.getByText("Sign-in rejected", { exact: true }),
+  ).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+
+  await connect(page, imap);
+  const answerSave = await hold("**/api/sources", "POST");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  const saving = page.getByRole("button", { name: "Saving…" });
+  const before = await saving.boundingBox();
+  await expectWaiting();
+  expect(await saving.boundingBox()).toEqual(before);
+  answerSave();
+  await expect(page).toHaveURL(/\/sources\/\d+$/);
+});
+
+test("Save and add another starts the next mailbox with nothing but the server", async ({
+  page,
+}) => {
+  const berta = { user: "berta@example.test", password: "Berta's 91c4" };
+  const dir = await mkdtemp(join(tmpdir(), "mailarkiv-e2e-ca-"));
+  imap = await startImap({
+    ...MAILBOX,
+    folders: [
+      { name: "INBOX", messages: 1 },
+      { name: "Projekte", messages: 1 },
+      { name: "Papierkorb", messages: 1, specialUse: "trash" },
+    ],
+  });
+  const second = await startImap({
+    ...berta,
+    folders: [
+      { name: "INBOX", messages: 1 },
+      { name: "Projekte", messages: 1 },
+    ],
+  });
+  try {
+    // Each test mail server has a CA of its own, and MailArkiv trusts one file.
+    const caFile = join(dir, "ca.pem");
+    const authorities = [imap.caFile, second.caFile].map((path) =>
+      readFile(path, "utf8"),
+    );
+    await writeFile(caFile, (await Promise.all(authorities)).join("\n"));
+    server = await startServer({ collection: { caFile } });
+    await server.createAccount(EMAIL, PASSWORD);
+    await signIn(page, server);
+    await page.goto(`${server.origin}/sources`);
+    await page.getByRole("link", { name: "Add a mailbox" }).click();
+
+    const drawer = page.getByRole("dialog", { name: /^Add a mailbox/ });
+    const footer = drawer.locator("footer");
+    const field = (label: string) => drawer.getByLabel(label, { exact: true });
+    const saveAnother = page.getByRole("button", {
+      name: "Save and add another",
+    });
+    const journal = page.getByRole("checkbox", { name: "Journal mailbox" });
+    const folders = folderChoice(page);
+    const confirmation = page.getByRole("dialog", {
+      name: "Discard this source?",
+    });
+
+    await test.step("a save that is refused keeps the form as it is", async () => {
+      await connect(page, imap);
+      await field("Name").fill("Anna");
+      await journal.check();
+      await folders.getByRole("button", { name: "Select all" }).click();
+      await folders.getByRole("button", { name: "Clear all" }).click();
+      await saveAnother.click();
+      await expect(folders).toHaveAccessibleDescription(
+        /^Choose at least one folder/,
+      );
+      await expect(field("Name")).toHaveValue("Anna");
+      await expect(journal).toBeChecked();
+      await folders.getByRole("checkbox", { name: "INBOX" }).check();
+      await expect(folders).not.toContainText("Choose at least one folder");
+    });
+
+    await test.step("after the save, only the server is left", async () => {
+      await saveAnother.click();
+      await expect(
+        drawer
+          .getByRole("status")
+          .filter({ hasText: "Added Anna. Its first sync has started." }),
+      ).toBeVisible();
+      await expect(field("User name")).toBeFocused();
+      await expect(field("Server")).toHaveValue(imap.host);
+      await expect(field("Port")).toHaveValue(String(imap.port));
+      await expect(field("User name")).toHaveValue("");
+      await expect(field("Password")).toHaveValue("");
+      await expect(drawer.locator('[aria-invalid="true"]')).toHaveCount(0);
+      await expect(page).toHaveURL(`${server.origin}/sources?add`);
+    });
+
+    await test.step("closing asks only once something is typed", async () => {
+      await field("User name").fill("b");
+      await page.keyboard.press("Escape");
+      await expect(confirmation).toHaveAccessibleDescription(
+        "The details you entered will be lost. Anna is already saved and stays.",
+      );
+      await confirmation.getByRole("button", { name: "Keep editing" }).click();
+      await field("User name").fill("");
+      await footer.getByRole("button", { name: "Close" }).click();
+      await expect(drawer).toBeHidden();
+      await expect(confirmation).toBeHidden();
+      await expect(page).toHaveURL(`${server.origin}/sources`);
+      await expect(page.getByRole("link", { name: "Anna" })).toBeVisible();
+    });
+
+    await test.step("two mailboxes in a row", async () => {
+      await page.getByRole("link", { name: "Add a mailbox" }).click();
+      // A new opening has nothing of the last one, not even the server.
+      await expect(field("Server")).toBeFocused();
+      await expect(field("Server")).toHaveValue("");
+      await expect(field("Port")).toHaveValue("993");
+      await expect(drawer).not.toContainText("Added Anna");
+      await expect(
+        footer.getByRole("button", { name: "Cancel" }),
+      ).toBeVisible();
+
+      await connect(page, second, berta);
+      await expect(field("Name")).toHaveValue(berta.user);
+      await expect(journal).not.toBeChecked();
+      await expect(
+        folders.getByRole("checkbox", { checked: true }),
+      ).toHaveCount(2);
+      await expect(folders).toContainText("Every folder is checked at first.");
+      await field("Name").fill("Berta");
+      await saveAnother.click();
+      await expect(drawer).toContainText("Added Berta.");
+
+      // The same mailbox again, so the kept server really is the one sent.
+      await field("User name").fill(berta.user);
+      await field("Password").fill(berta.password);
+      await page.getByRole("button", { name: "Connect" }).click();
+      await expect(
+        page.getByText(
+          "A source for this server and user name already exists.",
+        ),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await confirmation
+        .getByRole("button", { name: "Discard source" })
+        .click();
+      for (const name of ["Anna", "Berta"]) {
+        await expect(page.getByRole("link", { name })).toBeVisible();
+      }
+    });
+  } finally {
+    await second.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+/** Adds Anna with INBOX alone and waits for the first sync to end. */
 async function addAnna(page: Page) {
-  await addMailbox(page, server, imap, { name: "Anna" });
+  await addMailbox(page, server, imap, { name: "Anna" }, ["Projekte"]);
   await expectState(page, "Waiting", 20_000);
 }
 
@@ -216,7 +624,7 @@ test("Sync now, Pause, and Resume change the state, and a second sync is refused
   page,
 }) => {
   await start(page, 1);
-  await addMailbox(page, server, imap, { name: "Anna" });
+  await addMailbox(page, server, imap, { name: "Anna" }, ["Projekte"]);
   const state = stateSection(page);
   const syncNow = state.getByRole("button", { name: "Sync now" });
   await expectState(page, "Syncing");
@@ -269,7 +677,7 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
     await page
       .getByLabel("Password", { exact: true })
       .fill("not the mailbox password");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
 
     await expect(
       page.getByText("Sign-in rejected", { exact: true }),
@@ -328,7 +736,7 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
   ).toBeChecked();
   await expect(page.getByText(REMOVAL_WARNING)).toBeVisible();
   await projekte.check();
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
 
   // The stored password signs in for the new folder's sync.
   await expect(
@@ -338,6 +746,43 @@ test("an edit lists the server's folders as it opens, keeps the empty password, 
   await expect(foldersSection(page)).toContainText("Projekte");
   await expectState(page, "Waiting", 20_000);
   await expect(sourceSection(page)).toContainText(/Archived\s*5/);
+});
+
+test("Select all in an edit waits for the server's folders, and no folder moves", async ({
+  page,
+}) => {
+  await start(page);
+  await addAnna(page);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(/\/api\/sources\/\d+\/check$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await sourceAction(page, "Edit").click();
+  const folders = folderChoice(page);
+  const all = folders.getByRole("button", { name: "Select all" });
+  const inbox = folders.getByRole("checkbox", { name: "INBOX" });
+  await expect(all).toBeDisabled();
+  await expect(inbox).toBeChecked();
+  const before = await inbox.boundingBox();
+  answer();
+  await expect(all).toBeEnabled();
+  await expect(folders).toContainText("1 of 2 folders chosen");
+  expect(await inbox.boundingBox()).toEqual(before);
+
+  await all.click();
+  await folders.getByRole("button", { name: "Clear all" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(folders).toContainText("Choose at least one folder");
+  await expect(inbox).toBeFocused();
+  // Another field's change leaves the line, and the folders' own takes it.
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Büro");
+  await expect(folders).toContainText("Choose at least one folder");
+  const refused = await inbox.boundingBox();
+  await inbox.check();
+  await expect(folders).not.toContainText("Choose at least one folder");
+  expect(await inbox.boundingBox()).toEqual(refused);
 });
 
 test("after a rejected sign-in, opening the edit form doesn't sign in", async ({

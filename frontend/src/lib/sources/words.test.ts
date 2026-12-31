@@ -1,6 +1,14 @@
 import { describe, expect, test } from "vitest";
 
-import { CATEGORY_WORDS, categoryWords, STATE_WORDS } from "./words";
+import { SYNC_CATEGORIES } from "#lib/api.js";
+
+import {
+  attemptWords,
+  CATEGORY_WORDS,
+  categoryWords,
+  clientRefused,
+  STATE_WORDS,
+} from "./words";
 
 // The expected words are written out in full, so a copy change has to be
 // made here too.
@@ -37,7 +45,7 @@ describe("CATEGORY_WORDS", () => {
     [
       "sign_in_rejected",
       "Sign-in rejected",
-      "The server says the user name or password is wrong",
+      "The mail server refused the user name or password",
       "Stops until an administrator acts",
       "Save the mailbox's current password",
     ],
@@ -132,28 +140,106 @@ describe("CATEGORY_WORDS", () => {
   );
 });
 
+// As internal/oauth and internal/collect pass them on. Google's token service
+// sends an OAuth code with a description, its mail server sends the rest.
+const WRONG_SECRET = "invalid_client: Unauthorized";
+const DELETED_CLIENT = "deleted_client: The OAuth client was deleted.";
+const DISABLED_CLIENT = "disabled_client: The OAuth client was disabled.";
+const ACCESS_ENDED = "invalid_grant: Token has been expired or revoked.";
+const BAD_CODE = "invalid_grant: Malformed auth code.";
+const TOKEN_REFUSED =
+  '{"status":"400","schemes":"Bearer","scope":"https://mail.google.com/"}';
+const SIGN_IN_REFUSED = "[AUTHENTICATIONFAILED] Invalid credentials (Failure)";
+
+const CLIENT_WORDS = {
+  whatHappened:
+    "Google doesn't accept the Google client. It was deleted or disabled, or its secret is wrong",
+  nextStep: "Change the Google client",
+};
+
+describe("clientRefused", () => {
+  test.each([WRONG_SECRET, DELETED_CLIENT, DISABLED_CLIENT, "invalid_client"])(
+    "is true for %s",
+    (reply) => {
+      expect(clientRefused(reply)).toBe(true);
+    },
+  );
+
+  test.each([
+    null,
+    "",
+    ACCESS_ENDED,
+    "unauthorized_client: Unauthorized",
+    TOKEN_REFUSED,
+    SIGN_IN_REFUSED,
+    "[ALERT] invalid_client",
+  ])("is false for %s", (reply) => {
+    expect(clientRefused(reply)).toBe(false);
+  });
+});
+
 describe("categoryWords", () => {
-  test("are the table's for a mailbox with a password", () => {
-    expect(categoryWords("sign_in_rejected", "password")).toEqual(
-      CATEGORY_WORDS.sign_in_rejected,
-    );
+  test("are the table's for a mailbox with a password, whatever the reply", () => {
+    for (const reply of [null, SIGN_IN_REFUSED, WRONG_SECRET]) {
+      expect(categoryWords("sign_in_rejected", "password", reply)).toEqual(
+        CATEGORY_WORDS.sign_in_rejected,
+      );
+    }
   });
 
   test("are the table's for a Google mailbox where nothing differs", () => {
     expect(categoryWords("timed_out", "google")).toEqual(
       CATEGORY_WORDS.timed_out,
     );
+    expect(
+      categoryWords(
+        "server_error",
+        "google",
+        "[ALERT] Your account is not enabled for IMAP use.",
+      ),
+    ).toEqual(CATEGORY_WORDS.server_error);
   });
 
-  test("never ask for a password in a Google mailbox, and keep the labels", () => {
-    expect(categoryWords("sign_in_rejected", "google")).toEqual({
+  test.each([WRONG_SECRET, DELETED_CLIENT, DISABLED_CLIENT])(
+    "blame the client for %s",
+    (reply) => {
+      expect(categoryWords("sign_in_rejected", "google", reply)).toEqual({
+        label: "Sign-in rejected",
+        whatMailArkivDoes: "Stops until an administrator acts",
+        ...CLIENT_WORDS,
+      });
+    },
+  );
+
+  test.each([
+    ACCESS_ENDED,
+    "invalid_grant",
+    "unauthorized_client: Unauthorized",
+    null,
+  ])("ask to connect a Google mailbox again for %s", (reply) => {
+    expect(categoryWords("sign_in_rejected", "google", reply)).toEqual({
       label: "Sign-in rejected",
-      whatHappened:
-        "Google no longer accepts the mailbox's stored access, or doesn't accept the Google client",
+      whatHappened: "Google no longer accepts the mailbox's stored access",
       whatMailArkivDoes: "Stops until an administrator acts",
-      nextStep:
-        "Connect the mailbox again. If the server's reply is invalid_client or deleted_client, change the Google client under Sources instead",
+      nextStep: "Connect the mailbox again",
     });
+  });
+
+  test.each([TOKEN_REFUSED, SIGN_IN_REFUSED])(
+    "name the mail server for %s",
+    (reply) => {
+      expect(categoryWords("sign_in_rejected", "google", reply)).toEqual({
+        label: "Sign-in rejected",
+        whatHappened:
+          "The mail server refused the access that Google had just given",
+        whatMailArkivDoes: "Stops until an administrator acts",
+        nextStep:
+          "For Google Workspace, check that IMAP is on. Then press Sync now",
+      });
+    },
+  );
+
+  test("never ask for a password in a Google mailbox, and keep the labels", () => {
     expect(categoryWords("password_unreadable", "google")).toEqual({
       label: "Stored sign-in can't be read",
       whatHappened:
@@ -162,5 +248,87 @@ describe("categoryWords", () => {
       nextStep:
         "Start the server with the right key, or enter the Google client under Sources and connect the mailbox again",
     });
+  });
+
+  test("don't send anyone to Sources who is there", () => {
+    expect(
+      categoryWords("password_unreadable", "google", null, true).nextStep,
+    ).toBe(
+      "Start the server with the right key, or enter the Google client and connect the mailbox again",
+    );
+    for (const signIn of ["password", "google"] as const) {
+      for (const category of SYNC_CATEGORIES) {
+        const { nextStep } = categoryWords(category, signIn, null, true);
+        expect(nextStep).not.toContain("under Sources");
+      }
+    }
+  });
+});
+
+describe("attemptWords", () => {
+  test("never ask to save a password that was refused before saving", () => {
+    expect(
+      attemptWords("sign_in_rejected", "password", SIGN_IN_REFUSED),
+    ).toMatchObject({
+      label: "Sign-in rejected",
+      whatHappened: "The mail server refused the user name or password",
+      nextStep:
+        "Check the user name and password, then try again. Some providers want an app password, or have IMAP turned off at first",
+    });
+  });
+
+  test.each(["password", "google"] as const)(
+    "don't send anyone to a source's page after a server error with %s",
+    (signIn) => {
+      expect(
+        attemptWords("server_error", signIn, "[UNAVAILABLE] Try again later"),
+      ).toMatchObject({
+        label: "Server error",
+        whatHappened: CATEGORY_WORDS.server_error.whatHappened,
+        nextStep: "Try again. If this repeats, check the mail server",
+      });
+    },
+  );
+
+  test.each([WRONG_SECRET, DELETED_CLIENT, DISABLED_CLIENT])(
+    "blame the client for %s",
+    (reply) => {
+      expect(attemptWords("sign_in_rejected", "google", reply)).toMatchObject(
+        CLIENT_WORDS,
+      );
+    },
+  );
+
+  test.each([BAD_CODE, "invalid_grant", null])(
+    "ask for a new sign-in at Google for %s",
+    (reply) => {
+      expect(attemptWords("sign_in_rejected", "google", reply)).toMatchObject({
+        whatHappened: "Google refused to finish the sign-in",
+        nextStep: "Start the sign-in at Google again",
+      });
+    },
+  );
+
+  test.each([TOKEN_REFUSED, SIGN_IN_REFUSED])(
+    "name the mail server for %s",
+    (reply) => {
+      expect(attemptWords("sign_in_rejected", "google", reply)).toMatchObject({
+        whatHappened:
+          "The mail server refused the access that Google had just given",
+        nextStep:
+          "For Google Workspace, check that IMAP is on. Then start the sign-in again",
+      });
+    },
+  );
+
+  test("are a stored source's words in every other case", () => {
+    for (const signIn of ["password", "google"] as const) {
+      expect(attemptWords("timed_out", signIn)).toEqual(
+        categoryWords("timed_out", signIn),
+      );
+      expect(attemptWords("password_unreadable", signIn)).toEqual(
+        categoryWords("password_unreadable", signIn),
+      );
+    }
   });
 });

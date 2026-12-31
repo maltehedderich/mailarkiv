@@ -8,12 +8,30 @@
   import FormOutcome from "#lib/components/FormOutcome.svelte";
   import { signInPath } from "#lib/session.js";
   import type { FormOutcome as Outcome } from "#lib/sources/form.js";
+  import {
+    keepMailbox,
+    rememberedSource,
+  } from "#lib/sources/google-sign-in.js";
+  import { clientRefused } from "#lib/sources/words.js";
 
   // Google sends the browser here after a sign-in. This page finishes it and
   // goes on, to the folders of a new mailbox or to the source that was connected
-  // again, and stays only to say why it can't.
+  // again, and stays only to say why it can't and where to try again.
 
-  let outcome: Outcome | null = $state(null);
+  let outcome = $state<Outcome | null>(null);
+
+  /** The source that the sign-in was to connect again, or null for a new one. */
+  const source = rememberedSource();
+
+  const badClient = $derived(
+    outcome?.kind === "check_failed" && clientRefused(outcome.reply),
+  );
+  /** Neither a mailbox that is a source already nor a missing key goes away. */
+  const canTryAgain = $derived(
+    outcome !== null &&
+      outcome.kind !== "source_exists" &&
+      outcome.kind !== "no_key",
+  );
 
   let gone = false;
   onDestroy(() => {
@@ -37,9 +55,12 @@
       // Both replace this address, whose code works only once.
       case "ok":
         if (result.value.mailbox !== null) {
+          const { mailbox } = result.value;
+          // The history would bring the mailbox back with Back, also once it
+          // was saved or discarded. So it holds one only where the tab can't.
           await goto("/sources?add=google", {
             replace: true,
-            state: { oauthMailbox: result.value.mailbox },
+            state: keepMailbox(mailbox) ? {} : { oauthMailbox: mailbox },
           });
         } else {
           await goto(`/sources/${result.value.reconnected.id}`, {
@@ -74,11 +95,35 @@
     <FormOutcome
       {outcome}
       action="The sign-in at Google"
-      ending="Nothing was saved."
+      ending={source === null ? "Nothing was saved." : "Nothing was changed."}
       signIn="google"
     />
     {#if outcome !== null}
-      <a class="button" href="/sources">Back to Sources</a>
+      <div class="ways">
+        {#if badClient}
+          <a class="button primary" href="/sources?add=google-client">
+            Change Google client
+          </a>
+        {/if}
+        {#if canTryAgain && source !== null}
+          <a
+            class={["button", { primary: !badClient }]}
+            href="/sources/{source}"
+          >
+            Back to the source
+          </a>
+        {:else}
+          {#if canTryAgain}
+            <a
+              class={["button", { primary: !badClient }]}
+              href="/sources?add=google"
+            >
+              Try again
+            </a>
+          {/if}
+          <a class="button" href="/sources">Back to Sources</a>
+        {/if}
+      </div>
     {/if}
   </div>
 </main>
@@ -88,7 +133,10 @@
     color: var(--text-3);
   }
 
-  .button {
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8);
     margin-top: var(--space-16);
   }
 </style>

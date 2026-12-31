@@ -15,6 +15,7 @@
   import CategoryFacts from "#lib/components/CategoryFacts.svelte";
   import EditMailbox from "#lib/components/EditMailbox.svelte";
   import Facts from "#lib/components/Facts.svelte";
+  import GoogleAddressNotice from "#lib/components/GoogleAddressNotice.svelte";
   import ProblemMessages from "#lib/components/ProblemMessages.svelte";
   import RemoveSource from "#lib/components/RemoveSource.svelte";
   import MailboxFacts from "#lib/components/MailboxFacts.svelte";
@@ -24,8 +25,14 @@
   import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { signInPath } from "#lib/session.js";
-  import { REFRESH_MS, SOURCES_DATA } from "#lib/sources/describe.js";
-  import { CATEGORY_WORDS, STATE_WORDS } from "#lib/sources/words.js";
+  import { reloadDelay, SOURCES_DATA } from "#lib/sources/describe.js";
+  import { googleAccepts } from "#lib/sources/google.js";
+  import { rememberSource } from "#lib/sources/google-sign-in.js";
+  import {
+    CATEGORY_WORDS,
+    clientRefused,
+    STATE_WORDS,
+  } from "#lib/sources/words.js";
 
   import type { PageProps } from "./$types";
 
@@ -37,18 +44,29 @@
 
   let editing = $state(false);
 
-  // While the source syncs, reload so its archived count climbs. Each load
+  // While the source syncs, reload so its archived count climbs, and once its
+  // next sync is due, so a page left open doesn't show old times. Each load
   // gives a new result, so the next timer starts only once the last load
   // has finished. Not while editing: a failed load would take the form.
   // A failed reload shows the failed-load block, not the old counts, which
   // could show a sync that has already ended.
   $effect(() => {
     const result = data.source;
-    if (editing) return;
-    if (result.kind !== "ok" || result.value.state !== "syncing") return;
-    const timer = setTimeout(() => void invalidate(SOURCES_DATA), REFRESH_MS);
+    if (editing || result.kind !== "ok") return;
+    const delay = reloadDelay(result.value, Date.now());
+    if (delay === null) return;
+    const timer = setTimeout(() => void invalidate(SOURCES_DATA), delay);
     return () => clearTimeout(timer);
   });
+
+  // Browsers delay timers in a hidden tab and stop them during sleep. The
+  // network can come back after the page, when a first reload is already on its
+  // way and about to fail.
+  function shownAgain() {
+    if (document.visibilityState !== "visible") return;
+    if (editing || data.source.kind !== "ok") return;
+    void invalidate(SOURCES_DATA);
+  }
 
   type Action = "sync" | "pause" | "resume";
   const ACTION_NAMES: Record<Action, string> = {
@@ -107,15 +125,18 @@
     busy = null;
   }
 
+  const accepted = $derived(googleAccepts(page.url.origin));
+
   // The mailbox's owner signs in at Google again, and the page Google sends the
   // browser back to opens this one once the source has its new access.
   async function connectAgain(id: number) {
-    if (busy !== null) return;
+    if (busy !== null || !accepted) return;
     busy = "connect";
     actionLine = null;
     const result = await startOAuthSignIn(id);
     switch (result.kind) {
       case "ok":
+        rememberSource(id);
         // Still busy until Google's page replaces this one.
         window.location.assign(result.value);
         return;
@@ -124,7 +145,7 @@
         return;
       case "no_oauth_client":
         actionLine =
-          "No Google client is set up, or its secret can't be decrypted with the server's key. Enter it under Sources, with Add a Google mailbox.";
+          "No Google client is set up, or its secret can't be decrypted with the server's key. Enter it under Sources, with Change Google client.";
         break;
       case "no_key":
         actionLine =
@@ -151,6 +172,9 @@
     await stopEditing();
   }
 </script>
+
+<svelte:document onvisibilitychange={shownAgain} />
+<svelte:window ononline={shownAgain} />
 
 {#snippet actions()}
   {#if data.source.kind === "ok" && !editing}
@@ -196,6 +220,13 @@
     {const unavailable = $derived(
       source.folders.some((folder) => folder.unavailableSince !== null),
     )}
+    {const reconnects = $derived(
+      source.signIn === "google" && source.state === "needs_attention",
+    )}
+    <!-- Connecting again would fail the same way until the client works. -->
+    {const badClient = $derived(
+      reconnects && clientRefused(source.failure?.reply ?? null),
+    )}
     {#if editing}
       <EditMailbox {source} onsaved={saved} oncancel={stopEditing} />
     {:else}
@@ -224,6 +255,7 @@
                 <CategoryFacts
                   category={failure.category}
                   signIn={source.signIn}
+                  reply={failure.reply}
                 />
               </Facts>
               <Facts>
@@ -262,6 +294,9 @@
               </Facts>
             </div>
           {/if}
+          {#if reconnects && !accepted}
+            <GoogleAddressNotice id="address" />
+          {/if}
           <!-- Pause and Resume are one button, so focus stays on it when
                the state changes its label. -->
           <div class="actions">
@@ -284,11 +319,20 @@
             >
               {source.state === "paused" ? "Resume" : "Pause"}
             </button>
-            {#if source.signIn === "google" && source.state === "needs_attention"}
+            {#if badClient}
+              <a class="button primary" href="/sources?add=google-client">
+                Change Google client
+              </a>
+            {/if}
+            {#if reconnects}
+              <!-- aria-disabled also at an address that Google won't accept, so
+                   the keyboard reaches the button and a screen reader says why
+                   it's off. -->
               <button
-                class="button primary"
+                class={["button", { primary: !badClient }]}
                 type="button"
-                aria-disabled={busy !== null ? "true" : undefined}
+                aria-disabled={busy !== null || !accepted ? "true" : undefined}
+                aria-describedby={accepted ? undefined : "address"}
                 onclick={() => connectAgain(source.id)}
               >
                 {busy === "connect" ? "Opening Google…" : "Connect again"}
@@ -306,6 +350,18 @@
           <MailboxFacts {source} />
         </div>
       </section>
+
+      <!-- Before the folders, whose list can be long. -->
+      <ProblemMessages
+        id="waiting"
+        title="Waiting for retry"
+        list={source.messages.waitingForRetry}
+      />
+      <ProblemMessages
+        id="not-archived"
+        title="Not archived"
+        list={source.messages.notArchived}
+      />
 
       <section aria-labelledby="folders">
         <h2 id="folders">Folders</h2>
@@ -348,17 +404,6 @@
           {/if}
         </div>
       </section>
-
-      <ProblemMessages
-        id="waiting"
-        title="Waiting for retry"
-        list={source.messages.waitingForRetry}
-      />
-      <ProblemMessages
-        id="not-archived"
-        title="Not archived"
-        list={source.messages.notArchived}
-      />
     {/if}
   {/if}
 </SourcePage>

@@ -31,7 +31,11 @@ test.beforeEach(async ({ page }) => {
       { name: "INBOX", messages: 3 },
       { name: "Gesendete Objekte", messages: 2 },
       { name: "Entwürfe", messages: 1 },
+      { name: "Papierkorb", messages: 1, specialUse: "trash" },
+      { name: "Papierkorb/2024", messages: 1 },
+      { name: "shared/ben/INBOX", messages: 1 },
     ],
+    shared: "shared/",
     // The first message arrives, and the sync waits at the second.
     holdFrom: 2,
   });
@@ -139,9 +143,9 @@ test("an administrator adds a source and follows its first sync", async ({
     password: MAILBOX.password,
   });
 
-  // Each folder with its count, and the inbox checked.
+  // Each folder with its count, all checked except Trash and what others share.
   const folders = folderChoice(page);
-  await expect(folders.getByRole("checkbox")).toHaveCount(3);
+  await expect(folders.getByRole("checkbox")).toHaveCount(6);
   const folder = (name: string) =>
     folders.getByRole("checkbox", { name, exact: true });
   // A filter's locator is searched inside each item, so it starts afresh.
@@ -150,8 +154,23 @@ test("an administrator adds a source and follows its first sync", async ({
       has: page.getByRole("checkbox", { name, exact: true }),
     });
   await expect(folder("INBOX")).toBeChecked();
-  await expect(folder("Gesendete Objekte")).not.toBeChecked();
-  await expect(folder("Entwürfe")).not.toBeChecked();
+  await expect(folder("Gesendete Objekte")).toBeChecked();
+  await expect(folder("Entwürfe")).toBeChecked();
+  await expect(folder("Papierkorb")).not.toBeChecked();
+  await expect(folder("Papierkorb/2024")).not.toBeChecked();
+  await expect(folder("shared/ben/INBOX")).not.toBeChecked();
+  await expect(
+    folders.getByText(
+      "Not checked at first, because they look like trash or spam: Papierkorb.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    folders.getByText(
+      "Not checked at first, because others share them with this mailbox: shared/ben/INBOX. Check any that you want to archive.",
+      { exact: true },
+    ),
+  ).toBeVisible();
   await expect(item("INBOX")).toContainText("3 messages");
   await expect(item("Gesendete Objekte")).toContainText("2 messages");
   await expect(item("Entwürfe")).toContainText("1 message");
@@ -162,14 +181,33 @@ test("an administrator adds a source and follows its first sync", async ({
   await expect(name).toHaveValue(MAILBOX.user);
   await typeInto(page, name, " \u200BAnna\uFEFF ");
 
-  await tabTo(page, folder("Gesendete Objekte"));
-  await page.keyboard.press("Space");
-  await expect(folder("Gesendete Objekte")).toBeChecked();
+  await test.step("one button checks every folder, or none", async () => {
+    const all = folders.getByRole("button", { name: "Select all" });
+    const none = folders.getByRole("button", { name: "Clear all" });
+    await expect(folders).toContainText("3 of 6 folders chosen");
+    await tabTo(page, all);
+    await page.keyboard.press("Enter");
+    await expect(folder("Papierkorb")).toBeChecked();
+    await expect(folders).toContainText("6 of 6 folders chosen");
+    await expect(none).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(folders.getByRole("checkbox", { checked: true })).toHaveCount(
+      0,
+    );
+    await expect(all).toBeFocused();
+  });
 
-  // The warning comes before Save, on screen and in the tab order.
+  for (const chosen of ["INBOX", "Gesendete Objekte"]) {
+    await tabTo(page, folder(chosen));
+    await page.keyboard.press("Space");
+    await expect(folder(chosen)).toBeChecked();
+  }
+
+  // The warning comes before Save, at the end of what scrolls above it.
   const warning = page.getByText(REMOVAL_WARNING);
-  const save = page.getByRole("button", { name: "Save" });
-  await expect(warning).toBeVisible();
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await warning.scrollIntoViewIfNeeded();
+  await expect(warning).toBeInViewport({ ratio: 1 });
   const warningBox = await warning.boundingBox();
   const saveBox = await save.boundingBox();
   expect(warningBox!.y + warningBox!.height).toBeLessThanOrEqual(saveBox!.y);
@@ -187,12 +225,15 @@ test("an administrator adds a source and follows its first sync", async ({
   await expect(stateSection(page)).toContainText(
     /Archived\s+[1-9]\d*\s+of\s+[1-9]\d*\s+found/,
   );
+  const facts = page.getByRole("region", { name: "Source" });
+  await expect(facts).toContainText("None yet");
+  await expect(facts).not.toContainText("Archived");
   await expectNoSidewaysScroll(page, "the source while it syncs");
   imap.release();
   await expectState(page, "Waiting", 30_000);
   await expect(stateSection(page)).toContainText("Next sync");
-  const facts = page.getByRole("region", { name: "Source" });
   await expect(facts).toContainText("5 new");
+  await expect(facts).toContainText(/Archived\s*5\s+messages/);
 
   // Until processing reads a message, its row names it by its source and
   // folder, and then by its subject, which names the folder's number.
@@ -259,6 +300,11 @@ test("a wrong password names the step that failed and saves nothing", async ({
   ).toBeVisible();
   await expect(
     page.getByText("[AUTHENTICATIONFAILED] Authentication failed"),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Check the user name and password, then try again. Some providers want an app password, or have IMAP turned off at first",
+    ),
   ).toBeVisible();
   await expect(page.getByText("Nothing was saved.")).toBeVisible();
   await expect(folderChoice(page)).toHaveCount(0);

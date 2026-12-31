@@ -7,7 +7,8 @@
   import { categoryWords, STATE_WORDS } from "#lib/sources/words.js";
 
   // A mailbox's state word, and what the state is shown with: the next sync, the
-  // progress, the failure, or when it was paused.
+  // progress, the failure, or when it was paused. While it tries again after a
+  // failure, the progress and the failure.
 
   let {
     source,
@@ -17,20 +18,29 @@
     source: Omit<ImapSource, "folders">;
     /** Formats each time. The list drops today's date. */
     format?: (rfc3339: string) => string;
-    /** Line the state up with the facts below it. */
+    /** In the list, where the state lines up with the facts below it. */
     aligned?: boolean;
   } = $props();
 
   const failure = $derived(
     source.failure === null
       ? null
-      : categoryWords(source.failure.category, source.signIn),
+      : categoryWords(
+          source.failure.category,
+          source.signIn,
+          source.failure.reply,
+          aligned,
+        ),
   );
 
   const detail = $derived.by(() => {
     switch (source.state) {
       case "syncing":
-        return source.progress === null ? undefined : progress;
+        return failure !== null
+          ? tryingAgain
+          : source.progress === null
+            ? undefined
+            : progress;
       case "waiting":
         return source.nextSyncAt === null ? undefined : nextSync;
       case "retrying":
@@ -46,17 +56,12 @@
 </script>
 
 {#snippet progress()}
-  {#if source.progress !== null}
-    <!-- Before the sync finds anything, a count of 0 of 0 says nothing. -->
-    <span class="progress">
-      {#if source.progress.found === 0}
-        Checking for new messages
-      {:else}
-        Archived {formatCount(source.progress.archived)} of
-        {formatCount(source.progress.found)} found
-      {/if}
-    </span>
-  {/if}
+  <!-- Before the sync finds anything, a count of 0 of 0 says nothing. -->
+  <span class="progress">
+    {#if source.progress === null || source.progress.found === 0}Checking for
+      new messages{:else}Archived {formatCount(source.progress.archived)} of
+      {formatCount(source.progress.found)} found{/if}
+  </span>
 {/snippet}
 
 {#snippet nextSync()}
@@ -66,12 +71,21 @@
   {/if}
 {/snippet}
 
+<!-- On the list, these three take two lines, so a row keeps its height when an
+     attempt starts and when it fails. Only a long next step takes more. -->
 {#snippet retrying()}
-  {failure?.label}.
+  <span class={{ line: aligned }}>{failure?.label}.</span>
   {#if source.nextSyncAt !== null}
-    Next attempt
-    <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
+    <span class={{ line: aligned }}>
+      Next attempt
+      <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
+    </span>
   {/if}
+{/snippet}
+
+{#snippet tryingAgain()}
+  <span class={{ line: aligned }}>{@render progress()}.</span>
+  <span class={{ line: aligned }}>Last attempt: {failure?.label}.</span>
 {/snippet}
 
 {#snippet goesOn()}
@@ -82,7 +96,8 @@
 {/snippet}
 
 {#snippet attention()}
-  {failure?.label}. {failure?.nextStep}.
+  <span class={{ line: aligned }}>{failure?.label}.</span>
+  <span class={{ line: aligned }}>{failure?.nextStep}.</span>
 {/snippet}
 
 {#snippet paused()}
@@ -103,5 +118,9 @@
   /* Not the whole line: tabular figures widen the hyphen in "Sign-in". */
   .progress {
     font-variant-numeric: tabular-nums;
+  }
+
+  .line {
+    display: block;
   }
 </style>

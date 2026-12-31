@@ -27,6 +27,8 @@
     outcome,
     action,
     signIn = "password",
+    editing = false,
+    added = null,
     onopen,
     onclose,
     children,
@@ -48,6 +50,10 @@
     /** The button that `outcome` came from, such as Connect. */
     action: string;
     signIn?: SignInKind;
+    /** The step changes something that is saved already, not a new source. */
+    editing?: boolean;
+    /** The mailbox this opening saved last, which closing leaves as it is. */
+    added?: string | null;
     /** Called before each opening, which starts empty. */
     onopen: () => void;
     /** Called once the drawer has closed by Escape, Close, Cancel, or Back. */
@@ -55,7 +61,7 @@
     children: Snippet;
     /** What to know before pressing the step's button, above it. */
     note?: Snippet;
-    /** The step's button, after Cancel. */
+    /** The step's buttons, after the one that closes. */
     submit: Snippet;
   } = $props();
 
@@ -88,16 +94,26 @@
     onScrimClose: guard.close,
   });
 
+  /** Where a step's focus starts, other than on its title. */
+  const FOCUS = {
+    field: "form input",
+    "user name": 'form input[autocomplete="username"]',
+  };
+
   /**
-   * Shows a step from its top, with focus on its first field, or on its title
-   * where it has none or the title is asked for.
+   * Shows a step from its top, with focus on its first field or its user name,
+   * or on its title where it has no such field or the title is asked for.
    */
-  export async function startStep(focus: "field" | "title" = "field") {
+  export async function startStep(
+    focus: keyof typeof FOCUS | "title" = "field",
+  ) {
     await tick();
     if (!dialog.open) return;
+    // On a low screen the drawer scrolls instead of its body.
     body.scrollTop = 0;
+    dialog.scrollTop = 0;
     const field =
-      focus === "field" ? body.querySelector<HTMLElement>("form input") : null;
+      focus === "title" ? null : body.querySelector<HTMLElement>(FOCUS[focus]);
     (field ?? heading).focus();
   }
 
@@ -174,14 +190,14 @@
         aria-disabled={saving ? "true" : undefined}
         onclick={guard.close}
       >
-        Cancel
+        {added === null ? "Cancel" : "Close"}
       </button>
       {@render submit()}
     </div>
   </footer>
 </dialog>
 
-<DiscardSource bind:this={discardDialog} />
+<DiscardSource bind:this={discardDialog} {editing} {added} />
 
 <style>
   dialog {
@@ -222,7 +238,12 @@
     margin-right: var(--space-4);
   }
 
+  /* Its focus ring would cut through the small line above it, so it goes
+     inside, with room for it beside the words. */
   h2 {
+    margin-inline: calc(-1 * var(--space-4));
+    padding-inline: var(--space-4);
+    outline-offset: -2px;
     font-size: var(--size-section);
     font-weight: var(--weight-strong);
     letter-spacing: var(--tracking-section);
@@ -274,13 +295,20 @@
     overflow-wrap: anywhere;
   }
 
+  /* Below a line, or a checkbox here would look like one more folder. */
+  .body :global(.apart) {
+    display: grid;
+    gap: var(--space-16);
+    min-width: 0;
+    padding-top: var(--space-16);
+    border-top: 1px solid var(--line);
+  }
+
   /* Empty until an attempt fails, and only then apart from the fields. */
   .result:has(:global(p)) {
     margin-top: var(--space-20);
   }
 
-  /* The warning sits with Save, so a long folder list can't push it out of
-     view. */
   footer {
     display: grid;
     gap: var(--space-12);
@@ -290,7 +318,25 @@
 
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-8);
+  }
+
+  /* On a low screen, such as at 400 % zoom, a pinned footer with a warning
+     leaves the fields no room, so the whole drawer scrolls. */
+  @media (max-height: 480px) {
+    dialog {
+      grid-template-rows: auto 1fr auto;
+      overscroll-behavior: contain;
+    }
+
+    .main {
+      min-height: auto;
+    }
+
+    .body {
+      overflow-y: visible;
+    }
   }
 </style>

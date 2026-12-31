@@ -113,6 +113,11 @@
     return refused.includes(field) ? IMAP_FIELD_PROBLEMS[field] : null;
   }
 
+  /** Clears a field's line once someone changes the field. */
+  function edited(field: ImapSourceField) {
+    refused = refused.filter((name) => name !== field);
+  }
+
   async function refuse(fields: ImapSourceField[]) {
     refused = fields;
     await tick();
@@ -259,6 +264,7 @@
     label="Name"
     bind:value={name}
     problem={problem("name")}
+    onedit={() => edited("name")}
     {...NO_PASSWORD_MANAGER}
   />
   <div class="fixed">
@@ -282,6 +288,7 @@
       bind:port
       securityProblem={problem("security")}
       portProblem={problem("port")}
+      onedit={edited}
     />
     <FormField
       label="Password"
@@ -289,12 +296,21 @@
       bind:value={password}
       hint="Leave empty to keep the stored password."
       problem={problem("password")}
+      onedit={() => edited("password")}
       {...NO_PASSWORD_MANAGER}
     />
   {/if}
   <JournalMailboxField bind:checked={journalMailbox} />
   <div class="folders">
-    <FolderChoice bind:options={folders} problem={problem("folders")} />
+    <!-- Add folders doesn't add the line with Select all, or the press would
+         push its own button down. -->
+    <FolderChoice
+      bind:options={folders}
+      listing={opening === "running" ||
+        (busy === "check" && folders.length > 1)}
+      problem={problem("folders")}
+      onedit={() => edited("folders")}
+    />
     {#if opening === "skipped" && before.google}
       <p class="note">
         The server's other folders can be listed once the mailbox is connected
@@ -340,10 +356,11 @@
       action={checkAction}
       ending={checkAction === "Add folders" ? "Nothing was changed." : ""}
       signIn={source.signIn}
+      stored={before.google}
     />
   </div>
-  <!-- As in the add drawer's footer: the warning above the buttons, then
-       Cancel, and the primary button at the end. -->
+  <!-- As in the add drawer: the warning, then Cancel, and the primary button
+       at the end. -->
   <div class="footer">
     {#if listed}
       <RemovalWarning />
@@ -371,6 +388,7 @@
     action="Save"
     ending="Nothing was changed."
     signIn={source.signIn}
+    stored={before.google}
   />
 </form>
 

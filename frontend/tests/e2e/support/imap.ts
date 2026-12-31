@@ -13,6 +13,8 @@ export interface ImapFolder {
   name: string;
   /** How many synthetic messages it holds, each with different bytes. */
   messages: number;
+  /** The server marks it as such, at most one folder each. */
+  specialUse?: "trash" | "spam";
 }
 
 export interface ImapOptions {
@@ -20,6 +22,8 @@ export interface ImapOptions {
   password: string;
   /** In the order the server lists them, after INBOX. */
   folders: ImapFolder[];
+  /** The server says that others share the folders whose names start so. */
+  shared?: string;
   /** Files added unchanged after the synthetic messages, in this order. */
   messages?: { folder: string; path: string }[];
   /**
@@ -57,6 +61,12 @@ export async function startImap(options: ImapOptions): Promise<ImapServer> {
   ];
   for (const folder of options.folders) {
     args.push("--folder", `${folder.name}=${folder.messages}`);
+    if (folder.specialUse !== undefined) {
+      args.push(`--${folder.specialUse}`, folder.name);
+    }
+  }
+  if (options.shared !== undefined) {
+    args.push("--shared", options.shared);
   }
   for (const message of options.messages ?? []) {
     args.push("--message", `${message.folder}=${message.path}`);

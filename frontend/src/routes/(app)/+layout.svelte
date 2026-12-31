@@ -9,7 +9,7 @@
   import { onMount } from "svelte";
 
   import { goto } from "$app/navigation";
-  import { page } from "$app/state";
+  import { navigating, page } from "$app/state";
 
   import { getSession, signOut } from "#lib/api.js";
   import Logo from "#lib/components/Logo.svelte";
@@ -28,6 +28,7 @@
     signInPath,
     watchSession,
   } from "#lib/session.js";
+  import { forgetGoogleSignIn } from "#lib/sources/google-sign-in.js";
 
   import type { LayoutProps } from "./$types";
 
@@ -44,6 +45,27 @@
   const hasAccessLog = $derived(
     data.session.kind === "ok" && data.session.value.accessLog !== undefined,
   );
+
+  type Item = "messages" | "sources" | "import" | "status" | "access-log";
+
+  /** The navigation item a page belongs to, or null for a page with none. */
+  function itemOf(pathname: string): Item | null {
+    if (pathname === "/") return "messages";
+    if (pathname === "/sources" || pathname.startsWith("/sources/")) {
+      return "sources";
+    }
+    if (pathname === "/import") return "import";
+    if (pathname === "/status" || pathname === "/problems") return "status";
+    if (pathname === "/access-log") return "access-log";
+    return null;
+  }
+
+  const current = $derived(itemOf(page.url.pathname));
+  // The mark moves with the press, while the page it opens still loads.
+  const marked = $derived.by(() => {
+    const to = navigating.to?.url;
+    return (to === undefined ? null : itemOf(to.pathname)) ?? current;
+  });
 
   // A session that ends while the page is open takes the screen down at once,
   // before sign-in opens. A failed load keeps the last known deadline and
@@ -114,12 +136,13 @@
     // signed out either way. Clearing the flag keeps the session-ended
     // message off this sign-in page. With a provider the flag stays, because
     // the mark needs it. The push lets Back reach the list, whose load then
-    // opens the same sign-in page again. The selection and the exports empty
-    // with the session.
+    // opens the same sign-in page again. The selection, the exports, and an
+    // unsaved Google sign-in go with the session.
     if (!provider) clearSignedIn();
     selection.clear();
     forgetOperation();
     forgetExports();
+    forgetGoogleSignIn();
     await goto(provider ? "/sign-in?show=signed-out" : "/sign-in");
   }
 </script>
@@ -129,39 +152,33 @@
     <nav aria-label="Main">
       <p class="brand"><Logo /></p>
       <a
-        class="item"
+        class={["item", { marked: marked === "messages" }]}
         href="/"
-        aria-current={page.url.pathname === "/" ? "page" : undefined}
+        aria-current={current === "messages" ? "page" : undefined}
       >
         <ArchiveIcon />
         Messages
       </a>
       <a
-        class="item"
+        class={["item", { marked: marked === "sources" }]}
         href="/sources"
-        aria-current={page.url.pathname === "/sources" ||
-        page.url.pathname.startsWith("/sources/")
-          ? "page"
-          : undefined}
+        aria-current={current === "sources" ? "page" : undefined}
       >
         <MailIcon />
         Sources
       </a>
       <a
-        class="item"
+        class={["item", { marked: marked === "import" }]}
         href="/import"
-        aria-current={page.url.pathname === "/import" ? "page" : undefined}
+        aria-current={current === "import" ? "page" : undefined}
       >
         <FileUpIcon />
         Import
       </a>
       <a
-        class="item"
+        class={["item", { marked: marked === "status" }]}
         href="/status"
-        aria-current={page.url.pathname === "/status" ||
-        page.url.pathname === "/problems"
-          ? "page"
-          : undefined}
+        aria-current={current === "status" ? "page" : undefined}
       >
         <ActivityIcon />
         Status
@@ -177,11 +194,9 @@
       </a>
       {#if hasAccessLog}
         <a
-          class="item"
+          class={["item", { marked: marked === "access-log" }]}
           href="/access-log"
-          aria-current={page.url.pathname === "/access-log"
-            ? "page"
-            : undefined}
+          aria-current={current === "access-log" ? "page" : undefined}
         >
           <AccessLogIcon />
           Access log
@@ -283,12 +298,12 @@
 
   /* --text-3 on this fill falls just under 4.5:1 in light mode, so text
      here uses --text-2 or stronger. */
-  .item[aria-current="page"] {
+  .item.marked {
     background: var(--fill-3);
     color: var(--text-1);
   }
 
-  .item[aria-current="page"] :global(.icon) {
+  .item.marked :global(.icon) {
     color: var(--text-1);
   }
 

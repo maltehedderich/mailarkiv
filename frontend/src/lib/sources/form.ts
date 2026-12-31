@@ -8,6 +8,8 @@ import type {
   ImapSourceField,
   SyncFailure,
 } from "#lib/api.js";
+import { formatCount } from "#lib/format/count.js";
+import { displayText } from "#lib/format/untrusted.js";
 
 // The add and edit forms' rules for the port, the folder choice, a mail
 // server's networks, and what an edit sends.
@@ -77,16 +79,56 @@ export interface FolderOption {
 }
 
 /**
- * A new source's choice: the server's folders in its order, with the one that
- * holds all mail checked, or INBOX where the server names none.
+ * A new source's choice: the server's folders in its order, all checked except
+ * Trash, Spam, and those that others share with the mailbox. The mailbox's own
+ * folder with all mail is checked alone, because it has its other folders'
+ * messages. If nothing else is left, nothing is checked, so nobody collects
+ * Trash, Spam, or other people's mail without deciding to.
  */
 export function firstChoice(folders: ServerFolder[]): FolderOption[] {
-  const first = folders.find(({ allMail }) => allMail)?.name ?? "INBOX";
-  return folders.map(({ name, messages }) => ({
-    name,
-    messages,
-    chosen: name === first,
+  const all = ownAllMail(folders);
+  return folders.map((folder) => ({
+    name: folder.name,
+    messages: folder.messages,
+    chosen:
+      all === undefined
+        ? !folder.trash && !folder.spam && !folder.shared
+        : folder === all,
   }));
+}
+
+/** The folder with all of the mailbox's own mail, if the server marks one. */
+export function ownAllMail(folders: ServerFolder[]): ServerFolder | undefined {
+  return folders.find(({ allMail, shared }) => allMail && !shared);
+}
+
+/**
+ * The names of the folders that firstChoice leaves out where no folder has all
+ * mail. A shared one is only that, even if it holds someone's trash. A folder
+ * below another one in the same list goes without saying.
+ */
+export function leftOut(folders: ServerFolder[]): {
+  shared: string[];
+  trashOrSpam: string[];
+} {
+  // The server doesn't pass its delimiter on. A slash or backslash in any name
+  // is one, and only without them a dot, which people also use in names.
+  const delimiter =
+    ["/", "\\"].find((mark) =>
+      folders.some(({ name }) => name.includes(mark)),
+    ) ?? ".";
+  const outermost = (some: ServerFolder[]) => {
+    const names = some.map(({ name }) => name);
+    return names.filter(
+      (name) => !names.some((other) => name.startsWith(other + delimiter)),
+    );
+  };
+  return {
+    shared: outermost(folders.filter(({ shared }) => shared)),
+    trashOrSpam: outermost(
+      folders.filter(({ trash, spam, shared }) => !shared && (trash || spam)),
+    ),
+  };
 }
 
 /** An edit's choice before the server is asked: the source's folders. */
@@ -154,7 +196,7 @@ export const IMAP_FIELD_PROBLEMS: Record<ImapSourceField, string> = {
   security: "Choose TLS or STARTTLS.",
   user_name: "Enter the user name, with no control characters.",
   password: "Enter the mailbox's password, up to 1,024 bytes.",
-  folders: "Choose at least one folder.",
+  folders: "Choose at least one folder, and at most 1,000.",
   client_id:
     "Enter the client ID from Google, which ends in .apps.googleusercontent.com.",
   client_secret: "Enter the client secret from Google.",
@@ -173,6 +215,78 @@ export const SMTP_FIELD_PROBLEMS: Record<SmtpSourceField, string> = {
  */
 export function splitNetworks(text: string): string[] {
   return text.split(/[\s,]+/).filter((entry) => entry !== "");
+}
+
+/** The most entries a source takes, and the most that a refusal names. */
+const MAX_NETWORKS = 100;
+const NETWORKS_NAMED = 3;
+
+/**
+ * The line under a mail server's networks after the server refused them, which
+ * names only the field. It names the entries that must change where that's
+ * certain. The rest, such as one network in two spellings, gets the general
+ * line. Only the server decides, so don't call this before it has refused.
+ */
+export function networksProblem(entries: string[]): string {
+  if (entries.length > MAX_NETWORKS) {
+    return `Enter at most ${MAX_NETWORKS} addresses and ranges. This is ${formatCount(entries.length)}.`;
+  }
+  const texts = entries.map((entry) => trimSourceField(entry) || entry);
+  const bits = texts.map(networkBits);
+  const unreadable = texts.filter((_, index) => bits[index] === null);
+  if (unreadable.length > 0) {
+    return `Not an IP address or range: ${named(unreadable)}.`;
+  }
+  const everyAddress = texts.filter((_, index) => bits[index] === 0);
+  if (everyAddress.length > 0) {
+    return `Change ${named(everyAddress)}. A range can't cover every address.`;
+  }
+  const repeated = texts.filter((text, index) => texts.indexOf(text) < index);
+  if (repeated.length > 0) return `Listed twice: ${named(repeated)}.`;
+  return SMTP_FIELD_PROBLEMS.networks;
+}
+
+function named(entries: string[]): string {
+  const different = [...new Set(entries)];
+  const shown = different.slice(0, NETWORKS_NAMED).map(visible).join(", ");
+  const more = different.length - NETWORKS_NAMED;
+  return more > 0 ? `${shown} and ${formatCount(more)} more` : shown;
+}
+
+/**
+ * An entry with a code for each character that has no shape, such as a pasted
+ * zero-width space. Without it, a refused address could look like a good one.
+ */
+function visible(entry: string): string {
+  const coded = entry.replace(
+    /\p{Default_Ignorable_Code_Point}/gu,
+    (character) =>
+      `U+${character.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}`,
+  );
+  return displayText(coded).text;
+}
+
+/** An address's or range's prefix length, or null when it's neither. */
+function networkBits(entry: string): number | null {
+  const slash = entry.lastIndexOf("/");
+  const address = slash === -1 ? entry : entry.slice(0, slash);
+  const longest = addressBits(address);
+  if (longest === null || slash === -1) return longest;
+  const prefix = entry.slice(slash + 1);
+  if (!/^(0|[1-9]\d{0,2})$/.test(prefix)) return null;
+  return Number(prefix) <= longest ? Number(prefix) : null;
+}
+
+/** 32 for an IPv4 address and 128 for an IPv6 one. */
+function addressBits(address: string): 32 | 128 | null {
+  if (/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(address)) {
+    return address.split(".").every((part) => Number(part) <= 255) ? 32 : null;
+  }
+  // The characters are checked first, so nothing can close the brackets.
+  return /^[\da-f:.]*:[\da-f:.]*$/i.test(address) &&
+    URL.canParse(`http://[${address}]/`)
+    ? 128
+    : null;
 }
 
 /**

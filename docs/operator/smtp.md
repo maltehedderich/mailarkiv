@@ -57,7 +57,7 @@ Keep the address secret. Together with the allowed networks, it decides who can 
 
 ## Wait for the first delivery
 
-Until the first message arrives, the source's page says **Nothing delivered yet**. In releases after 2026.12.9, it also says since when it's waiting, and shows the first delivery without a reload.
+Until the first message arrives, the source's page says **No delivery yet** and when it was added, or **Quiet** after 24 hours. Releases up to 2026.12.9 say **Nothing delivered yet**. In later ones, the page shows the first delivery without a reload.
 
 While it waits, **Refused deliveries** on the same page lists why MailArkiv refused a delivery from an allowed network, such as **Unknown address** or **No encryption**, with the latest time and what to do. MailArkiv often can't tell which mail server a refused delivery came from, so every waiting source shows those, and another mail server may be the cause. A reason stays listed after you fix it, until the first delivery or a restart. Compare its time with the time of your change.
 

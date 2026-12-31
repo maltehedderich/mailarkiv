@@ -14,6 +14,6 @@ Without `--key-file` or `MAILARKIV_KEY_FILE`, as after [taking the key out of th
 
 If the key is lost, every source's IMAP password must be saved again. To replace it, stop the server, create a key at a new path outside the data directory, and start with that path. Each source shows **Needs attention** until you save its password again. Archived messages remain available. There is no command to re-encrypt saved passwords under a new key.
 
-For Google mailboxes, enter the client again under **Sources → Add a Google mailbox**, then press **Connect again** on each source's page.
+For Google mailboxes, enter the client again under **Sources → Change Google client**, then press **Connect again** on each source's page.
 
 For development, `mise run dev` uses `.data/dev` for the archive and `.data/mailarkiv.key` for its key. It creates the key if missing and reuses it on later starts.

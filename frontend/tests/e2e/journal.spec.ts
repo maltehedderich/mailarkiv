@@ -168,11 +168,11 @@ test("a collected journal report shows as the message inside it only while its s
   await expect(box).toHaveAccessibleDescription(
     "Mark this only if the mailbox receives nothing but journal reports from your own mail server. MailArkiv then shows the message inside each report. In any other mailbox, anyone could send a forged report.",
   );
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/sources\/\d+$/);
   const source = page.url();
-  // A source also waits before its first sync starts, and the page reloads
-  // only during one, so load it once the sync has ended.
+  // A source also waits before its first sync starts, so load the page once
+  // that sync has ended.
   await expect
     .poll(
       async () => {

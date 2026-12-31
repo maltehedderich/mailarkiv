@@ -152,7 +152,8 @@ UI copy follows the Writing rules in [AGENTS.md](../AGENTS.md), in sentence case
 | Icon | add `icon-only` | A square ghost or default button |
 | Large | add `large` | Forms, standalone pages, drawers, and dialogs |
 
-- A button that can't act is `disabled`. A link, or a busy button that must keep focus, uses `aria-disabled="true"`.
+- A button that can't act is `disabled`. A link, a busy button that must keep focus, or a button whose description says why it's off uses `aria-disabled="true"`, so the keyboard still reaches it.
+- A link that leaves the app uses [`DocsLink.svelte`](src/lib/components/DocsLink.svelte), which opens a new tab and says so.
 - Where a busy label would move the controls beside it, add `swap`, which keeps the width of the longer label.
 - An action that toggles, such as Pause and Resume, is one button whose label follows the state.
 - An on/off choice uses `aria-pressed` and shows a check before its label, so it doesn't rest on its fill alone.
@@ -207,7 +208,7 @@ Status groups and toasts share one order: the dot and state word, the subject, w
 
 When a view or drawer can't load its data, [`FailedLoad.svelte`](src/lib/components/FailedLoad.svelte) takes the content's place, never an empty list.
 
-A view that refreshes itself starts each reload after the last one finishes, keeps focus where it was, and announces a new state through a visually hidden status. A failed reload shows the failed-load block, because old numbers could claim work that has ended.
+A view that refreshes itself starts each reload after the last one finishes, keeps focus where it was, and announces a new state through a visually hidden status. A failed reload shows the failed-load block, because old numbers could claim work that has ended. Nobody pressed anything before it, so on Sources and on a source's page the block has `recovers`: it tries again by itself every 30 seconds while the page is visible, and at once when the page is shown again or the network is back. Only a try that someone asked for is announced.
 
 ### Drawers and dialogs
 

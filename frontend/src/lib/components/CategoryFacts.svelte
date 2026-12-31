@@ -8,13 +8,16 @@
   let {
     category,
     signIn = "password",
+    reply = null,
   }: {
     category: CollectionCategory;
     /** Only a failed sign-in reads differently. */
     signIn?: SignInKind;
+    /** The server's reply, which tells what Google refused. */
+    reply?: string | null;
   } = $props();
 
-  const words = $derived(categoryWords(category, signIn));
+  const words = $derived(categoryWords(category, signIn, reply));
 </script>
 
 <div>

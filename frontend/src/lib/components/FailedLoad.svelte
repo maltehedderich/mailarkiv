@@ -9,6 +9,7 @@
 
   let {
     retry = refreshAll,
+    recovers = false,
     what = "This page couldn't be loaded.",
     next = "Try again. If this repeats, check the server log.",
   }: {
@@ -18,30 +19,72 @@
      * Null leaves Try again out, for a failure another try can't change.
      */
     retry?: (() => Promise<unknown>) | null;
+    /**
+     * Also try again by itself: every 30 seconds while the page is visible,
+     * and when it's shown again or the network is back. For a page that
+     * reloads by itself, so nobody pressed anything before this.
+     */
+    recovers?: boolean;
     /** What happened, when the page knows more than that it didn't load. */
     what?: string;
     next?: string;
   } = $props();
 
+  /** Slow enough for a server that is down for longer. */
+  const RECOVER_MS = 30_000;
+
   const retryState = new RetryState();
+  /** Nobody asked for the last try, so its time isn't announced. */
+  let quiet = $state(false);
 
   let gone = false;
   onDestroy(() => {
     gone = true;
   });
 
-  function tryAgain() {
+  function pressed() {
+    quiet = false;
+    void tryAgain();
+  }
+
+  async function tryAgain() {
     // Not disabled while busy, so the focused button keeps focus.
     if (retry === null) return;
-    void retryState.attempt(
+    const result = await retryState.attempt(
       async () => {
         await retry();
         await tick();
       },
       () => !gone,
     );
+    if (result === "failed" && tooEarly) await recover();
   }
+
+  /** The network came back while a try ran, which may have begun without it. */
+  let tooEarly = false;
+
+  async function recover() {
+    if (!recovers || document.visibilityState !== "visible") return;
+    tooEarly = retryState.busy;
+    if (tooEarly) return;
+    quiet = true;
+    await tryAgain();
+  }
+
+  // Each failed try starts the wait again. A hidden page waits until it's
+  // shown, and a try that is on its way needs no second one.
+  $effect(() => {
+    void retryState.tries;
+    if (!recovers) return;
+    const timer = setTimeout(() => {
+      if (!retryState.busy) void recover();
+    }, RECOVER_MS);
+    return () => clearTimeout(timer);
+  });
 </script>
+
+<svelte:document onvisibilitychange={recover} />
+<svelte:window ononline={recover} />
 
 <div class="failed">
   <div class="message" role="status">
@@ -53,14 +96,19 @@
       class="button"
       type="button"
       aria-disabled={retryState.slow ? "true" : undefined}
-      onclick={tryAgain}
+      onclick={pressed}
     >
       {retryState.slow ? "Trying again…" : "Try again"}
     </button>
   {/if}
   <!-- Its own status, so a failed try is announced by its new time. A new
        span for each try, so the same second is heard again too. -->
-  <p class="tried" role="status" aria-atomic="true">
+  <p
+    class="tried"
+    role="status"
+    aria-live={quiet ? "off" : "polite"}
+    aria-atomic="true"
+  >
     Last tried
     {#key retryState.tries}
       <span class={{ fresh: retryState.tries > 0 }}>{retryState.triedAt}</span>

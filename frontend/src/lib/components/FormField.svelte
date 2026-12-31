@@ -11,6 +11,7 @@
     hint = null,
     problem = null,
     rows = null,
+    onedit,
     ...input
   }: {
     label: string;
@@ -18,6 +19,8 @@
     hint?: string | null;
     /** What the last attempt refused in this field. */
     problem?: string | null;
+    /** Called when someone changes the value, not when the form does. */
+    onedit?: () => void;
   } & (
     | {
         /** The fewest lines a field for several values shows. */
@@ -25,7 +28,7 @@
       }
     | ({ rows?: null } & Omit<
         HTMLInputAttributes,
-        "value" | "aria-invalid" | "aria-describedby"
+        "value" | "oninput" | "aria-invalid" | "aria-describedby"
       >)
   ) = $props();
 
@@ -48,6 +51,7 @@
       <input
         {...input}
         bind:value
+        oninput={() => onedit?.()}
         aria-invalid={problem === null ? undefined : "true"}
         aria-describedby={describedBy}
       />
@@ -56,6 +60,7 @@
         {rows}
         style:--rows={rows}
         bind:value
+        oninput={() => onedit?.()}
         autocomplete="off"
         autocapitalize="none"
         spellcheck="false"
@@ -86,5 +91,10 @@
 
   .hint {
     color: var(--text-3);
+  }
+
+  /* It can quote what was typed, such as a long entry with no spaces. */
+  .problem {
+    overflow-wrap: anywhere;
   }
 </style>

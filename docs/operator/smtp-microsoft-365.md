@@ -93,7 +93,7 @@ You need no connector. Exchange Online finds MailArkiv by the `MX` record, and e
 
 Send a message from one mailbox in the tenant to another, with a third one in Bcc. Within a minute or so, **Messages** shows it, and its page lists the Bcc recipient.
 
-The source's page says **Nothing delivered yet** until the first report arrives. In releases after 2026.12.9, it also lists [refused deliveries](smtp.md#wait-for-the-first-delivery) while it waits, and shows the first report without a reload.
+Until the first report arrives, the source's page says **No delivery yet** and when it was added, or **Quiet** after 24 hours. Releases up to 2026.12.9 say **Nothing delivered yet**. In later ones, the page also lists [refused deliveries](smtp.md#wait-for-the-first-delivery) while it waits, and shows the first report without a reload.
 
 If the report doesn't arrive, look at **SMTP intake** and **Problems** on [the status screen](status.md), and at what Exchange Online says about it:
 

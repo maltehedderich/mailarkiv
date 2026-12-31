@@ -76,7 +76,7 @@
     {#if loaded}
       {@render children()}
     {:else}
-      <FailedLoad />
+      <FailedLoad recovers />
     {/if}
   </div>
 </main>

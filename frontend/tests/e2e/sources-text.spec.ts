@@ -86,14 +86,13 @@ test("hostile and long folder names show as text on every screen", async ({
   await expectPlainText(choice);
   await expectCut(choice);
   await expectNoSidewaysScroll(page, "the folder choice");
-  for (const name of [MARKUP, LONG]) {
-    await choice.getByRole("checkbox", { name, exact: true }).check();
+  for (const name of [MARKUP, "RechnungenU+202Efdp.exe", LONG]) {
+    await expect(
+      choice.getByRole("checkbox", { name, exact: true }),
+    ).toBeChecked();
   }
-  await choice
-    .getByRole("checkbox", { name: "RechnungenU+202Efdp.exe", exact: true })
-    .check();
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("Anna");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
 
   // The source's page.
   await expect(page).toHaveURL(/\/sources\/\d+$/);
@@ -103,12 +102,38 @@ test("hostile and long folder names show as text on every screen", async ({
   await expectCut(folders);
   await expectNoSidewaysScroll(page, "the source");
 
-  // The sources list.
+  // The sources list names folders only for a source in trouble, and the first
+  // three of those.
   await page.goto(`${server.origin}/sources`);
   const source = page.getByRole("listitem").filter({ hasText: "Anna" });
+  await expect(source).toContainText(`${MAILBOX.user} on ${imap.host}`);
+  await expect(source).not.toContainText(MARKUP);
+  await page.route("**/api/sources", async (route) => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    Object.assign(answer.sources[0], {
+      state: "needs_attention",
+      next_sync_at: null,
+      failure: {
+        category: "sign_in_rejected",
+        since: "2026-11-20T08:15:00.000Z",
+        failed_attempts: 1,
+        last_at: "2026-11-20T08:15:00.000Z",
+        reply: null,
+      },
+      folders: [...FOLDERS, "Archiv", "INBOX"],
+    });
+    await route.fulfill({ response, json: answer });
+  });
+  await page.reload();
+  await expect(source).toContainText("Needs attention");
   await expectPlainText(source);
   await expectCut(source);
+  await expect(source).toContainText("and 2 more");
+  await expect(source).not.toContainText("Archiv,");
+  await expect(source).not.toContainText("INBOX");
   await expectNoSidewaysScroll(page, "the sources list");
+  await page.unroute("**/api/sources");
 
   // A message row names its folder only until processing reads the message,
   // so each folder is checked in a history: whole in its entry, and cut in

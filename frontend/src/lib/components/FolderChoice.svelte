@@ -1,7 +1,9 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
+
   import { formatCount } from "#lib/format/count.js";
   import { displayText } from "#lib/format/untrusted.js";
-  import type { FolderOption } from "#lib/sources/form.js";
+  import { chosenNames, type FolderOption } from "#lib/sources/form.js";
 
   import UntrustedText from "./UntrustedText.svelte";
 
@@ -11,17 +13,70 @@
 
   let {
     options = $bindable(),
+    listing = false,
     problem = null,
+    onedit,
+    children,
   }: {
     options: FolderOption[];
+    /**
+     * The server's folders are on their way. Until they show, Select all is
+     * off: its label could change just before a press.
+     */
+    listing?: boolean;
     problem?: string | null;
+    /** Called when someone changes the choice. */
+    onedit?: () => void;
+    /** What to know before choosing, such as a FolderNote. */
+    children?: Snippet;
   } = $props();
 
   const id = $props.id();
+
+  const chosen = $derived(chosenNames(options).length);
+  const allChosen = $derived(!listing && chosen === options.length);
+  const several = $derived(listing || options.length > 1);
+
+  function toggleAll() {
+    const next = !allChosen;
+    for (const option of options) option.chosen = next;
+    onedit?.();
+  }
 </script>
 
 <fieldset aria-describedby={problem === null ? undefined : `${id}-problem`}>
   <legend>Folders</legend>
+  {@render children?.()}
+  {#if several}
+    <!-- One button that changes its label, so focus stays on it. Its
+         description is what the press changed. -->
+    <p class="all">
+      <button
+        class="button swap"
+        type="button"
+        disabled={listing}
+        aria-describedby={listing || problem !== null
+          ? undefined
+          : `${id}-chosen`}
+        onclick={toggleAll}
+      >
+        <span class={{ unused: allChosen }}>Select all</span><span
+          class={{ unused: !allChosen }}
+        >
+          Clear all
+        </span>
+      </button>
+      <!-- In the count's place, so a long list can't hide it, and no folder
+           moves when it goes. -->
+      {#if problem !== null}
+        <span id="{id}-problem" class="problem">{problem}</span>
+      {:else if !listing}
+        <span id="{id}-chosen" class="count">
+          {formatCount(chosen)} of {formatCount(options.length)} folders chosen
+        </span>
+      {/if}
+    </p>
+  {/if}
   <ul>
     {#each options as option, index (option.name)}
       <li>
@@ -30,6 +85,7 @@
             type="checkbox"
             aria-label={displayText(option.name).text}
             bind:checked={options[index].chosen}
+            onchange={() => onedit?.()}
             aria-describedby={option.messages === null
               ? undefined
               : `${id}-count-${index}`}
@@ -45,7 +101,7 @@
       </li>
     {/each}
   </ul>
-  {#if problem !== null}
+  {#if problem !== null && !several}
     <p id="{id}-problem" class="problem">{problem}</p>
   {/if}
 </fieldset>
@@ -68,6 +124,14 @@
     font-size: var(--size-label);
     font-weight: var(--weight-medium);
     line-height: var(--leading-label);
+  }
+
+  .all {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4) var(--space-12);
+    margin-top: var(--space-4);
   }
 
   ul {
@@ -121,6 +185,12 @@
   .problem {
     font-size: var(--size-label);
     line-height: var(--leading-label);
+  }
+
+  /* On a narrow screen it wraps, and the button is as tall as its two lines. */
+  .all .problem {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
   @media (max-width: 720px) {

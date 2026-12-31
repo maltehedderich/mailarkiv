@@ -55,9 +55,8 @@ const REPORT = [
   "",
 ].join("\r\n");
 
-/** What a source without a delivery says. */
-const WAITING =
-  /^Nothing delivered yet, waiting since \d+ \w+ \d{4}, [\d:]+ \S+$/;
+/** What the page of a source without a delivery says. */
+const UNDELIVERED = /No delivery yet\s+Added \d+ \w+ \d{4}, [\d:]+ \S+/;
 
 /**
  * How long a page waits between reloads while a mailbox syncs, or a mail
@@ -173,8 +172,9 @@ test("an administrator adds a mail server and sees what it delivers", async ({
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Office Postfix",
     );
-    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
-    await expect(fact(page, "Archived")).toHaveText("0 messages");
+    const deliveries = page.getByRole("region", { name: "Deliveries" });
+    await expect(deliveries).toContainText(UNDELIVERED);
+    await expect(deliveries.getByRole("definition")).toHaveCount(0);
     // Only a server that sends journal reports can be Microsoft 365.
     await expect(
       page.getByRole("region", { name: "Microsoft 365" }),
@@ -235,7 +235,7 @@ test("an administrator adds a mail server and sees what it delivers", async ({
       page.getByRole("link", { name: "section on SMTP" }),
     ).toHaveAttribute("href", "https://docs.mailarkiv.com/smtp");
     await expect(sourceLink(page)).toBeVisible();
-    await expect(fact(page, "Archived")).toHaveText("1 message");
+    await expect(fact(page, "Last delivery").locator("time")).toBeVisible();
     await expect(addLink(page)).toHaveCount(0);
 
     // The add form's own address opens nothing either.
@@ -302,8 +302,7 @@ test("an administrator follows the steps for Microsoft 365 until the first repor
     await expect(steps).toContainText(
       "Neither this mailbox nor the address in the rule can be in Exchange Online.",
     );
-    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
-    await expect(fact(page, "Archived")).toHaveText("0 messages");
+    await expect(deliveries).toContainText(UNDELIVERED);
   });
 
   await test.step("the values to copy hold the domain and the address", async () => {
@@ -341,13 +340,13 @@ test("an administrator follows the steps for Microsoft 365 until the first repor
     // Who sent the message, and to which address, stays out.
     await expect(deliveries).not.toContainText("anna@example.test");
     await expect(deliveries).not.toContainText("a".repeat(26));
-    await expect(fact(page, "Last delivery")).toHaveText(WAITING);
+    await expect(deliveries).toContainText(UNDELIVERED);
   });
 
   await test.step("the first report shows its time by itself", async () => {
     await deliver(server, { address, sender: "", message: REPORT });
     await expect(fact(page, "Archived")).toHaveText("1 message", appears);
-    await expect(fact(page, "Last delivery")).not.toContainText("waiting");
+    await expect(deliveries).not.toContainText("No delivery yet");
     await expect(fact(page, "Last delivery").locator("time")).toBeVisible();
     await expect(deliveries.getByRole("status")).toHaveText(
       "The first delivery has arrived.",
@@ -383,18 +382,42 @@ test("the list shows a mail server's first delivery by itself", async ({
 }) => {
   const { address } = await addMailServer(page, server, "Office Postfix");
   await page.goto(`${server.origin}/sources`);
-  await expect(fact(page, "Last delivery")).toContainText(
-    "Nothing delivered yet, waiting since",
-  );
+  const row = page
+    .getByRole("list", { name: "Sources" })
+    .getByRole("listitem")
+    .filter({ hasText: "Office Postfix" });
+  await expect(row).toContainText(/No delivery yet\s+Added/);
+  await expect(row.getByRole("definition")).toHaveCount(0);
   await deliver(server, {
     address,
     sender: "anna@example.test",
     message: MESSAGE,
   });
-  await expect(fact(page, "Archived")).toHaveText("1 message", {
+  await expect(fact(page, "Last delivery").locator("time")).toBeVisible({
     timeout: REFRESH_MS + 7_000,
   });
-  await expect(fact(page, "Last delivery")).not.toContainText("waiting");
+  await expect(row).not.toContainText("No delivery yet");
+  await expect(page.getByRole("main").getByRole("status").first()).toHaveText(
+    "Office Postfix: a delivery has arrived",
+  );
+});
+
+test("a mail server's page comes back by itself with the network", async ({
+  page,
+}) => {
+  const { id } = await addMailServer(page, server, "Office Postfix");
+  await page.goto(`${server.origin}/sources/smtp/${id}`);
+  const waiting = page.getByText(UNDELIVERED);
+  await expect(waiting).toBeVisible();
+
+  // The page reloads until the first delivery, and this one gets no answer.
+  await page.route("**/api/**", (route) => route.abort());
+  await expect(page.getByText("This page couldn't be loaded.")).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+
+  await page.unroute("**/api/**");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(waiting).toBeVisible();
 });
 
 test("the form names what it can't take, and asks before it drops edits", async ({
@@ -733,12 +756,17 @@ test("a quiet mail server is marked on Sources, its page, and Status", async ({
     .filter({ hasText: "Office Postfix" });
   await expect(row).toContainText("Quiet");
   await expect(row).toContainText(normal);
+  // After a day without its first delivery, a source is quiet, not new.
+  await expect(row).not.toContainText("No delivery yet");
+  await expect(fact(page, "Last delivery")).toHaveText("None yet");
 
   await sourceLink(page).click();
   const deliveries = page.getByRole("region", { name: "Deliveries" });
   await expect(deliveries).toContainText("Quiet");
   await expect(deliveries).toContainText(normal);
   await expect(deliveries).toContainText("check that SMTP intake is on");
+  await expect(deliveries).not.toContainText("No delivery yet");
+  await expect(fact(page, "Last delivery")).toHaveText("None yet");
 
   await page.goto(`${server.origin}/status`);
   const quiet = page
@@ -751,7 +779,7 @@ test("a quiet mail server is marked on Sources, its page, and Status", async ({
     "/sources/smtp/1",
   );
   await expect(quiet.getByRole("listitem").nth(1)).toContainText(
-    "Nothing delivered yet, added",
+    "No delivery yet, added",
   );
 });
 

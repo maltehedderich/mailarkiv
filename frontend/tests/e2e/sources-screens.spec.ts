@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { EMAIL, PASSWORD, signIn, tabTo } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
@@ -44,6 +44,41 @@ test.afterEach(async () => {
   await imap.stop();
 });
 
+/** Answers as if each source were there six times, once with each trouble. */
+async function answerWithManySources(route: Route) {
+  const response = await route.fetch();
+  const answer = await response.json();
+  const failure = {
+    category: "sign_in_rejected",
+    since: "2026-11-20T08:15:00.000Z",
+    failed_attempts: 3,
+    last_at: "2026-11-20T09:15:00.000Z",
+    reply: null,
+  };
+  const troubles = [
+    {},
+    { state: "needs_attention", failure },
+    { state: "retrying", failure },
+    {
+      problems: {
+        unavailable_folders: 1,
+        waiting_for_retry: 2,
+        not_archived: 3,
+      },
+    },
+    { state: "paused", quiet: true },
+    { state: "syncing", last_delivery_at: null },
+  ];
+  answer.sources = answer.sources.flatMap((source: { id: number }) =>
+    troubles.map((trouble, index) => ({
+      ...source,
+      ...trouble,
+      id: source.id + 100 * index,
+    })),
+  );
+  await route.fulfill({ response, json: answer });
+}
+
 /** Checks or unchecks Journal mailbox by keyboard alone. */
 async function toggleJournalMailbox(page: Page, checked: boolean) {
   const box = page.getByRole("checkbox", { name: "Journal mailbox" });
@@ -60,8 +95,8 @@ async function toggleJournalMailbox(page: Page, checked: boolean) {
  * the list with the source. Both forms are checked with Journal mailbox on.
  * Then the form for a mail server, plain and with field problems, its page
  * before and after a delivery, its edit form, the confirmations to replace its
- * address and to remove it, and the list with both kinds, while the mail server
- * is quiet and while SMTP intake is off. Its own page is checked in both, too.
+ * address and to remove it, and the list with both kinds, with many sources and
+ * its filter, while the mail server is quiet and while SMTP intake is off. Its own page is checked in both, too.
  * Last, a source for Microsoft 365 with its steps, while it waits for its first
  * report and deliveries were refused.
  */
@@ -109,7 +144,7 @@ async function visitSourceScreens(
   await toggleJournalMailbox(page, false);
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("Anna");
 
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expectState(page, "Waiting", 20_000);
   await check("a source");
 
@@ -146,7 +181,7 @@ async function visitSourceScreens(
     );
   await adding.getByRole("button", { name: "Save" }).click();
   await expect(page).toHaveURL(/\/sources\/smtp\/\d+$/);
-  await expect(page.getByText("Nothing delivered yet")).toBeVisible();
+  await expect(page.getByText("No delivery yet")).toBeVisible();
   await check("a mail server");
 
   const address = await page
@@ -186,13 +221,24 @@ async function visitSourceScreens(
   await page.goto(`${server.origin}/sources`);
   const sources = page.getByRole("list", { name: "Sources" });
   await expect(sources.getByRole("listitem")).toHaveCount(2);
-  await expect(sources).toContainText("and 1 more");
   await check("the sources list with both kinds");
+
+  await page.route("**/api/sources", answerWithManySources);
+  await page.reload();
+  await expect(sources.getByRole("listitem")).toHaveCount(12);
+  await check("a long sources list");
+  await page.getByLabel(/^Filter by name/).fill("nobody");
+  await expect(page.getByText("No source matches.").last()).toBeVisible();
+  await check("a sources list whose filter finds nothing");
+  // A reload would keep it.
+  await page.getByRole("button", { name: "Clear filter" }).click();
+  await page.unroute("**/api/sources");
 
   await page.route("**/api/sources", answerWithQuietSources);
   await page.route("**/api/sources/smtp/*", answerWithQuietSources);
   await page.reload();
   await expect(sources.getByText("Quiet", { exact: true })).toBeVisible();
+  await expect(sources).toContainText("and 1 more");
   await check("the sources list with a quiet mail server");
   await sources.getByRole("link").filter({ hasText: "Postfix" }).click();
   await expect(page.getByText("Quiet", { exact: true })).toBeVisible();
@@ -235,3 +281,44 @@ for (const width of [1280, 360]) {
     await visitSourceScreens(page, (screen) => expectAccessible(page, screen));
   });
 }
+
+// 1280x1024 at 400 %, which WCAG 1.4.10 asks for.
+test("the form that adds a mailbox works on the lowest screen", async ({
+  page,
+}) => {
+  await signIn(page, server);
+  await page.setViewportSize({ width: 320, height: 256 });
+  await page.goto(`${server.origin}/sources?add`);
+  const drawer = page.getByRole("dialog", { name: /^Add a mailbox/ });
+  const whole = { ratio: 1 };
+
+  const host = drawer.getByLabel("Server", { exact: true });
+  await expect(host).toBeFocused();
+  // The warning about Google makes the footer as tall as the screen.
+  await host.fill("imap.gmail.com");
+  await expect(drawer.getByText("Google refuses")).toBeAttached();
+  await expect(host).toBeInViewport(whole);
+  for (const label of ["User name", "Password"]) {
+    const field = drawer.getByLabel(label, { exact: true });
+    await tabTo(page, field);
+    await expect(field).toBeInViewport(whole);
+  }
+  const button = drawer.getByRole("button", { name: "Connect", exact: true });
+  await tabTo(page, button);
+  await expect(button).toBeInViewport(whole);
+  await expectAccessible(page, "the form for a mailbox at 400 % zoom");
+
+  await connect(page, imap);
+  const title = drawer.getByRole("heading", { name: "Choose folders" });
+  await expect(title).toBeFocused();
+  await expect(title).toBeInViewport(whole);
+  for (const control of [
+    drawer.getByRole("textbox", { name: "Name", exact: true }),
+    drawer.getByRole("checkbox", { name: "INBOX", exact: true }),
+    drawer.getByRole("button", { name: "Save", exact: true }),
+  ]) {
+    await tabTo(page, control);
+    await expect(control).toBeInViewport(whole);
+  }
+  await expectAccessible(page, "the folder choice at 400 % zoom");
+});

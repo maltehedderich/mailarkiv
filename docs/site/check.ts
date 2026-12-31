@@ -21,6 +21,7 @@ const linkedFromOutside = {
 /** Operator pages that released versions link to on the site. */
 const pagesLinkedFromTheApp = [
   "key",
+  "imap",
   "smtp",
   "smtp-microsoft-365",
   "google-mailboxes",
@@ -76,6 +77,7 @@ const fromOtherPrograms = new Set([
   "org_internal",
   "invalid_client",
   "deleted_client",
+  "disabled_client",
   "unauthorized_client",
 ]);
 

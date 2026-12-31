@@ -140,7 +140,10 @@ const imapSourceEntries = {
   /** Null while paused, syncing, or in Needs attention. */
   next_sync_at: v.nullable(time),
   paused_at: v.nullable(time),
-  /** Set while retrying or in Needs attention. */
+  /**
+   * Set while retrying or in Needs attention, and while syncing after a failed
+   * sync, until one succeeds.
+   */
   failure: v.nullable(SyncFailureSchema),
   problems: ProblemCountsSchema,
 };
@@ -234,6 +237,12 @@ const ServerFolderSchema = v.pipe(
     messages: v.nullable(count),
     /** The server says this folder holds all of the mailbox's mail. */
     all_mail: v.optional(v.boolean()),
+    /** It holds deleted mail, or is below the folder that does. */
+    trash: v.optional(v.boolean()),
+    /** It holds junk mail, or is below the folder that does. */
+    spam: v.optional(v.boolean()),
+    /** Others share it with the mailbox. It can also be trash or spam. */
+    shared: v.optional(v.boolean()),
   }),
   v.transform(camel),
 );

@@ -226,6 +226,17 @@ describe("listSources", () => {
     expect(listed.map((source) => source.state)).toEqual(states);
   });
 
+  test("reads a failure that stays while the next attempt runs", async () => {
+    const { fetch } = answer(200, {
+      collection: "available",
+      intake: "off",
+      sources: [{ ...SYNCING, failure: RETRYING.failure }],
+    });
+    const [source] = mailboxes(await listSources(fetch));
+    expect(source.state).toBe("syncing");
+    expect(source.failure).toEqual(RETRYING_PARSED.failure);
+  });
+
   test("reads every failure category a source can have", async () => {
     const categories = [
       "server_not_reachable",
@@ -660,6 +671,9 @@ describe("checkNewImapSource", () => {
         { name: "INBOX", messages: 1204 },
         { name: "Gesendete Objekte", messages: 311 },
         { name: "Archiv/2025", messages: null },
+        { name: "Papierkorb", messages: 40, trash: true },
+        { name: "Spamverdacht", messages: 12, spam: true },
+        { name: "shared/ben/Trash", messages: 3, trash: true, shared: true },
       ],
     });
     expect(await checkNewImapSource(DETAILS, fetch)).toEqual({
@@ -668,6 +682,9 @@ describe("checkNewImapSource", () => {
         { name: "INBOX", messages: 1204 },
         { name: "Gesendete Objekte", messages: 311 },
         { name: "Archiv/2025", messages: null },
+        { name: "Papierkorb", messages: 40, trash: true },
+        { name: "Spamverdacht", messages: 12, spam: true },
+        { name: "shared/ben/Trash", messages: 3, trash: true, shared: true },
       ],
     });
     expect(calls[0].url).toBe("/api/sources/check");

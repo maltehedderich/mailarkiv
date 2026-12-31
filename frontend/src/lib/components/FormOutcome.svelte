@@ -2,8 +2,9 @@
   import type { SignInKind } from "#lib/api.js";
   import { KEY_GUIDE_URL } from "#lib/sources/describe.js";
   import type { FormOutcome } from "#lib/sources/form.js";
-  import { categoryWords } from "#lib/sources/words.js";
+  import { attemptWords, categoryWords } from "#lib/sources/words.js";
 
+  import DocsLink from "./DocsLink.svelte";
   import Facts from "./Facts.svelte";
   import UntrustedText from "./UntrustedText.svelte";
 
@@ -15,6 +16,7 @@
     action,
     ending,
     signIn = "password",
+    stored = false,
   }: {
     outcome: FormOutcome | null;
     /** The button's name, such as Connect. */
@@ -26,21 +28,30 @@
     ending: string;
     /** How the mailbox signs in, which changes what a refusal means. */
     signIn?: SignInKind;
+    /**
+     * Whether the attempt signed in with what a saved source has stored, so a
+     * refusal is about that source and not about what was just entered.
+     */
+    stored?: boolean;
   } = $props();
+
+  const words = $derived(stored ? categoryWords : attemptWords);
 </script>
 
 <div class="outcome" role="status">
   {#if outcome?.kind === "check_failed"}
-    {const words = $derived(categoryWords(outcome.category, signIn))}
-    <p class="label"><span class="dot"></span>{words.label}</p>
+    {const { label, whatHappened, nextStep } = $derived(
+      words(outcome.category, signIn, outcome.reply),
+    )}
+    <p class="label"><span class="dot"></span>{label}</p>
     <Facts>
       <div>
         <dt>What happened</dt>
-        <dd>{words.whatHappened}</dd>
+        <dd>{whatHappened}</dd>
       </div>
       <div>
         <dt>Next step</dt>
-        <dd>{words.nextStep}</dd>
+        <dd>{nextStep}</dd>
       </div>
       {#if outcome.reply !== null}
         <div>
@@ -62,14 +73,14 @@
     </p>
     <p class="next">
       Start the server with its key file, as the documentation's
-      <a href={KEY_GUIDE_URL}>section on the key</a> explains.
+      <DocsLink href={KEY_GUIDE_URL}>section on the key</DocsLink> explains.
     </p>
   {:else if outcome?.kind === "no_oauth_client"}
     <p class="what">
       No Google client is set up, or its secret can't be decrypted with the
       server's key. {ending}
     </p>
-    <p class="next">Enter it under Sources, with Add a Google mailbox.</p>
+    <p class="next">Press Change client and enter it.</p>
   {:else if outcome?.kind === "sign_in_over"}
     <p class="what">
       This sign-in at Google is over. It took longer than 15 minutes, was used
@@ -96,8 +107,7 @@
       collects from another account. {ending}
     </p>
     <p class="next">
-      Press Connect again on the source's page, and choose its own account at
-      Google.
+      Start the sign-in again, and choose the source's own account at Google.
     </p>
   {:else if outcome?.kind === "timed_out"}
     <p class="problem">

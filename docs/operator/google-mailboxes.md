@@ -46,12 +46,21 @@ Gmail accounts outside Google Workspace always have IMAP on.
 ## Add a mailbox
 
 1. Open **Sources → Add a Google mailbox**. The first time, enter the client ID and the client secret, and press **Save client**.
-2. Press **Continue to Google**. The mailbox's owner signs in and allows the access. If Google warns that it hasn't verified the app, the owner has to go on past the warning. MailArkiv never sees the password.
-3. Google sends the browser back to MailArkiv, which lists the folders. Nothing is saved yet, and you have 15 minutes to finish.
-4. Choose the folders. The one with all mail, **All Mail** in English, is checked. It has everything except Spam and Trash, so it's usually the only one you need. A message in two folders that you choose is still stored only once.
+2. Press **Continue to Google**. The mailbox's owner signs in and allows the access, within 15 minutes. If Google warns that it hasn't verified the app, the owner goes on under **Advanced**. MailArkiv never sees the password.
+3. Google sends the browser back to MailArkiv, which lists the folders. Nothing is saved yet, and you have another 15 minutes to finish. Reloading the page keeps the sign-in, but not the name and the folders that you chose. Closing the form or signing out ends it.
+4. Choose the folders. The one with all mail, **All Mail** in English, is checked. It has everything except Spam and Trash, so it's usually the only one you need. If the form says that Gmail doesn't show it, [turn it on first](#all-mail-is-missing). A message in two folders that you choose is still stored only once.
 5. Press **Save**. The first sync starts at once.
 
 It worked when the source's page shows **Waiting** and a time beside **Last successful sync**. From then on, the mailbox behaves like any other one. [What a sync does](imap.md#what-a-sync-does) and [the other problems](imap.md#problems) apply to it too.
+
+### All Mail is missing
+
+Gmail can hide each label from IMAP, also **All Mail**. MailArkiv then checks every other folder except spam and trash, and says "Gmail doesn't show MailArkiv the All Mail folder." That works, with two drawbacks:
+
+- **The first sync takes longer.** A message with several labels is downloaded once for each, and counts toward [the daily limit](#the-daily-limit) every time. It's still stored only once.
+- **Mail without a label isn't archived,** because it's in none of the other folders.
+
+To fix it, the owner opens Gmail's settings in a browser, chooses **Labels**, and turns on **Show in IMAP** for **All Mail**. Then press **Sign in again** in the form.
 
 ## The daily limit
 
@@ -79,19 +88,20 @@ Open the source's page and press **Connect again**. The same owner signs in at G
 
 The **Server's reply** on the source's page says why Google refused:
 
-| What you see                             | What it means                                                 | The fix                                                                                                 |
-| ---------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `invalid_grant`                          | The access ended                                              | Press **Connect again**. If it comes back every 7 days, [publish the app](#create-the-client-at-google) |
-| `invalid_client` or `deleted_client`     | Google doesn't know the client, or its secret is wrong        | [Change the client](#change-the-client). With the same client ID, the source then syncs by itself       |
-| `unauthorized_client`                    | The access was given to another client                        | Press **Connect again**                                                                                 |
-| Another reply, with **Sign-in rejected** | The mail server refused the access that Google had just given | For Google Workspace, check that [IMAP is on](#in-google-workspace)                                     |
+| What you see                                               | What it means                                                                                 | The fix                                                                                                                   |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_grant`                                            | The access ended                                                                              | Press **Connect again**. If it comes back every 7 days, [publish the app](#create-the-client-at-google)                   |
+| `invalid_client`, `deleted_client`, or `disabled_client`   | Google doesn't know the client, the client or its project is disabled, or the secret is wrong | Press **Change Google client**, see [below](#change-the-client). With the same client ID, the source then syncs by itself |
+| `unauthorized_client`                                      | The access was given to another client                                                        | Press **Connect again**                                                                                                   |
+| Another code like these, in small letters with underscores | Google no longer accepts the access for another reason                                        | Press **Connect again**                                                                                                   |
+| Any other reply, with **Sign-in rejected**                 | The mail server refused the access that Google had just given                                 | For Google Workspace, check that [IMAP is on](#in-google-workspace)                                                       |
 
 ## Change the client
 
-Under **Sources → Add a Google mailbox**, press **Change client**.
+Press **Change Google client** under the list in **Sources**. It's there as soon as you have a Google mailbox. Before that, open **Sources → Add a Google mailbox** and press **Change client**.
 
 - **A new secret for the same client:** at Google, open the client and press **Add secret**. Enter the new secret in MailArkiv, which doesn't check it. Press **Sync now** on a Google mailbox's page. When that sync has worked, disable the old secret at Google. The mailboxes go on without a new sign-in.
-- **Another client ID:** every Google mailbox needs attention from its next sync on, until its owner has [connected it again](#connect-a-mailbox-again).
+- **Another client ID:** every Google mailbox needs attention from its next sync on, until its owner has [connected it again](#connect-a-mailbox-again). MailArkiv says how many mailboxes that is, and saves the client only after you press **Change client**.
 
 Google deletes a client that wasn't used for 6 months, and mails you 30 days before. A mailbox that syncs keeps it in use.
 
@@ -99,14 +109,16 @@ After you [replace the key](key.md), enter the client again and connect each Goo
 
 ## When the sign-in doesn't work
 
-| What you see                                                          | What it means                                                          | The fix                                                                                                                                                        |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "Google won't accept this address." in MailArkiv                      | MailArkiv is open at an address that can't be a redirect URI           | Open it at an [address that Google accepts](#what-you-need). MailArkiv can't tell which names are public, so for `archive.internal` only Google shows an error |
-| `redirect_uri_mismatch` at Google                                     | The client doesn't have the address that MailArkiv shows               | Press **Change client** to see the address, then **Keep client**. Compare `https`, the port, and the end. A change at Google can take some hours               |
-| `org_internal` at Google                                              | The audience is **Internal**, and the owner isn't in your organization | Sign in with an account of the organization, or choose **External**                                                                                            |
-| Google blocks the app or asks for an administrator                    | The organization restricts third-party apps                            | [Trust the client](#in-google-workspace)                                                                                                                       |
-| "Google sent you back without access to a mailbox."                   | Someone pressed **Cancel** at Google                                   | Start again, and allow the access                                                                                                                              |
-| "The sign-in at Google worked, but gave no access to the mailbox."    | The owner didn't allow the access to Gmail                             | Start again, and allow everything that Google's page lists                                                                                                     |
-| "This sign-in at Google is over."                                     | It took over 15 minutes, was used already, or began in another session | Start again. A restart of MailArkiv also ends sign-ins that aren't finished                                                                                    |
-| "signed in at Google, but this source collects from another account." | **Connect again** needs the source's own account                       | Start again, and choose that account at Google                                                                                                                 |
-| "No Google client is set up, or its secret can't be decrypted"        | No client is saved, or the server runs with another key                | Enter the client under **Sources → Add a Google mailbox**                                                                                                      |
+After a sign-in that failed, MailArkiv offers **Try again** for a new mailbox. For one that you were connecting again, it offers **Back to the source**, where **Connect again** is.
+
+| What you see                                                          | What it means                                                                                                         | The fix                                                                                                                                                        |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Google won't accept this address." in MailArkiv                      | MailArkiv is open at an address that can't be a redirect URI, so **Continue to Google** and **Connect again** are off | Open it at an [address that Google accepts](#what-you-need). MailArkiv can't tell which names are public, so for `archive.internal` only Google shows an error |
+| `redirect_uri_mismatch` at Google                                     | The client doesn't have the address that MailArkiv shows                                                              | Press **Change client** to see the address, then **Keep client**. Compare `https`, the port, and the end. A change at Google can take some hours               |
+| `org_internal` at Google                                              | The audience is **Internal**, and the owner isn't in your organization                                                | Sign in with an account of the organization, or choose **External**                                                                                            |
+| Google blocks the app or asks for an administrator                    | The organization restricts third-party apps                                                                           | [Trust the client](#in-google-workspace)                                                                                                                       |
+| "Google sent you back without access to a mailbox."                   | Someone pressed **Cancel** at Google                                                                                  | Start again, and allow the access                                                                                                                              |
+| "The sign-in at Google worked, but gave no access to the mailbox."    | The owner didn't allow the access to Gmail                                                                            | Start again, and allow everything that Google's page lists                                                                                                     |
+| "This sign-in at Google is over."                                     | It took over 15 minutes, was used already, or began in another session                                                | Start again. A restart of MailArkiv also ends sign-ins that aren't finished                                                                                    |
+| "signed in at Google, but this source collects from another account." | **Connect again** needs the source's own account                                                                      | Start again, and choose that account at Google                                                                                                                 |
+| "No Google client is set up, or its secret can't be decrypted"        | No client is saved, or the server runs with another key                                                               | Press **Change Google client** under **Sources**, or **Add a Google mailbox** before the first one                                                             |

@@ -3,6 +3,12 @@ import { setModalOpen } from "#lib/toasts/store.svelte.js";
 type ModalPlace = Parameters<typeof setModalOpen>[0];
 
 /**
+ * The modal that opened last in each place. When one drawer leads to another,
+ * the first one's close event comes after the second has opened.
+ */
+const latest = new Map<ModalPlace, ModalDrawer>();
+
+/**
  * Shared modal-drawer lifecycle for right-edge `<dialog>` components
  * (`AddMailboxDrawer`, `MailServerDrawer`, `HistoryDrawer`, `MessageSheet`):
  * `showModal()`, `inert` / `aria-hidden` while sliding out, `setModalOpen`
@@ -28,7 +34,7 @@ export class ModalDrawer {
     onClose: () => void;
     /** Runs when the user clicks the scrim. Defaults to `dialog.close()`. */
     onScrimClose?: () => void;
-    /** Runs on unmount alongside `setModalOpen(place, false)`. */
+    /** Runs on unmount, before the toasts move to the place below. */
     onDestroy?: () => void;
   }) {
     this.#dialog = options.dialog;
@@ -46,6 +52,7 @@ export class ModalDrawer {
         dialog.inert = false;
         dialog.removeAttribute("aria-hidden");
         dialog.showModal();
+        latest.set(this.#place, this);
         setModalOpen(this.#place, true);
         options.afterOpen?.();
       } else if (!shouldOpen && dialog.open) {
@@ -56,8 +63,15 @@ export class ModalDrawer {
     // Leaving the page with the modal open fires no close event.
     $effect(() => () => {
       options.onDestroy?.();
-      setModalOpen(this.#place, false);
+      this.#leave();
     });
+  }
+
+  /** Gives the place up, unless another modal has taken it since. */
+  #leave(): void {
+    if (latest.get(this.#place) !== this) return;
+    latest.delete(this.#place);
+    setModalOpen(this.#place, false);
   }
 
   /**
@@ -70,7 +84,7 @@ export class ModalDrawer {
     if (dialog === undefined || dialog.open) return;
     dialog.inert = true;
     dialog.setAttribute("aria-hidden", "true");
-    setModalOpen(this.#place, false);
+    this.#leave();
     this.#onClose();
   };
 

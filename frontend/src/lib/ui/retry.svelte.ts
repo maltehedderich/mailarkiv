@@ -21,6 +21,11 @@ export class RetryState {
   slow = $state(false);
   #busy = false;
 
+  /** Whether an attempt is in flight. */
+  get busy(): boolean {
+    return this.#busy;
+  }
+
   reset(): void {
     this.triedAt = now();
     this.tries = 0;

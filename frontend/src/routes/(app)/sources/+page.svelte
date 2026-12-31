@@ -2,31 +2,44 @@
   import ChevronRightIcon from "~icons/lucide/chevron-right";
   import FolderIcon from "~icons/lucide/folder";
   import NetworkIcon from "~icons/lucide/network";
+  import { untrack, type Snippet } from "svelte";
 
-  import { goto, invalidate } from "$app/navigation";
-  import { page } from "$app/state";
+  import { goto, invalidate, snapshot } from "$app/navigation";
+  import { navigating, page } from "$app/state";
 
   import type { ImapSource, SmtpSource } from "#lib/api.js";
   import AddGoogleMailbox from "#lib/components/AddGoogleMailbox.svelte";
   import AddMailServer from "#lib/components/AddMailServer.svelte";
   import AddMailbox from "#lib/components/AddMailbox.svelte";
   import DeliveryFacts from "#lib/components/DeliveryFacts.svelte";
+  import DocsLink from "#lib/components/DocsLink.svelte";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
+  import FormField from "#lib/components/FormField.svelte";
   import IntakeOff from "#lib/components/IntakeOff.svelte";
+  import MailServerState from "#lib/components/MailServerState.svelte";
   import MailboxFacts from "#lib/components/MailboxFacts.svelte";
   import MailboxState from "#lib/components/MailboxState.svelte";
-  import StateLine from "#lib/components/StateLine.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { formatTimeToday, untilMidnight } from "#lib/format/time.js";
   import {
     KEY_GUIDE_URL,
     REFRESH_MS,
+    reloadDelay,
     SOURCES_DATA,
   } from "#lib/sources/describe.js";
-  import { QUIET_WORDS } from "#lib/status/smtp.js";
+  import {
+    arrange,
+    countStandings,
+    describeChanges,
+    inTrouble,
+    matchesFilter,
+    settle,
+    sourceKey,
+    type Place,
+    type Standing,
+  } from "#lib/sources/standing.js";
   import { isPlainClick } from "#lib/ui/click.js";
-  import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
 
@@ -48,10 +61,11 @@
   );
 
   /** What each add drawer's address has after `add=`. */
-  type Kind = "" | "google" | "smtp";
+  type Kind = "" | "google" | "google-client" | "smtp";
   const ADDRESSES: Record<Kind, string> = {
     "": "/sources?add",
     google: "/sources?add=google",
+    "google-client": "/sources?add=google-client",
     smtp: "/sources?add=smtp",
   };
 
@@ -63,6 +77,97 @@
   const canReceive = $derived(
     data.sources.kind === "ok" && data.sources.value.intake === "listening",
   );
+
+  const sources = $derived(
+    data.sources.kind === "ok" ? data.sources.value.sources : [],
+  );
+
+  /** How many sources sign in at Google. */
+  const connected = $derived(
+    sources.filter(
+      (source) => source.type === "imap" && source.signIn === "google",
+    ).length,
+  );
+
+  /** From this many sources on, the list has a filter and counts. */
+  const FILTER_FROM = 10;
+
+  // What the list keeps from one answer to the next: how each source stood,
+  // where its row is, and whether there's a filter, which someone may be using
+  // when the list gets shorter. It's set before the rows are drawn, so they
+  // never show in another order first.
+  let standings: ReadonlyMap<string, Standing> = $state.raw(new Map());
+  let places: Place[] = $state.raw([]);
+  let filterable = $state(false);
+  $effect.pre(() => {
+    if (data.sources.kind !== "ok") return;
+    const { sources } = data.sources.value;
+    untrack(() => {
+      const settled = settle(standings, sources);
+      const changes = describeChanges(standings, settled, sources);
+      if (changes !== null) say(changes);
+      places = arrange(places, sources, settled);
+      standings = settled;
+      if (sources.length >= FILTER_FROM) filterable = true;
+    });
+  });
+
+  const FILTER_ID = "source-filter";
+  let filter = $state("");
+  const filtering = $derived(filter.trim() !== "");
+  // Back from a source shows the rows that were there when it was opened.
+  snapshot({
+    id: FILTER_ID,
+    capture: () => filter,
+    restore: (before) => {
+      filter = before;
+      // The list may have got too short for a filter meanwhile.
+      if (filtering) filterable = true;
+    },
+  });
+  const shown = $derived.by(() => {
+    const byKey = new Map(sources.map((source) => [sourceKey(source), source]));
+    return places
+      .map(({ key }) => byKey.get(key))
+      .filter((source) => source !== undefined)
+      .filter((source) => matchesFilter(source, filter));
+  });
+
+  const total = $derived(`${formatCount(sources.length)} sources`);
+  const outcome = $derived(
+    filtering
+      ? `${formatCount(shown.length)} of ${total}`
+      : // A line doesn't end between a number and what it counts.
+        countStandings(standings.values()).replaceAll(/(\d) /g, "$1\u00a0"),
+  );
+
+  /** What the hidden status says. Each number is said, also with equal text. */
+  let said = $state.raw({ number: 0, text: "" });
+  function say(text: string) {
+    said = { number: said.number + 1, text };
+  }
+
+  function sayMatches() {
+    const text = !filtering
+      ? total
+      : shown.length === 0
+        ? "No source matches."
+        : outcome;
+    if (text !== said.text) say(text);
+  }
+
+  function clearFilter() {
+    filter = "";
+    sayMatches();
+    document.getElementById(FILTER_ID)?.focus();
+  }
+
+  /** The address of a source's page. */
+  function pageOf(source: ImapSource | SmtpSource): string {
+    return source.type === "imap"
+      ? `/sources/${source.id}`
+      : `/sources/smtp/${source.id}`;
+  }
 
   // The address opens an add drawer, so Back closes it and the address can be
   // shared.
@@ -87,159 +192,242 @@
         .querySelector<HTMLElement>(`main a[href="${ADDRESSES[kind]}"]`)
         ?.focus();
     }
+    // This form led to another one. A reload that fails would take that one,
+    // and the list reloads when it closes.
+    if (asked !== null) return;
     // A save that didn't finish may still have added the source, or found that
     // intake is off. Either can take the focused link away.
     await invalidate(SOURCES_DATA);
     if (document.activeElement === document.body) heading?.focus();
   }
 
-  /** How many networks a row names before it counts the rest. */
-  const NETWORKS_SHOWN = 3;
-
-  // While a source syncs, reload so its archived count climbs, and while a
-  // mail server hasn't delivered yet, so its first delivery shows. Each load
-  // gives a new result, so the next timer starts only once the last load
-  // has finished. Not while something is being added: a failed load would take
-  // the form. A failed reload shows the failed-load block, not the old
-  // counts, which could show a sync that has already ended.
+  /** Whether the Google client was saved, until the next drawer opens. */
+  let clientSaved = $state(false);
   $effect(() => {
-    const result = data.sources;
-    if (asked !== null) return;
-    if (result.kind !== "ok") return;
-    const { sources, intake } = result.value;
-    const changing = sources.some((source) =>
-      source.type === "imap"
-        ? source.state === "syncing"
-        : source.lastDeliveryAt === null && intake === "listening",
+    if (asked !== null) clientSaved = false;
+  });
+
+  // The link to the client is under the list, and what a save says is above it.
+  function sayClientSaved() {
+    clientSaved = true;
+    heading?.focus();
+  }
+
+  /** How many folders or networks a row names before it counts the rest. */
+  const NAMES_SHOWN = 3;
+
+  // Not while a drawer is open: a failed load would take the form. And not
+  // after one failed, whose block has its own Try again.
+  const reloads = $derived(loaded && asked === null);
+
+  // Reload while a source syncs, so its archived count climbs, once the next
+  // sync is due, and until a mail server's first delivery. Each load gives a
+  // new result, so the next timer starts only once the last load has finished.
+  // A failed reload shows the failed-load block, not the old rows, which could
+  // show a sync that has already ended.
+  $effect(() => {
+    if (!reloads) return;
+    const now = Date.now();
+    const delays = sources
+      .map((source) =>
+        source.type === "imap"
+          ? reloadDelay(source, now)
+          : source.lastDeliveryAt === null && canReceive
+            ? REFRESH_MS
+            : null,
+      )
+      .filter((delay) => delay !== null);
+    if (delays.length === 0) return;
+    const timer = setTimeout(
+      () => void invalidate(SOURCES_DATA),
+      Math.min(...delays),
     );
-    if (!changing) return;
-    const timer = setTimeout(() => void invalidate(SOURCES_DATA), REFRESH_MS);
     return () => clearTimeout(timer);
   });
 
-  // Try again went away with the failed-load block, so focus moves on purpose
-  // instead of falling to the page.
+  // Browsers hold timers back in a tab that nobody sees and during sleep. The
+  // network can come back after the page, when a first reload is already on its
+  // way and about to fail.
+  function shownAgain() {
+    if (reloads && document.visibilityState === "visible") {
+      void invalidate(SOURCES_DATA);
+    }
+  }
+
+  // A reload can take away what has focus: the row of a source that someone
+  // else removed, the whole list when it fails, or Try again when it works.
+  // Focus then goes to the heading instead of falling to the page.
   let heading: HTMLHeadingElement | undefined = $state();
-  focusHeadingOnRecovery(
-    () => loaded,
-    () => heading,
-  );
+  let main: HTMLElement | undefined = $state();
+  let focusInside = false;
+  $effect.pre(() => {
+    void data.sources;
+    focusInside = main?.contains(document.activeElement) ?? false;
+  });
+  $effect(() => {
+    void data.sources;
+    if (focusInside && document.activeElement === document.body) {
+      heading?.focus();
+    }
+  });
 </script>
 
 <svelte:head>
   <title>Sources · MailArkiv</title>
 </svelte:head>
 
-{#snippet addLinks()}
-  {#if canCollect}
-    <a
-      class="button primary"
-      href={ADDRESSES[""]}
-      onclick={(event) => openAdd(event, "")}
-    >
-      Add a mailbox
-    </a>
-    <a
-      class="button"
-      href={ADDRESSES.google}
-      onclick={(event) => openAdd(event, "google")}
-    >
-      Add a Google mailbox
-    </a>
-  {/if}
-  {#if canReceive}
-    <!-- The view's main action when it's the only one. -->
-    <a
-      class={["button", { primary: !canCollect }]}
-      href={ADDRESSES.smtp}
-      onclick={(event) => openAdd(event, "smtp")}
-    >
-      Add a mail server
-    </a>
-  {/if}
+<svelte:document onvisibilitychange={shownAgain} />
+<svelte:window ononline={shownAgain} />
+
+{#snippet addMailbox()}
+  <a
+    class="button primary"
+    href={ADDRESSES[""]}
+    onclick={(event) => openAdd(event, "")}
+  >
+    Add a mailbox
+  </a>
+{/snippet}
+
+{#snippet addGoogleMailbox()}
+  <a
+    class="button"
+    href={ADDRESSES.google}
+    onclick={(event) => openAdd(event, "google")}
+  >
+    Add a Google mailbox
+  </a>
+{/snippet}
+
+{#snippet addMailServer()}
+  <!-- The view's main action when it's the only one. -->
+  <a
+    class={["button", { primary: !canCollect }]}
+    href={ADDRESSES.smtp}
+    onclick={(event) => openAdd(event, "smtp")}
+  >
+    Add a mail server
+  </a>
+{/snippet}
+
+<!-- One way for mail to come in, while there is no source yet. -->
+{#snippet kind(name: string, text: string, add: Snippet)}
+  <div class="kind">
+    <h3>{name}</h3>
+    <p>{text}</p>
+    {@render add()}
+  </div>
 {/snippet}
 
 <!-- Its ::after stretches over the row, so the whole row opens the source. -->
-{#snippet nameLink(name: string, href: string)}
-  <h2 class="name"><a {href}><UntrustedText value={name} /></a></h2>
+{#snippet nameLink(source: ImapSource | SmtpSource)}
+  <h2 class="name">
+    <a href={pageOf(source)}><UntrustedText value={source.name} /></a>
+  </h2>
 {/snippet}
 
-{#snippet mailbox(source: ImapSource)}
+{#snippet more(count: number)}
+  {#if count > 0}<span class="more">and {formatCount(count)} more</span>{/if}
+{/snippet}
+
+<!-- A source in trouble says all that the list knows of it. Any other takes
+     two lines, so a tall row is one to look at. -->
+{#snippet mailbox(source: ImapSource, trouble: boolean)}
+  {const folders = $derived(source.folders.slice(0, NAMES_SHOWN))}
   <div class="identity">
-    {@render nameLink(source.name, `/sources/${source.id}`)}
+    {@render nameLink(source)}
     <!-- Port and security rarely matter while scanning, so they wait on the
          source's page. -->
-    <p class="mailbox">
-      <UntrustedText value={source.userName} /> on
-      <span class="unit">
-        <UntrustedText value={source.host} />
-      </span>
+    <p class="account">
+      <UntrustedText value={source.userName} />{" on "}<UntrustedText
+        value={source.host}
+      />
     </p>
-    <p class="folders">
-      <FolderIcon />
-      <span class="visually-hidden">Folders</span>
-      <!-- A comma stays on its folder's line. The space after it is an
-           expression, so formatting can't drop it. -->
-      <span class="names">
-        {#each source.folders as folder, index (index)}<span class="unit">
-            <UntrustedText
-              value={folder}
-            />{#if index < source.folders.length - 1},{/if}
-          </span>{" "}{/each}
-      </span>
-    </p>
+    {#if trouble}
+      <p class="folders">
+        <FolderIcon />
+        <span class="visually-hidden">Folders</span>
+        <!-- A comma stays on its folder's line. The space after it is an
+             expression, so formatting can't drop it. -->
+        <span class="names">
+          {#each folders as folder, index (index)}<span class="unit">
+              <UntrustedText
+                value={folder}
+              />{#if index < folders.length - 1},{/if}
+            </span>{" "}{/each}{@render more(
+            source.folders.length - folders.length,
+          )}
+        </span>
+      </p>
+    {/if}
   </div>
   <div class="evidence">
     <MailboxState {source} {format} aligned />
-    <MailboxFacts {source} {format} problems mailbox={false} />
+    <MailboxFacts {source} {format} problems mailbox={false} brief={!trouble} />
   </div>
 {/snippet}
 
-{#snippet mailServer(source: SmtpSource)}
-  {const shown = $derived(source.networks.slice(0, NETWORKS_SHOWN))}
-  {const more = $derived(source.networks.length - shown.length)}
+{#snippet mailServer(source: SmtpSource, trouble: boolean)}
+  {const networks = $derived(source.networks.slice(0, NAMES_SHOWN))}
   <div class="identity">
-    {@render nameLink(source.name, `/sources/smtp/${source.id}`)}
-    <p class="mailbox">Mail server, delivers over SMTP</p>
-    <p class="folders">
-      <NetworkIcon />
-      <span class="visually-hidden">Networks</span>
-      <span class="names">
-        {shown.join(", ")}{#if more > 0}{" "}<span class="more">
-            and {formatCount(more)} more
-          </span>{/if}
-      </span>
-    </p>
+    {@render nameLink(source)}
+    <p class="account">Mail server, delivers over SMTP</p>
+    {#if trouble}
+      <p class="folders">
+        <NetworkIcon />
+        <span class="visually-hidden">Networks</span>
+        <span class="names">
+          {networks.join(", ")}{" "}{@render more(
+            source.networks.length - networks.length,
+          )}
+        </span>
+      </p>
+    {/if}
   </div>
   <div class="evidence">
-    {#if source.quiet}
-      <StateLine tone="warn" word={QUIET_WORDS.name} aligned>
-        {QUIET_WORDS.meaning}
-      </StateLine>
+    <MailServerState {source} {format} aligned />
+    <!-- Before the first delivery the state line has said it all. -->
+    {#if trouble || source.lastDeliveryAt !== null}
+      <DeliveryFacts {source} {format} brief={!trouble} />
     {/if}
-    <DeliveryFacts {source} {format} />
   </div>
 {/snippet}
 
-<main>
+<main bind:this={main}>
   <header class="view-header">
     <h1 bind:this={heading} tabindex="-1">Sources</h1>
     <!-- With no sources, the empty state carries the buttons. -->
-    {#if data.sources.kind === "ok" && data.sources.value.sources.length > 0}
-      {const { sources } = $derived(data.sources.value)}
+    {#if sources.length > 0}
       <div class="actions">
         <!-- A single row needs no count. -->
         {#if sources.length > 1}
-          <p class="count">{formatCount(sources.length)} sources</p>
+          <p class="count">{total}</p>
         {/if}
-        {@render addLinks()}
+        {#if canCollect}
+          {@render addMailbox()}
+          {@render addGoogleMailbox()}
+        {/if}
+        {#if canReceive}{@render addMailServer()}{/if}
       </div>
     {/if}
   </header>
 
   <div class="view-body">
-    {#if data.session.kind === "ok" && data.sources.kind === "ok"}
-      {const { sources } = $derived(data.sources.value)}
+    <!-- Always there, so what a reload or the filter changes is heard. -->
+    <p class="visually-hidden" role="status">
+      {#key said.number}<span>{said.text}</span>{/key}
+    </p>
+    <div role="status">
+      {#if clientSaved}
+        <div class="notice">
+          <p class="what">Google client saved.</p>
+          <p class="next">
+            Google checks its secret only when a mailbox signs in or syncs.
+          </p>
+        </div>
+      {/if}
+    </div>
+    {#if loaded}
       {#if !canCollect}
         <div class="notice">
           <p class="what">
@@ -248,7 +436,7 @@
           </p>
           <p class="next">
             Start the server with its key file, as the documentation's
-            <a href={KEY_GUIDE_URL}>section on the key</a> explains.
+            <DocsLink href={KEY_GUIDE_URL}>section on the key</DocsLink> explains.
           </p>
         </div>
       {/if}
@@ -259,67 +447,120 @@
           />
         </div>
       {/if}
-      {#if sources.length === 0}
-        <!-- With both off, the notices above already say why the list is empty
-             and nothing can be added. -->
-        {#if !canCollect && !canReceive}
-          <h2 class="none">No sources yet</h2>
-        {:else}
-          <div class="empty">
-            <h2>No sources yet</h2>
-            {#if canCollect}
-              <p class="what">
-                MailArkiv can collect from an IMAP mailbox. It first archives
-                every message in the folders you choose, then checks for new
-                mail every 5&nbsp;minutes. It only reads the mailbox and never
-                changes it.
-              </p>
-              <p class="next">
-                You'll need the server's address, a user name, and a password.
-                For Gmail or Google Workspace, the mailbox's owner signs in at
-                Google instead.
-              </p>
-            {/if}
-            {#if canReceive}
-              <p class="what">
-                A mail server can send MailArkiv a copy of every message it
-                handles.
-              </p>
-              <p class="next">You'll need the IP addresses it connects from.</p>
-            {/if}
-            <div class="buttons">{@render addLinks()}</div>
+      {#if sources.length > 0}
+        {#if filterable}
+          <div class="narrow" role="search">
+            <FormField
+              id={FILTER_ID}
+              label="Filter by name, user name, or server"
+              bind:value={filter}
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              onedit={sayMatches}
+            />
+            <p class="outcome">{outcome}</p>
           </div>
         {/if}
+        {#if shown.length === 0}
+          <div class="unmatched">
+            <p>No source matches.</p>
+            <button class="button" type="button" onclick={clearFilter}>
+              Clear filter
+            </button>
+          </div>
+        {:else}
+          <ul class="sources" aria-label="Sources">
+            {#each shown as source (sourceKey(source))}
+              {const key = $derived(sourceKey(source))}
+              {const standing = $derived(standings.get(key) ?? "steady")}
+              {const trouble = $derived(inTrouble(standing))}
+              <li
+                class={{
+                  trouble,
+                  problems: standing === "problems",
+                  opening: navigating.to?.url.pathname === pageOf(source),
+                }}
+              >
+                {#if source.type === "imap"}
+                  {@render mailbox(source, trouble)}
+                {:else}
+                  {@render mailServer(source, trouble)}
+                {/if}
+                <ChevronRightIcon />
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {:else if canCollect || canReceive}
+        <div class="empty">
+          <h2>No sources yet</h2>
+          {#if canCollect}
+            {@render kind(
+              "Mailbox",
+              "MailArkiv collects from an IMAP mailbox: first every message in the folders you choose, then new mail every 5\u00a0minutes. You'll need the server's address, a user name, and a password.",
+              addMailbox,
+            )}
+            {@render kind(
+              "Google mailbox",
+              "For Gmail or Google Workspace. The mailbox's owner signs in at Google in this browser. The first time, you'll need an OAuth client that you create at Google.",
+              addGoogleMailbox,
+            )}
+            <p class="next">
+              MailArkiv only reads a mailbox and never changes it.
+            </p>
+          {/if}
+          {#if canReceive}
+            {@render kind(
+              "Mail server",
+              "For Microsoft 365, Exchange Server, Postfix, or another mail server that can send MailArkiv a copy of every message. You'll need the IP addresses it connects from. For Microsoft 365, the form can fill them in.",
+              addMailServer,
+            )}
+          {/if}
+        </div>
       {:else}
-        <ul class="sources" aria-label="Sources">
-          <!-- A mailbox and a mail server can have the same ID. -->
-          {#each sources as source (`${source.type}-${source.id}`)}
-            <li>
-              {#if source.type === "imap"}
-                {@render mailbox(source)}
-              {:else}
-                {@render mailServer(source)}
-              {/if}
-              <ChevronRightIcon />
-            </li>
-          {/each}
-        </ul>
+        <!-- The notices above already say why the list is empty and nothing
+             can be added. -->
+        <h2 class="none">No sources yet</h2>
+      {/if}
+      {#if canCollect && connected > 0}
+        <p class="client">
+          Your Google mailboxes sign in through one Google client.
+          <a
+            href={ADDRESSES["google-client"]}
+            onclick={(event) => openAdd(event, "google-client")}
+          >
+            Change Google client
+          </a>
+        </p>
       {/if}
     {:else}
-      <FailedLoad />
+      <FailedLoad recovers />
     {/if}
   </div>
 </main>
 
-<AddMailbox open={asked === "" && canCollect} onclose={() => closeAdd("")} />
+<AddMailbox
+  open={asked === "" && canCollect}
+  {canReceive}
+  onclose={() => closeAdd("")}
+/>
 <AddGoogleMailbox
   open={asked === "google" && canCollect}
+  clientOnly={false}
   finished={page.state.oauthMailbox ?? null}
-  connected={data.sources.kind === "ok" &&
-    data.sources.value.sources.some(
-      (source) => source.type === "imap" && source.signIn === "google",
-    )}
+  {connected}
+  onclientsaved={() => {}}
   onclose={() => closeAdd("google")}
+/>
+<!-- A drawer of its own, so its content holds while it slides out. -->
+<AddGoogleMailbox
+  open={asked === "google-client" && canCollect}
+  clientOnly
+  finished={null}
+  {connected}
+  onclientsaved={sayClientSaved}
+  onclose={() => closeAdd("google-client")}
 />
 <AddMailServer
   open={asked === "smtp" && canReceive}
@@ -369,22 +610,49 @@
     font-weight: var(--weight-regular);
   }
 
-  /* Shaped like the Import drop zone, the other way mail comes in. */
+  /* Shaped like the Import drop zone, the other way mail comes in. The buttons
+     share a column, so each kind's text starts and ends on the same edges. */
   .empty {
     display: grid;
-    justify-items: start;
-    gap: var(--space-4);
-    padding: var(--space-20) var(--space-24) var(--space-24);
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-32);
+    padding: var(--space-20) var(--space-24) var(--space-8);
     border: 1px solid var(--line);
     border-radius: var(--radius-large);
     background: var(--fill-1);
   }
 
+  .empty > * {
+    grid-column: 1 / -1;
+  }
+
   .empty h2 {
-    margin-bottom: var(--space-2);
+    margin-bottom: var(--space-16);
     font-size: var(--size-section);
     font-weight: var(--weight-strong);
     letter-spacing: var(--tracking-section);
+  }
+
+  .kind {
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: start;
+    row-gap: var(--space-2);
+    padding-block: var(--space-16);
+    border-top: 1px solid var(--line);
+  }
+
+  .kind h3 {
+    font-weight: var(--weight-medium);
+  }
+
+  .kind p {
+    grid-column: 1;
+    color: var(--text-2);
+  }
+
+  .kind > :global(.button) {
+    grid-area: 1 / 2 / span 2;
   }
 
   .empty p {
@@ -392,16 +660,41 @@
     text-wrap: pretty;
   }
 
-  /* The second kind of source, apart from the first. */
-  .empty .next + .what {
-    margin-top: var(--space-8);
+  /* About both mailboxes above it. */
+  .empty > .next {
+    padding-bottom: var(--space-16);
   }
 
-  .empty .buttons {
-    display: flex;
-    flex-wrap: wrap;
+  /* The filter and its outcome line sit right above the list. */
+  .narrow {
+    display: grid;
     gap: var(--space-8);
-    margin-top: var(--space-12);
+    margin-bottom: var(--space-16);
+  }
+
+  .narrow > :global(.block) {
+    max-width: var(--form-width);
+  }
+
+  .outcome {
+    color: var(--text-2);
+    font-size: var(--size-label);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--leading-label);
+  }
+
+  .unmatched {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-12);
+    color: var(--text-3);
+  }
+
+  /* About every Google mailbox in the list, so it closes the list. */
+  .client {
+    margin-top: var(--space-24);
+    color: var(--text-3);
+    text-wrap: pretty;
   }
 
   /* The rows' own padding already clears the header's line. Their side
@@ -421,12 +714,24 @@
      column and the widest value, a dated time with "1,204 new". */
   .sources > li {
     position: relative;
+    isolation: isolate;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 440px var(--icon-size);
     column-gap: var(--space-16);
-    padding: var(--space-12) var(--space-6) var(--space-12) var(--space-10);
+    padding: var(--space-8) var(--space-6) var(--space-8) var(--space-10);
     border-radius: var(--radius-medium);
     transition: background-color var(--motion-fade);
+  }
+
+  .sources > li.trouble {
+    padding-block: var(--space-12);
+  }
+
+  /* The state word stands out only where someone may have to act. Where
+     that's because of problems, they stand out instead, further down. */
+  .sources > li:is(:not(.trouble), .problems) :global(.word) {
+    color: var(--text-2);
+    font-weight: var(--weight-regular);
   }
 
   /* A fill appears at once and fades out, only where the pointer
@@ -443,7 +748,8 @@
     transition: none;
   }
 
-  .sources > li:has(.name a:active) {
+  /* Pressed, until the source's page has arrived. */
+  .sources > li:is(:has(.name a:active), .opening) {
     background: var(--fill-2);
     transition: none;
   }
@@ -497,9 +803,12 @@
     text-decoration: none;
   }
 
+  /* Above the row's own positioned parts, such as a cut name, so a click on
+     them opens the source too. */
   .name a::after {
     content: "";
     position: absolute;
+    z-index: 1;
     inset: 0;
     border-radius: var(--radius-medium);
   }
@@ -515,7 +824,7 @@
 
   /* Server, user name, folders, and networks rarely change, so they stay
      quiet. */
-  .mailbox,
+  .account,
   .folders {
     min-width: 0;
     color: var(--text-3);
@@ -523,10 +832,16 @@
     line-height: var(--leading-label);
   }
 
-  .mailbox {
+  .account {
     margin-top: var(--space-4);
     overflow-wrap: anywhere;
     text-wrap: balance;
+  }
+
+  /* One line, which cuts a long user name and server in their middle. */
+  .sources > li:not(.trouble) .account {
+    display: flex;
+    white-space: pre;
   }
 
   /* The icon hangs beside the first line of names. */
@@ -615,7 +930,7 @@
     }
 
     .evidence > :global(*),
-    .mailbox,
+    .account,
     .folders {
       grid-column: 1 / -1;
     }
@@ -625,9 +940,8 @@
       margin-top: var(--space-2);
     }
 
-    .mailbox {
+    .account {
       order: 4;
-      margin-top: var(--space-8);
     }
 
     .folders {
@@ -636,6 +950,17 @@
 
     .evidence > :global(.facts) {
       order: 6;
+      margin-top: var(--space-4);
+    }
+
+    /* What a troubled source is shown with starts below its state, however
+       short it is, so an attempt keeps the row's height here too. */
+    .trouble:not(.problems) :global(.detail) {
+      flex-basis: 100%;
+    }
+
+    /* Room between the parts of a row that says more. */
+    .trouble :is(.account, .evidence > :global(.facts)) {
       margin-top: var(--space-8);
     }
   }
@@ -646,10 +971,23 @@
       display: none;
     }
 
-    /* As in the drop zone, the button takes the full width below the text. */
+    /* As in the drop zone, a button takes the full width below its text. */
     .empty {
-      justify-items: stretch;
-      padding: var(--space-16);
+      grid-template-columns: minmax(0, 1fr);
+      padding: var(--space-16) var(--space-16) 0;
+    }
+
+    .empty h2 {
+      margin-bottom: var(--space-12);
+    }
+
+    .kind > :global(.button) {
+      grid-area: auto;
+      margin-top: var(--space-10);
+    }
+
+    .narrow > :global(.block) {
+      max-width: none;
     }
 
     .sources {

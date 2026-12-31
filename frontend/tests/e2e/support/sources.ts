@@ -43,27 +43,27 @@ export function folderChoice(page: Page): Locator {
 }
 
 /**
- * Adds a mailbox through the add drawer with the given folders checked, besides
- * INBOX, and returns once its page is open.
+ * Adds a mailbox through the add drawer and returns once its page is open. It
+ * collects the folders that the form checks at first, without those in uncheck.
  */
 export async function addMailbox(
   page: Page,
   server: TestServer,
   imap: ImapServer,
   connection: Connection,
-  folders: string[] = [],
+  uncheck: string[] = [],
 ): Promise<void> {
   await page.goto(`${server.origin}/sources?add`);
   await connect(page, imap, connection);
   await page
     .getByRole("textbox", { name: "Name", exact: true })
     .fill(connection.name);
-  for (const folder of folders) {
+  for (const folder of uncheck) {
     await folderChoice(page)
       .getByRole("checkbox", { name: folder, exact: true })
-      .check();
+      .uncheck();
   }
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/sources\/\d+$/);
   await expect(
     page.getByRole("heading", { name: connection.name, level: 1 }),

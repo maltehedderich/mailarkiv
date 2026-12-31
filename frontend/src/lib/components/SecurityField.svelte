@@ -13,20 +13,28 @@
     port = $bindable(),
     securityProblem = null,
     portProblem = null,
+    onedit,
   }: {
     security: Security;
     /** The port field's text, as typed. */
     port: string;
     securityProblem?: string | null;
     portProblem?: string | null;
+    /** Called when someone changes the field. */
+    onedit?: (field: "security" | "port") => void;
   } = $props();
 
   const id = $props.id();
   const MODES: Security[] = ["tls", "starttls"];
 
   function choose(next: Security) {
-    port = portAfterSwitch(port, security, next);
+    const nextPort = portAfterSwitch(port, security, next);
+    // A port that someone typed stays as it was, right or wrong.
+    const portChanged = nextPort !== port;
+    port = nextPort;
     security = next;
+    onedit?.("security");
+    if (portChanged) onedit?.("port");
   }
 </script>
 
@@ -57,6 +65,7 @@
     label="Port"
     bind:value={port}
     problem={portProblem}
+    onedit={() => onedit?.("port")}
     inputmode="numeric"
     {...NO_PASSWORD_MANAGER}
     spellcheck="false"

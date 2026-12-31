@@ -180,7 +180,7 @@
                           </a>
                           <span>
                             {source.lastDeliveryAt === null
-                              ? "Nothing delivered yet, added"
+                              ? "No delivery yet, added"
                               : "Last delivery"}
                             <time datetime={source.since}>
                               {formatTime(source.since)}

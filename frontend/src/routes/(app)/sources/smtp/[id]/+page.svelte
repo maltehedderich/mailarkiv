@@ -10,6 +10,7 @@
   import IntakeOff from "#lib/components/IntakeOff.svelte";
   import RemoveSource from "#lib/components/RemoveSource.svelte";
   import ReplaceAddress from "#lib/components/ReplaceAddress.svelte";
+  import MailServerState from "#lib/components/MailServerState.svelte";
   import Microsoft365Steps from "#lib/components/Microsoft365Steps.svelte";
   import SourcePage from "#lib/components/SourcePage.svelte";
   import StateLine from "#lib/components/StateLine.svelte";
@@ -41,18 +42,28 @@
   let domain = $state("");
 
   // Until the first delivery, reload so it shows by itself, and so does what
-  // was refused. Each load gives a new result, so the next timer starts only
-  // once the last load has finished. Not while editing: a failed load would
-  // take the form.
+  // was refused. Not while editing: a failed load would take the form.
+  const reloads = $derived(
+    !editing &&
+      data.sources.kind === "ok" &&
+      data.sources.value.intake === "listening" &&
+      data.source.kind === "ok" &&
+      data.source.value.lastDeliveryAt === null,
+  );
+
+  // Each load gives a new result, so the next timer starts only once the last
+  // load has finished.
   $effect(() => {
-    const result = data.source;
-    const listening =
-      data.sources.kind === "ok" && data.sources.value.intake === "listening";
-    if (editing || !listening) return;
-    if (result.kind !== "ok" || result.value.lastDeliveryAt !== null) return;
+    void data.source;
+    if (!reloads) return;
     const timer = setTimeout(() => void invalidate(SOURCES_DATA), REFRESH_MS);
     return () => clearTimeout(timer);
   });
+
+  // A reload that is on its way when the network comes back is about to fail.
+  function online() {
+    if (reloads) void invalidate(SOURCES_DATA);
+  }
 
   /** Said by the hidden status when a reload brings something new. */
   let announcement = $state("");
@@ -102,6 +113,8 @@
     replaced = true;
   }
 </script>
+
+<svelte:window ononline={online} />
 
 {#snippet actions()}
   {#if data.source.kind === "ok"}
@@ -190,13 +203,14 @@
     <section aria-labelledby="deliveries">
       <h2 id="deliveries">Deliveries</h2>
       <div class="content">
+        <MailServerState {source} />
         {#if source.quiet}
-          <StateLine tone="warn" word={QUIET_WORDS.name}>
-            {QUIET_WORDS.meaning}
-          </StateLine>
           <p class="note">{QUIET_WORDS.nextStep}</p>
         {/if}
-        <DeliveryFacts {source} />
+        <!-- Before the first delivery the state line has said it all. -->
+        {#if source.quiet || source.lastDeliveryAt !== null}
+          <DeliveryFacts {source} />
+        {/if}
         {#if source.refused.length > 0}
           <h3 id="refused">Refused deliveries</h3>
           <p class="note">

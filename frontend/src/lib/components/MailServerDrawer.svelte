@@ -16,8 +16,10 @@
     SmtpSourceInput,
   } from "#lib/api.js";
   import { signInPath } from "#lib/session.js";
+  import { INTAKE_GUIDE_URL } from "#lib/sources/describe.js";
   import {
     isValidName,
+    networksProblem,
     SMTP_FIELD_PROBLEMS,
     splitNetworks,
     trimSourceField,
@@ -27,6 +29,7 @@
 
   import CheckField from "./CheckField.svelte";
   import DiscardSource from "./DiscardSource.svelte";
+  import DocsLink from "./DocsLink.svelte";
   import FormField from "./FormField.svelte";
   import Toasts from "./Toasts.svelte";
 
@@ -84,6 +87,8 @@
   let outcome: Failure | null = $state(null);
   /** The fields the last attempt refused, each with a line under it. */
   let refused: SmtpSourceField[] = $state([]);
+  /** Networks' line, about the entries that were sent. */
+  let networksLine = $state("");
 
   const dirty = $derived(
     name !== opened.name ||
@@ -130,19 +135,29 @@
 
   /** Fills in the fields. A name that was typed stays. */
   function fill(values: SmtpSourceInput) {
-    if (trimSourceField(name) === "") name = values.name;
+    if (trimSourceField(name) === "") {
+      name = values.name;
+      edited("name");
+    }
     networks = values.networks.join("\n");
+    edited("networks");
     journalReports = values.journalReports;
-    refused = [];
   }
 
   function problem(field: SmtpSourceField): string | null {
-    return refused.includes(field) ? SMTP_FIELD_PROBLEMS[field] : null;
+    if (!refused.includes(field)) return null;
+    return field === "networks" ? networksLine : SMTP_FIELD_PROBLEMS[field];
+  }
+
+  /** Clears a field's line once someone changes the field. */
+  function edited(field: SmtpSourceField) {
+    refused = refused.filter((name) => name !== field);
   }
 
   /** Marks the fields and moves focus to the first, so its line is heard. */
-  async function refuse(fields: SmtpSourceField[]) {
+  async function refuse(fields: SmtpSourceField[], entries: string[]) {
     refused = fields;
+    networksLine = networksProblem(entries);
     await tick();
     form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }
@@ -159,7 +174,7 @@
     if (!isValidName(name)) missing.push("name");
     if (entries.length === 0) missing.push("networks");
     if (missing.length > 0) {
-      await refuse(missing);
+      await refuse(missing, entries);
       return;
     }
 
@@ -179,7 +194,7 @@
         return;
       case "invalid_fields":
         saving = false;
-        await refuse(result.fields);
+        await refuse(result.fields, entries);
         return;
       default:
         saving = false;
@@ -227,6 +242,7 @@
           bind:value={name}
           hint="Shown in the source list and in each message's history."
           problem={problem("name")}
+          onedit={() => edited("name")}
           autocomplete="off"
         />
         <FormField
@@ -235,6 +251,7 @@
           rows={3}
           hint="The IP addresses the mail server connects from, one per line. A range such as 192.0.2.0/24 or 2001:db8::/64 works too. MailArkiv accepts nothing from other addresses."
           problem={problem("networks")}
+          onedit={() => edited("networks")}
         />
         <!-- A mark on a server that sends plain copies lets a forged report
              from anyone pass as archived mail. -->
@@ -244,6 +261,11 @@
           Leave it off for Postfix or Google Workspace. They send plain copies,
           and anyone could send a forged report through them.
         </CheckField>
+        <p class="docs">
+          The documentation's
+          <DocsLink href={INTAKE_GUIDE_URL}>page on mail servers</DocsLink>
+          explains the networks and what to set up on the other side.
+        </p>
       </form>
       <div class="result" bind:this={outcomeBox} role="status">
         {#if outcome !== null}
@@ -326,6 +348,11 @@
     display: grid;
     gap: var(--space-16);
     min-width: 0;
+  }
+
+  .docs {
+    color: var(--text-3);
+    text-wrap: pretty;
   }
 
   /* Empty until an attempt fails, and only then apart from the fields. */
