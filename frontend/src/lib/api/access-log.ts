@@ -8,7 +8,6 @@ import {
   camel,
   count,
   messageId,
-  pageQuery,
   parseValue,
   readError,
   time,
@@ -55,6 +54,8 @@ const AccessPageSchema = v.pipe(
     page: count,
     page_size: count,
     total: count,
+    /** All there are, disabled ones too. */
+    accounts: v.array(v.object({ id: count, email: v.string() })),
   }),
   v.transform(camel),
 );
@@ -64,6 +65,26 @@ export type AccessRecord = v.InferOutput<typeof AccessRecordSchema>;
 export type AccessOutcome = AccessRecord["outcome"];
 
 type AccessPage = v.InferOutput<typeof AccessPageSchema>;
+
+export type AccessAccount = AccessPage["accounts"][number];
+
+/**
+ * Which records to read, as the server takes it. What is left out narrows
+ * nothing.
+ */
+export type AccessQuery = Partial<
+  Record<"account_id" | "message_id" | "action" | "from" | "before", string>
+>;
+
+/** The address of the matching records as a CSV file. */
+export function accessLogFileAddress(query: AccessQuery): string {
+  return withQuery("/api/access-log/csv", query);
+}
+
+function withQuery(path: string, query: Record<string, string>): string {
+  const text = new URLSearchParams(query).toString();
+  return text === "" ? path : `${path}?${text}`;
+}
 
 const RefusalSchema = v.object({
   error: v.picklist(["access_log_closed", "not_found"]),
@@ -79,12 +100,16 @@ export type AccessLogResult =
 /** Lists one page, newest first. `page` is passed as typed. */
 export async function listAccessRecords(
   page: string | null,
+  query: AccessQuery,
   fetch: Fetch = globalThis.fetch,
 ): Promise<AccessLogResult> {
   const reply = await sendJSON(
     fetch,
     "GET",
-    `/api/access-log${pageQuery(page)}`,
+    withQuery("/api/access-log", {
+      ...query,
+      ...(page === null ? {} : { page }),
+    }),
   );
   if (reply.kind === "session_ended") return reply;
   if (reply.kind !== "answer") return { kind: "unavailable" };

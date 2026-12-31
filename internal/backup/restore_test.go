@@ -236,7 +236,7 @@ func TestRestoreKeepsTheAccessLog(t *testing.T) {
 	if _, err := records.Begin(ctx, opened); err != nil {
 		t.Fatal(err)
 	}
-	want, err := records.List(ctx, 1)
+	want, err := records.List(ctx, accesslog.Filter{}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestRestoreKeepsTheAccessLog(t *testing.T) {
 	}
 	defer db.Close()
 	restored := accesslog.New(db, time.Now)
-	if got, err := restored.List(ctx, 1); err != nil || got.Total != 2 || !reflect.DeepEqual(got, want) {
+	if got, err := restored.List(ctx, accesslog.Filter{}, 1); err != nil || got.Total != 2 || !reflect.DeepEqual(got, want) {
 		t.Errorf("the restored access log = %+v, %v, want %+v", got, err, want)
 	}
 	if _, err := restored.Begin(ctx, opened); err != nil {

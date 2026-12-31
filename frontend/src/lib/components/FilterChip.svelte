@@ -60,7 +60,7 @@
   function focusField() {
     const field =
       fieldToFocus === null
-        ? editor.querySelector("input")
+        ? editor.querySelector<HTMLElement>("input, select")
         : document.getElementById(fieldToFocus);
     fieldToFocus = null;
     field?.focus();

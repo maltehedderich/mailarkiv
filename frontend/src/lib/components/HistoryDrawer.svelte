@@ -3,6 +3,9 @@
   import DownloadIcon from "~icons/lucide/download";
   import CloseIcon from "~icons/lucide/x";
 
+  import { page } from "$app/state";
+
+  import { messageRecordsHref } from "#lib/access-log/filter.js";
   import type { ApiResult, MessageHistory } from "#lib/api.js";
   import EntryName from "#lib/components/EntryName.svelte";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
@@ -36,6 +39,12 @@
     if (history !== null) kept = history;
     return kept;
   });
+
+  /** As the menu's item, which a server without an access log leaves out. */
+  const hasAccessLog = $derived(
+    page.data.session?.kind === "ok" &&
+      page.data.session.value.accessLog !== undefined,
+  );
 
   /** Counts openings, so each one starts the body afresh. */
   let opened = $state(0);
@@ -130,6 +139,12 @@
                 {/if}
               </dd>
             </div>
+            {#if hasAccessLog}
+              <div>
+                <dt>Access log</dt>
+                <dd><a href={messageRecordsHref(id)}>Who opened it</a></dd>
+              </div>
+            {/if}
           </dl>
 
           <section class="entries" aria-labelledby="entries-title">

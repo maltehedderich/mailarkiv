@@ -78,6 +78,17 @@ A connection from a network that no source allows has no log line. The status sc
 | INFO          | `provider sign-in started` | None                                                                                                                                                                                                 | Each time MailArkiv sends someone to the provider. No other line follows when the sign-in works, or when [the provider stops the person](identity-provider-problems.md#when-the-provider-stops-someone) |
 | WARN or ERROR | `provider sign-in failed`  | `reason`: see [Why a provider sign-in failed](identity-provider-problems.md#why-a-provider-sign-in-failed). `provider_code` when the provider sent a standard error code, and `error` for `internal` | Each sign-in through the provider that MailArkiv refused or that didn't finish                                                                                                                          |
 
+## The access log
+
+**Enterprise edition.** Who opened or searched what isn't in this log but in [the access log](access-log.md), which people read in the browser. This log has only lines about the access log itself:
+
+| `level`      | `msg`                            | Fields                                                                                     | When                                                                                                                                      |
+| ------------ | -------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| INFO or WARN | `access log`                     | `state`: `on`, `closed`, or `off`. `days` unless it's `off`, and `reason` unless it's `on` | At start when `MAILARKIV_ACCESS_LOG_DAYS` is set, and when the license ends. See [Turn it on](access-log.md#turn-it-on)                   |
+| ERROR        | `request failed`                 | `route` and `error`                                                                        | Among other failures, each request that MailArkiv [refused because it couldn't record it](access-log.md#when-mailarkiv-refuses-a-request) |
+| ERROR        | `access record not saved`        | `route` and `error`                                                                        | MailArkiv did what was asked, but its record is missing, has no outcome, or doesn't name what was imported or added                       |
+| ERROR        | `old access records not removed` | `error`                                                                                    | Records that are too old couldn't be removed. MailArkiv tries again in an hour                                                            |
+
 ## Other lines about search and processing
 
 | `level` | `msg`                           | Fields                                    | When                                                                    |
@@ -95,4 +106,4 @@ A connection from a network that no source allows has no log line. The status sc
 
 ## What the log leaves out
 
-Neither the log nor the status screen contains subjects, mail addresses, the secret addresses of SMTP sources, names, message text, attachment or file names, search words or filters, passwords, the setup code, session tokens, account addresses, or the user IDs, tokens, and client secret of an identity provider or of Google. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Attempts to sign in with a password, successful sign-ins, and successful requests aren't logged.
+Neither the log nor the status screen contains subjects, mail addresses, the secret addresses of SMTP sources, names, message text, attachment or file names, search words or filters, passwords, the setup code, session tokens, account addresses, or the user IDs, tokens, and client secret of an identity provider or of Google. That includes anything the search process reports: it sends only closed codes and source locations. Processing results and problems aren't logged. Attempts to sign in with a password, successful sign-ins, and successful requests aren't logged. The enterprise edition can record those requests and sign-ins in [the access log](access-log.md).

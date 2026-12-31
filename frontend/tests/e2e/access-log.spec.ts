@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, test, type Page } from "@playwright/test";
 
 import {
@@ -179,6 +181,147 @@ for (const width of [1280, 360]) {
     await expect(page).toHaveURL(`${started.origin}/sources/smtp/${kept.id}`);
   });
 }
+
+function chip(page: Page, name: string | RegExp) {
+  return page
+    .getByRole("group", { name: "Filters" })
+    .getByRole("button", { name });
+}
+
+/** Picks an option of the Person or Action filter and applies it. */
+async function choose(page: Page, filter: string, option: string) {
+  await chip(page, new RegExp(`^${filter}`)).click();
+  const editor = page.getByRole("dialog", { name: `${filter} filter` });
+  await editor
+    .getByRole("combobox", { name: filter, exact: true })
+    .selectOption(option);
+  await editor.getByRole("button", { name: "Apply" }).click();
+}
+
+/** Downloads the CSV file and returns its rows without the header. */
+async function downloadRows(page: Page): Promise<string[]> {
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download CSV" }).click();
+  const download = await saved;
+  expect(download.suggestedFilename()).toBe("mailarkiv-access-log.csv");
+  const text = await readFile(await download.path(), "utf8");
+  return text.trimEnd().split("\n").slice(1);
+}
+
+for (const width of [1280, 360]) {
+  test(`filters show who opened a message, and the file holds the same, at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const started = await startRecording(page);
+    for (const subject of ["First", "Second"]) {
+      await importFile(
+        page,
+        started,
+        `${subject}.eml`,
+        Buffer.from(`Subject: ${subject}\r\n\r\nText.\r\n`),
+      );
+    }
+    await started.createAccount(SECOND, PASSWORD);
+    await page.request.get(`${started.origin}/api/messages/2`);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await signIn(page, `${started.origin}/sign-in`, { email: SECOND });
+
+    // From a message's history to everyone who opened it.
+    await page.goto(`${started.origin}/?message=2`);
+    await page.getByRole("link", { name: "Who opened it" }).click();
+    await expect(page).toHaveURL(`${started.origin}/access-log?message_id=2`);
+    const outcome = page.getByRole("main").getByRole("status");
+    await expect(outcome).toHaveText("3 records match.");
+    await expect(chip(page, "Message: 2")).toBeVisible();
+    await expectRecords(page, [
+      ["Opened message 2", SECOND],
+      ["Opened message 2", EMAIL],
+      ["Imported message 2", EMAIL],
+    ]);
+    await expectNoSidewaysScroll(page, "Filtered access log");
+    await expectAccessible(page, `Filtered access log at ${width} px`);
+
+    await choose(page, "Action", "Opened a message");
+    await expect(outcome).toHaveText("2 records match.");
+    await expect(chip(page, "Action: Opened a message")).toBeFocused();
+    await choose(page, "Person", EMAIL);
+    await expect(outcome).toHaveText("1 record matches.");
+    expect(await downloadRows(page)).toEqual([
+      expect.stringMatching(
+        /^\d+,\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,person,admin@example\.test,message_open,done,2,1,,,,$/,
+      ),
+    ]);
+
+    // The address holds the filter, so a reload and Back do too.
+    await page.reload();
+    await expect(outcome).toHaveText("1 record matches.");
+    await expect(chip(page, `Person: ${EMAIL}`)).toBeVisible();
+    await page.goBack();
+    await expect(outcome).toHaveText("2 records match.");
+    await chip(page, "Remove Message").click();
+    await expect(outcome).toHaveText("2 records match.");
+    await chip(page, "Remove Action").click();
+    await expect(outcome).toHaveCount(0);
+    await expect(records(page).last()).toContainText("Recording turned on");
+  });
+}
+
+test("the access log's filters by day and by number say what is wrong", async ({
+  page,
+}) => {
+  const started = await startRecording(page);
+  await page.goto(`${started.origin}/access-log`);
+  const outcome = page.getByRole("main").getByRole("status");
+
+  await chip(page, "Message").click();
+  const number = page.getByLabel("Message number");
+  await number.fill("Quarterly report");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText(
+    "Type the message's number, such as 1284.",
+  );
+  await expect(number).toBeFocused();
+  await expectAccessible(page, "Access log, message filter");
+  await number.fill("4711");
+  await page.keyboard.press("Enter");
+  await expect(outcome).toHaveText("No records match.");
+  await expect(records(page)).toHaveCount(0);
+  await expectAccessible(page, "Access log, no records match");
+  expect(await downloadRows(page)).toEqual([]);
+  await chip(page, "Remove Message").click();
+
+  await chip(page, "Date").click();
+  const today = await page.evaluate(() => new Date().toLocaleDateString("sv"));
+  await page.getByLabel("First day").fill(today);
+  await page.getByLabel("Last day").fill("2020-01-01");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText(
+    "The last day is before the first day.",
+  );
+  await page.getByLabel("Last day").fill(today);
+  await page.keyboard.press("Enter");
+  await expect(outcome).toHaveText(/^\d+ records match\.$/);
+  await expect(page).toHaveURL(
+    `${started.origin}/access-log?first_day=${today}&last_day=${today}`,
+  );
+  await expect(records(page).last()).toContainText("Recording turned on");
+});
+
+test("a CSV file that can't be had says why", async ({ page }) => {
+  const started = await startRecording(page);
+  await page.goto(`${started.origin}/access-log`);
+  const outcome = page.getByRole("main").getByRole("status");
+  await page.route("**/api/access-log/csv", (route) => route.abort());
+  await page.getByRole("button", { name: "Download CSV" }).click();
+  await expect(outcome).toHaveText(
+    "The CSV file wasn't downloaded. Try again. If this repeats, check the server log.",
+  );
+  await page.unroute("**/api/access-log/csv");
+  await setAccessLogOpen(started, false);
+  await page.getByRole("button", { name: "Download CSV" }).click();
+  await expect(outcome).toContainText("because the license has ended.");
+});
 
 test("the access log has pages, and names each person", async ({ page }) => {
   const started = await startRecording(page);

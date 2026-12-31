@@ -49,7 +49,9 @@ The status screen's **Processing** section counts pending deletions. If a deleti
 
 ## Audit
 
-Each accepted deletion, pending ones included, leaves a record in the catalog: the internal ID of the administrator who confirmed it, the time MailArkiv accepted it, and the deleted message's ID. The interface doesn't show it. To read it, stop the server. In the data directory, as the user that owns it, open the catalog with writes turned off:
+**Enterprise edition.** [The access log](access-log.md) shows who deleted which message, also when the deletion was refused. Choose "Deleted messages" under **Action**. It has nothing from before you turned it on, and removes records after the number of days you set.
+
+In both editions, each accepted deletion, pending ones included, leaves a record in the catalog: the internal ID of the administrator who confirmed it, the time MailArkiv accepted it, and the deleted message's ID. The interface doesn't show this record. To read it, stop the server. In the data directory, as the user that owns it, open the catalog with writes turned off:
 
 ```sh
 sqlite3 -cmd 'PRAGMA query_only = ON;' catalog.db
@@ -80,4 +82,5 @@ The record is MailArkiv's own history, not tamper-proof storage. Anyone who can 
 - The message in its source mailbox. MailArkiv never changes a mailbox. If a source delivers the same bytes again, or you import them again, MailArkiv archives them as a new message with a new ID.
 - Words in index files. Search no longer finds the message, but its words can stay in the files until a merge or a [rebuild](search-index.md#rebuild) rewrites them.
 - The disk blocks that held the original. Deletion removes the file without overwriting it. Use disk encryption if that matters.
+- Its number in [the access log](access-log.md), with who opened, downloaded, or deleted it. Those records hold no content, and MailArkiv removes them after the number of days you set.
 - Log lines written before the deletion. Like every log line, they hold no message content.

@@ -55,6 +55,7 @@ The restored archive holds what the catalog held at the backup's start:
 - Passwords are the ones the accounts had at the backup. Passwords set since then don't work.
 - Accounts disabled since the backup are enabled again, and their passwords work. [Disable](accounts.md) each of them again, best before you start the server on the restored archive.
 - Links to [an identity provider](identity-provider.md) are the ones from the backup. If the log then refuses someone with `linked_to_another_identity`, disable and enable their account.
+- [The access log](access-log.md) ends at the backup. What was recorded after it is lost.
 - Older backups keep deleted messages until your rotation removes them.
 
 ## An unfinished restore

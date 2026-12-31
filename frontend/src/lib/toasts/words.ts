@@ -1,3 +1,4 @@
+import { CLOSED } from "#lib/access-log/words.js";
 import type { Message } from "#lib/api.js";
 import type { DownloadFailure } from "#lib/download/save.js";
 import {
@@ -103,6 +104,7 @@ const DOWNLOAD_FAILED: Record<
     meaning: "MailArkiv couldn't record the download.",
     nextStep: TRY_AGAIN,
   },
+  access_log_closed: { meaning: CLOSED.what, nextStep: CLOSED.next },
   interrupted: {
     meaning: "The download stopped before the whole file arrived.",
     nextStep: TRY_AGAIN,

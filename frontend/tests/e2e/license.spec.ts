@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { EMAIL, openMessages, PASSWORD, signIn } from "./support/app";
-import { setLicense, type License } from "./support/provider";
+import { setAccessLogOpen, setLicense, type License } from "./support/provider";
 import { startServer, type TestServer } from "./support/server";
 import { expectAccessible } from "./support/wcag";
 
@@ -74,6 +74,7 @@ for (const width of [1280, 360]) {
         await page.goto(`${started.origin}/status`);
         const section = page.getByRole("region", { name: "License" });
         await expect(section).toContainText(shows);
+        await expect(section).not.toContainText("access log");
         await expect(statusItem(page, problems)).toBeVisible();
         if (counts) {
           await expect(section).toContainText("restart the server");
@@ -90,6 +91,35 @@ for (const width of [1280, 360]) {
     }
   });
 }
+
+test("Status says that the access log closes with the license", async ({
+  page,
+}) => {
+  const started = await startServer({
+    provider: { passwords: true, accessLog: true },
+  });
+  server = started;
+  await started.createAccount(EMAIL, PASSWORD);
+  await signIn(page, started);
+  const section = page.getByRole("region", { name: "License" });
+
+  await setLicense(started, {
+    State: "expiring",
+    Expires: EXPIRES,
+    DaysLeft: 18,
+  });
+  await page.goto(`${started.origin}/status`);
+  await expect(section).toContainText(
+    "The access log closes after the last day, but MailArkiv still records who does what.",
+  );
+
+  await setLicense(started, { State: "expired", Expires: EXPIRES });
+  await setAccessLogOpen(started, false);
+  await page.reload();
+  await expect(section).toContainText(
+    "The access log is closed, but MailArkiv still records who does what.",
+  );
+});
 
 test("the public program shows no license", async ({ page }) => {
   server = await startServer();

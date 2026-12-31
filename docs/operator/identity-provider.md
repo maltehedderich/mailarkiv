@@ -118,6 +118,6 @@ Check the accounts as in step 1 [above](#connect-cloudflare-access). Register Ma
 
 1. Anyone whose account has no password needs one. Set it with `account set-password`.
 2. In `compose.yaml`, change the `image` line back to `ghcr.io/maltehedderich/mailarkiv` with the same version.
-3. Take the lines from step 6 [above](#connect-cloudflare-access) out of `compose.override.yaml`, or delete the file if it holds nothing else. Then run `docker compose up -d`.
+3. Take the lines from step 6 [above](#connect-cloudflare-access) out of `compose.override.yaml`, and the one for [the access log](access-log.md#turn-it-off) if there is one, or delete the file if it holds nothing else. Then run `docker compose up -d`.
 
 Passwords work again, and disabled accounts stay disabled.

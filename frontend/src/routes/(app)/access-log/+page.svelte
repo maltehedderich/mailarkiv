@@ -1,11 +1,23 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
+  import { page as current } from "$app/state";
+
+  import {
+    filterHref,
+    isFiltered,
+    type AccessFilter,
+  } from "#lib/access-log/filter.js";
   import {
     actionWords,
     ACTORS,
     CLOSED,
+    matchWords,
     OFF,
     OUTCOMES,
   } from "#lib/access-log/words.js";
+  import { accessLogFileAddress } from "#lib/api.js";
+  import AccessFilters from "#lib/components/AccessFilters.svelte";
+  import AccessLogDownload from "#lib/components/AccessLogDownload.svelte";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import ListHeader from "#lib/components/ListHeader.svelte";
   import Time from "#lib/components/Time.svelte";
@@ -15,8 +27,9 @@
 
   import type { PageProps } from "./$types";
 
-  // Who did what, a page at a time. The pointer on a time
-  // shows its seconds and offset, for comparing with other systems' logs.
+  // Who did what, a page at a time, narrowed by the filter in the address. The
+  // pointer on a time shows its seconds and offset, for comparing with other
+  // systems' logs.
 
   let { data }: PageProps = $props();
 
@@ -39,6 +52,14 @@
     ),
   );
 
+  let downloadFailure = $state<{ what: string; next: string } | null>(null);
+
+  // Focus stays on the chip, whose editor has just closed.
+  function applyFilter(changes: Partial<AccessFilter>) {
+    downloadFailure = null;
+    void goto(filterHref(current.url, changes), { reset: false });
+  }
+
   let heading = $state<HTMLHeadingElement>();
   focusHeadingOnRecovery(
     () => page !== null,
@@ -51,7 +72,20 @@
 </svelte:head>
 
 <main>
-  <ListHeader title="Access log" pager={page} bind:heading />
+  <ListHeader
+    title="Access log"
+    pager={page !== null && page.total > 0 ? page : null}
+    bind:heading
+  >
+    {#snippet actions()}
+      {#if page !== null}
+        <AccessLogDownload
+          address={accessLogFileAddress(data.query)}
+          onfailure={(words) => (downloadFailure = words)}
+        />
+      {/if}
+    {/snippet}
+  </ListHeader>
 
   <div class="view-body body">
     {#if data.session.kind === "ok" && data.log.kind === "closed"}
@@ -65,7 +99,21 @@
       <FailedLoad />
     {:else}
       <p class="intro">Who did what in this archive, newest first.</p>
-      <div class="table">
+      <AccessFilters
+        filter={data.filter}
+        accounts={page.accounts}
+        onapply={applyFilter}
+      />
+      {#if downloadFailure !== null}
+        <p role="status">
+          <span class="problem">{downloadFailure.what}</span>
+          <span class="next">{downloadFailure.next}</span>
+        </p>
+      {/if}
+      {#if isFiltered(data.filter)}
+        <p class="intro" role="status">{matchWords(page.total)}</p>
+      {/if}
+      <div class={["table", { empty: page.total === 0 }]}>
         <!-- Screen readers get no column names, since the values name
              themselves. -->
         <div class="heads" aria-hidden="true">
@@ -95,6 +143,7 @@
                     message {action.about.id}
                   </a>
                 {:else if action.about.kind === "account"}
+                  {action.about.what}
                   <bdi class="name">{action.about.email}</bdi>
                 {:else if action.about.kind === "source"}
                   {action.about.what}
@@ -147,6 +196,15 @@
       120px minmax(0, 2fr) minmax(0, 3fr)
       calc(var(--dot-size) + var(--space-8) + 60px);
     column-gap: var(--space-16);
+  }
+
+  /* The line above says that no record matches. */
+  .table.empty {
+    display: none;
+  }
+
+  .next {
+    color: var(--text-3);
   }
 
   .heads,

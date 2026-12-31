@@ -1,16 +1,14 @@
 <script lang="ts">
   import type { LicenseStatus } from "#lib/api.js";
-  import { licenseWords } from "#lib/status/license.js";
+  import { licenseWords, type Licensed } from "#lib/status/license.js";
 
   // Until when the program's license is valid, and what to do once that
   // matters. The server judges the state, so this never compares dates.
 
-  let {
-    license,
-    providerConnected,
-  }: { license: LicenseStatus; providerConnected: boolean } = $props();
+  let { license, licensed }: { license: LicenseStatus; licensed: Licensed } =
+    $props();
 
-  const words = $derived(licenseWords(license, providerConnected));
+  const words = $derived(licenseWords(license, licensed));
 </script>
 
 <div class="lead">

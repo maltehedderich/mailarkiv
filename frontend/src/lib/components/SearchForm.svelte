@@ -3,14 +3,14 @@
   import SearchIcon from "~icons/lucide/search";
 
   import {
-    dayChip,
     REFUSED_PROBLEM,
     TEXT_FILTERS,
     textChip,
     type TextFilter,
   } from "#lib/search/filters.js";
-  import { DAY_ORDER_PROBLEM, type SearchForm } from "#lib/search/form.js";
+  import type { SearchForm } from "#lib/search/form.js";
 
+  import DateFilter from "./DateFilter.svelte";
   import FilterChip from "./FilterChip.svelte";
   import FormField from "./FormField.svelte";
 
@@ -46,7 +46,8 @@
   const id = $props.id();
   let words = $state<HTMLInputElement>();
   let attachments = $state<HTMLButtonElement>();
-  const chips: Partial<Record<TextFilter | "days", FilterChip>> = $state({});
+  let days = $state<DateFilter>();
+  const chips: Partial<Record<TextFilter, FilterChip>> = $state({});
 
   // What each editor holds until Apply. Any other way of closing it drops
   // them, and the next opening starts from the form again.
@@ -55,10 +56,7 @@
     to: "",
     subject: "",
     attachment: "",
-    firstDay: "",
-    lastDay: "",
   });
-  let draftDayProblem = $state<string | null>(null);
 
   /** Shows the first of these fields, opening its filter, and focuses it. */
   export function showFields(names: (keyof SearchForm)[]) {
@@ -66,9 +64,8 @@
     if (name === undefined) return;
     if (name === "words") words?.focus();
     else if (name === "hasAttachments") attachments?.focus();
-    else if (name === "firstDay" || name === "lastDay") {
-      chips.days?.show(`${id}-${name}`);
-    } else chips[name]?.show(`${id}-${name}`);
+    else if (name === "firstDay" || name === "lastDay") days?.show(name);
+    else chips[name]?.show(`${id}-${name}`);
   }
 
   function problemFor(field: keyof SearchForm): string | null {
@@ -103,26 +100,6 @@
     event.preventDefault();
     chips[key]?.hide();
     apply({ [key]: drafts[key] });
-  }
-
-  function openDays() {
-    drafts.firstDay = form.firstDay;
-    drafts.lastDay = form.lastDay;
-    draftDayProblem = null;
-  }
-
-  // Days compare as text in their fixed `yyyy-mm-dd` form. A refused range
-  // keeps the editor open at the day to change.
-  function applyDays(event: SubmitEvent) {
-    event.preventDefault();
-    const { firstDay, lastDay } = drafts;
-    if (firstDay !== "" && lastDay !== "" && lastDay < firstDay) {
-      draftDayProblem = DAY_ORDER_PROBLEM;
-      document.getElementById(`${id}-lastDay`)?.focus();
-      return;
-    }
-    chips.days?.hide();
-    apply({ firstDay, lastDay });
   }
 </script>
 
@@ -203,39 +180,14 @@
       </FilterChip>
     {/each}
 
-    <FilterChip
-      bind:this={chips.days}
-      label="Date"
-      value={dayChip(form)}
-      onopen={openDays}
-      onremove={() => apply({ firstDay: "", lastDay: "" })}
-    >
-      <form class="edit" autocomplete="off" novalidate onsubmit={applyDays}>
-        <!-- Top-aligned, so a problem under Last day doesn't move First
-             day. -->
-        <div class="days">
-          <FormField
-            label="First day"
-            id="{id}-firstDay"
-            type="date"
-            bind:value={drafts.firstDay}
-            max={drafts.lastDay || undefined}
-            problem={problemFor("firstDay")}
-          />
-          <FormField
-            label="Last day"
-            id="{id}-lastDay"
-            type="date"
-            bind:value={drafts.lastDay}
-            min={drafts.firstDay || undefined}
-            problem={draftDayProblem ?? problemFor("lastDay") ?? dayProblem}
-          />
-        </div>
-        <div class="actions">
-          <button class="button large" type="submit">Apply</button>
-        </div>
-      </form>
-    </FilterChip>
+    <DateFilter
+      bind:this={days}
+      firstDay={form.firstDay}
+      lastDay={form.lastDay}
+      firstProblem={problemFor("firstDay")}
+      lastProblem={problemFor("lastDay") ?? dayProblem}
+      onapply={apply}
+    />
 
     <button
       bind:this={attachments}
@@ -331,17 +283,6 @@
     gap: var(--space-16);
   }
 
-  .days {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    gap: var(--space-8);
-  }
-
-  .days :global(input) {
-    min-width: 0;
-  }
-
   .actions {
     display: flex;
     justify-content: flex-end;
@@ -362,12 +303,6 @@
     .clear {
       grid-area: auto;
       margin-top: var(--space-8);
-    }
-
-    /* At touch size a day ran into its calendar icon in half the editor,
-       and a longer date format would be cut. */
-    .days {
-      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

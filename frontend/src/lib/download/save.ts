@@ -19,6 +19,8 @@ export type DownloadFailure =
   | "stored_original_damaged"
   /** The server records downloads, and couldn't save this one's record. */
   | "access_not_recorded"
+  /** The access log itself, which nobody may read right now. */
+  | "access_log_closed"
   /** The transfer broke after it started. */
   | "interrupted"
   /** No answer, or one this client doesn't recognize. */
@@ -36,6 +38,7 @@ const ErrorSchema = v.object({
     "stored_original_missing",
     "stored_original_damaged",
     "access_not_recorded",
+    "access_log_closed",
   ]),
 });
 
@@ -44,6 +47,7 @@ const ERROR_STATUS = {
   stored_original_missing: 404,
   stored_original_damaged: 500,
   access_not_recorded: 503,
+  access_log_closed: 403,
 };
 
 /** Reads an answer that isn't a marked 200, using its HTTP status and error code. */

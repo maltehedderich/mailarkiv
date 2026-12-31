@@ -25,6 +25,7 @@ A self-hosted, searchable **archive of email**, not another mail server or a rep
 - Browse and search archived messages; preview text/HTML safely and inspect attachments. Search covers attachment filenames, not attachment contents.
 - Administrator accounts that the operator creates and can disable, deny-by-default authorization, and restricted SMTP ingress. Every administrator sees the whole archive.
 - In the [enterprise edition](adr/0021-sign-in-routes-from-another-program.md), sign-in through one OpenID Connect provider, such as Cloudflare Access. It opens existing accounts and never creates one, and passwords are off beside it unless the operator turns them on. [Sign in through an identity provider](operator/identity-provider.md) covers the setup.
+- Also in the enterprise edition, an [access log](operator/access-log.md) of who opened, searched, downloaded, exported, or deleted mail, which every administrator can filter and download as CSV. It's off unless the operator turns it on.
 - EML download and selected-message export as a ZIP of `.eml` files with a manifest.
 - Administrators can permanently delete one message in any processing state from its own view. On Processing problems they can also retry processing or delete up to 10,000 selected messages. Messages and search results have no deletion for a selection.
 - Visible job status, retry paths, index rebuilding, integrity verification, and documented backup/restore.

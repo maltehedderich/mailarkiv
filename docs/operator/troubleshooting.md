@@ -22,7 +22,7 @@ The log has a line with `"msg":"startup failed"`, a `cause`, and usually an `err
 | `"cause":"key"` with `reason` `missing`, `unreadable`, `invalid`, or `inside_data_dir` | The key file can't be used                                                    | [The IMAP password key](key.md), and for its owner in the container, [Install with Docker](container.md) |
 | `"cause":"setup_code"`                                                                 | `MAILARKIV_SETUP_CODE` is set and empty                                       | [Set a setup code](accounts.md#set-a-setup-code)                                                         |
 | `"cause":"sign_in"`                                                                    | A setting for the identity provider is missing or wrong, and `error` names it | [Identity provider settings](identity-provider-settings.md)                                              |
-| `"cause":"access_log"`                                                                 | A setting for the access log is wrong, and `error` says which values it takes | Correct the setting, then start the server again                                                         |
+| `"cause":"access_log"`                                                                 | `MAILARKIV_ACCESS_LOG_DAYS` is wrong, and `error` says which values it takes  | [Turn on the access log](access-log.md#turn-it-on)                                                       |
 | `"cause":"workers"`                                                                    | The processes that read mail couldn't be started                              | [Startup](startup.md#startup)                                                                            |
 | `status=217/USER` from systemd                                                         | The `mailarkiv` user is missing                                               | [Set up the server](linux-service.md#set-up-the-server)                                                  |
 | `status=226/NAMESPACE` from systemd                                                    | `/var/lib/mailarkiv` is missing                                               | [Set up the server](linux-service.md#set-up-the-server)                                                  |
@@ -49,6 +49,15 @@ The log has a line with `"msg":"startup failed"`, a `cause`, and usually an `err
 | "Password sign-in is off on this server."                              | An identity provider is connected, and passwords are off beside it | [Passwords beside the provider](identity-provider-settings.md#passwords-beside-the-provider)        |
 | "Nobody can sign in right now."                                        | The license isn't valid, and passwords are off                     | [Let people in](identity-provider-problems.md#let-people-in-when-the-provider-or-the-license-fails) |
 | "Nobody can sign in through the provider." under **License**           | The license has expired, or its file can't be used                 | [Renew the enterprise license](enterprise-license.md)                                               |
+
+## The access log
+
+| What you see                                                       | What it means                                                         | The fix                                                                            |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| "couldn't record", as in "MailArkiv couldn't record the download." | MailArkiv refused the request, because it couldn't save its record    | [When MailArkiv refuses a request](access-log.md#when-mailarkiv-refuses-a-request) |
+| "The access log is closed, because the license has ended."         | MailArkiv still records, but nobody can read the log                  | [When the license ends](access-log.md#when-the-license-ends)                       |
+| "This server doesn't keep an access log."                          | It's the public edition, or the access log is off                     | [Turn it on](access-log.md#turn-it-on)                                             |
+| `access record not saved` in the log                               | MailArkiv did what was asked, but its record is missing or incomplete | [The access log's own lines](logs.md#the-access-log)                               |
 
 ## Commands
 

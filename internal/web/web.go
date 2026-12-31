@@ -110,6 +110,7 @@ func routes() []route {
 		{method: http.MethodPost, path: "/api/sources/smtp/{id}/replace-address", access: signedIn, record: recordedSMTPSource(accesslog.SMTPSourceReplaceAddress), handler: replaceSMTPAddress},
 		{method: http.MethodDelete, path: "/api/sources/smtp/{id}", access: signedIn, record: recordedSMTPSource(accesslog.SMTPSourceRemove), handler: removeSMTPSource},
 		{method: http.MethodGet, path: "/api/access-log", access: signedIn, record: recorded(accesslog.LogOpen), handler: listAccessRecords},
+		{method: http.MethodGet, path: "/api/access-log/csv", access: signedIn, record: recorded(accesslog.LogDownload), handler: downloadAccessRecords, noSession: redirectToSignIn},
 		{path: "/", access: public, record: notRecorded, handler: serveStatic},
 	}
 }
@@ -355,8 +356,9 @@ func (s *server) logFailure(r *http.Request, err error) {
 var positiveInt = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 // pathID reads a positive integer {id} from the path.
-func pathID(r *http.Request) (int64, bool) {
-	raw := r.PathValue("id")
+func pathID(r *http.Request) (int64, bool) { return positiveID(r.PathValue("id")) }
+
+func positiveID(raw string) (int64, bool) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	return id, err == nil && positiveInt.MatchString(raw)
 }

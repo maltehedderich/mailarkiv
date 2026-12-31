@@ -58,7 +58,7 @@ mailarkiv restore --data-dir DIR --stdin
 | `--smtp-cert PATH`   | A temporary certificate at each start | [Your certificate](smtp-certificate.md) and its chain, in PEM                              |
 | `--smtp-key PATH`    | A temporary certificate at each start | The private key of that certificate, in PEM                                                |
 
-`--smtp-cert` and `--smtp-key` work only together, and only with `--smtp-listen`. If you set both `MAILARKIV_KEY_FILE` and `--key-file`, `--key-file` counts. `MAILARKIV_SETUP_CODE` holds the optional [setup code](accounts.md#set-a-setup-code) for the first account. It has no option. MailArkiv reads no other environment variable, except for the enterprise edition's [settings for an identity provider](identity-provider-settings.md).
+`--smtp-cert` and `--smtp-key` work only together, and only with `--smtp-listen`. If you set both `MAILARKIV_KEY_FILE` and `--key-file`, `--key-file` counts. `MAILARKIV_SETUP_CODE` holds the optional [setup code](accounts.md#set-a-setup-code) for the first account. It has no option. MailArkiv reads no other environment variable, except for the enterprise edition's [settings for an identity provider](identity-provider-settings.md) and `MAILARKIV_ACCESS_LOG_DAYS` for [the access log](access-log.md#turn-it-on).
 
 MailArkiv has no configuration file. Both setups pass some options for you. Make your changes in the place that the table names, where an upgrade doesn't undo them:
 

@@ -374,7 +374,10 @@
           <div class="content">
             <LicenseStatus
               {license}
-              providerConnected={data.session.value.signIn !== undefined}
+              licensed={{
+                provider: data.session.value.signIn !== undefined,
+                accessLog: data.session.value.accessLog !== undefined,
+              }}
             />
           </div>
         </section>
