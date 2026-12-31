@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/oauth"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
@@ -767,5 +768,102 @@ func TestDuplicateSourceAtSave(t *testing.T) {
 	_, err = (&Collector{deps: f.deps()}).save(context.Background(), source)
 	if exists, ok := errors.AsType[*SourceExistsError](err); !ok || exists.ID != id {
 		t.Errorf("save = %v, want source_exists with ID %d", err, id)
+	}
+}
+
+// startWithTwoNames is startWith for a double that has two names, as Google's
+// server does.
+func (f *fixture) startWithTwoNames(t *testing.T, cfg config) *Collector {
+	t.Helper()
+	deps := f.deps()
+	deps.Google = oauth.Provider{IMAPHost: "127.0.0.1", IMAPAlias: "localhost"}
+	collector, err := open(context.Background(), deps, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector.Start()
+	t.Cleanup(collector.Stop)
+	return collector
+}
+
+// insertNamed saves the double's mailbox under one name of its server, as a
+// release that didn't know the other one.
+func insertNamed(t *testing.T, f *fixture, double *imaptest.Server, host string) int64 {
+	t.Helper()
+	input := sourceFor(t, double, "tls", "INBOX")
+	input.Host = host
+	return insertSource(t, f.deps(), input)
+}
+
+// Google's server has two names, and a mailbox is the same one under both.
+func TestDuplicateSourceUnderTheOtherName(t *testing.T) {
+	ctx := context.Background()
+	for saved, other := range map[string]string{"localhost": "127.0.0.1", "127.0.0.1": "LocalHost"} {
+		t.Run(saved, func(t *testing.T) {
+			double := newDouble(t, imaptest.ImplicitTLS)
+			f := newFixture(t, double)
+			id := insertNamed(t, f, double, saved)
+			collector := f.startWithTwoNames(t, productionConfig())
+			waitForSuccess(t, collector, id, f.clock)
+			commands := len(double.Commands())
+
+			input := sourceFor(t, double, "tls", "INBOX")
+			input.Host = other
+			check := checkInputFor(t, double, "tls")
+			check.Host = other
+			_, checked := collector.Check(ctx, check)
+			_, added := collector.Add(ctx, input)
+			for what, err := range map[string]error{"Check": checked, "Add": added} {
+				if exists, ok := errors.AsType[*SourceExistsError](err); !ok || exists.ID != id {
+					t.Errorf("%s = %v, want source_exists with ID %d", what, err, id)
+				}
+			}
+			if got := double.Commands(); len(got) != commands {
+				t.Errorf("the double saw %+v after the duplicates, want nothing", got[commands:])
+			}
+
+			if err := collector.Remove(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			if again, err := collector.Add(ctx, input); err != nil || again.ID == id {
+				t.Errorf("Add after Remove = source %d, %v, want a new one", again.ID, err)
+			}
+		})
+	}
+}
+
+// Both saves can pass the first check, but only one is saved.
+func TestDuplicateSourcesSavedAtOnce(t *testing.T) {
+	f := newFixture(t)
+	collector := &Collector{deps: f.deps()}
+	collector.deps.Google = oauth.Google
+	failures := make(chan error)
+	hosts := []string{"imap.gmail.com", "imap.googlemail.com", "imap.gmail.com", "imap.googlemail.com"}
+	for _, host := range hosts {
+		source, err := parseInput(SourceInput{
+			Name: "Anna", Host: host, Port: 993, Security: "tls",
+			UserName: testUser, Password: testPassword, Folders: []string{"INBOX"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			_, err := collector.save(context.Background(), source)
+			failures <- err
+		}()
+	}
+	var saved, refused int
+	for range hosts {
+		err := <-failures
+		if err == nil {
+			saved++
+		} else if _, ok := errors.AsType[*SourceExistsError](err); ok {
+			refused++
+		} else {
+			t.Error(err)
+		}
+	}
+	if saved != 1 || refused != len(hosts)-1 {
+		t.Errorf("%d saved and %d refused, want 1 and %d", saved, refused, len(hosts)-1)
 	}
 }

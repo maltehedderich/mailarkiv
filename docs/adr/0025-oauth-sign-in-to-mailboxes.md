@@ -32,7 +32,7 @@ MailArkiv is self-hosted, so there is no client ID that we could ship: its secre
 **MailArkiv stops at 2,000 MB in any 24 hours,** for each mailbox on Google's mail server, also with an app password. Google [suspends an account](https://knowledge.workspace.google.com/admin/gmail/gmail-bandwidth-limits) above 2,500 MB, and its owner is then locked out of Gmail. The other 500 MB are for the owner's own mail programs, whose use MailArkiv can't see.
 
 - The bytes of each message count in the hour in which it was downloaded, in the table `imap_download`. Google counts [the last 24 hours](https://developers.google.com/workspace/gmail/imap/imap-smtp), not a calendar day, so an hour stops counting only when all of it is a day old.
-- The count belongs to the mailbox, not to the source. Neither a restart nor adding the mailbox again resets it.
+- The count belongs to the mailbox, not to the source. Neither a restart nor adding the mailbox again resets it, also not under the server's other name, `imap.googlemail.com`.
 - Reaching the limit is a state of its own, `limit_reached`, and no failure. The source doesn't connect until it can download the next message.
 
 We rejected:

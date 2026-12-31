@@ -44,7 +44,7 @@ func (c *Collector) Check(ctx context.Context, in CheckInput) ([]ServerFolder, e
 	if c.deps.Key == nil {
 		return nil, ErrNoKey
 	}
-	if err := refuseDuplicate(ctx, c.deps.DB.Reader, box.host, strings.ToLower(box.userName)); err != nil {
+	if err := c.refuseDuplicate(ctx, c.deps.DB.Reader, box.host, strings.ToLower(box.userName)); err != nil {
 		return nil, err
 	}
 	return c.listFolders(ctx, box)

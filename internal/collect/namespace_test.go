@@ -206,25 +206,65 @@ func failNamespace(err error) imaptest.Hook {
 	}
 }
 
-// go-imap decodes the names in LIST, but not the prefixes in NAMESPACE, so
-// folders below a prefix with other letters than ASCII aren't recognized. If
-// this fails after an update, go-imap decodes both: expect Öffentlich/Plan as
-// shared.
-func TestGoIMAPLeavesNamespacePrefixesEncoded(t *testing.T) {
-	double, err := imaptest.New(imaptest.Options{
-		Security: imaptest.ImplicitTLS, User: testUser, Password: testPassword,
-		Namespaces: `(("" "/")) NIL (("&ANY-ffentlich/" "/"))`,
-	})
-	if err != nil {
-		t.Fatal(err)
+// go-imap decodes the names in LIST, but not the prefixes in NAMESPACE.
+func TestCheckFindsSharedFoldersWithOtherLetters(t *testing.T) {
+	for name, test := range map[string]struct{ answer, folder string }{
+		"umlaut":    {`(("" "/")) NIL (("&ANY-ffentliche Ordner/" "/"))`, "Öffentliche Ordner/Plan"},
+		"ampersand": {`(("" "/")) NIL (("Haus &- Hof/" "/"))`, "Haus & Hof/Plan"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			double, err := imaptest.New(imaptest.Options{
+				Security: imaptest.ImplicitTLS, User: testUser, Password: testPassword, Namespaces: test.answer,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { double.Close() })
+			addFolders(t, double, "Archiv", test.folder)
+			folders, err := newFixture(t, double).start(t).Check(context.Background(), checkInputFor(t, double, "tls"))
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			assertFolders(t, folders, []ServerFolder{
+				{Name: "INBOX", Messages: count(0)}, {Name: "Archiv", Messages: count(0)},
+				{Name: test.folder, Messages: count(0), Shared: true},
+			})
+		})
 	}
-	t.Cleanup(func() { double.Close() })
-	addFolders(t, double, "Öffentlich/Plan")
-	folders, err := newFixture(t, double).start(t).Check(context.Background(), checkInputFor(t, double, "tls"))
-	if err != nil {
-		t.Fatalf("Check: %v", err)
+}
+
+func TestDecodeFolderName(t *testing.T) {
+	for encoded, want := range map[string]string{
+		"":                            "",
+		"shared/":                     "shared/",
+		"&ANY-ffentliche Ordner/":     "Öffentliche Ordner/",
+		"Haus &- Hof/":                "Haus & Hof/",
+		"&-ANY-/":                     "&ANY-/",
+		"~peter/&U,BTFw-/&ZeVnLIqe-/": "~peter/台北/日本語/",
+		"&2DTdHg-/":                   "𝄞/",
+		"Öffentliche Ordner/":         "Öffentliche Ordner/",
+		"Haus & Hof/":                 "Haus & Hof/",
+		"R&D/":                        "R&D/",
+		"not base64 &A?-/":            "not base64 &A?-/",
+		"half a character &AN-/":      "half a character &AN-/",
+		"no end &ANY/":                "no end &ANY/",
+	} {
+		if got := decodeFolderName(encoded); got != want {
+			t.Errorf("decodeFolderName(%q) = %q, want %q", encoded, got, want)
+		}
 	}
-	assertFolders(t, folders, []ServerFolder{
-		{Name: "INBOX", Messages: count(0)}, {Name: "Öffentlich/Plan", Messages: count(0)},
-	})
+}
+
+// If go-imap decodes the prefixes itself one day, a decoded one that looks
+// encoded still finds its folders.
+func TestDecodedPrefixesStay(t *testing.T) {
+	for _, prefix := range []string{"Öffentliche Ordner/", "R&D/", "R&-D/", "&ANY-/"} {
+		spaces := namespaces{own: []string{""}, shared: prefixesOf([]imap.NamespaceDescriptor{{Prefix: prefix, Delim: '/'}})}
+		listed := listing('/', "INBOX", prefix+"Plan")
+		isShared := spaces.among(listed)
+		if isShared(listed[0]) || !isShared(listed[1]) {
+			t.Errorf("%q: INBOX shared = %t, %s shared = %t, want only the second", prefix,
+				isShared(listed[0]), listed[1].Mailbox, isShared(listed[1]))
+		}
+	}
 }

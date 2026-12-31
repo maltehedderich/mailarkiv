@@ -759,3 +759,83 @@ func TestOAuthNeedsKey(t *testing.T) {
 		t.Error("a missing key was logged as a failure")
 	}
 }
+
+// useTwoNames restarts the collector with a second name for the mail server.
+func (o *oauthFixture) useTwoNames(t *testing.T) {
+	t.Helper()
+	o.provider.IMAPAlias = "localhost"
+	o.reopen(t)
+}
+
+func TestSignInToMailboxUnderTheOtherName(t *testing.T) {
+	assertExists := func(t *testing.T, err error, id int64) {
+		t.Helper()
+		if exists, ok := errors.AsType[*SourceExistsError](err); !ok || exists.ID != id {
+			t.Errorf("error = %v, want source %d", err, id)
+		}
+	}
+
+	t.Run("saved before the sign-in", func(t *testing.T) {
+		o := newOAuthFixture(t)
+		id := insertNamed(t, o.fixture, o.mail, "localhost")
+		o.useTwoNames(t)
+		_, err := o.connect(t, 0)
+		assertExists(t, err, id)
+	})
+
+	t.Run("saved during the sign-in", func(t *testing.T) {
+		o := newOAuthFixture(t)
+		o.useTwoNames(t)
+		mailbox, err := o.connect(t, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := insertNamed(t, o.fixture, o.mail, "localhost")
+		_, err = o.collector.AddOAuth(context.Background(), testOwner, OAuthSourceInput{
+			SignIn: mailbox.SignIn, Name: "Anna", Folders: []string{"INBOX"},
+		})
+		assertExists(t, err, id)
+	})
+
+	t.Run("saved under the account's new address", func(t *testing.T) {
+		o := newOAuthFixture(t)
+		o.useTwoNames(t)
+		id := o.add(t, "INBOX")
+		input := sourceFor(t, o.mail, "tls", "INBOX")
+		input.Host, input.UserName = "localhost", "berg@example.test"
+		other := insertSource(t, o.deps(), input)
+		o.google.SetAccount(googletest.Account{Subject: testAccount.Subject, Email: "Berg@example.test"})
+		_, err := o.connect(t, id)
+		assertExists(t, err, other)
+	})
+}
+
+// Whoever has a mailbox under both names from an earlier release keeps both.
+func TestMailboxUnderBothNamesStays(t *testing.T) {
+	ctx := context.Background()
+	o := newOAuthFixture(t)
+	password := insertNamed(t, o.fixture, o.mail, "localhost")
+	google := o.add(t, "INBOX")
+	o.useTwoNames(t)
+
+	mailbox, err := o.connect(t, google)
+	if err != nil || mailbox.Reconnected == nil || mailbox.Reconnected.ID != google {
+		t.Fatalf("Connect again = %+v, %v, want source %d", mailbox.Reconnected, err, google)
+	}
+	for _, id := range []int64{google, password} {
+		if _, err := o.collector.Pause(ctx, id); err != nil {
+			t.Errorf("Pause %d: %v", id, err)
+		}
+		if _, err := o.collector.Edit(ctx, id, EditInput{Name: new("Neu")}); err != nil {
+			t.Errorf("Edit %d: %v", id, err)
+		}
+		if _, err := o.collector.Resume(ctx, id); err != nil {
+			t.Errorf("Resume %d: %v", id, err)
+		}
+	}
+	for _, id := range []int64{password, google} {
+		if err := o.collector.Remove(ctx, id); err != nil {
+			t.Errorf("Remove %d: %v", id, err)
+		}
+	}
+}

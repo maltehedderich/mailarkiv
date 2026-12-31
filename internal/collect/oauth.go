@@ -322,7 +322,7 @@ func (c *Collector) FinishOAuth(ctx context.Context, owner, state, code string) 
 	}
 
 	box := c.oauthMailbox(grant)
-	if err := refuseDuplicate(ctx, c.deps.DB.Reader, box.host, strings.ToLower(box.userName)); err != nil {
+	if err := c.refuseDuplicate(ctx, c.deps.DB.Reader, box.host, strings.ToLower(box.userName)); err != nil {
 		return OAuthMailbox{}, err
 	}
 	folders, err := c.listFolders(check, box)
@@ -383,11 +383,11 @@ func (c *Collector) reconnect(ctx context.Context, id int64, grant oauth.Grant) 
 	defer c.manage.Unlock()
 	var row adminRow
 	err := sqlitedb.InTx(ctx, c.deps.DB.Writer, func(tx *sql.Tx) error {
-		var subject string
+		var subject, storedKey string
 		err := tx.QueryRowContext(ctx, `
-SELECT oauth_subject, paused_at IS NOT NULL, failed_attempts
+SELECT oauth_subject, user_key, paused_at IS NOT NULL, failed_attempts
 FROM imap_source WHERE id = ? AND sign_in = ? AND removed_at IS NULL`, id, box.signIn.String()).
-			Scan(&subject, &row.paused, &row.failedAttempts)
+			Scan(&subject, &storedKey, &row.paused, &row.failedAttempts)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -397,9 +397,12 @@ FROM imap_source WHERE id = ? AND sign_in = ? AND removed_at IS NULL`, id, box.s
 		if subject != grant.Subject {
 			return &OtherAccountError{UserName: grant.Email}
 		}
-		err = refuseDuplicate(ctx, tx, box.host, userKey)
-		if exists, ok := errors.AsType[*SourceExistsError](err); err != nil && !(ok && exists.ID == id) {
-			return err
+		// With its old address the source stays, even if another one has the
+		// mailbox under the server's other name.
+		if userKey != storedKey {
+			if err := c.refuseDuplicate(ctx, tx, box.host, userKey); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, `
 UPDATE imap_source SET user_name = ?, user_key = ?, sealed_password = ?, sign_in_rejected_at = NULL WHERE id = ?`,

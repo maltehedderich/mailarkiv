@@ -280,6 +280,7 @@ func TestAddSourceInputRules(t *testing.T) {
 		{"missing name", "name", nil, []string{"name"}},
 		{"host with a space", "host", "imap example.test", []string{"host"}},
 		{"host of 254 bytes", "host", longHost, []string{"host"}},
+		{"host with a dot at its end", "host", "imap.example.test.", []string{"host"}},
 		{"host in brackets", "host", "[::1]", []string{"host"}},
 		{"host with a non-ASCII name", "host", "bücher.example", []string{"host"}},
 		{"empty host", "host", "", []string{"host"}},

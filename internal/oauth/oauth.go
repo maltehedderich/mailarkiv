@@ -35,7 +35,15 @@ type Provider struct {
 	// MailScope is the access that the provider's IMAP server takes.
 	MailScope string
 	IMAPHost  string
+	// IMAPAlias is another name for the server at IMAPHost, which a mailbox
+	// that signs in with a password can have.
+	IMAPAlias string
 	IMAPPort  int
+}
+
+// HasIMAPServer reports whether host is a name of the provider's IMAP server.
+func (p Provider) HasIMAPServer(host string) bool {
+	return host == p.IMAPHost || host == p.IMAPAlias
 }
 
 // Google's IMAP server takes only a scope that also allows changing and
@@ -46,6 +54,7 @@ var Google = Provider{
 	Issuer:    "https://accounts.google.com",
 	MailScope: "https://mail.google.com/",
 	IMAPHost:  "imap.gmail.com",
+	IMAPAlias: "imap.googlemail.com",
 	IMAPPort:  993,
 }
 

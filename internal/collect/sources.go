@@ -145,7 +145,7 @@ func (c *Collector) Add(ctx context.Context, in SourceInput) (Source, error) {
 	if c.deps.Key == nil {
 		return Source{}, ErrNoKey
 	}
-	if err := refuseDuplicate(ctx, c.deps.DB.Reader, source.box.host, source.userKey); err != nil {
+	if err := c.refuseDuplicate(ctx, c.deps.DB.Reader, source.box.host, source.userKey); err != nil {
 		return Source{}, err
 	}
 
@@ -210,7 +210,7 @@ func (c *Collector) save(ctx context.Context, source newSource) (int64, error) {
 	err := sqlitedb.InTx(ctx, c.deps.DB.Writer, func(tx *sql.Tx) error {
 		// The writer runs one transaction at a time, from BEGIN IMMEDIATE, so
 		// no other source can be saved between this check and the insert.
-		if err := refuseDuplicate(ctx, tx, box.host, source.userKey); err != nil {
+		if err := c.refuseDuplicate(ctx, tx, box.host, source.userKey); err != nil {
 			return err
 		}
 		inserted, err := tx.ExecContext(ctx,
@@ -248,11 +248,18 @@ type querier interface {
 }
 
 // refuseDuplicate returns a *SourceExistsError when an active source has
-// host and userKey, which are both lowercase.
-func refuseDuplicate(ctx context.Context, db querier, host, userKey string) error {
+// userKey, and host or the same server's other name. All are lowercase. An
+// earlier release could save a mailbox under both names, so two can have it.
+func (c *Collector) refuseDuplicate(ctx context.Context, db querier, host, userKey string) error {
+	other := host
+	if google := c.deps.Google; google.HasIMAPServer(host) {
+		host, other = google.IMAPHost, google.IMAPAlias
+	}
 	var id int64
-	err := db.QueryRowContext(ctx,
-		"SELECT id FROM imap_source WHERE host = ? AND user_key = ? AND removed_at IS NULL", host, userKey).Scan(&id)
+	err := db.QueryRowContext(ctx, `
+SELECT id FROM imap_source
+WHERE host IN (?, ?) AND user_key = ? AND removed_at IS NULL
+ORDER BY id LIMIT 1`, host, other, userKey).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil

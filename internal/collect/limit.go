@@ -65,40 +65,24 @@ func (a *allowance) check(now time.Time, size int64) error {
 }
 
 // loadAllowance returns what the source's mailbox may still download. It
-// counts earlier sources of the same mailbox too, so adding a mailbox again
-// doesn't start a new day. A source that already waits for its next day gets a
-// *limitReachedError, so nothing connects before then.
+// counts every source of the same mailbox, also removed ones and those under
+// the server's other name, so adding a mailbox again doesn't start a new day.
+// A source that already waits for its next day gets a *limitReachedError, so
+// nothing connects before then.
 func (c *Collector) loadAllowance(ctx context.Context, sourceID int64, box mailbox) (*allowance, error) {
-	if box.host != c.deps.Google.IMAPHost {
+	if !c.deps.Google.HasIMAPServer(box.host) {
 		return nil, nil
 	}
 	now := c.deps.Now()
-	first := hourOf(now) - limitHours
-	allowed := &allowance{limit: c.cfg.googleDailyBytes, hours: map[int64]int64{}}
+	allowed := &allowance{limit: c.cfg.googleDailyBytes}
 	var resumeAt sql.NullInt64
 	err := sqlitedb.InTx(ctx, c.deps.DB.Reader, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, "SELECT resume_at FROM imap_source WHERE id = ?", sourceID).Scan(&resumeAt); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `
-SELECT d.hour, SUM(d.bytes)
-FROM imap_source this
-JOIN imap_source s ON s.host = this.host AND s.user_key = this.user_key
-JOIN imap_download d ON d.source_id = s.id
-WHERE this.id = ? AND d.hour BETWEEN ? AND ?
-GROUP BY d.hour`, sourceID, first, hourOf(now))
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var hour, bytes int64
-			if err := rows.Scan(&hour, &bytes); err != nil {
-				return err
-			}
-			allowed.hours[hour] = bytes
-		}
-		return rows.Err()
+		var err error
+		allowed.hours, err = c.downloads(ctx, tx, sourceID, hourOf(now))
+		return err
 	})
 	if err != nil {
 		return nil, catalogFailure(fmt.Errorf("read source %d's downloads: %w", sourceID, err))
@@ -111,23 +95,54 @@ GROUP BY d.hour`, sourceID, first, hourOf(now))
 	return allowed, nil
 }
 
-// countDownload adds bytes to what the source downloaded in this hour.
+// downloads returns what every source of the source's mailbox downloaded, in
+// each hour that still counts.
+func (c *Collector) downloads(ctx context.Context, tx *sql.Tx, sourceID, hour int64) (map[int64]int64, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT d.hour, SUM(d.bytes)
+FROM imap_source this
+JOIN imap_source s ON s.host IN (?, ?) AND s.user_key = this.user_key
+JOIN imap_download d ON d.source_id = s.id
+WHERE this.id = ? AND d.hour BETWEEN ? AND ?
+GROUP BY d.hour`, c.deps.Google.IMAPHost, c.deps.Google.IMAPAlias, sourceID, hour-limitHours, hour)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hours := map[int64]int64{}
+	for rows.Next() {
+		var hour, bytes int64
+		if err := rows.Scan(&hour, &bytes); err != nil {
+			return nil, err
+		}
+		hours[hour] = bytes
+	}
+	return hours, rows.Err()
+}
+
+// countDownload adds bytes to what the source downloaded in this hour. It reads
+// the count again, because another source of the same mailbox can sync at the
+// same time.
 func (c *Collector) countDownload(ctx context.Context, allowed *allowance, sourceID, bytes int64) error {
 	if allowed == nil || bytes <= 0 {
 		return nil
 	}
 	hour := hourOf(c.deps.Now())
 	_, counted := allowed.hours[hour]
-	allowed.hours[hour] += bytes
-	err := sqlitedb.InTx(context.WithoutCancel(ctx), c.deps.DB.Writer, func(tx *sql.Tx) error {
+	ctx = context.WithoutCancel(ctx)
+	err := sqlitedb.InTx(ctx, c.deps.DB.Writer, func(tx *sql.Tx) error {
 		if !counted {
 			if _, err := tx.Exec("DELETE FROM imap_download WHERE source_id = ? AND hour < ?", sourceID, hour-limitHours); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(`
+		if _, err := tx.Exec(`
 INSERT INTO imap_download (source_id, hour, bytes) VALUES (?, ?, ?)
-ON CONFLICT (source_id, hour) DO UPDATE SET bytes = bytes + excluded.bytes`, sourceID, hour, bytes)
+ON CONFLICT (source_id, hour) DO UPDATE SET bytes = bytes + excluded.bytes`, sourceID, hour, bytes); err != nil {
+			return err
+		}
+		var err error
+		allowed.hours, err = c.downloads(ctx, tx, sourceID, hour)
 		return err
 	})
 	if err != nil {

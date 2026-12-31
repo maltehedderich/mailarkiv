@@ -61,15 +61,21 @@ func limited(t *testing.T) (o *oauthFixture, bodies [][]byte) {
 	o = newOAuthFixture(t)
 	o.dailyBytes = 3000
 	o.reopen(t)
-	for i := range 5 {
+	return o, thousands(t, o.mail, allMail, 5)
+}
+
+// thousands adds n messages of 1,000 bytes to a folder.
+func thousands(t *testing.T, double *imaptest.Server, folder string, n int) (bodies [][]byte) {
+	t.Helper()
+	for i := range n {
 		body := fmt.Appendf(nil, "Subject: Message %d\r\n\r\n", i+1)
 		body = append(body, bytes.Repeat([]byte("x"), 1000-len(body))...)
-		if _, err := o.mail.AddMessage(allMail, body, testNow); err != nil {
+		if _, err := double.AddMessage(folder, body, testNow); err != nil {
 			t.Fatal(err)
 		}
 		bodies = append(bodies, body)
 	}
-	return o, bodies
+	return bodies
 }
 
 func (o *oauthFixture) assertListed(t *testing.T, bodies ...[]byte) {
@@ -171,5 +177,37 @@ func TestDailyLimitHolds(t *testing.T) {
 		if n := o.mail.BodyFetches(allMail, imap.UID(uid+1)); n > 1 {
 			t.Errorf("UID %d was fetched %d times", uid+1, n)
 		}
+	}
+}
+
+// An earlier release could save a mailbox under both names of Google's server.
+// It's still one account with one limit, also while both sources sync at once.
+func TestDailyLimitCountsBothNamesOfTheServer(t *testing.T) {
+	double := newDouble(t, imaptest.ImplicitTLS)
+	thousands(t, double, "INBOX", 8)
+	f := newFixture(t, double)
+	ids := []int64{insertNamed(t, f, double, "localhost"), insertNamed(t, f, double, "127.0.0.1")}
+	cfg := productionConfig()
+	cfg.googleDailyBytes = 3000
+	collector := f.startWithTwoNames(t, cfg)
+
+	resume := time.Unix((hourOf(f.clock.Now())+limitHours+1)*3600, 0)
+	for _, id := range ids {
+		var source Source
+		waitFor(t, "the source to be at the daily limit", func() bool {
+			source = f.get(t, collector, id)
+			return source.State == LimitReached
+		})
+		if source.NextSyncAt == nil || !source.NextSyncAt.Equal(resume) {
+			t.Errorf("%s goes on at %v, want %v", source.Host, source.NextSyncAt, resume)
+		}
+	}
+	var bytes int64
+	if err := f.db.Reader.QueryRow("SELECT SUM(bytes) FROM imap_download").Scan(&bytes); err != nil {
+		t.Fatal(err)
+	}
+	// Each source learns of the other's download with its own next one.
+	if bytes < 3000 || bytes > 4000 {
+		t.Errorf("both downloaded %d bytes, want the limit of 3000 and at most one message more", bytes)
 	}
 }
