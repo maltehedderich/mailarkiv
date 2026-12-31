@@ -117,6 +117,7 @@ func TestEveryRouteDecidesWhatItRecords(t *testing.T) {
 		"DELETE /api/sources/smtp/{id}":                 recordedSMTPSource(accesslog.SMTPSourceRemove),
 		"POST /api/sources/smtp/{id}/replace-address":   recordedSMTPSource(accesslog.SMTPSourceReplaceAddress),
 		"GET /api/access-log":                           recorded(accesslog.LogOpen),
+		"GET /api/access-log/csv":                       recorded(accesslog.LogDownload),
 	}
 	provider := &ProviderSignIn{Routes: []PublicRoute{{Path: "/api/outside"}}}
 	for _, r := range append(routes(), added(provider)...) {
@@ -607,15 +608,72 @@ func TestReadingTheAccessLog(t *testing.T) {
 			fmt.Sprintf(about, "null", 0, `"admin@example.test"`, "null") + `}`,
 		`{"id":1,"recorded_at":"2026-11-06T15:50:52.123Z","actor":"server","account_email":null,"action":"recording_on","outcome":"done",` + nothing + `}`,
 	}
+	const accounts = `"accounts":[{"id":1,"email":"admin@example.test"}]`
 	assertJSONResponse(t, response, body, http.StatusOK,
-		`{"items":[`+strings.Join(want, ",")+`],"page":1,"page_size":50,"total":10}`)
+		`{"items":[`+strings.Join(want, ",")+`],"page":1,"page_size":50,"total":10,`+accounts+`}`)
 
 	// Turning the page is the same look at the log.
 	response, body = h.do(t, http.MethodGet, "/api/access-log?page=2", session)
-	assertJSONResponse(t, response, body, http.StatusOK, `{"items":[],"page":2,"page_size":50,"total":10}`)
+	assertJSONResponse(t, response, body, http.StatusOK, `{"items":[],"page":2,"page_size":50,"total":10,`+accounts+`}`)
 	for _, page := range []string{"0", "x", "1&page=2", ""} {
 		response, body = h.do(t, http.MethodGet, "/api/access-log?page="+page, session)
 		assertJSONResponse(t, response, body, http.StatusBadRequest, `{"error":"bad_page"}`)
+	}
+}
+
+func TestFilteringTheAccessLog(t *testing.T) {
+	t.Parallel()
+	h, admin := recordingHarness(t, routes(), harnessOptions{})
+	h.createAccount(t, "second@example.test")
+	second := h.signIn(t, "second@example.test")
+	id := h.importMail(t, admin, mail("filtered"), "filtered.eml")
+	h.clock.Advance(time.Hour)
+	message := fmt.Sprintf("/api/messages/%d", id)
+	h.do(t, http.MethodGet, message, admin)
+	h.do(t, http.MethodGet, message, second)
+
+	const opened = "2026-11-06T17%3A50%3A52.123%2B01%3A00" // An hour after the start.
+	for _, tt := range []struct {
+		query string
+		want  string
+	}{
+		{fmt.Sprintf("message_id=%d", id), "second message_open, admin message_open, admin message_import"},
+		{"account_id=2&message_id=1", "second message_open"},
+		{"action=message_open", "second message_open, admin message_open"},
+		{"action=message_open&account_id=1", "admin message_open"},
+		{"message_id=1&from=" + opened, "second message_open, admin message_open"},
+		{"message_id=1&before=" + opened, "admin message_import"},
+		{"message_id=4711", ""},
+		{"action=not_an_action", ""},
+	} {
+		response, body := h.do(t, http.MethodGet, "/api/access-log?"+tt.query, admin)
+		var answer struct {
+			Items []struct {
+				Email  string `json:"account_email"`
+				Action string `json:"action"`
+			} `json:"items"`
+			Total int `json:"total"`
+		}
+		if err := json.Unmarshal([]byte(body), &answer); err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %s: %v", tt.query, response.StatusCode, body, err)
+		}
+		got := make([]string, len(answer.Items))
+		for i, item := range answer.Items {
+			got[i] = strings.TrimSuffix(item.Email, "@example.test") + " " + item.Action
+		}
+		if got := strings.Join(got, ", "); got != tt.want || answer.Total != len(answer.Items) {
+			t.Errorf("%s: %q of %d, want %q", tt.query, got, answer.Total, tt.want)
+		}
+	}
+
+	for _, query := range []string{
+		"account_id=0", "account_id=", "account_id=01", "account_id=admin%40example.test", "account_id=1&account_id=2",
+		"message_id=-1", "message_id=99999999999999999999", "action=", "from=2026-11-06", "from=", "before=now",
+	} {
+		for _, path := range []string{"/api/access-log?", "/api/access-log/csv?"} {
+			response, body := h.do(t, http.MethodGet, path+query, admin)
+			assertJSONResponse(t, response, body, http.StatusBadRequest, `{"error":"bad_filter"}`)
+		}
 	}
 }
 
@@ -630,8 +688,10 @@ func TestClosedAccessLog(t *testing.T) {
 	response, body := h.do(t, http.MethodGet, "/api/access-log", session)
 	assertJSONResponse(t, response, body, http.StatusForbidden, `{"error":"access_log_closed"}`)
 	h.do(t, http.MethodGet, "/api/messages/"+strconv.FormatInt(id, 10), session)
+	response, body = h.do(t, http.MethodGet, "/api/access-log/csv", session)
+	assertJSONResponse(t, response, body, http.StatusForbidden, `{"error":"access_log_closed"}`)
 	h.assertRecorded(t, fmt.Sprintf("message_import %d done", id),
-		"access_log_open - refused", fmt.Sprintf("message_open %d done", id))
+		"access_log_open - refused", fmt.Sprintf("message_open %d done", id), "access_log_download - refused")
 
 	for _, want := range []string{"closed", "open"} {
 		open.Store(want == "open")
@@ -649,8 +709,10 @@ func TestServerWithoutAnAccessLog(t *testing.T) {
 	h := newHarness(t, routes())
 	h.createAccount(t, "admin@example.test")
 	session := h.signIn(t, "admin@example.test")
-	response, body := h.do(t, http.MethodGet, "/api/access-log", session)
-	assertJSONResponse(t, response, body, http.StatusNotFound, `{"error":"not_found"}`)
+	for _, path := range []string{"/api/access-log", "/api/access-log/csv"} {
+		response, body := h.do(t, http.MethodGet, path, session)
+		assertJSONResponse(t, response, body, http.StatusNotFound, `{"error":"not_found"}`)
+	}
 	if got := h.sessionAccessLog(t, session); got != "" {
 		t.Errorf("the session says %q, want nothing about an access log", got)
 	}

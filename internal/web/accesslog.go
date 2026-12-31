@@ -5,8 +5,10 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/accesslog"
+	"github.com/maltehedderich/mailarkiv/internal/identity"
 )
 
 // AccessLog is where a server records who does what.
@@ -247,22 +249,73 @@ type recordedSourceJSON struct {
 	Removed bool    `json:"removed"`
 }
 
-// listAccessRecords answers GET /api/access-log?page=N, newest first. A page
-// past the end has no items and the real total.
-func listAccessRecords(s *server, w http.ResponseWriter, r *http.Request) {
+// accessLogReadable reports whether the caller may read the log right now, or
+// answers why not and returns false.
+func (s *server) accessLogReadable(w http.ResponseWriter) bool {
 	switch s.accessLogState() {
 	case "":
 		writeError(w, http.StatusNotFound, "not_found")
-		return
+		return false
 	case "closed":
 		writeError(w, http.StatusForbidden, "access_log_closed")
+		return false
+	}
+	return true
+}
+
+// parseAccessFilter reads which records the query asks for, or answers 400 and
+// returns false.
+func parseAccessFilter(w http.ResponseWriter, r *http.Request) (accesslog.Filter, bool) {
+	var filter accesslog.Filter
+	query, valid := r.URL.Query(), true
+	read := func(name string, parse func(string) bool) {
+		if values, given := query[name]; given && (len(values) != 1 || !parse(values[0])) {
+			valid = false
+		}
+	}
+	id := func(into *int64) func(string) bool {
+		return func(raw string) (ok bool) {
+			*into, ok = positiveID(raw)
+			return ok
+		}
+	}
+	instant := func(into *time.Time) func(string) bool {
+		return func(raw string) bool {
+			var err error
+			*into, err = time.Parse(time.RFC3339Nano, raw)
+			return err == nil
+		}
+	}
+	read("account_id", id(&filter.AccountID))
+	read("message_id", id(&filter.MessageID))
+	read("action", func(raw string) bool {
+		filter.Action = raw
+		return raw != ""
+	})
+	read("from", instant(&filter.From))
+	read("before", instant(&filter.Before))
+	if !valid {
+		writeError(w, http.StatusBadRequest, "bad_filter")
+	}
+	return filter, valid
+}
+
+// listAccessRecords answers GET /api/access-log?page=N, newest first, with
+// account_id, message_id, action, from, and before as optional filters. A page
+// past the end has no items and the real total.
+func listAccessRecords(s *server, w http.ResponseWriter, r *http.Request) {
+	if !s.accessLogReadable(w) {
 		return
 	}
 	page, ok := parsePage(w, r)
 	if !ok {
 		return
 	}
-	listed, err := s.accessLog.Records.List(r.Context(), page)
+	filter, ok := parseAccessFilter(w, r)
+	if !ok {
+		return
+	}
+	listed, err := s.accessLog.Records.List(r.Context(), filter, page)
 	if err != nil {
 		s.writeInternalError(w, r, err)
 		return
@@ -276,37 +329,47 @@ func listAccessRecords(s *server, w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	items, err := s.encodeAccessRecords(r.Context(), listed.Entries)
+	accounts, err := s.identity.Accounts(r.Context())
 	if err != nil {
 		s.writeInternalError(w, r, err)
 		return
+	}
+	items, err := s.encodeAccessRecords(r.Context(), listed.Entries, accounts)
+	if err != nil {
+		s.writeInternalError(w, r, err)
+		return
+	}
+	people := make([]accountJSON, len(accounts))
+	for i, account := range accounts {
+		people[i] = accountJSON{ID: account.ID, Email: account.Email}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Items    []accessRecordJSON `json:"items"`
 		Page     int                `json:"page"`
 		PageSize int                `json:"page_size"`
 		Total    int                `json:"total"`
-	}{items, page, accesslog.PageSize, listed.Total})
+		// Accounts are all there are, for choosing whose records to show.
+		Accounts []accountJSON `json:"accounts"`
+	}{items, page, accesslog.PageSize, listed.Total, people})
+}
+
+type accountJSON struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
 }
 
 // encodeAccessRecords adds the names of the accounts and sources, which the
 // records hold only as IDs.
-func (s *server) encodeAccessRecords(ctx context.Context, entries []accesslog.Entry) ([]accessRecordJSON, error) {
-	var accountIDs, imapIDs, smtpIDs []int64
+func (s *server) encodeAccessRecords(ctx context.Context, entries []accesslog.Entry, accounts []identity.Account) ([]accessRecordJSON, error) {
+	var imapIDs, smtpIDs []int64
 	collectID := func(ids *[]int64, id *int64) {
 		if id != nil && !slices.Contains(*ids, *id) {
 			*ids = append(*ids, *id)
 		}
 	}
 	for _, entry := range entries {
-		collectID(&accountIDs, entry.AccountID)
-		collectID(&accountIDs, entry.AboutAccountID)
 		collectID(&imapIDs, entry.IMAPSourceID)
 		collectID(&smtpIDs, entry.SMTPSourceID)
-	}
-	addresses, err := s.identity.Addresses(ctx, accountIDs)
-	if err != nil {
-		return nil, err
 	}
 	mailboxes, err := s.collect.SourceLabels(ctx, imapIDs)
 	if err != nil {
@@ -321,7 +384,10 @@ func (s *server) encodeAccessRecords(ctx context.Context, entries []accesslog.En
 		if id == nil {
 			return nil
 		}
-		email := addresses[*id]
+		var email string
+		if i := slices.IndexFunc(accounts, func(a identity.Account) bool { return a.ID == *id }); i >= 0 {
+			email = accounts[i].Email
+		}
 		return &email
 	}
 	items := make([]accessRecordJSON, len(entries))

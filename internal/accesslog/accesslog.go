@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"sync"
 	"time"
 
@@ -19,9 +18,6 @@ import (
 )
 
 const (
-	// PageSize is how many records List returns at most.
-	PageSize = 50
-
 	// saveLimit is how long a request waits for its record to be saved.
 	saveLimit = 5 * time.Second
 
@@ -61,6 +57,7 @@ var (
 	IntegrityCheckStart = Action{"integrity_check_start"}
 	SearchRebuildStart  = Action{"search_rebuild_start"}
 	LogOpen             = Action{"access_log_open"}
+	LogDownload         = Action{"access_log_download"}
 
 	AccountCreate      = Action{"account_create"}
 	AccountSetPassword = Action{"account_set_password"}
@@ -291,76 +288,4 @@ func (r *Record) write(ctx context.Context, what, statement string, args ...any)
 		return fmt.Errorf("%s of access record %d: %w", what, r.id, err)
 	}
 	return nil
-}
-
-// Entry is a record as the log lists it.
-type Entry struct {
-	ID    int64
-	At    time.Time
-	Actor Actor
-	// AccountID is the person's account, or nil for another actor.
-	AccountID *int64
-	Action    string
-	Outcome   Outcome
-	// AboutAccountID is the account that was changed, or nil.
-	AboutAccountID *int64
-	// IMAPSourceID and SMTPSourceID may name a source that never existed.
-	IMAPSourceID *int64
-	SMTPSourceID *int64
-	// Messages is how many messages the action was about.
-	Messages int
-	// MessageID is the message when there is one, and nil otherwise.
-	MessageID *int64
-}
-
-// Page is one page of the log, newest first, and how many records there are.
-type Page struct {
-	Entries []Entry
-	Total   int
-}
-
-// List returns a page of the log, counted from 1. A page past the end is empty.
-func (l *Log) List(ctx context.Context, page int) (Page, error) {
-	if page < 1 {
-		return Page{}, fmt.Errorf("list access records: page %d: pages count from 1", page)
-	}
-	// A page so far past the end that its offset overflows still lists nothing.
-	offset := math.MaxInt
-	if page-1 <= math.MaxInt/PageSize {
-		offset = (page - 1) * PageSize
-	}
-	result := Page{Entries: []Entry{}}
-	// One read transaction, so the entries and the total come from one snapshot.
-	err := sqlitedb.InTx(ctx, l.db.Reader, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx,
-			`SELECT id, recorded_at, actor, account_id, action, outcome, about_account_id, imap_source_id, smtp_source_id,
-			        (SELECT COUNT(*) FROM access_record_message WHERE record_id = access_record.id),
-			        (SELECT MIN(message_id) FROM access_record_message WHERE record_id = access_record.id)
-			 FROM access_record ORDER BY id DESC LIMIT ? OFFSET ?`, PageSize, offset)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var entry Entry
-			var at int64
-			if err := rows.Scan(&entry.ID, &at, &entry.Actor, &entry.AccountID, &entry.Action, &entry.Outcome,
-				&entry.AboutAccountID, &entry.IMAPSourceID, &entry.SMTPSourceID, &entry.Messages, &entry.MessageID); err != nil {
-				return err
-			}
-			entry.At = time.UnixMilli(at).UTC()
-			if entry.Messages > 1 {
-				entry.MessageID = nil
-			}
-			result.Entries = append(result.Entries, entry)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		return tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM access_record").Scan(&result.Total)
-	})
-	if err != nil {
-		return Page{}, fmt.Errorf("list access records: %w", err)
-	}
-	return result, nil
 }

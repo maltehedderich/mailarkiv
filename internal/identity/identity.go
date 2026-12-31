@@ -189,34 +189,26 @@ func (id *Identity) insertAccount(ctx context.Context, email string, hash sql.Nu
 	})
 }
 
-// Addresses returns the address of each account ID that exists, in one query.
-func (id *Identity) Addresses(ctx context.Context, accountIDs []int64) (map[int64]string, error) {
-	addresses := make(map[int64]string, len(accountIDs))
-	if len(accountIDs) == 0 {
-		return addresses, nil
-	}
-	args := make([]any, len(accountIDs))
-	for i, accountID := range accountIDs {
-		args[i] = accountID
-	}
-	rows, err := id.db.Reader.QueryContext(ctx,
-		"SELECT id, email FROM account WHERE id IN (?"+strings.Repeat(", ?", len(accountIDs)-1)+")", args...)
+// Accounts returns every account, disabled ones too, in the order of their
+// addresses.
+func (id *Identity) Accounts(ctx context.Context) ([]Account, error) {
+	rows, err := id.db.Reader.QueryContext(ctx, "SELECT id, email FROM account ORDER BY email")
 	if err != nil {
-		return nil, fmt.Errorf("read addresses: %w", err)
+		return nil, fmt.Errorf("read the accounts: %w", err)
 	}
 	defer rows.Close()
+	accounts := []Account{}
 	for rows.Next() {
-		var accountID int64
-		var email string
-		if err := rows.Scan(&accountID, &email); err != nil {
-			return nil, fmt.Errorf("read addresses: %w", err)
+		var account Account
+		if err := rows.Scan(&account.ID, &account.Email); err != nil {
+			return nil, fmt.Errorf("read the accounts: %w", err)
 		}
-		addresses[accountID] = email
+		accounts = append(accounts, account)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read addresses: %w", err)
+		return nil, fmt.Errorf("read the accounts: %w", err)
 	}
-	return addresses, nil
+	return accounts, nil
 }
 
 // SignIn checks the password and starts a session. It returns the session

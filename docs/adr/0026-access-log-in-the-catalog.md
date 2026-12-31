@@ -96,12 +96,27 @@ CREATE INDEX access_record_message_by_record ON access_record_message (record_id
 
 **A wrong setting stops the start with cause `access_log`.** The hook wraps `cli.ErrAccessLog` for a value it can't read, and `serve` checks the number of days itself. Every other error from the hook keeps the cause `sign_in`.
 
+### How the log is read
+
+**The filter is in the address,** so Back, a reload, and a link show the same records. It holds an account ID, a message ID, an action, and days, and nothing private. A message's history links to the log about that message.
+
+- **Person** finds what that person did. What the host or the server did to their account has another actor, and is found by its action.
+- **Message** finds every action about it, also when it was one of many in an export.
+- **Period** is whole days in the reader's time zone, which the interface turns into instants.
+
+**The CSV file holds every matching record from before the download,** newest first, in UTC. The server reads 500 records at a time, because one long read would keep the catalog's write-ahead log growing while a slow client downloads. If a read fails partway, the transfer breaks off, so nobody takes a part for the whole.
+
+**An action about several messages takes a row for each,** all with the same `record_id`, so a spreadsheet can filter by message. Listing them in one cell would go past the 32,767 characters that Excel allows. A file about one message has only that message's rows, and the column `messages` says how many there were.
+
+**The file is made for spreadsheets.** It starts with a byte order mark, without which Excel misreads letters such as `ü`. Its times have no zone, because a spreadsheet would take them for text, so the column is called `recorded_at_utc`. A name that starts like a formula gets an apostrophe in front, because administrators choose the names of sources.
+
 We rejected:
 
 - **A file with one JSON line per action.** It suits a system that collects logs, but it has no screen, isn't in a backup, and needs rotation.
 - **Lines in the server log.** The [operator guide](../operator/logs.md#what-the-log-leaves-out) promises that successful requests aren't logged, and logs are often sent to other systems.
 - **Saving records after the answer, or in the background.** A crash or a full disk would then lose the record of mail that was already shown.
 - **Recording search words.** They can be as private as the mail, and they would be in every backup.
+- **An index for each filter.** Every index costs a write for each record, and the filters are fast enough without more of them.
 - **The client's IP address, for now.** Behind a reverse proxy the server sees only the proxy. Trusting a forwarded address needs a setting that names the proxy.
 
 **Exception to principle I of the constitution:** the new field in `cli.Additions` has one caller, in another repository, for the reason in ADR 0021.
@@ -120,6 +135,8 @@ A recorded request adds two durable commits, one before the handler and one afte
 A download took 0.4 ms longer, or 5.8 ms longer when the drive had to have the data. Linux always waits for the drive, so the second row is the closer one for a server. A slow disk costs more.
 
 Removing 100,000 old records with 200,000 message rows took 2.6 s, or 7.8 s when the drive had to have the data. Another write in that time waited 0.14 s at most, or 0.08 s in the second case.
+
+In a log with a million records, the slowest filter took 0.2 s for a page and its total: an action that nobody took, which has to look at every record. Reading the whole log for the CSV file took 2 s.
 
 ## Consequences
 
