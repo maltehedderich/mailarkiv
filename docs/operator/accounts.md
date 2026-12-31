@@ -102,8 +102,10 @@ docker run --rm -it -v mailarkiv-data:/data \
 - **While the server runs:** all four commands work without stopping it. `set-password` and `disable` end all of that account's sessions. `set-password` and `enable` lift any sign-in block on the address.
 - **Sign-in limit:** 10 failed sign-ins for one address within 15 minutes block that address for 15 minutes, whether or not the account exists.
 - **Sessions:** a session ends at sign-out, 12 hours after sign-in, when the account's password is set, or when the account is disabled.
-- **Someone leaves:** accounts can't be removed, so disable theirs. Their open pages stop working at the next request, and signing in answers as it does for a wrong password. `account enable` undoes it, and the old password works again. Setting a new password doesn't: the account stays disabled, and the command says so. Their address stays in the import history of the mail they imported.
+- **Someone leaves:** accounts can't be removed, so disable theirs. Their open pages stop working at the next request, and signing in answers as it does for a wrong password. `account enable` undoes it, and the old password works again. Setting a new password doesn't: the account stays disabled, and the command says so. Their address stays in the import history of the mail they imported, and in [the access log](access-log.md).
 - **A mistyped address:** create a new account with the right address, then disable the wrong one.
 - **Accounts closed off before `disable` existed:** this guide used to recommend setting a password that nobody knows. Disable each of those accounts too. Otherwise the next `set-password` opens it again, and so does connecting [an identity provider](identity-provider.md).
 
 Every account sees the whole archive. There are no roles.
+
+**Enterprise edition.** [The access log](access-log.md) shows what each person did, and when an account command changed an account.
