@@ -190,3 +190,30 @@ docker volume rm mailarkiv-dovecot-mail
 rm -rf .data/dovecot .data/dovecot-password .data/fixtures \
   .data/ca.pem .data/ca.key .data/localhost.pem .data/localhost.key
 ```
+
+## Local stand-in for Google
+
+This stand-in has a sign-in page and one mailbox with synthetic mail, so you can add a Google mailbox without a Google account. Only a build with `-tags faults` can use it. The search program has to sit beside that build.
+
+```sh
+mise run build
+mise run search:build:faults
+go build -tags faults -o bin/faults/mailarkiv ./cmd/mailarkiv
+go build -o bin/googletestserver ./internal/testkit/googletest/cmd/googletestserver
+
+mkdir -p .data
+bin/googletestserver --ca-out .data/google-ca.pem --user ben@example.test \
+  --client-id 1234.apps.googleusercontent.com --client-secret synthetic-secret --messages 5
+```
+
+It prints one line with two addresses, and runs until you stop it. In a second terminal, set that line in place of `LINE`:
+
+```sh
+[ -e .data/google.key ] || bin/mailarkiv key create --data-dir .data/google .data/google.key
+bin/mailarkiv account create --data-dir .data/google admin@example.test
+
+MAILARKIV_TEST_GOOGLE=LINE SSL_CERT_FILE=.data/google-ca.pem \
+  bin/faults/mailarkiv serve --data-dir .data/google --key-file .data/google.key
+```
+
+Open `http://localhost:8080`, and enter the client ID and secret from above under **Sources → Add a Google mailbox**. To end the access, send a `POST` to `/withdraw` at the first address in the line. To clean up, delete `.data/google`, `.data/google.key`, and `.data/google-ca.pem`.

@@ -218,6 +218,7 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Key:     options.key,
 		Logger:  logger,
 		Now:     time.Now,
+		Google:  googleProvider(),
 	})
 	if err != nil {
 		return startupFailed(logger, causeCatalog, err)

@@ -8,7 +8,7 @@ A backup leaves out:
 
 - **The search index.** A restored server builds a new one at its start, and search answers once it's built.
 - **Sessions and sign-in lockouts.** Everyone signs in again after a restore.
-- **The IMAP password key.** Back up the key file apart from the archive backups, and keep the two apart: anyone who holds both can read the saved IMAP passwords. Without the key, a restored archive collects nothing until each source's password is saved again.
+- **The IMAP password key.** Back up the key file apart from the archive backups, and keep the two apart: anyone who holds both can read the saved IMAP passwords and open the Google mailboxes. Without the key, a restored archive collects nothing until each source's password is saved again, or for a Google mailbox, until you enter the Google client again and [the owner has signed in again](google-mailboxes.md#connect-a-mailbox-again).
 
 A backup contains the secret address of every [SMTP source](smtp.md#add-the-mail-server) in readable form. Anyone who can read it and connect from an allowed network can put mail into the archive. If a backup gets into the wrong hands, replace the addresses.
 

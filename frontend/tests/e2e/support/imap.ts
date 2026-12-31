@@ -82,8 +82,8 @@ export async function startImap(options: ImapOptions): Promise<ImapServer> {
   };
 }
 
-/** Waits for the address line the server prints once it's ready. */
-function readAddress(child: ChildProcess): Promise<string> {
+/** Waits for the address line a test server prints once it's ready. */
+export function readAddress(child: ChildProcess): Promise<string> {
   return new Promise((resolve, reject) => {
     let stdout = "";
     let stderr = "";
@@ -108,12 +108,12 @@ function readAddress(child: ChildProcess): Promise<string> {
     });
     child.on("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(`the IMAP server exited with ${code}: ${stderr}`));
+      reject(new Error(`the test server exited with ${code}: ${stderr}`));
     });
   });
 }
 
-function stopProcess(child: ChildProcess): Promise<void> {
+export function stopProcess(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) {
     return Promise.resolve();
   }

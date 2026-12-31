@@ -8,6 +8,7 @@
     pauseImapSource,
     removeImapSource,
     resumeImapSource,
+    startOAuthSignIn,
     syncImapSource,
     type ImapSourceState,
   } from "#lib/api.js";
@@ -56,7 +57,7 @@
     resume: "Resume",
   };
 
-  let busy: Action | null = $state(null);
+  let busy: Action | "connect" | null = $state(null);
   /** A refusal or failure of the last action, until the state changes. */
   let actionLine: string | null = $state(null);
   /** Said by the hidden status each time the state changes. */
@@ -106,6 +107,36 @@
     busy = null;
   }
 
+  // The mailbox's owner signs in at Google again, and the page Google sends the
+  // browser back to opens this one once the source has its new access.
+  async function connectAgain(id: number) {
+    if (busy !== null) return;
+    busy = "connect";
+    actionLine = null;
+    const result = await startOAuthSignIn(id);
+    switch (result.kind) {
+      case "ok":
+        // Still busy until Google's page replaces this one.
+        window.location.assign(result.value);
+        return;
+      case "session_ended":
+        await goto(signInPath(page.url));
+        return;
+      case "no_oauth_client":
+        actionLine =
+          "No Google client is set up, or its secret can't be decrypted with the server's key. Enter it under Sources, with Add a Google mailbox.";
+        break;
+      case "no_key":
+        actionLine =
+          "Collection needs the server's key, and the server started without one.";
+        break;
+      case "unavailable":
+        actionLine =
+          "Connect again didn't finish. Try again. If this repeats, check the server log.";
+    }
+    busy = null;
+  }
+
   let editButton: HTMLButtonElement | undefined = $state();
   let removal: RemoveSource | undefined = $state();
 
@@ -141,10 +172,16 @@
       remove={() => removeImapSource(String(source.id))}
     >
       <p>
-        Collection from this mailbox stops, and its stored password is deleted.
-        The messages it collected stay in the archive, and their history still
-        names this source.
+        Collection from this mailbox stops, and its stored
+        {source.signIn === "google" ? "access" : "password"} is deleted. The messages
+        it collected stay in the archive, and their history still names this source.
       </p>
+      {#if source.signIn === "google"}
+        <p>
+          Google goes on listing MailArkiv among the owner's connected apps
+          until the owner removes it there.
+        </p>
+      {/if}
     </RemoveSource>
   {/if}
 {/snippet}
@@ -166,13 +203,28 @@
         <h2 id="state">State</h2>
         <div class="content">
           <MailboxState {source} />
+          {#if source.state === "limit_reached"}
+            <div class="limit">
+              <p>
+                Google locks the owner out of an account that downloads too much
+                mail in a day, so MailArkiv stopped before that. It goes on
+                where it stopped, with the oldest mail first.
+              </p>
+              <p class="next">
+                Keep new mail in the mailbox until MailArkiv has caught up.
+              </p>
+            </div>
+          {/if}
           {#if source.failure !== null}
             {const failure = $derived(source.failure)}
             <!-- The state line already names the category, so the failure
                    adds only facts: what it means, then the evidence. -->
             <div class="failure">
               <Facts>
-                <CategoryFacts category={failure.category} />
+                <CategoryFacts
+                  category={failure.category}
+                  signIn={source.signIn}
+                />
               </Facts>
               <Facts>
                 <div>
@@ -216,7 +268,8 @@
             <button
               class="button"
               type="button"
-              disabled={source.state === "paused"}
+              disabled={source.state === "paused" ||
+                source.state === "limit_reached"}
               aria-disabled={busy !== null ? "true" : undefined}
               onclick={() => act("sync", source.id)}
             >
@@ -231,6 +284,16 @@
             >
               {source.state === "paused" ? "Resume" : "Pause"}
             </button>
+            {#if source.signIn === "google" && source.state === "needs_attention"}
+              <button
+                class="button primary"
+                type="button"
+                aria-disabled={busy !== null ? "true" : undefined}
+                onclick={() => connectAgain(source.id)}
+              >
+                {busy === "connect" ? "Opening Google…" : "Connect again"}
+              </button>
+            {/if}
           </div>
           <p class="action-line" role="status">{actionLine ?? ""}</p>
           <p class="visually-hidden" role="status">{announcement}</p>
@@ -309,6 +372,16 @@
   /* The failure's facts belong to the state line above them. */
   .content > .failure:nth-child(2) {
     margin-top: var(--space-4);
+  }
+
+  .limit {
+    display: grid;
+    gap: var(--space-4);
+    color: var(--text-2);
+  }
+
+  .limit .next {
+    color: var(--text-3);
   }
 
   .actions {

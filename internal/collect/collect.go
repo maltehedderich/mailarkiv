@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
+	"github.com/maltehedderich/mailarkiv/internal/oauth"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
 	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
@@ -27,6 +29,9 @@ type Deps struct {
 	Now    func() time.Time
 	// Roots are the trusted certificates. Nil means the system's.
 	Roots *x509.CertPool
+	// Google is where Google mailboxes sign in and sync. The zero value means
+	// Google itself. Only tests set it.
+	Google oauth.Provider
 }
 
 // Collector runs one loop per source, and each loop runs one sync at a time.
@@ -53,6 +58,9 @@ type Collector struct {
 	unreadable map[int64]time.Time
 	// collectFn runs one sync. Tests replace it.
 	collectFn func(ctx context.Context, r *runner) (int, error)
+
+	google       *oauth.Service
+	oauthSignIns oauthSignIns
 }
 
 // runner is one source's loop. Its fields other than id and wake are
@@ -78,7 +86,8 @@ func newRunner(id int64, now time.Time, failedAttempts int) *runner {
 	return &runner{id: id, wake: make(chan struct{}, 1), due: now, failedAttempts: failedAttempts}
 }
 
-// Open loads the sources and tries to open each stored password. A source
+// Open loads the sources and tries to open each stored password or refresh
+// token. A source
 // whose password doesn't open needs attention and gets no loop. None syncs
 // before Start.
 func Open(ctx context.Context, deps Deps) (*Collector, error) {
@@ -87,7 +96,7 @@ func Open(ctx context.Context, deps Deps) (*Collector, error) {
 
 func open(ctx context.Context, deps Deps, cfg config) (*Collector, error) {
 	rows, err := deps.DB.Reader.QueryContext(ctx, `
-SELECT id, host, user_name, sealed_password, failed_attempts,
+SELECT id, host, user_name, sign_in, sealed_password, failed_attempts,
        paused_at IS NOT NULL OR sign_in_rejected_at IS NOT NULL
 FROM imap_source
 WHERE removed_at IS NULL
@@ -101,14 +110,18 @@ ORDER BY id`)
 	unreadable := map[int64]time.Time{}
 	for rows.Next() {
 		var id int64
-		var host, userName string
-		var sealed []byte
+		var stored storedSource
+		var signIn string
 		var failedAttempts int
 		var waitsForAdmin bool
-		if err := rows.Scan(&id, &host, &userName, &sealed, &failedAttempts, &waitsForAdmin); err != nil {
+		if err := rows.Scan(&id, &stored.box.host, &stored.box.userName, &signIn, &stored.sealed,
+			&failedAttempts, &waitsForAdmin); err != nil {
 			return nil, fmt.Errorf("load sources: %w", err)
 		}
-		if _, err := openPassword(deps.Key, sealed, host, userName); err != nil {
+		if stored.box.signIn, err = parseSignInKind(signIn); err != nil {
+			return nil, fmt.Errorf("load source %d: %w", id, err)
+		}
+		if _, err := stored.open(deps.Key); err != nil {
 			unreadable[id] = now
 			deps.Logger.Warn("password unreadable", "source_id", id, "category", PasswordUnreadable.String())
 			continue
@@ -121,7 +134,11 @@ ORDER BY id`)
 		return nil, fmt.Errorf("load sources: %w", err)
 	}
 
-	c := &Collector{deps: deps, cfg: cfg, runners: runners, unreadable: unreadable}
+	deps.Google = cmp.Or(deps.Google, oauth.Google)
+	c := &Collector{
+		deps: deps, cfg: cfg, runners: runners, unreadable: unreadable,
+		google: oauth.New(deps.Google, deps.Roots),
+	}
 	c.collectFn = c.collect
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	return c, nil

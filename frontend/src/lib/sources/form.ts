@@ -1,5 +1,5 @@
 import type {
-  NewImapSourceResult,
+  OAuthResult,
   Security,
   ServerFolder,
   SmtpSourceField,
@@ -76,12 +76,16 @@ export interface FolderOption {
   chosen: boolean;
 }
 
-/** A new source's choice: the server's folders in its order, INBOX checked. */
+/**
+ * A new source's choice: the server's folders in its order, with the one that
+ * holds all mail checked, or INBOX where the server names none.
+ */
 export function firstChoice(folders: ServerFolder[]): FolderOption[] {
+  const first = folders.find(({ allMail }) => allMail)?.name ?? "INBOX";
   return folders.map(({ name, messages }) => ({
     name,
     messages,
-    chosen: name === "INBOX",
+    chosen: name === first,
   }));
 }
 
@@ -116,7 +120,8 @@ export function widenChoice(
  * Whether the edit form lists the server's folders as it opens, with the
  * stored details. Not after a rejected sign-in, where another attempt can
  * lock the account, so another attempt needs an administrator's action.
- * An unreadable password is skipped because it would fail the same way.
+ * An unreadable password or access is skipped because it would fail the same
+ * way.
  */
 export function listsFoldersOnOpen(failure: SyncFailure | null): boolean {
   return (
@@ -150,6 +155,9 @@ export const IMAP_FIELD_PROBLEMS: Record<ImapSourceField, string> = {
   user_name: "Enter the user name, with no control characters.",
   password: "Enter the mailbox's password, up to 1,024 bytes.",
   folders: "Choose at least one folder.",
+  client_id:
+    "Enter the client ID from Google, which ends in .apps.googleusercontent.com.",
+  client_secret: "Enter the client secret from Google.",
 };
 
 /** The line under a mail server's field that was refused. */
@@ -196,7 +204,10 @@ export function isValidName(name: string): boolean {
 }
 
 /** What a form shows below its button after an attempt that didn't succeed. */
-export type FormOutcome = Exclude<
-  NewImapSourceResult<never>,
-  { kind: "ok" | "session_ended" | "invalid_fields" }
->;
+export type FormOutcome =
+  | Exclude<
+      OAuthResult<never>,
+      { kind: "ok" | "session_ended" | "invalid_fields" }
+    >
+  /** Google sent the browser back without a code. */
+  | { kind: "access_denied" };

@@ -1,6 +1,5 @@
 <script lang="ts">
-  import CloseIcon from "~icons/lucide/x";
-  import { tick } from "svelte";
+  import { onDestroy } from "svelte";
 
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -26,23 +25,17 @@
     type FolderOption,
     type FormOutcome as Outcome,
   } from "#lib/sources/form.js";
-  import { ModalDrawer } from "#lib/ui/modal-drawer.svelte.js";
-  import { guardForm } from "#lib/ui/unsaved.js";
 
-  import DiscardSource from "./DiscardSource.svelte";
+  import AddMailboxDrawer from "./AddMailboxDrawer.svelte";
   import FolderChoice from "./FolderChoice.svelte";
   import FormField from "./FormField.svelte";
-  import FormOutcome from "./FormOutcome.svelte";
   import JournalMailboxField from "./JournalMailboxField.svelte";
   import RemovalWarning from "./RemovalWarning.svelte";
   import SecurityField from "./SecurityField.svelte";
-  import Toasts from "./Toasts.svelte";
   import UntrustedText from "./UntrustedText.svelte";
 
-  // Adds a mailbox in two steps over the Sources list: sign in to it,
-  // then name it and choose its folders. Each opening starts empty. A drawer,
-  // not a page, keeps the list in view, and a long folder list scrolls
-  // under a pinned Save.
+  // Adds a mailbox in two steps: sign in to it, then name it and choose its
+  // folders. Each opening starts empty.
 
   let {
     open,
@@ -87,24 +80,10 @@
       connected !== null,
   );
 
-  let dialog: HTMLDialogElement;
-  let discardDialog: DiscardSource;
-  let body: HTMLDivElement;
-  let outcomeBox: HTMLDivElement;
-  let connectForm: HTMLFormElement | undefined = $state();
-  let foldersForm: HTMLFormElement | undefined = $state();
-  let foldersHeading: HTMLHeadingElement | undefined = $state();
-
-  // A check saves nothing, so only a save holds the drawer.
-  const guard = guardForm({
-    dialog: () => dialog,
-    dirty: () => dirty,
-    saving: () => busy === "save",
-    ask: (discard) => discardDialog.open(discard),
-  });
+  let drawer: AddMailboxDrawer;
 
   function reset() {
-    guard.hold();
+    opening += 1;
     host = "";
     security = "tls";
     port = String(DEFAULT_PORTS.tls);
@@ -121,56 +100,27 @@
     refused = [];
   }
 
-  // The address decides whether the drawer is open, so Back and a direct
-  // address work.
-  const modal = new ModalDrawer({
-    dialog: () => dialog,
-    place: "drawer",
-    open: () => open,
-    onOpen: reset,
-    afterOpen: () => {
-      const asked = ++opening;
-      // showModal() would focus Close, the first control. The form starts at
-      // its first field.
-      void tick().then(() => {
-        if (asked === opening && dialog.open) {
-          dialog.querySelector<HTMLInputElement>("form input")?.focus();
-        }
-      });
-    },
-    onClose: () => {
-      opening += 1;
-      onclose();
-    },
-    onScrimClose: guard.close,
-    onDestroy: () => {
-      opening += 1;
-    },
+  function closed() {
+    opening += 1;
+    onclose();
+  }
+
+  onDestroy(() => {
+    opening += 1;
   });
 
   function problem(field: ImapSourceField): string | null {
     return refused.includes(field) ? IMAP_FIELD_PROBLEMS[field] : null;
   }
 
-  /** Marks the fields and moves focus to the first, so its line is heard. */
-  async function refuse(
-    fields: ImapSourceField[],
-    form: HTMLFormElement | undefined,
-  ) {
+  async function refuse(fields: ImapSourceField[]) {
     refused = fields;
-    await tick();
-    form
-      ?.querySelector<HTMLElement>(
-        '[aria-invalid="true"], fieldset[aria-describedby] input',
-      )
-      ?.focus();
+    await drawer.focusRefused();
   }
 
-  /** Shows the outcome after the fields, so they never move, and scrolls it into view. */
   async function show(next: Outcome) {
     outcome = next;
-    await tick();
-    outcomeBox.scrollIntoView({ block: "nearest" });
+    await drawer.showOutcome();
   }
 
   async function connect(event: SubmitEvent) {
@@ -203,16 +153,14 @@
           name = suggestedName = userName;
         }
         step = "folders";
-        await tick();
-        body.scrollTop = 0;
-        foldersHeading?.focus();
+        await drawer.startStep("title");
         return;
       case "session_ended":
         await goto(signInPath(page.url));
         return;
       case "invalid_fields":
         if (result.fields.length === 0) await show({ kind: "unavailable" });
-        else await refuse(result.fields, connectForm);
+        else await refuse(result.fields);
         return;
       default:
         await show(result);
@@ -228,13 +176,10 @@
     const nameRefused = !isValidName(name);
     const chosen = chosenNames(folders);
     if (nameRefused || chosen.length === 0) {
-      await refuse(
-        [
-          ...(nameRefused ? (["name"] as const) : []),
-          ...(chosen.length === 0 ? (["folders"] as const) : []),
-        ],
-        foldersForm,
-      );
+      await refuse([
+        ...(nameRefused ? (["name"] as const) : []),
+        ...(chosen.length === 0 ? (["folders"] as const) : []),
+      ]);
       return;
     }
 
@@ -250,7 +195,7 @@
     switch (result.kind) {
       case "ok":
         // Still busy until the source's page replaces the list.
-        guard.release();
+        drawer.release();
         await goto(`/sources/${result.value.id}`);
         return;
       case "session_ended":
@@ -265,11 +210,10 @@
             (field) => field === "name" || field === "folders",
           )
         ) {
-          await refuse(result.fields, foldersForm);
+          await refuse(result.fields);
         } else {
           step = "connect";
-          await tick();
-          await refuse(result.fields, connectForm);
+          await refuse(result.fields);
         }
         return;
       default:
@@ -283,276 +227,135 @@
     outcome = null;
     refused = [];
     step = "connect";
-    await tick();
-    body.scrollTop = 0;
-    connectForm?.querySelector<HTMLInputElement>("input")?.focus();
+    await drawer.startStep();
   }
 </script>
 
-<dialog
-  bind:this={dialog}
-  class="drawer"
-  aria-labelledby="{id}-kind {id}-title"
-  onclose={modal.onclose}
-  oncancel={guard.oncancel}
-  onpointerdown={modal.onpointerdown}
-  onclick={modal.onclick}
+<AddMailboxDrawer
+  bind:this={drawer}
+  {id}
+  {open}
+  kind="Add a mailbox"
+  step="Step {step === 'connect' ? 1 : 2} of 2"
+  title={step === "connect" ? "Connect to the mailbox" : "Choose folders"}
+  {dirty}
+  saving={busy === "save"}
+  {outcome}
+  action={step === "connect" ? "Connect" : "Save"}
+  onopen={reset}
+  onclose={closed}
 >
-  <header>
-    <div class="titles">
-      <p id="{id}-kind" class="kind">
-        <span>Add a mailbox</span>
-        <span class="steps">Step {step === "connect" ? 1 : 2} of 2</span>
-      </p>
-      {#if step === "connect"}
-        <h2 id="{id}-title">Connect to the mailbox</h2>
-      {:else}
-        <h2 id="{id}-title" bind:this={foldersHeading} tabindex="-1">
-          Choose folders
-        </h2>
-      {/if}
-    </div>
-    <button
-      class="button ghost icon-only"
-      type="button"
-      aria-label="Close"
-      aria-disabled={busy === "save" ? "true" : undefined}
-      onclick={guard.close}
+  {#if step === "connect" || connected === null}
+    <form
+      id="{id}-connect"
+      aria-labelledby="{id}-title"
+      novalidate
+      onsubmit={connect}
     >
-      <CloseIcon />
-    </button>
-  </header>
-
-  <div class="main">
-    <div class="body" bind:this={body}>
-      {#if step === "connect" || connected === null}
-        <form
-          id="{id}-connect"
-          bind:this={connectForm}
-          aria-labelledby="{id}-title"
-          novalidate
-          onsubmit={connect}
+      <p class="intro">
+        Connect signs in and lists the mailbox's folders. Nothing is saved until
+        you choose them.
+      </p>
+      <FormField
+        label="Server"
+        bind:value={host}
+        problem={problem("host")}
+        {...NO_PASSWORD_MANAGER}
+        autocapitalize="none"
+        spellcheck="false"
+      />
+      <SecurityField
+        bind:security
+        bind:port
+        securityProblem={problem("security")}
+        portProblem={problem("port")}
+      />
+      <!-- The mailbox's own sign-in, so a password manager may fill it. -->
+      <FormField
+        label="User name"
+        bind:value={userName}
+        problem={problem("user_name")}
+        autocomplete="username"
+        autocapitalize="none"
+        spellcheck="false"
+      />
+      <FormField
+        label="Password"
+        type="password"
+        bind:value={password}
+        problem={problem("password")}
+        autocomplete="current-password"
+      />
+    </form>
+  {:else}
+    <form
+      id="{id}-folders"
+      aria-labelledby="{id}-title"
+      novalidate
+      onsubmit={save}
+    >
+      <div class="settled">
+        <p>
+          <UntrustedText value={connected.userName} /> on
+          <span class="unit">
+            <UntrustedText value={connected.host} />,
+          </span>
+          port {connected.port}, {SECURITY_WORDS[connected.security]}
+        </p>
+        <button
+          class="button"
+          type="button"
+          aria-disabled={busy !== null ? "true" : undefined}
+          onclick={changeDetails}
         >
-          <p class="intro">
-            Connect signs in and lists the mailbox's folders. Nothing is saved
-            until you choose them.
-          </p>
-          <FormField
-            label="Server"
-            bind:value={host}
-            problem={problem("host")}
-            {...NO_PASSWORD_MANAGER}
-            autocapitalize="none"
-            spellcheck="false"
-          />
-          <SecurityField
-            bind:security
-            bind:port
-            securityProblem={problem("security")}
-            portProblem={problem("port")}
-          />
-          <!-- The mailbox's own sign-in, so a password manager may fill it. -->
-          <FormField
-            label="User name"
-            bind:value={userName}
-            problem={problem("user_name")}
-            autocomplete="username"
-            autocapitalize="none"
-            spellcheck="false"
-          />
-          <FormField
-            label="Password"
-            type="password"
-            bind:value={password}
-            problem={problem("password")}
-            autocomplete="current-password"
-          />
-        </form>
-      {:else}
-        <form
-          id="{id}-folders"
-          bind:this={foldersForm}
-          aria-labelledby="{id}-title"
-          novalidate
-          onsubmit={save}
-        >
-          <div class="mailbox">
-            <p>
-              <UntrustedText value={connected.userName} /> on
-              <span class="unit">
-                <UntrustedText value={connected.host} />,
-              </span>
-              port {connected.port}, {SECURITY_WORDS[connected.security]}
-            </p>
-            <button
-              class="button"
-              type="button"
-              aria-disabled={busy !== null ? "true" : undefined}
-              onclick={changeDetails}
-            >
-              Change details
-            </button>
-          </div>
-          <!-- Name belongs here, not in step one, because Connect doesn't
-               send it. Step one holds only what the check signs in with. -->
-          <FormField
-            label="Name"
-            bind:value={name}
-            hint="Shown in the source list and in each message's history."
-            problem={problem("name")}
-            autocomplete="off"
-          />
-          <!-- Above the folders, so a long list can't push it out of view. -->
-          <JournalMailboxField bind:checked={journalMailbox} />
-          <FolderChoice bind:options={folders} problem={problem("folders")} />
-        </form>
-      {/if}
-      <div class="result" bind:this={outcomeBox}>
-        <FormOutcome
-          {outcome}
-          action={step === "connect" ? "Connect" : "Save"}
-          ending="Nothing was saved."
-        />
+          Change details
+        </button>
       </div>
-    </div>
-    <!-- The page's toasts are inert behind this modal, so the drawer has its
-         own. -->
-    <Toasts place="drawer" />
-  </div>
+      <!-- Name belongs here, not in step one, because Connect doesn't
+           send it. Step one holds only what the check signs in with. -->
+      <FormField
+        label="Name"
+        bind:value={name}
+        hint="Shown in the source list and in each message's history."
+        problem={problem("name")}
+        autocomplete="off"
+      />
+      <!-- Above the folders, so a long list can't push it out of view. -->
+      <JournalMailboxField bind:checked={journalMailbox} />
+      <FolderChoice bind:options={folders} problem={problem("folders")} />
+    </form>
+  {/if}
 
-  <footer>
+  {#snippet note()}
     {#if step === "folders"}
       <RemovalWarning />
     {/if}
-    <div class="buttons">
-      <button
-        class="button large"
-        type="button"
-        aria-disabled={busy === "save" ? "true" : undefined}
-        onclick={guard.close}
-      >
-        Cancel
-      </button>
-      {#if step === "connect"}
-        <button
-          class="button large primary"
-          type="submit"
-          form="{id}-connect"
-          aria-disabled={busy !== null ? "true" : undefined}
-        >
-          {busy === "connect" ? "Connecting…" : "Connect"}
-        </button>
-      {:else}
-        <button
-          class="button large primary"
-          type="submit"
-          form="{id}-folders"
-          aria-disabled={busy !== null ? "true" : undefined}
-        >
-          {busy === "save" ? "Saving…" : "Save"}
-        </button>
-      {/if}
-    </div>
-  </footer>
-</dialog>
+  {/snippet}
 
-<DiscardSource bind:this={discardDialog} />
+  {#snippet submit()}
+    {#if step === "connect"}
+      <button
+        class="button large primary"
+        type="submit"
+        form="{id}-connect"
+        aria-disabled={busy !== null ? "true" : undefined}
+      >
+        {busy === "connect" ? "Connecting…" : "Connect"}
+      </button>
+    {:else}
+      <button
+        class="button large primary"
+        type="submit"
+        form="{id}-folders"
+        aria-disabled={busy !== null ? "true" : undefined}
+      >
+        {busy === "save" ? "Saving…" : "Save"}
+      </button>
+    {/if}
+  {/snippet}
+</AddMailboxDrawer>
 
 <style>
-  dialog {
-    grid-template-rows: auto minmax(0, 1fr) auto;
-  }
-
-  /* What the drawer does, small, over the step it's on, as the history
-     drawer names what it shows over which message. */
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-12);
-    min-height: var(--header-height);
-    padding: var(--space-8) var(--space-12) var(--space-8) var(--space-16);
-    border-bottom: 1px solid var(--line);
-  }
-
-  .titles {
-    display: grid;
-    min-width: 0;
-  }
-
-  .kind {
-    color: var(--text-3);
-    font-size: var(--size-label);
-    font-weight: var(--weight-medium);
-    line-height: var(--leading-label);
-  }
-
-  .steps {
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Empty alt text, so screen readers don't say the dot. */
-  .steps::before {
-    content: "·" / "";
-    margin-right: var(--space-4);
-  }
-
-  h2 {
-    font-size: var(--size-section);
-    font-weight: var(--weight-strong);
-    letter-spacing: var(--tracking-section);
-  }
-
-  /* Holds the scrolling body and the toasts over its end. */
-  .main {
-    position: relative;
-    display: grid;
-    min-height: 0;
-  }
-
-  /* --toast-room is set by the toasts, so their stack never hides the end of
-     the form or a focused control in it. */
-  .body {
-    padding: var(--space-16);
-    padding-bottom: calc(var(--space-16) + var(--toast-room, 0px));
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scroll-padding-bottom: var(--toast-room, 0px);
-  }
-
-  form {
-    display: grid;
-    gap: var(--space-16);
-    min-width: 0;
-  }
-
-  .intro {
-    color: var(--text-3);
-    text-wrap: pretty;
-  }
-
-  /* Empty until an attempt fails, and only then apart from the fields. */
-  .result:has(:global(p)) {
-    margin-top: var(--space-20);
-  }
-
-  .mailbox {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-8) var(--space-12);
-    min-width: 0;
-    padding-bottom: var(--space-16);
-    border-bottom: 1px solid var(--line);
-  }
-
-  .mailbox p {
-    flex: 1 1 0;
-    min-width: 12em;
-    color: var(--text-2);
-    overflow-wrap: anywhere;
-  }
-
   /* The server and its comma break together, and a long name still cuts in
      its middle. */
   .unit {
@@ -560,20 +363,5 @@
     max-width: 100%;
     min-width: 0;
     vertical-align: bottom;
-  }
-
-  /* The warning sits with Save, so a long folder list can't push it out of
-     view. */
-  footer {
-    display: grid;
-    gap: var(--space-12);
-    padding: var(--space-12) var(--space-16);
-    border-top: 1px solid var(--line);
-  }
-
-  .buttons {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-8);
   }
 </style>

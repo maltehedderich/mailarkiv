@@ -26,6 +26,9 @@ type config struct {
 	// so these bound what a server can make it hold.
 	commandBytes int64
 	bodyBytes    int64
+	// googleDailyBytes is the most to download from one Google mailbox in 24
+	// hours.
+	googleDailyBytes int64
 	// dial connects to address. Nil means a net.Dialer.
 	dial func(ctx context.Context, address string) (net.Conn, error)
 	// after returns a channel that receives once d has passed, and a func
@@ -41,7 +44,8 @@ func productionConfig() config {
 		commandBytes: 16 << 20,
 		// A body of the largest size stored, with room for the FETCH line
 		// around it.
-		bodyBytes: archive.MaxSize + 1<<20,
+		bodyBytes:        archive.MaxSize + 1<<20,
+		googleDailyBytes: googleDailyBytes,
 	}
 }
 

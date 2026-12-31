@@ -12,7 +12,8 @@ import (
 // Edit changes a source's name, port, security, password, folders, and
 // journal mailbox setting together. A new port, security, or password signs
 // in with the new values first, within the check limit, and nothing changes
-// if that fails. Host and user name can't change. It returns an
+// if that fails. Host and user name can't change, nor can any sign-in detail of
+// a source that signs in with OAuth. It returns an
 // *InvalidFieldsError, ErrNotFound, ErrNoKey, or a *CheckFailedError. It
 // returns the source as its page shows it.
 //
@@ -30,13 +31,16 @@ func (c *Collector) Edit(ctx context.Context, id int64, in EditInput) (SourceDet
 	if err != nil {
 		return SourceDetail{}, err
 	}
+	if err := refuseChange(stored.box, change.change); err != nil {
+		return SourceDetail{}, err
+	}
 	box := stored.box
 	if signsIn(stored.box, change.change) {
 		if box, err = c.mailboxFor(stored, change.change); err != nil {
 			return SourceDetail{}, err
 		}
 		check, cancel := context.WithTimeout(ctx, c.cfg.check)
-		session, err := signIn(check, c.cfg, c.deps.Roots, box)
+		session, err := c.signIn(check, box)
 		cancel()
 		if err != nil {
 			return SourceDetail{}, checkFailed(err)
@@ -61,7 +65,7 @@ FROM imap_source WHERE id = ? AND removed_at IS NULL`, id).Scan(&row.paused, &ro
 		// A nil interface binds as NULL, which keeps the stored password.
 		var sealed any
 		if change.change.password != nil {
-			sealed = c.deps.Key.Seal(*change.change.password, box.host, box.userName)
+			sealed = c.seal(box)
 			row.rejected = false
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -92,21 +96,30 @@ WHERE id = ?`, change.name, box.port, box.security.String(), sealed, sealed, id)
 	if saved {
 		c.clearUnreadable(id)
 	}
-	if !row.paused && (saved || added) {
-		c.mu.Lock()
-		r, running := c.runners[id]
-		wake := func() {}
-		if running {
-			wake = c.requestSync(r)
-		}
-		_, unreadable := c.unreadable[id]
-		c.mu.Unlock()
-		defer wake()
-		if !running && !row.rejected && !unreadable {
-			defer c.startRunner(id, row.failedAttempts)()
-		}
+	if saved || added {
+		defer c.syncChanged(id, row)()
 	}
 	return c.Detail(ctx, id)
+}
+
+// syncChanged syncs a source at once after a change to it, unless it is
+// paused or needs an administrator. It returns the function that starts the
+// sync, for a caller that answers with the source, as with startRunner.
+func (c *Collector) syncChanged(id int64, row adminRow) (start func()) {
+	if row.paused {
+		return func() {}
+	}
+	c.mu.Lock()
+	if r, running := c.runners[id]; running {
+		defer c.mu.Unlock()
+		return c.requestSync(r)
+	}
+	_, unreadable := c.unreadable[id]
+	c.mu.Unlock()
+	if row.rejected || unreadable {
+		return func() {}
+	}
+	return c.startRunner(id, row.failedAttempts)
 }
 
 // signsIn reports whether change needs a sign-in: a password, or a port or

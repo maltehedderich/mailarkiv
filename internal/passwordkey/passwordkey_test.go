@@ -321,6 +321,42 @@ func TestKeyLocation(t *testing.T) {
 	})
 }
 
+// A refresh token opens only for its mailbox, a client secret only for its
+// client, and neither opens as another kind of secret.
+func TestSealedSecretsStayApart(t *testing.T) {
+	key, _ := createKey(t)
+	const (
+		host   = "imap.example.test"
+		user   = "anna@example.test"
+		client = "1234.example.test"
+	)
+	token := key.SealRefreshToken("MARKER-TOKEN", host, user)
+	secret := key.SealClientSecret("MARKER-SECRET", client)
+
+	if opened, err := key.OpenRefreshToken(token, "IMAP.Example.Test", "Anna@Example.Test"); err != nil || opened != "MARKER-TOKEN" {
+		t.Errorf("OpenRefreshToken = %q, %v, want the token", opened, err)
+	}
+	if opened, err := key.OpenClientSecret(secret, client); err != nil || opened != "MARKER-SECRET" {
+		t.Errorf("OpenClientSecret = %q, %v, want the secret", opened, err)
+	}
+
+	refusals := map[string]func() (string, error){
+		"a token for another host":      func() (string, error) { return key.OpenRefreshToken(token, "mail.example.test", user) },
+		"a token for another user name": func() (string, error) { return key.OpenRefreshToken(token, host, "ben@example.test") },
+		"a token as a password":         func() (string, error) { return key.Open(token, host, user) },
+		"a password as a token":         func() (string, error) { return key.OpenRefreshToken(key.Seal("secret", host, user), host, user) },
+		"a secret for another client":   func() (string, error) { return key.OpenClientSecret(secret, "5678.example.test") },
+		"a token as a client secret":    func() (string, error) { return key.OpenClientSecret(token, client) },
+	}
+	for name, open := range refusals {
+		t.Run(name, func(t *testing.T) {
+			if opened, err := open(); !errors.Is(err, passwordkey.ErrPasswordUnreadable) || opened != "" {
+				t.Fatalf("opened %q, %v, want ErrPasswordUnreadable", opened, err)
+			}
+		})
+	}
+}
+
 func TestSealBoundToSource(t *testing.T) {
 	key, _ := createKey(t)
 	const (

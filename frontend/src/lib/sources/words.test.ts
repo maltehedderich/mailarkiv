@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { CATEGORY_WORDS, STATE_WORDS } from "./words";
+import { CATEGORY_WORDS, categoryWords, STATE_WORDS } from "./words";
 
 // The expected words are written out in full, so a copy change has to be
 // made here too.
@@ -11,6 +11,7 @@ describe("STATE_WORDS", () => {
       waiting: "Waiting",
       syncing: "Syncing",
       retrying: "Retrying",
+      limit_reached: "Daily limit reached",
       needs_attention: "Needs attention",
       paused: "Paused",
     });
@@ -42,7 +43,7 @@ describe("CATEGORY_WORDS", () => {
     ],
     [
       "password_unreadable",
-      "Password can't be read",
+      "Stored sign-in can't be read",
       "The server has no key, or the stored password can't be decrypted with its key",
       "Stops until an administrator acts",
       "Start the server with the right key, or save the password again",
@@ -129,4 +130,37 @@ describe("CATEGORY_WORDS", () => {
       });
     },
   );
+});
+
+describe("categoryWords", () => {
+  test("are the table's for a mailbox with a password", () => {
+    expect(categoryWords("sign_in_rejected", "password")).toEqual(
+      CATEGORY_WORDS.sign_in_rejected,
+    );
+  });
+
+  test("are the table's for a Google mailbox where nothing differs", () => {
+    expect(categoryWords("timed_out", "google")).toEqual(
+      CATEGORY_WORDS.timed_out,
+    );
+  });
+
+  test("never ask for a password in a Google mailbox, and keep the labels", () => {
+    expect(categoryWords("sign_in_rejected", "google")).toEqual({
+      label: "Sign-in rejected",
+      whatHappened:
+        "Google no longer accepts the mailbox's stored access, or doesn't accept the Google client",
+      whatMailArkivDoes: "Stops until an administrator acts",
+      nextStep:
+        "Connect the mailbox again. If the server's reply is invalid_client or deleted_client, change the Google client under Sources instead",
+    });
+    expect(categoryWords("password_unreadable", "google")).toEqual({
+      label: "Stored sign-in can't be read",
+      whatHappened:
+        "The server has no key, or the mailbox's stored access or the Google client can't be decrypted with its key",
+      whatMailArkivDoes: "Stops until an administrator acts",
+      nextStep:
+        "Start the server with the right key, or enter the Google client under Sources and connect the mailbox again",
+    });
+  });
 });

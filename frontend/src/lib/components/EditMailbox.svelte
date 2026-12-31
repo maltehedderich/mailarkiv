@@ -44,7 +44,8 @@
   // that differ are sent, and an empty password keeps the stored one. The
   // server's other folders are listed as the form opens, unless signing in
   // could lock the account; then Add folders lists them once the
-  // administrator has entered a password.
+  // administrator has entered a password. A Google mailbox has no connection
+  // to change: its owner signs in at Google again instead.
 
   let {
     source,
@@ -66,6 +67,7 @@
     security: source.security,
     folders: source.folders.map((folder) => folder.name),
     journalMailbox: source.journalMailbox,
+    google: source.signIn === "google",
   }));
 
   let name = $state(before.name);
@@ -274,24 +276,31 @@
       These can't change. To collect another mailbox, add it under Sources.
     </p>
   </div>
-  <SecurityField
-    bind:security
-    bind:port
-    securityProblem={problem("security")}
-    portProblem={problem("port")}
-  />
-  <FormField
-    label="Password"
-    type="password"
-    bind:value={password}
-    hint="Leave empty to keep the stored password."
-    problem={problem("password")}
-    {...NO_PASSWORD_MANAGER}
-  />
+  {#if !before.google}
+    <SecurityField
+      bind:security
+      bind:port
+      securityProblem={problem("security")}
+      portProblem={problem("port")}
+    />
+    <FormField
+      label="Password"
+      type="password"
+      bind:value={password}
+      hint="Leave empty to keep the stored password."
+      problem={problem("password")}
+      {...NO_PASSWORD_MANAGER}
+    />
+  {/if}
   <JournalMailboxField bind:checked={journalMailbox} />
   <div class="folders">
     <FolderChoice bind:options={folders} problem={problem("folders")} />
-    {#if opening === "skipped" || opening === "failed"}
+    {#if opening === "skipped" && before.google}
+      <p class="note">
+        The server's other folders can be listed once the mailbox is connected
+        again, on the source's page.
+      </p>
+    {:else if opening === "skipped" || opening === "failed"}
       <!-- Stays once the folders are listed, so focus stays on it. Another
            press lists them again. -->
       <button
@@ -330,6 +339,7 @@
       outcome={checkOutcome}
       action={checkAction}
       ending={checkAction === "Add folders" ? "Nothing was changed." : ""}
+      signIn={source.signIn}
     />
   </div>
   <!-- As in the add drawer's footer: the warning above the buttons, then
@@ -360,6 +370,7 @@
     outcome={saveOutcome}
     action="Save"
     ending="Nothing was changed."
+    signIn={source.signIn}
   />
 </form>
 

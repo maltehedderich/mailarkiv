@@ -1,6 +1,6 @@
 # ADR 0003: Choose SMTP, IMAP, and MIME libraries
 
-**Status:** Adopted, 2026-11-06. Amended 2026-12-11: journal reports no longer keep Microsoft 365 out of the first release. Amended 2026-12-25: our own SMTP server replaces `go-smtp`.
+**Status:** Adopted, 2026-11-06. Amended 2026-12-11: journal reports no longer keep Microsoft 365 out of the first release. Amended 2026-12-25: our own SMTP server replaces `go-smtp`. Amended 2026-12-30: IMAP login is no longer password-only.
 
 ## Context
 
@@ -52,6 +52,10 @@ The first release will show a journal report as the original message attached to
 ## Amendment, 2026-12-25
 
 This ADR first chose `github.com/emersion/go-smtp` v0.25.1 for SMTP intake. v0.26.0 passes on some cut messages as complete and never accepts others, so MailArkiv receives mail with its own server instead ([ADR 0022](0022-own-smtp-receiver.md)). `go-smtp` was never added to `go.mod`.
+
+## Amendment, 2026-12-30
+
+IMAP sources can sign in to Google with OAuth 2.0 ([ADR 0025](0025-oauth-sign-in-to-mailboxes.md)). `go-imap` takes a mechanism from `go-sasl`, which was an indirect dependency and is now a direct one. `go-sasl` doesn't have XOAUTH2, the only one that Google documents, so `internal/collect` has its own. Microsoft 365 mailboxes still can't be collected.
 
 ## Recoverable MIME parts
 

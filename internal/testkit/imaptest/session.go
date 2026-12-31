@@ -11,6 +11,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+	"github.com/emersion/go-sasl"
 )
 
 // session logs each command and runs the hook before the in-memory session
@@ -26,7 +27,10 @@ type session struct {
 	selected string
 }
 
-var _ imapserver.SessionIMAP4rev2 = (*session)(nil)
+var (
+	_ imapserver.SessionIMAP4rev2 = (*session)(nil)
+	_ imapserver.SessionSASL      = (*session)(nil)
+)
 
 // record logs the command and runs the hook. A stall or hang-up leaves the
 // connection unusable, so the error it returns reaches nobody.
@@ -82,6 +86,52 @@ func (s *session) Login(userName, password string) error {
 	}
 	s.inner = imapmemserver.NewUserSession(s.server.user)
 	return nil
+}
+
+func (s *session) AuthenticateMechanisms() []string {
+	if s.server.bearer != nil {
+		return []string{"XOAUTH2"}
+	}
+	return []string{"PLAIN"}
+}
+
+func (s *session) Authenticate(mechanism string) (sasl.Server, error) {
+	if !slices.Contains(s.AuthenticateMechanisms(), mechanism) {
+		return nil, No("", "SASL mechanism not supported")
+	}
+	if mechanism == "PLAIN" {
+		return sasl.NewPlainServer(func(_, userName, password string) error { return s.Login(userName, password) }), nil
+	}
+	if err := s.record("AUTHENTICATE", ""); err != nil {
+		return nil, err
+	}
+	return &xoauth2{session: s}, nil
+}
+
+// xoauth2 answers one XOAUTH2 exchange as Google documents it: a token it
+// refuses gets a challenge that says why, and NO only after the client
+// answers that.
+type xoauth2 struct {
+	session *session
+	refused bool
+}
+
+func (x *xoauth2) Next(response []byte) (challenge []byte, done bool, err error) {
+	if x.refused {
+		return nil, false, No("", "SASL authentication failed")
+	}
+	if response == nil {
+		return nil, false, nil
+	}
+	s := x.session
+	userName, token, _ := strings.Cut(strings.TrimPrefix(string(response), "user="), "\x01auth=Bearer ")
+	token, complete := strings.CutSuffix(token, "\x01\x01")
+	if !complete || userName != s.server.name || !s.server.bearer(userName, token) {
+		x.refused = true
+		return []byte(`{"status":"400","schemes":"Bearer","scope":"https://mail.google.com/"}`), false, nil
+	}
+	s.inner = imapmemserver.NewUserSession(s.server.user)
+	return nil, true, nil
 }
 
 func (s *session) Select(mailbox string, options *imap.SelectOptions) (*imap.SelectData, error) {
@@ -151,7 +201,11 @@ func (s *session) List(w *imapserver.ListWriter, ref string, patterns []string, 
 	if err := s.record("LIST", ""); err != nil {
 		return err
 	}
-	if err := s.inner.List(w, ref, patterns, options); err != nil {
+	list := s.inner.List
+	if s.server.bearer != nil {
+		list = s.listSpecialUses
+	}
+	if err := list(w, ref, patterns, options); err != nil {
 		return err
 	}
 	for _, entry := range s.server.listed() {
@@ -161,6 +215,31 @@ func (s *session) List(w *imapserver.ListWriter, ref string, patterns []string, 
 			continue
 		}
 		if err := w.WriteList(&imap.ListData{Mailbox: entry.name, Delim: '/', Attrs: entry.attrs}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// listSpecialUses is the in-memory server's LIST with special uses.
+func (s *session) listSpecialUses(w *imapserver.ListWriter, ref string, patterns []string, options *imap.ListOptions) error {
+	for _, entry := range s.server.folderNames() {
+		if !slices.ContainsFunc(patterns, func(pattern string) bool {
+			return imapserver.MatchList(entry.name, '/', ref, pattern)
+		}) {
+			continue
+		}
+		data := &imap.ListData{Mailbox: entry.name, Delim: '/'}
+		if options.ReturnSpecialUse {
+			data.Attrs = entry.attrs
+		}
+		if options.ReturnStatus != nil {
+			var err error
+			if data.Status, err = s.inner.Status(entry.name, options.ReturnStatus); err != nil {
+				return err
+			}
+		}
+		if err := w.WriteList(data); err != nil {
 			return err
 		}
 	}

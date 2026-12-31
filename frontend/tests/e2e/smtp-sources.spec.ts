@@ -67,6 +67,7 @@ const SYNCING_MAILBOX = {
   port: 993,
   security: "tls",
   user_name: "anna@example.test",
+  sign_in: "password",
   state: "syncing",
   journal_mailbox: false,
   folders: ["INBOX"],

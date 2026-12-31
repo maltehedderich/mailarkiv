@@ -14,28 +14,15 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
-	"github.com/maltehedderich/mailarkiv/internal/passwordkey"
 )
 
 // metadataBatch is how many UIDs one metadata fetch asks for.
 const metadataBatch = 500
 
-// errPasswordUnreadable means the source's password can't be opened: there
-// is no key, or the stored password doesn't open with it.
+// errPasswordUnreadable means a stored secret that the source signs in with
+// can't be opened: there is no key, or the password, the refresh token, or the
+// OAuth client's secret doesn't open with it.
 var errPasswordUnreadable = errors.New("the stored password can't be opened")
-
-// openPassword returns the password sealed for host and userName, or
-// errPasswordUnreadable. key is nil when serve has no key.
-func openPassword(key *passwordkey.Key, sealed []byte, host, userName string) (string, error) {
-	if key == nil {
-		return "", errPasswordUnreadable
-	}
-	password, err := key.Open(sealed, host, userName)
-	if err != nil {
-		return "", errPasswordUnreadable
-	}
-	return password, nil
-}
 
 // folderRow is a chosen folder with its checkpoint.
 type folderRow struct {
@@ -55,22 +42,28 @@ func (c *Collector) addProgress(r *runner, found, archived int) {
 // collect signs in and archives every new message in each chosen folder, in
 // id order. It returns how many messages archive stored.
 func (c *Collector) collect(ctx context.Context, r *runner) (int, error) {
-	box, sealed, err := c.loadMailbox(ctx, r.id)
+	stored, err := c.loadStored(ctx, r.id)
 	if err != nil {
-		return 0, err
+		return 0, catalogFailure(err)
 	}
-	if box.password, err = openPassword(c.deps.Key, sealed, box.host, box.userName); err != nil {
+	box, err := stored.open(c.deps.Key)
+	if err != nil {
 		return 0, err
 	}
 	folders, err := c.chosenFolders(ctx, r.id)
 	if err != nil {
 		return 0, err
 	}
-
-	s, err := signIn(ctx, c.cfg, c.deps.Roots, box)
+	allowed, err := c.loadAllowance(ctx, r.id, box)
 	if err != nil {
 		return 0, err
 	}
+
+	s, err := c.signIn(ctx, box)
+	if err != nil {
+		return 0, err
+	}
+	s.allowed = allowed
 	var archived int
 	for _, folder := range folders {
 		n, err := c.collectFolder(ctx, s, r, folder)
@@ -111,6 +104,9 @@ func (m message) collectedMeta() archive.CollectedMeta {
 // collectFolder examines the folder read-only, handles its new messages in
 // rising UID order, and then retries the messages waiting for it.
 func (c *Collector) collectFolder(ctx context.Context, s *session, r *runner, folder folderRow) (int, error) {
+	if err := c.renew(s); err != nil {
+		return 0, err
+	}
 	selected, err := s.examine(folder.name)
 	if imapErr, ok := errors.AsType[*imap.Error](err); ok && imapErr.Type == imap.StatusResponseTypeNo {
 		// The sync goes on with the next folder, and tries this one again
@@ -161,13 +157,17 @@ func (c *Collector) collectFolder(ctx context.Context, s *session, r *runner, fo
 	if len(uids)+len(retries) == 0 {
 		return 0, nil
 	}
-	metas, err := s.metadata(slices.Concat(uids, retries))
+	keepOpen := func() error { return c.renewIn(s, folder.name, uidValidity) }
+	metas, err := s.metadata(slices.Concat(uids, retries), keepOpen)
 	if err != nil {
 		return 0, err
 	}
 
 	var archived int
 	handle := func(uid imap.UID, retry bool) error {
+		if err := keepOpen(); err != nil {
+			return err
+		}
 		m := message{sourceID: r.id, folderID: folder.id, uidValidity: uidValidity, uid: uid, retry: retry, messageMeta: metas[uid]}
 		stored, err := c.collectMessage(ctx, s, m)
 		if stored {
@@ -201,7 +201,16 @@ func (c *Collector) collectMessage(ctx context.Context, s *session, m message) (
 		return false, nil
 	}
 
+	if err := s.allowed.check(c.deps.Now(), m.size.Int64); err != nil {
+		return false, err
+	}
 	outcome, announced, err := c.fetchBody(ctx, s, m)
+	// A failed fetch may have downloaded all of it.
+	if outcome != fetchedOverLimit {
+		if err := c.countDownload(ctx, s.allowed, m.sourceID, announced.Int64); err != nil {
+			return false, err
+		}
+	}
 	if err != nil {
 		return false, err
 	}
@@ -442,10 +451,14 @@ func (s *session) newUIDs(lastUID imap.UID) ([]imap.UID, error) {
 }
 
 // metadata fetches each UID's RFC822.SIZE and INTERNALDATE in batches. A UID
-// the server returned nothing for has no entry.
-func (s *session) metadata(uids []imap.UID) (map[imap.UID]messageMeta, error) {
+// the server returned nothing for has no entry. keepOpen runs before each
+// batch.
+func (s *session) metadata(uids []imap.UID, keepOpen func() error) (map[imap.UID]messageMeta, error) {
 	metas := make(map[imap.UID]messageMeta, len(uids))
 	for batch := range slices.Chunk(uids, metadataBatch) {
+		if err := keepOpen(); err != nil {
+			return nil, err
+		}
 		err := s.do(func() error {
 			fetch := s.client.Fetch(imap.UIDSetNum(batch...), &imap.FetchOptions{
 				UID:          true,

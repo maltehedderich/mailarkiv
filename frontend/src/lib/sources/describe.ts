@@ -13,6 +13,7 @@ const STATE_TONES: Record<ImapSourceState, Tone> = {
   waiting: "ok",
   syncing: "neutral",
   retrying: "warn",
+  limit_reached: "neutral",
   needs_attention: "bad",
   paused: "neutral",
 };
@@ -82,6 +83,13 @@ export const KEY_GUIDE_URL = "https://docs.mailarkiv.com/key";
  * is off. The address comes from the file name docs/operator/smtp.md.
  */
 export const INTAKE_GUIDE_URL = "https://docs.mailarkiv.com/smtp";
+
+/**
+ * The documentation's page on Google mailboxes, which the form for the OAuth
+ * client links. The address comes from the file name
+ * docs/operator/google-mailboxes.md.
+ */
+export const GOOGLE_GUIDE_URL = "https://docs.mailarkiv.com/google-mailboxes";
 
 /**
  * The documentation's page on Microsoft 365, which the steps on a source's

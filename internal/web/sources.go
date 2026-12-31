@@ -215,7 +215,20 @@ func (s *server) writeIMAPSourceError(w http.ResponseWriter, r *http.Request, er
 		}{"source_exists", exists.ID})
 		return
 	}
+	if other, ok := errors.AsType[*collect.OtherAccountError](err); ok {
+		writeJSON(w, http.StatusUnprocessableEntity, struct {
+			Error    string `json:"error"`
+			UserName string `json:"user_name"`
+		}{"other_account", other.UserName})
+		return
+	}
 	switch {
+	case errors.Is(err, collect.ErrNoOAuthClient):
+		writeError(w, http.StatusConflict, "no_oauth_client")
+	case errors.Is(err, collect.ErrOAuthSignInOver):
+		writeError(w, http.StatusConflict, "sign_in_over")
+	case errors.Is(err, collect.ErrNoMailAccess):
+		writeError(w, http.StatusUnprocessableEntity, "no_mail_access")
 	case errors.Is(err, collect.ErrNoKey):
 		writeError(w, http.StatusConflict, "no_key")
 	case errors.Is(err, collect.ErrAlreadySyncing):
@@ -229,18 +242,25 @@ func (s *server) writeIMAPSourceError(w http.ResponseWriter, r *http.Request, er
 	}
 }
 
-func writeServerFolders(w http.ResponseWriter, folders []collect.ServerFolder) {
-	type folderJSON struct {
-		Name     string `json:"name"`
-		Messages *int   `json:"messages"`
-	}
-	entries := make([]folderJSON, len(folders))
+// serverFolderJSON is a folder the mail server lists.
+type serverFolderJSON struct {
+	Name     string `json:"name"`
+	Messages *int   `json:"messages"`
+	AllMail  bool   `json:"all_mail,omitempty"`
+}
+
+func newServerFoldersJSON(folders []collect.ServerFolder) []serverFolderJSON {
+	entries := make([]serverFolderJSON, len(folders))
 	for i, folder := range folders {
-		entries[i] = folderJSON{Name: folder.Name, Messages: folder.Messages}
+		entries[i] = serverFolderJSON{Name: folder.Name, Messages: folder.Messages, AllMail: folder.AllMail}
 	}
+	return entries
+}
+
+func writeServerFolders(w http.ResponseWriter, folders []collect.ServerFolder) {
 	writeJSON(w, http.StatusOK, struct {
-		Folders []folderJSON `json:"folders"`
-	}{entries})
+		Folders []serverFolderJSON `json:"folders"`
+	}{newServerFoldersJSON(folders)})
 }
 
 // decodeBody reads one JSON object of known fields, at most limit bytes
@@ -444,6 +464,7 @@ type imapSourceJSON struct {
 	Port           int              `json:"port"`
 	Security       string           `json:"security"`
 	UserName       string           `json:"user_name"`
+	SignIn         string           `json:"sign_in"`
 	State          string           `json:"state"`
 	Folders        any              `json:"folders"`
 	JournalMailbox bool             `json:"journal_mailbox"`
@@ -523,6 +544,7 @@ func newIMAPSourceJSON(source collect.Source) imapSourceJSON {
 		Port:           source.Port,
 		Security:       source.Security.String(),
 		UserName:       source.UserName,
+		SignIn:         source.SignIn.String(),
 		State:          source.State.String(),
 		Folders:        names,
 		JournalMailbox: source.JournalMailbox,

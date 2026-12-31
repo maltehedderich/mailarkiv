@@ -35,6 +35,7 @@ var allowedImports = map[string][]string{
 		"internal/fault",
 		"internal/identity",
 		"internal/intake",
+		"internal/oauth",
 		"internal/opstatus",
 		"internal/passwordkey",
 		"internal/processing",
@@ -73,6 +74,7 @@ var allowedImports = map[string][]string{
 		"internal/opstatus",
 		"internal/sqlitedb",
 		"internal/fault",
+		"internal/oauth",
 		"internal/passwordkey",
 	},
 	// Decides who may deliver over SMTP, and stores deliveries through
@@ -109,11 +111,19 @@ var allowedImports = map[string][]string{
 	"internal/sqlitedb":    {},
 	"internal/fault":       {},
 	"internal/passwordkey": {},
+	"internal/oauth":       {},
 	"internal/buildinfo":   {},
 	// The IMAP test double. Only tests and the test server under
 	// internal/testkit/imaptest/cmd/ may import it.
 	"internal/testkit/imaptest":                    {},
 	"internal/testkit/imaptest/cmd/imaptestserver": {"internal/testkit/imaptest"},
+	// The stand-in for Google's sign-in service, and the program that runs it
+	// with a mailbox for the browser tests.
+	"internal/testkit/googletest": {"internal/oauth"},
+	"internal/testkit/googletest/cmd/googletestserver": {
+		"internal/testkit/googletest",
+		"internal/testkit/imaptest",
+	},
 	// The image host double, a standalone program for the browser tests.
 	"internal/testkit/imagehost": {},
 	// The server with a stand-in identity provider added through the hook, a
@@ -152,6 +162,8 @@ var tableOwners = map[string]string{
 	"imap_source":             "internal/collect",
 	"imap_folder":             "internal/collect",
 	"imap_message_problem":    "internal/collect",
+	"imap_download":           "internal/collect",
+	"oauth_client":            "internal/collect",
 	"message_summary":         "internal/archive",
 	"message_problem":         "internal/archive",
 	"imap_journal_source":     "internal/archive",
@@ -411,14 +423,14 @@ func otherOwners(owner string) []string {
 // The rule table itself must keep everything under internal/testkit/ and the
 // sizing tool out of what ships.
 func TestOnlyTheirCommandsMayImportTheDoubles(t *testing.T) {
-	doubles := map[string]string{
-		"internal/testkit/imaptest": "internal/testkit/imaptest/cmd/",
+	doubles := map[string][]string{
+		"internal/testkit/imaptest":   {"internal/testkit/imaptest/cmd/", "internal/testkit/googletest/cmd/"},
+		"internal/testkit/googletest": {"internal/testkit/googletest/cmd/"},
 	}
 	for module, allowed := range allowedImports {
 		for _, target := range allowed {
 			if strings.HasPrefix(target, "internal/testkit/") {
-				commands, hasCommand := doubles[target]
-				if !hasCommand || !strings.HasPrefix(module, commands) {
+				if !slices.ContainsFunc(doubles[target], func(commands string) bool { return strings.HasPrefix(module, commands) }) {
 					t.Errorf("%s may import %s", module, target)
 				}
 			}

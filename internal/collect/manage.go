@@ -114,8 +114,8 @@ func (c *Collector) SyncNow(ctx context.Context, id int64) (Source, error) {
 }
 
 // Remove stops a running sync and waits for it to end. Then, in one step,
-// it marks the source removed, deletes its password, and deletes its problem
-// rows. Its folders and history entries stay, so the history still names
+// it marks the source removed, deletes its password or refresh token, and
+// deletes its problem rows. Its folders and history entries stay, so the history still names
 // it.
 func (c *Collector) Remove(ctx context.Context, id int64) error {
 	c.manage.Lock()
@@ -127,7 +127,7 @@ func (c *Collector) Remove(ctx context.Context, id int64) error {
 	c.clearUnreadable(id)
 	err := sqlitedb.InTx(ctx, c.deps.DB.Writer, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
-			"UPDATE imap_source SET removed_at = ?, sealed_password = NULL WHERE id = ?",
+			"UPDATE imap_source SET removed_at = ?, sealed_password = NULL, oauth_subject = NULL WHERE id = ?",
 			c.deps.Now().UnixMilli(), id); err != nil {
 			return err
 		}

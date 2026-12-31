@@ -5,7 +5,7 @@ MailArkiv can sign in to an IMAP mailbox, archive the messages in the folders yo
 ## What you need
 
 - **The key:** collection works only while the server runs with [the key](key.md), which encrypts the mailbox's password.
-- **A user name and a password,** for a mailbox on your own server or at a hosted provider. MailArkiv is tested with Dovecot 2.4.2 and mailbox.org. It has no OAuth 2.0, so it can't sign in to Exchange Online mailboxes. [Microsoft 365 can send its mail over SMTP](smtp-microsoft-365.md) instead.
+- **A user name and a password,** for a mailbox on your own server or at a hosted provider. MailArkiv is tested with Dovecot 2.4.2 and mailbox.org. Gmail and Google Workspace [have their own page](google-mailboxes.md), because the owner signs in at Google instead. MailArkiv can't sign in to Exchange Online mailboxes, which need Microsoft's OAuth 2.0. [Microsoft 365 can send its mail over SMTP](smtp-microsoft-365.md).
 - **An encrypted connection:** TLS, usually on port 993, or STARTTLS, usually on port 143, with TLS 1.2 or later. MailArkiv never signs in without encryption.
 - **A certificate that MailArkiv trusts:** it must be valid for the server name you enter and come from an authority that the system trusts. See [Trust another certificate authority](#trust-another-certificate-authority) if yours doesn't.
 
@@ -17,7 +17,7 @@ MailArkiv can sign in to an IMAP mailbox, archive the messages in the folders yo
 4. Check **Journal mailbox** only for a mailbox that receives nothing but [journal reports](journal-reports.md) from your own mail server. See [Collecting from a journal mailbox](journal-reports.md#collecting-from-a-journal-mailbox).
 5. Press **Save**. The first sync starts at once.
 
-A mailbox can be added only once. **Edit** on the source's page changes its name, connection security, port, password, folders, and **Journal mailbox**. The server and the user name can't change. MailArkiv signs in with a new port, connection security, or password before it saves them. If that fails, nothing changes.
+A mailbox can be added only once. **Edit** on the source's page changes its name, connection security, port, password, folders, and **Journal mailbox**. The server and the user name can't change. MailArkiv signs in with a new port, connection security, or password before it saves them. If that fails, nothing changes. A Google mailbox has no port, connection security, or password to change.
 
 If you uncheck a folder, its messages stay in the archive. Check it again later, and collection goes on where it stopped.
 
@@ -37,17 +37,18 @@ MailArkiv never changes the mailbox. It opens folders read-only, so messages are
 
 ## States
 
-| State           | What it means                                                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Waiting         | No sync has failed since the last one that worked. The time of the next sync shows beside it                              |
-| Syncing         | A sync is running. It shows how many messages it found and how many of them are archived                                  |
-| Retrying        | The last sync failed. The [problem](#problems) and the time of the next attempt show beside it                            |
-| Needs attention | MailArkiv stopped, because [another try wouldn't help](#mailarkiv-stops-until-you-act). It collects nothing until you act |
-| Paused          | Someone pressed **Pause**. It collects nothing until someone presses **Resume**, even after a restart                     |
+| State               | What it means                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Waiting             | No sync has failed since the last one that worked. The time of the next sync shows beside it                                    |
+| Syncing             | A sync is running. It shows how many messages it found and how many of them are archived                                        |
+| Retrying            | The last sync failed. The [problem](#problems) and the time of the next attempt show beside it                                  |
+| Daily limit reached | Only for Google: MailArkiv [stopped for the day](google-mailboxes.md#the-daily-limit). The time when it goes on shows beside it |
+| Needs attention     | MailArkiv stopped, because [another try wouldn't help](#mailarkiv-stops-until-you-act). It collects nothing until you act       |
+| Paused              | Someone pressed **Pause**. It collects nothing until someone presses **Resume**, even after a restart                           |
 
 The source's page has these buttons:
 
-- **Sync now** starts a sync without waiting for the next one. After a rejected sign-in, it tries the saved password again. It's off while the source is paused.
+- **Sync now** starts a sync without waiting for the next one. After a rejected sign-in, it tries the saved password again. It's off while the source is paused or at Google's daily limit.
 - **Pause** stops a running sync and every later one. What was archived until then stays.
 - **Resume** ends the pause and syncs at once, unless the source needs attention.
 
@@ -57,12 +58,14 @@ The source's page shows what happened, since when, how many attempts failed, and
 
 ### MailArkiv stops until you act
 
-Repeated wrong sign-ins can lock an account on the mail server, so MailArkiv doesn't repeat one by itself.
+Repeated wrong sign-ins can lock an account on the mail server, so MailArkiv doesn't repeat one by itself. For a Google mailbox, [connect it again](google-mailboxes.md#connect-a-mailbox-again) instead of saving a password.
 
-| Problem                | `category`            | What happened                                                                         | What to do                                                                                            |
-| ---------------------- | --------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Sign-in rejected       | `sign_in_rejected`    | The mail server says the user name or password is wrong                               | Press **Edit** and save the mailbox's current password. If the saved one is right, press **Sync now** |
-| Password can't be read | `password_unreadable` | The server runs without the key, or the saved password was encrypted with another key | Start the server with the right [key](key.md), or save the password again                             |
+Releases up to 2026.12.9 call the second problem "Password can't be read".
+
+| Problem                      | `category`            | What happened                                                                         | What to do                                                                                            |
+| ---------------------------- | --------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Sign-in rejected             | `sign_in_rejected`    | The mail server says the user name or password is wrong                               | Press **Edit** and save the mailbox's current password. If the saved one is right, press **Sync now** |
+| Stored sign-in can't be read | `password_unreadable` | The server runs without the key, or the saved password was encrypted with another key | Start the server with the right [key](key.md), or save the password again                             |
 
 ### MailArkiv tries the sync again
 
@@ -118,7 +121,7 @@ If you already have a `compose.override.yaml`, add the `volumes` line to it.
 
 ## Stop collecting a mailbox
 
-**Remove** on the source's page stops collection and deletes the saved password. The messages stay in the archive, and their history still names the source. To remove them too, [delete them](delete.md).
+**Remove** on the source's page stops collection and deletes the saved password, or the access to a Google mailbox. The messages stay in the archive, and their history still names the source. To remove them too, [delete them](delete.md).
 
 You can add the same mailbox again later. MailArkiv then collects it from the start and stores no message twice.
 
@@ -128,6 +131,7 @@ You can add the same mailbox again later. MailArkiv then collects it from the st
 
 | `level` | `msg`                          | Fields besides `source_id`                                                    | When                                                                           |
 | ------- | ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| INFO    | `daily limit reached`          | `archived` and `next_sync_at`                                                 | A sync stopped at [Google's daily limit](google-mailboxes.md#the-daily-limit)  |
 | WARN    | `sync failed`                  | `category`, `failed_attempts`, and `next_attempt_at` unless MailArkiv stopped | A sync failed                                                                  |
 | WARN    | `password unreadable`          | `category`                                                                    | At the server's start or at a sync                                             |
 | WARN    | `folder unavailable`           | `folder_id`, `category`                                                       | Each sync that can't open a folder                                             |

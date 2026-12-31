@@ -104,6 +104,18 @@ describe("firstChoice", () => {
     ]);
   });
 
+  test("checks the folder with all mail instead, whatever its name", () => {
+    expect(
+      firstChoice([
+        { name: "INBOX", messages: 3 },
+        { name: "[Gmail]/Alle Nachrichten", messages: 9, allMail: true },
+      ]),
+    ).toEqual([
+      { name: "INBOX", messages: 3, chosen: false },
+      { name: "[Gmail]/Alle Nachrichten", messages: 9, chosen: true },
+    ]);
+  });
+
   test("checks nothing when the server lists no INBOX", () => {
     expect(firstChoice([{ name: "Archiv", messages: 2 }])).toEqual([
       { name: "Archiv", messages: 2, chosen: false },

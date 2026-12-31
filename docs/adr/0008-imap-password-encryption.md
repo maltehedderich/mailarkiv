@@ -1,6 +1,6 @@
 # ADR 0008: Encrypt IMAP passwords with AES-256-GCM and a key file
 
-**Status:** Adopted, 2026-11-10 (amended 2026-12-13)
+**Status:** Adopted, 2026-11-10 (amended 2026-12-13 and 2026-12-30)
 
 ## Context
 
@@ -53,3 +53,14 @@ The key protects copies of the data directory, not a host where someone can read
 A hard link to the key inside the data directory isn't detected, because that would need a walk of the directory. The operator guide tells operators where to keep the key.
 
 Plaintext passwords pass through memory during sign-in and request handling. Go can't reliably wipe them.
+
+## Amendment, 2026-12-30
+
+The same key and cipher now protect two more secrets, for mailboxes that [sign in with OAuth](0025-oauth-sign-in-to-mailboxes.md). Each has its own label in the additional data, so one kind of secret never opens as another:
+
+| Secret | Additional data |
+| ------ | --------------- |
+| Refresh token | `mailarkiv-oauth-refresh-token-v1`, the host, and the user name, separated and lowercased as for a password |
+| Client secret | `mailarkiv-oauth-client-secret-v1`, a zero byte, and the client ID |
+
+A Google account's address can change. **Connect again** then saves the new user name together with a new token, sealed for that name, so the binding holds.

@@ -18,7 +18,7 @@ A self-hosted, searchable **archive of email**, not another mail server or a rep
 
 ## MVP capabilities
 
-- Raw `.eml` import, **SMTP journal capture**, and scheduled **IMAP collection** with password login.
+- Raw `.eml` import, **SMTP journal capture**, and scheduled **IMAP collection** with password login, or with the owner's sign-in at Google for Gmail and Google Workspace mailboxes.
 - Import of a `.tar`, `.tar.gz`, or `.zip` archive of `.eml` files from the host, such as another archiver's export, under a source name the operator chooses. Running it again stores nothing twice.
 - Journal reports in Microsoft's envelope format, which Exchange Server, Exchange Online, and AWS WorkMail send, are listed, previewed, and searched as the original message inside them. The report stays the stored original, and its envelope recipients, Bcc included, stay visible and searchable. Reports are unwrapped only when they come from an import, or from an IMAP or SMTP source that an administrator marked as sending journal reports.
 - Preservation of the exact original message bytes, source context, and capture history.
@@ -39,7 +39,7 @@ Backup and restore of the archive itself are required for the MVP. Restoring mai
 - Hosting or sending end-user email, spam filtering, or mailbox replacement.
 - Multi-node clustering, horizontal scaling, or shared multi-tenant infrastructure.
 - Enterprise eDiscovery, legal holds, automatic retention, WORM retention guarantees, or regulatory compliance certification.
-- Collecting Microsoft 365 mailboxes, because Exchange Online's IMAP requires OAuth 2.0. Its [journal reports](operator/journal-reports.md) can be archived instead.
+- Collecting Microsoft 365 mailboxes, because Exchange Online's IMAP requires Microsoft's OAuth 2.0. Its [journal reports](operator/journal-reports.md) can be archived instead.
 - Access for anyone other than administrators, including user roles and delegated access.
 - Restoring mail into a mailbox.
 - Searching the contents of attachments.
@@ -50,7 +50,7 @@ Backup and restore of the archive itself are required for the MVP. Restoring mai
 
 Consider these capabilities when user demand or measured workloads justify them:
 
-- Provider adapters: Microsoft 365 (IMAP with OAuth 2.0, or Graph), Google Workspace, PST/MBOX import.
+- Provider adapters: Microsoft 365 (IMAP with OAuth 2.0, or Graph), a whole Google Workspace without a sign-in for each mailbox, PST/MBOX import.
 - Recovery: restoring selected mail into a mailbox.
 - Raw-message storage: S3-compatible or object-lock storage.
 - Policy and governance: retention, legal holds, audit export, stronger tamper evidence.

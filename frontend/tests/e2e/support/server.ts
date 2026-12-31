@@ -41,6 +41,11 @@ export interface ServerOptions {
    * beside it. It runs another program, so it can't be combined with `search`.
    */
   provider?: { passwords: boolean };
+  /**
+   * Runs the build with fault points, which uses the stand-in for Google that
+   * this setting names. It can't be combined with `search` or `provider`.
+   */
+  google?: string;
 }
 
 export interface TestServer {
@@ -114,6 +119,10 @@ export async function startServer(
     program.provider = true;
     program.env.PROVIDERTEST_PUBLIC_URL = origin;
     program.env.PROVIDERTEST_PASSWORDS = String(options.provider.passwords);
+  }
+  if (options.google !== undefined) {
+    program.binary = FAULTS_BINARY;
+    program.env.MAILARKIV_TEST_GOOGLE = options.google;
   }
   let running: Running;
   try {

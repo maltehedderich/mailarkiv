@@ -31,13 +31,14 @@ If these pages don't answer your question, [ask it on GitHub](troubleshooting.md
 - [Accounts and passwords](accounts.md): create, disable, and enable accounts, and set their passwords
 - [Sign in through an identity provider](identity-provider.md): **Enterprise edition.** Connect Cloudflare Access or another OpenID Connect provider
 - [Renew the enterprise license](enterprise-license.md): **Enterprise edition.** See its last day, what stops after it, and how to put a new file in place
-- [The IMAP password key](key.md): create, back up, and replace the key that encrypts the saved IMAP passwords
+- [The IMAP password key](key.md): create, back up, and replace the key that encrypts the saved IMAP passwords and the access to Google mailboxes
 - [Security](security.md): what MailArkiv doesn't protect, encrypt, or check
 
 ## Bring mail in
 
 - [Choose how to bring mail in](bring-mail-in.md): which way fits your mail system, and what each way misses
 - [Collect mail over IMAP](imap.md): add a mailbox, how often it's checked, and what each state and problem of a mailbox means
+- [Collect Gmail and Google Workspace mailboxes](google-mailboxes.md): create the OAuth client at Google, add a mailbox, and connect it again
 - [Receive mail over SMTP](smtp.md): have a mail server send MailArkiv a copy of every message it handles
 - [Connect Postfix](smtp-postfix.md): the Postfix settings, and what changes with a relay in front
 - [Connect Exchange Server](smtp-exchange.md): the connector, the contact, and the journal rule

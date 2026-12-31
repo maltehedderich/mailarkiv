@@ -1007,6 +1007,8 @@ func assertJournalUpgrade(t *testing.T, dataDir string, created map[string][]str
 	}
 	withIntake(want)
 	withProviderSignIn(want)
+	withOAuthSignIn(want)
+	withDownloadLimit(want)
 	assertUpgraded(t, dataDir, want)
 }
 
@@ -1027,6 +1029,25 @@ func withProviderSignIn(want map[string][]string) {
 	want["account_link"] = []string{}
 	for i := range want["account"] {
 		want["account"][i] += "|0"
+	}
+}
+
+// withOAuthSignIn adds to want what migration 0010 does to every catalog:
+// each source goes on signing in with its password, and no OAuth client is
+// saved.
+func withOAuthSignIn(want map[string][]string) {
+	want["oauth_client"] = []string{}
+	for i := range want["imap_source"] {
+		want["imap_source"][i] += "|password|<nil>"
+	}
+}
+
+// withDownloadLimit adds to want what migration 0011 does to every catalog: no
+// download is counted, and no source waits for its next day.
+func withDownloadLimit(want map[string][]string) {
+	want["imap_download"] = []string{}
+	for i := range want["imap_source"] {
+		want["imap_source"][i] += "|<nil>"
 	}
 }
 
@@ -1102,6 +1123,8 @@ func TestMigrateVersion7Catalog(t *testing.T) {
 	delete(want, "journal_source")
 	withIntake(want)
 	withProviderSignIn(want)
+	withOAuthSignIn(want)
+	withDownloadLimit(want)
 
 	assertUpgraded(t, dataDir, want)
 }

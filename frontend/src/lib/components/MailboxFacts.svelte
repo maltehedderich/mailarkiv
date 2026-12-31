@@ -44,6 +44,12 @@
       <dt>User name</dt>
       <dd><UntrustedText value={source.userName} /></dd>
     </div>
+    {#if source.signIn === "google"}
+      <div>
+        <dt>Sign-in</dt>
+        <dd>With Google</dd>
+      </div>
+    {/if}
     <div>
       <dt>Journal mailbox</dt>
       <dd>{source.journalMailbox ? "Yes" : "No"}</dd>

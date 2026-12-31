@@ -93,7 +93,7 @@ func (h *harness) sourceIDs(t *testing.T) int {
 // entryJSON is a source's list entry as the contract writes it, while
 // syncing or waiting. progress, lastSuccess, and nextSyncAt are JSON.
 func entryJSON(id int64, port int, state, progress, lastSuccess, nextSyncAt string, collected int) string {
-	return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"127.0.0.1","port":%d,"security":"tls","user_name":%q,`+
+	return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"127.0.0.1","port":%d,"security":"tls","user_name":%q,"sign_in":"password",`+
 		`"state":%q,"folders":["INBOX","Archiv"],"journal_mailbox":false,"progress":%s,"last_success":%s,"collected":%d,`+
 		`"next_sync_at":%s,"paused_at":null,"failure":null,`+
 		`"problems":{"unavailable_folders":0,"waiting_for_retry":0,"not_archived":0}}`,
@@ -1031,7 +1031,7 @@ func TestSourcePageListsProblems(t *testing.T) {
 		}
 	}
 	entry := func(folders, extra string) string {
-		return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"imap.example.test","port":993,"security":"tls","user_name":%q,`+
+		return fmt.Sprintf(`{"type":"imap","id":%d,"name":"Anna","host":"imap.example.test","port":993,"security":"tls","user_name":%q,"sign_in":"password",`+
 			`"state":"waiting","folders":%s,"journal_mailbox":false,"progress":null,"last_success":null,"collected":0,"next_sync_at":null,`+
 			`"paused_at":null,"failure":null,"problems":{"unavailable_folders":1,"waiting_for_retry":1,"not_archived":1}%s}`,
 			id, mailboxUser, folders, extra)

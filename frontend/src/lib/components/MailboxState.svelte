@@ -4,7 +4,7 @@
   import { formatCount } from "#lib/format/count.js";
   import { formatTime } from "#lib/format/time.js";
   import { stateTone } from "#lib/sources/describe.js";
-  import { CATEGORY_WORDS, STATE_WORDS } from "#lib/sources/words.js";
+  import { categoryWords, STATE_WORDS } from "#lib/sources/words.js";
 
   // A mailbox's state word, and what the state is shown with: the next sync, the
   // progress, the failure, or when it was paused.
@@ -22,7 +22,9 @@
   } = $props();
 
   const failure = $derived(
-    source.failure === null ? null : CATEGORY_WORDS[source.failure.category],
+    source.failure === null
+      ? null
+      : categoryWords(source.failure.category, source.signIn),
   );
 
   const detail = $derived.by(() => {
@@ -33,6 +35,8 @@
         return source.nextSyncAt === null ? undefined : nextSync;
       case "retrying":
         return failure === null ? undefined : retrying;
+      case "limit_reached":
+        return source.nextSyncAt === null ? undefined : goesOn;
       case "needs_attention":
         return failure === null ? undefined : attention;
       case "paused":
@@ -66,6 +70,13 @@
   {failure?.label}.
   {#if source.nextSyncAt !== null}
     Next attempt
+    <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
+  {/if}
+{/snippet}
+
+{#snippet goesOn()}
+  {#if source.nextSyncAt !== null}
+    Goes on
     <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
   {/if}
 {/snippet}

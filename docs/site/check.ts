@@ -19,7 +19,12 @@ const linkedFromOutside = {
 };
 
 /** Operator pages that released versions link to on the site. */
-const pagesLinkedFromTheApp = ["key", "smtp", "smtp-microsoft-365"];
+const pagesLinkedFromTheApp = [
+  "key",
+  "smtp",
+  "smtp-microsoft-365",
+  "google-mailboxes",
+];
 
 /** Names that the server logs, and the operator pages that explain each one. */
 const loggedNames = [
@@ -66,6 +71,12 @@ const fromOtherPrograms = new Set([
   "Server certificate not verified",
   "provider sign-in started",
   "provider sign-in failed",
+  // Google's sign-in page and token endpoint
+  "redirect_uri_mismatch",
+  "org_internal",
+  "invalid_client",
+  "deleted_client",
+  "unauthorized_client",
 ]);
 
 /** The page that lists every command and option of the usage text. */

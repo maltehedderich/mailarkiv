@@ -1,4 +1,8 @@
-import type { CollectionCategory, ImapSourceState } from "#lib/api.js";
+import type {
+  CollectionCategory,
+  ImapSourceState,
+  SignInKind,
+} from "#lib/api.js";
 
 // Records over the closed unions make a new state or category fail type
 // checking until it has words. The text has no closing period so screens can
@@ -8,6 +12,7 @@ export const STATE_WORDS: Record<ImapSourceState, string> = {
   waiting: "Waiting",
   syncing: "Syncing",
   retrying: "Retrying",
+  limit_reached: "Daily limit reached",
   needs_attention: "Needs attention",
   paused: "Paused",
 };
@@ -42,7 +47,7 @@ export const CATEGORY_WORDS: Record<CollectionCategory, CategoryWords> = {
     nextStep: "Save the mailbox's current password",
   },
   password_unreadable: {
-    label: "Password can't be read",
+    label: "Stored sign-in can't be read",
     whatHappened:
       "The server has no key, or the stored password can't be decrypted with its key",
     whatMailArkivDoes: "Stops until an administrator acts",
@@ -107,3 +112,34 @@ export const CATEGORY_WORDS: Record<CollectionCategory, CategoryWords> = {
     nextStep: "None. The archive doesn't have this message",
   },
 };
+
+/**
+ * What differs for a mailbox that signs in with Google, which has no password.
+ * The labels stay the same, because Status shows them without the sign-in.
+ */
+const GOOGLE_WORDS: Partial<
+  Record<CollectionCategory, Pick<CategoryWords, "whatHappened" | "nextStep">>
+> = {
+  sign_in_rejected: {
+    whatHappened:
+      "Google no longer accepts the mailbox's stored access, or doesn't accept the Google client",
+    nextStep:
+      "Connect the mailbox again. If the server's reply is invalid_client or deleted_client, change the Google client under Sources instead",
+  },
+  password_unreadable: {
+    whatHappened:
+      "The server has no key, or the mailbox's stored access or the Google client can't be decrypted with its key",
+    nextStep:
+      "Start the server with the right key, or enter the Google client under Sources and connect the mailbox again",
+  },
+};
+
+export function categoryWords(
+  category: CollectionCategory,
+  signIn: SignInKind,
+): CategoryWords {
+  return {
+    ...CATEGORY_WORDS[category],
+    ...(signIn === "google" ? GOOGLE_WORDS[category] : {}),
+  };
+}

@@ -7,6 +7,7 @@
   import { page } from "$app/state";
 
   import type { ImapSource, SmtpSource } from "#lib/api.js";
+  import AddGoogleMailbox from "#lib/components/AddGoogleMailbox.svelte";
   import AddMailServer from "#lib/components/AddMailServer.svelte";
   import AddMailbox from "#lib/components/AddMailbox.svelte";
   import DeliveryFacts from "#lib/components/DeliveryFacts.svelte";
@@ -47,9 +48,10 @@
   );
 
   /** What each add drawer's address has after `add=`. */
-  type Kind = "" | "smtp";
+  type Kind = "" | "google" | "smtp";
   const ADDRESSES: Record<Kind, string> = {
     "": "/sources?add",
+    google: "/sources?add=google",
     smtp: "/sources?add=smtp",
   };
 
@@ -136,6 +138,13 @@
       onclick={(event) => openAdd(event, "")}
     >
       Add a mailbox
+    </a>
+    <a
+      class="button"
+      href={ADDRESSES.google}
+      onclick={(event) => openAdd(event, "google")}
+    >
+      Add a Google mailbox
     </a>
   {/if}
   {#if canReceive}
@@ -267,6 +276,8 @@
               </p>
               <p class="next">
                 You'll need the server's address, a user name, and a password.
+                For Gmail or Google Workspace, the mailbox's owner signs in at
+                Google instead.
               </p>
             {/if}
             {#if canReceive}
@@ -301,14 +312,33 @@
 </main>
 
 <AddMailbox open={asked === "" && canCollect} onclose={() => closeAdd("")} />
+<AddGoogleMailbox
+  open={asked === "google" && canCollect}
+  finished={page.state.oauthMailbox ?? null}
+  connected={data.sources.kind === "ok" &&
+    data.sources.value.sources.some(
+      (source) => source.type === "imap" && source.signIn === "google",
+    )}
+  onclose={() => closeAdd("google")}
+/>
 <AddMailServer
   open={asked === "smtp" && canReceive}
   onclose={() => closeAdd("smtp")}
 />
 
 <style>
+  /* Three buttons don't fit beside the title on a narrow screen, so they wrap
+     under it. */
+  .view-header {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--header-height);
+    padding-block: var(--space-8);
+  }
+
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-8);
   }
@@ -611,7 +641,7 @@
   }
 
   @media (max-width: 720px) {
-    /* The title and both buttons fill the header of a phone. */
+    /* The buttons fill the header of a phone. */
     .count {
       display: none;
     }

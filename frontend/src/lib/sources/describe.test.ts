@@ -12,6 +12,7 @@ describe("stateTone", () => {
     ["waiting", "ok"],
     ["syncing", "neutral"],
     ["retrying", "warn"],
+    ["limit_reached", "neutral"],
     ["needs_attention", "bad"],
     ["paused", "neutral"],
   ] as const)("%s has a %s dot", (state, tone) => {

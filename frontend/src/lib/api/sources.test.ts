@@ -2,15 +2,20 @@ import { describe, expect, test } from "vitest";
 
 import {
   addImapSource,
+  addOAuthSource,
   checkNewImapSource,
   checkImapSource,
   editImapSource,
+  finishOAuthSignIn,
   listSources,
   pauseImapSource,
   readImapSource,
+  readOAuthClient,
   removeImapSource,
   resumeImapSource,
+  saveOAuthClient,
   SIGN_IN_TIMEOUT_MS,
+  startOAuthSignIn,
   syncImapSource,
   type ImapSource,
 } from "./sources";
@@ -33,6 +38,7 @@ const RETRYING = {
   port: 993,
   security: "tls",
   user_name: "anna@example.test",
+  sign_in: "password",
   state: "retrying",
   journal_mailbox: true,
   folders: ["INBOX", "Gesendete Objekte"],
@@ -59,6 +65,7 @@ const RETRYING_PARSED = {
   port: 993,
   security: "tls",
   userName: "anna@example.test",
+  signIn: "password",
   state: "retrying",
   journalMailbox: true,
   folders: ["INBOX", "Gesendete Objekte"],
@@ -201,6 +208,7 @@ describe("listSources", () => {
       "waiting",
       "syncing",
       "retrying",
+      "limit_reached",
       "needs_attention",
       "paused",
     ];
@@ -1037,5 +1045,197 @@ describe("removeImapSource", () => {
     ["a timeout", failing(timeout), "unavailable"],
   ] as const)("reads %s as %s", async (_name, fetch, kind) => {
     expect(await removeImapSource("3", fetch)).toEqual({ kind });
+  });
+});
+
+// Google mailboxes: the client, the sign-in at Google, and what it opened.
+
+const CLIENT_ID = "1234.apps.googleusercontent.com";
+const GOOGLE = {
+  ...RETRYING,
+  sign_in: "google",
+  state: "waiting",
+  failure: null,
+};
+const GOOGLE_PARSED = {
+  ...RETRYING_PARSED,
+  signIn: "google",
+  state: "waiting",
+  failure: null,
+};
+const sent = (call: { init: RequestInit | undefined }) =>
+  JSON.parse(String(call.init?.body));
+
+describe("readOAuthClient", () => {
+  test.each([CLIENT_ID, null])("reads the client ID %j", async (id) => {
+    const { fetch, calls } = answer(200, { client_id: id });
+    expect(await readOAuthClient(fetch)).toEqual({ kind: "ok", value: id });
+    expect(calls[0].url).toBe("/api/sources/google");
+  });
+});
+
+describe("saveOAuthClient", () => {
+  const client = { clientId: CLIENT_ID, clientSecret: "secret" };
+
+  test("posts the client and reads its ID", async () => {
+    const { fetch, calls } = answer(200, { client_id: CLIENT_ID });
+    expect(await saveOAuthClient(client, fetch)).toEqual({
+      kind: "ok",
+      value: CLIENT_ID,
+    });
+    expect(calls[0].url).toBe("/api/sources/google/client");
+    expect(sent(calls[0])).toEqual({
+      client_id: CLIENT_ID,
+      client_secret: "secret",
+    });
+  });
+
+  test("reads the fields that broke a rule", async () => {
+    const fields = ["client_id", "client_secret"];
+    const { fetch } = answer(400, { error: "invalid_fields", fields });
+    expect(await saveOAuthClient(client, fetch)).toEqual({
+      kind: "invalid_fields",
+      fields,
+    });
+  });
+});
+
+describe("startOAuthSignIn", () => {
+  const url = "https://accounts.google.com/o/oauth2/v2/auth?state=abc";
+
+  test.each([
+    [null, {}],
+    [3, { source_id: 3 }],
+  ])("for source %j posts %j and reads the page", async (id, body) => {
+    const { fetch, calls } = answer(200, { url });
+    expect(await startOAuthSignIn(id, fetch)).toEqual({
+      kind: "ok",
+      value: url,
+    });
+    expect(calls[0].url).toBe("/api/sources/google/sign-in");
+    expect(sent(calls[0])).toEqual(body);
+  });
+
+  test("reads that no client is set up", async () => {
+    const { fetch } = answer(409, { error: "no_oauth_client" });
+    expect(await startOAuthSignIn(null, fetch)).toEqual({
+      kind: "no_oauth_client",
+    });
+  });
+
+  test("reads a page that isn't an address as unavailable", async () => {
+    const { fetch } = answer(200, { url: "accounts" });
+    expect(await startOAuthSignIn(null, fetch)).toEqual({
+      kind: "unavailable",
+    });
+  });
+});
+
+describe("finishOAuthSignIn", () => {
+  test("reads a new mailbox, with the folder that holds all mail", async () => {
+    const { fetch, calls } = answer(200, {
+      reconnected: null,
+      mailbox: {
+        sign_in_id: "ABC",
+        user_name: "ben@example.test",
+        folders: [
+          { name: "INBOX", messages: 2 },
+          { name: "[Gmail]/All Mail", messages: 5, all_mail: true },
+        ],
+      },
+    });
+    expect(await finishOAuthSignIn("state", "code", fetch)).toEqual({
+      kind: "ok",
+      value: {
+        reconnected: null,
+        mailbox: {
+          signInId: "ABC",
+          userName: "ben@example.test",
+          folders: [
+            { name: "INBOX", messages: 2 },
+            { name: "[Gmail]/All Mail", messages: 5, allMail: true },
+          ],
+        },
+      },
+    });
+    expect(calls[0].url).toBe("/api/sources/google/finish");
+    expect(sent(calls[0])).toEqual({ state: "state", code: "code" });
+  });
+
+  test("reads a source that was connected again", async () => {
+    const { fetch } = answer(200, { reconnected: GOOGLE, mailbox: null });
+    expect(await finishOAuthSignIn("state", "code", fetch)).toEqual({
+      kind: "ok",
+      value: { reconnected: GOOGLE_PARSED, mailbox: null },
+    });
+  });
+
+  test("reads an answer with neither as unavailable", async () => {
+    const { fetch } = answer(200, { reconnected: null, mailbox: null });
+    expect(await finishOAuthSignIn("state", "code", fetch)).toEqual({
+      kind: "unavailable",
+    });
+  });
+
+  test.each([
+    [409, { error: "sign_in_over" }, { kind: "sign_in_over" }],
+    [422, { error: "no_mail_access" }, { kind: "no_mail_access" }],
+    [
+      422,
+      { error: "other_account", user_name: "carla@example.test" },
+      { kind: "other_account", userName: "carla@example.test" },
+    ],
+    [
+      409,
+      { error: "source_exists", source_id: 3 },
+      { kind: "source_exists", sourceId: 3 },
+    ],
+    [
+      422,
+      {
+        error: "check_failed",
+        category: "sign_in_rejected",
+        reply: "invalid_client: Unauthorized",
+      },
+      {
+        kind: "check_failed",
+        category: "sign_in_rejected",
+        reply: "invalid_client: Unauthorized",
+      },
+    ],
+  ])("reads a %d %j", async (status, body, want) => {
+    const { fetch } = answer(status, body);
+    expect(await finishOAuthSignIn("state", "code", fetch)).toEqual(want);
+  });
+});
+
+describe("addOAuthSource", () => {
+  const source = {
+    signInId: "ABC",
+    name: "Ben",
+    folders: ["[Gmail]/All Mail"],
+    journalMailbox: false,
+  };
+
+  test("posts the choice and reads the new source", async () => {
+    const { fetch, calls } = answer(201, GOOGLE);
+    expect(await addOAuthSource(source, fetch)).toEqual({
+      kind: "ok",
+      value: GOOGLE_PARSED,
+    });
+    expect(calls[0].url).toBe("/api/sources/google");
+    expect(sent(calls[0])).toEqual({
+      sign_in_id: "ABC",
+      name: "Ben",
+      folders: ["[Gmail]/All Mail"],
+      journal_mailbox: false,
+    });
+  });
+
+  test("reads a sign-in that is over", async () => {
+    const { fetch } = answer(409, { error: "sign_in_over" });
+    expect(await addOAuthSource(source, fetch)).toEqual({
+      kind: "sign_in_over",
+    });
   });
 });

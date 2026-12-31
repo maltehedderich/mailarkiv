@@ -75,6 +75,9 @@ type newSource struct {
 	userKey string
 	folders []string
 	journal bool
+	// oauthSubject identifies the account at the OAuth provider, or is empty for
+	// a password.
+	oauthSubject string
 }
 
 // edit is an EditInput that keeps every input rule. Nil keeps the stored
@@ -149,7 +152,7 @@ func parseMailbox(r *rules, in CheckInput) mailbox {
 	r.check(validPassword(in.Password), "password")
 	return mailbox{
 		host: strings.ToLower(in.Host), port: int(in.Port), security: security,
-		userName: in.UserName, password: in.Password,
+		userName: in.UserName, signIn: WithPassword, password: in.Password,
 	}
 }
 
