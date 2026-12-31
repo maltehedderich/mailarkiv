@@ -170,6 +170,7 @@ test.each([
   ["busy", 409, { error: "selection_busy" }],
   ["stale", 409, { error: "stale_selection", removed_ids: [8] }],
   ["rolled_back", 500, { error: "catalog_write_failed" }],
+  ["not_recorded", 503, { error: "access_not_recorded" }],
 ] as const)(
   "a marked %s refusal says Couldn't delete and ends the operation",
   async (kind, status, body) => {
@@ -194,6 +195,26 @@ test.each([
     stop();
   },
 );
+
+test("a retry that wasn't recorded says that nothing changed", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const storage = stubStorage();
+  const fetch = vi.fn<Fetch>(async () =>
+    Response.json({ error: "access_not_recorded" }, marked(503)),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const stop = followOperation(vi.fn());
+
+  expect(await startOperation("retry", [8, 9])).toMatch(
+    /access log, so nothing changed\. Try again\./,
+  );
+  expect(shownOperation()).toBeUndefined();
+  expect(storage.has(KEY)).toBe(false);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  stop();
+});
 
 test("a second deletion waits for the tab's running operation", async () => {
   vi.useFakeTimers();

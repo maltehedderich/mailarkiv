@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
@@ -51,7 +52,11 @@ func (id *Identity) refuseBlocked(ctx context.Context, key []byte) error {
 //
 // The failure counts even if the client has left: the password was checked, so
 // leaving must not take the guess off the count.
-func (id *Identity) recordFailure(ctx context.Context, key []byte) error {
+//
+// The access log records the block of an account. email is empty for the setup
+// code. Every address takes the same statements, whether or not it has an
+// account, so the answer gives nothing away.
+func (id *Identity) recordFailure(ctx context.Context, key []byte, email string) error {
 	ctx = context.WithoutCancel(ctx)
 	now := id.now()
 	err := sqlitedb.InTx(ctx, id.db.Writer, func(tx *sql.Tx) error {
@@ -87,7 +92,12 @@ func (id *Identity) recordFailure(ctx context.Context, key []byte) error {
 			"DELETE FROM sign_in_failure WHERE address_key = ?", key); err != nil {
 			return fmt.Errorf("delete the address's failures: %w", err)
 		}
-		return nil
+		var accountID int64
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COALESCE((SELECT id FROM account WHERE email = ?), 0)", email).Scan(&accountID); err != nil {
+			return fmt.Errorf("read the blocked account: %w", err)
+		}
+		return accesslog.AddBlock(ctx, tx, now, accountID)
 	})
 	if err != nil {
 		return fmt.Errorf("record a failed sign-in: %w", err)

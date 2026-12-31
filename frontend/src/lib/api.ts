@@ -7,9 +7,11 @@ export { isMarked, MARKER, type ApiResult, type Fetch } from "./api/http.js";
 export {
   getSession,
   getSignInState,
+  setUp,
   signIn,
   signOut,
   type SessionInfo,
+  type SetupResult,
   type SignInOffer,
   type SignInResult,
   type SignInState,
@@ -44,6 +46,13 @@ export {
   type RedirectionKind,
   type Sender,
 } from "./api/messages.js";
+
+export {
+  listAccessRecords,
+  type AccessLogResult,
+  type AccessOutcome,
+  type AccessRecord,
+} from "./api/access-log.js";
 
 export {
   deleteMessage,

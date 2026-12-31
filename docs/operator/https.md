@@ -4,6 +4,8 @@ MailArkiv serves plain HTTP, and browsers stay signed in only over HTTPS or on `
 
 The session cookie is marked `Secure`, so browsers keep it only over HTTPS or on `localhost`. Over plain HTTP at any other address, the sign-in page says "This address uses plain HTTP, so the browser won't keep the sign-in."
 
+If the archive is new, [create its first account](accounts.md#create-the-first-account) before you let others reach it. Until then, anyone who opens it can.
+
 MailArkiv doesn't serve HTTPS itself. Choose one:
 
 - **Only on the server:** open `http://localhost:8080` there. From another machine, forward the port over SSH with `ssh -L 8080:127.0.0.1:8080 you@server`, then open `http://localhost:8080` locally.

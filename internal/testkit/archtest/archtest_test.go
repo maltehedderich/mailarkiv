@@ -26,6 +26,7 @@ var allowedImports = map[string][]string{
 	"cmd/mailarkiv": {"internal/cli"},
 	"internal/cli": {
 		"frontend",
+		"internal/accesslog",
 		"internal/archive",
 		"internal/backup",
 		"internal/buildinfo",
@@ -44,6 +45,7 @@ var allowedImports = map[string][]string{
 		"internal/web",
 	},
 	"internal/web": {
+		"internal/accesslog",
 		"internal/archive",
 		"internal/collect",
 		"internal/export",
@@ -102,9 +104,11 @@ var allowedImports = map[string][]string{
 		"internal/fault",
 	},
 	// These read untrusted bytes, so they import no other module.
-	"internal/mailparse":   {},
-	"internal/smtpserver":  {},
-	"internal/identity":    {"internal/sqlitedb"},
+	"internal/mailparse":  {},
+	"internal/smtpserver": {},
+	// Adds the access log's records in the transactions they are about.
+	"internal/identity":    {"internal/accesslog", "internal/sqlitedb"},
+	"internal/accesslog":   {"internal/sqlitedb"},
 	"internal/opstatus":    {},
 	"internal/sqlitedb":    {},
 	"internal/fault":       {},
@@ -143,6 +147,9 @@ var allowedImports = map[string][]string{
 // test helpers are exempt, because they seed rows and nothing that ships may
 // import them.
 var tableOwners = map[string]string{
+	"access_log_state":        "internal/accesslog",
+	"access_record":           "internal/accesslog",
+	"access_record_message":   "internal/accesslog",
 	"account":                 "internal/identity",
 	"account_link":            "internal/identity",
 	"session":                 "internal/identity",

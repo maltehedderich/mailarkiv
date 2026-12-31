@@ -14,12 +14,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/identity"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
@@ -218,6 +220,43 @@ func TestRestoreKeepsALinkAndAnAccountWithoutAPassword(t *testing.T) {
 	}
 	if session.Account.Email != address {
 		t.Errorf("the link opens %q, want %q", session.Account.Email, address)
+	}
+}
+
+// Who opened what before the backup stays known after the restore, and so does
+// that recording was on, which the account commands ask before a server starts.
+func TestRestoreKeepsTheAccessLog(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	records := accesslog.New(f.db, time.Now)
+	if err := records.SetRecording(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	opened := accesslog.Request{AccountID: f.accountID, Action: accesslog.MessageOpen, MessageID: 7}
+	if _, err := records.Begin(ctx, opened); err != nil {
+		t.Fatal(err)
+	}
+	want, err := records.List(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, _ := backupOf(t, f.dataDir)
+	dir := target(t)
+	if _, err := restoreInto(ctx, dir, backup); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	db, err := sqlitedb.Open(filepath.Join(dir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	restored := accesslog.New(db, time.Now)
+	if got, err := restored.List(ctx, 1); err != nil || got.Total != 2 || !reflect.DeepEqual(got, want) {
+		t.Errorf("the restored access log = %+v, %v, want %+v", got, err, want)
+	}
+	if _, err := restored.Begin(ctx, opened); err != nil {
+		t.Errorf("Begin after the restore = %v, want recording to be on", err)
 	}
 }
 

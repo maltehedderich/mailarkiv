@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 )
@@ -207,21 +206,10 @@ func listProcessingProblems(s *server, w http.ResponseWriter, r *http.Request) {
 
 // writePage reads the query's page from list and writes it.
 func writePage(s *server, w http.ResponseWriter, r *http.Request, list func(context.Context, int) (archive.Page, error)) {
-	page := 1
-	if values, given := r.URL.Query()["page"]; given {
-		if len(values) != 1 || !positiveInt.MatchString(values[0]) {
-			writeError(w, http.StatusBadRequest, "bad_page")
-			return
-		}
-		number, err := strconv.Atoi(values[0])
-		if err != nil {
-			// Only a number too large for an int gets here.
-			writeError(w, http.StatusBadRequest, "bad_page")
-			return
-		}
-		page = number
+	page, ok := parsePage(w, r)
+	if !ok {
+		return
 	}
-
 	listed, err := list(r.Context(), page)
 	if err != nil {
 		s.writeInternalError(w, r, err)

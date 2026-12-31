@@ -103,12 +103,25 @@ describe("a marked response with a listed outcome gives that outcome", () => {
       reason,
     });
   });
+
+  test("503 without a record in the access log", () => {
+    expect(classify(marked(503, { error: "access_not_recorded" }))).toEqual({
+      outcome: "failed",
+      reason: "access_not_recorded",
+    });
+  });
 });
 
 describe("a marked response with anything else is Unconfirmed", () => {
   test.each([
     ["an unknown outcome", 200, { outcome: "stored", message: messageJSON }],
     ["no outcome", 201, { message: messageJSON }],
+    ["another 503", 503, { error: "busy" }],
+    [
+      "a missing record with another status",
+      500,
+      { error: "access_not_recorded" },
+    ],
     [
       "an outcome with another status",
       200,

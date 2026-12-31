@@ -130,6 +130,11 @@ export function searchOutcome(
         what: "Search is removing deleted messages.",
         next: "Try again after cleanup. Check Status if this continues.",
       };
+    case "access_not_recorded":
+      return {
+        what: "MailArkiv couldn't record this search in the access log, so it didn't run.",
+        next: "Try again. If this repeats, check the server log.",
+      };
     case "search_did_not_answer":
       return {
         what: "Search didn't answer.",

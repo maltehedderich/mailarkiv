@@ -3,6 +3,8 @@ package web
 import (
 	"net/http"
 	"net/url"
+
+	"github.com/maltehedderich/mailarkiv/internal/identity"
 )
 
 // ProviderSignIn signs people in through an identity provider.
@@ -74,10 +76,21 @@ func (s *server) signInOffer() *signInJSON {
 }
 
 // answerNoSessionWithOffer is GET /api/session's 401. It says how to get a
-// session, so the sign-in page needs one request to learn both.
-func answerNoSessionWithOffer(s *server, w http.ResponseWriter, _ *http.Request) {
+// session, so the sign-in page needs one request to learn both. On an archive
+// that still waits for its first account, that way is setup.
+func answerNoSessionWithOffer(s *server, w http.ResponseWriter, r *http.Request) {
+	setup, err := s.identity.SetupState(r.Context())
+	if err != nil {
+		s.writeInternalError(w, r, err)
+		return
+	}
+	if setup == identity.SetupClosed {
+		// Leaves the field out.
+		setup = ""
+	}
 	writeJSON(w, http.StatusUnauthorized, struct {
-		Error  string      `json:"error"`
-		SignIn *signInJSON `json:"sign_in,omitempty"`
-	}{"no_session", s.signInOffer()})
+		Error  string              `json:"error"`
+		SignIn *signInJSON         `json:"sign_in,omitempty"`
+		Setup  identity.SetupState `json:"setup,omitempty"`
+	}{"no_session", s.signInOffer(), setup})
 }

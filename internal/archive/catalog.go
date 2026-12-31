@@ -67,6 +67,15 @@ func (a *Archive) ProblemList(ctx context.Context, page int) (Page, error) {
 	return result, nil
 }
 
+// HasMessages reports whether the archive holds any message.
+func (a *Archive) HasMessages(ctx context.Context) (bool, error) {
+	var found bool
+	if err := a.db.Reader.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM message)").Scan(&found); err != nil {
+		return false, fmt.Errorf("look for a message: %w", err)
+	}
+	return found, nil
+}
+
 // listPage reads one page of the messages that match where, a constant
 // condition on message m.
 func (a *Archive) listPage(ctx context.Context, page int, where string) (Page, error) {

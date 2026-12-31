@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/export"
@@ -108,6 +109,12 @@ type harnessOptions struct {
 	provider *ProviderSignIn
 	// license, if set, is what such a program says about its license.
 	license func() LicenseStatus
+	// setup allows setup, as serve does, with setupCode unless it's empty.
+	// Otherwise setup is closed, whatever the archive holds.
+	setup     bool
+	setupCode string
+	// accessLog, if set, turns the access log on, and says whether it's open.
+	accessLog func() bool
 }
 
 func newHarness(t *testing.T, table []route) *harness {
@@ -287,6 +294,15 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 	}
 	h.archive = files
 	h.status = status
+	if options.setup {
+		code := &options.setupCode
+		if options.setupCode == "" {
+			code = nil
+		}
+		if err := h.identity.AllowSetup(code, files.HasMessages); err != nil {
+			t.Fatal(err)
+		}
+	}
 	collector := h.openCollector(t, options)
 	if h.intake, err = intake.Open(context.Background(), intake.Deps{
 		DB: db, Archive: files, Logger: logger, Now: now, Listening: !options.smtpOff,
@@ -297,17 +313,26 @@ func (h *harness) deps(t *testing.T, options harnessOptions) Deps {
 	h.exports = export.New(export.Config{
 		Archive: files, Collect: collector, Intake: h.intake, Identity: h.identity, Logger: logger, Now: now,
 	})
+	var accessLog *AccessLog
+	if options.accessLog != nil {
+		records := accesslog.New(db, now)
+		if err := records.SetRecording(context.Background(), true); err != nil {
+			t.Fatal(err)
+		}
+		accessLog = &AccessLog{Records: records, Open: options.accessLog}
+	}
 	return Deps{
-		Files:    staticFiles(),
-		Logger:   logger,
-		Identity: h.identity,
-		Archive:  files,
-		Status:   status,
-		Collect:  collector,
-		Intake:   h.intake,
-		Export:   h.exports,
-		Provider: options.provider,
-		License:  options.license,
+		Files:     staticFiles(),
+		Logger:    logger,
+		Identity:  h.identity,
+		Archive:   files,
+		Status:    status,
+		Collect:   collector,
+		Intake:    h.intake,
+		Export:    h.exports,
+		Provider:  options.provider,
+		License:   options.license,
+		AccessLog: accessLog,
 	}
 }
 
@@ -401,11 +426,11 @@ func TestEveryResponseCarriesTheHeaders(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, append(routes(),
 		route{method: http.MethodGet, path: "/api/undeclared"},
-		route{method: http.MethodGet, path: "/api/private", access: signedIn},
-		route{method: http.MethodGet, path: "/api/broken", access: public, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
+		route{method: http.MethodGet, path: "/api/private", access: signedIn, record: notRecorded},
+		route{method: http.MethodGet, path: "/api/broken", access: public, record: notRecorded, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
 			s.writeInternalError(w, r, errors.New("broken"))
 		}},
-		route{method: http.MethodGet, path: "/api/open", access: public, handler: func(_ *server, w http.ResponseWriter, _ *http.Request) {
+		route{method: http.MethodGet, path: "/api/open", access: public, record: notRecorded, handler: func(_ *server, w http.ResponseWriter, _ *http.Request) {
 			writeError(w, http.StatusBadRequest, "bad_page")
 		}},
 	))
@@ -465,7 +490,7 @@ func TestInternalError(t *testing.T) {
 	const pattern = "GET /api/broken/{id}"
 	const failure = "the disk stopped answering"
 	h := newHarness(t, []route{
-		{method: http.MethodGet, path: "/api/broken/{id}", access: public, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
+		{method: http.MethodGet, path: "/api/broken/{id}", access: public, record: notRecorded, handler: func(s *server, w http.ResponseWriter, r *http.Request) {
 			s.writeInternalError(w, r, errors.New(failure))
 		}},
 	})
@@ -645,7 +670,7 @@ func TestSameOriginRequestsReachTheRoute(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Bool
 	h := newHarness(t, append(routes(),
-		route{method: http.MethodPost, path: "/api/open", access: public, handler: recordRun(&ran)},
+		route{method: http.MethodPost, path: "/api/open", access: public, record: notRecorded, handler: recordRun(&ran)},
 	))
 
 	for _, tt := range []struct {

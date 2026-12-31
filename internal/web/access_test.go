@@ -467,12 +467,13 @@ func TestPreviewWithoutSession(t *testing.T) {
 	}
 }
 
-// Only sign-in and the static application files are reachable without a
+// Only sign-in, setup, and the static application files are reachable without a
 // session. Adding another Public route, or one with no rule, fails here.
 func TestOnlyTheAllowlistIsPublic(t *testing.T) {
 	t.Parallel()
 	allowlist := map[string]bool{
 		"POST /api/session": true,
+		"POST /api/setup":   true, // Refuses once the archive has an account.
 		"/":                 true, // The static files. Their handler takes GET and HEAD only.
 	}
 
@@ -482,7 +483,7 @@ func TestOnlyTheAllowlistIsPublic(t *testing.T) {
 		switch r.access {
 		case public:
 			if !allowlist[pattern] {
-				t.Errorf("%s is Public; only sign-in and static files may be public", pattern)
+				t.Errorf("%s is Public; only sign-in, setup, and static files may be public", pattern)
 			}
 			seen[pattern] = true
 		case signedIn:

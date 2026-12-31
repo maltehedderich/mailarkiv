@@ -71,22 +71,26 @@ func (p *passwords) release() {
 	<-p.slots
 }
 
-// hash waits for a slot and returns the password's Argon2id hash in PHC format,
-// with a new salt.
+// hash waits for a slot and returns newHash's result.
 func (p *passwords) hash(ctx context.Context, password string) (string, error) {
-	salt := make([]byte, saltLength)
-	// crypto/rand.Read never returns an error. It crashes the program instead.
-	_, _ = rand.Read(salt)
-
 	if err := p.acquire(ctx); err != nil {
 		return "", err
 	}
 	defer p.release()
+	return newHash(password), nil
+}
+
+// newHash returns the password's Argon2id hash in PHC format, with a new salt.
+// The caller holds a slot.
+func newHash(password string) string {
+	salt := make([]byte, saltLength)
+	// crypto/rand.Read never returns an error. It crashes the program instead.
+	_, _ = rand.Read(salt)
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, keyLength)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, argonMemory, argonTime, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt),
-		base64.RawStdEncoding.EncodeToString(key)), nil
+		base64.RawStdEncoding.EncodeToString(key))
 }
 
 // lowCostHash hashes password with minimal Argon2id cost for SeedTestAccount.

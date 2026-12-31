@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import { getSession, getSignInState, signIn, signOut } from "./session";
+import { getSession, getSignInState, setUp, signIn, signOut } from "./session";
 import { answer, failing, networkError, redirecting, timeout } from "./testing";
 
 const START = "https://archive.example.test/api/oidc/start";
@@ -59,6 +59,21 @@ describe("getSession", () => {
       value: { problemCount: 0, expiresIn: 60, signIn: offer },
     });
   });
+
+  test.each(["open", "closed"])(
+    "says that the access log is %s",
+    async (state) => {
+      const { fetch } = answer(200, {
+        problem_count: 0,
+        expires_in: 60,
+        access_log: state,
+      });
+      expect(await getSession(fetch)).toEqual({
+        kind: "ok",
+        value: { problemCount: 0, expiresIn: 60, accessLog: state },
+      });
+    },
+  );
 });
 
 describe("getSignInState", () => {
@@ -85,6 +100,18 @@ describe("getSignInState", () => {
       401,
       { ...none, sign_in: { passwords: true, provider: null } },
       { kind: "no_session", offer: { passwords: true, provider: null } },
+    ],
+    [
+      "an archive without an account",
+      401,
+      { ...none, setup: "open" },
+      { kind: "setup", needsCode: false },
+    ],
+    [
+      "an archive that asks for a setup code, beside an offer",
+      401,
+      { ...none, sign_in: wireOffer(), setup: "code_required" },
+      { kind: "setup", needsCode: true },
     ],
   ])("tells %s", async (_name, status, body, want) => {
     const { fetch, calls } = answer(status, body);
@@ -129,6 +156,7 @@ describe("getSignInState", () => {
         },
       }).fetch,
     ],
+    ["an unknown setup state", answer(401, { ...none, setup: "x" }).fetch],
     ["an offer that is null", answer(401, { ...none, sign_in: null }).fetch],
   ])("%s is unavailable", async (_name, fetch) => {
     expect(await getSignInState(fetch)).toEqual({ kind: "unavailable" });
@@ -212,6 +240,52 @@ describe("signIn", () => {
     expect(await signIn("a@example.test", "x", fetch)).toEqual({
       kind: "unavailable",
     });
+  });
+});
+
+describe("setUp", () => {
+  const input = {
+    code: "the code",
+    email: "admin@example.test",
+    password: "correct horse battery",
+  };
+
+  test("sends the account as JSON and succeeds on a marked 204", async () => {
+    const { fetch, calls } = answer(204, undefined);
+    expect(await setUp(input, fetch)).toEqual({ kind: "ok" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/setup");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual(input);
+  });
+
+  test.each([
+    [401, { error: "invalid_code" }, { kind: "invalid_code" }],
+    [429, { error: "setup_blocked" }, { kind: "setup_blocked" }],
+    [403, { error: "setup_closed" }, { kind: "setup_closed" }],
+    [
+      400,
+      { error: "invalid_fields", fields: ["email", "password"] },
+      { kind: "invalid_fields", fields: ["email", "password"] },
+    ],
+  ])("reads a marked %i with %j", async (status, body, want) => {
+    expect(await setUp(input, answer(status, body).fetch)).toEqual(want);
+  });
+
+  // None of these says whether the account exists now.
+  test.each([
+    ["an unmarked 204", answer(204, undefined, { marked: false }).fetch],
+    ["a refusal from elsewhere", answer(403, { error: "cross_origin" }).fetch],
+    [
+      "a code with another status",
+      answer(500, { error: "setup_closed" }).fetch,
+    ],
+    ["no field", answer(400, { error: "invalid_fields", fields: [] }).fetch],
+    ["a busy server", answer(503, { error: "setup_unavailable" }).fetch],
+    ["a network error", failing(networkError)],
+    ["a timeout", failing(timeout)],
+  ])("%s is unavailable", async (_name, fetch) => {
+    expect(await setUp(input, fetch)).toEqual({ kind: "unavailable" });
   });
 });
 

@@ -294,7 +294,7 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 			sourceIDs = append(sourceIDs, *failure.SourceID)
 		}
 	}
-	names, err := s.collect.SourceNames(r.Context(), sourceIDs)
+	labels, err := s.collect.SourceLabels(r.Context(), sourceIDs)
 	if err != nil {
 		s.writeInternalError(w, r, err)
 		return
@@ -331,12 +331,12 @@ func readStatus(s *server, w http.ResponseWriter, r *http.Request) {
 		}
 		if failure.SourceID != nil {
 			// A source is never deleted, only marked removed, so its name stays.
-			name, ok := names[*failure.SourceID]
+			label, ok := labels[*failure.SourceID]
 			if !ok {
 				s.writeInternalError(w, r, fmt.Errorf("source %d has no name", *failure.SourceID))
 				return
 			}
-			event.SourceName = &name
+			event.SourceName = &label.Name
 		}
 		failures = append(failures, event)
 	}

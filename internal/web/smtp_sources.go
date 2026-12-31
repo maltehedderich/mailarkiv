@@ -1,11 +1,13 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/intake"
 )
 
@@ -41,6 +43,9 @@ func addSMTPSource(s *server, w http.ResponseWriter, r *http.Request) {
 		s.writeSMTPSourceError(w, r, err)
 		return
 	}
+	s.recordResult(r, func(ctx context.Context, record *accesslog.Record) error {
+		return record.SetSMTPSource(ctx, source.ID)
+	})
 	writeJSON(w, http.StatusCreated, newSMTPSourceDetailJSON(source))
 }
 

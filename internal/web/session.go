@@ -102,8 +102,9 @@ func newSessionCookie(value string, maxAge int) *http.Cookie {
 
 // readSession answers GET /api/session. The guard has already checked the
 // session, so this reports the problem count, the whole seconds the session has
-// left, and what the sign-in page offers. The seconds are rounded down, so a
-// page that ends at that time never outlives the session.
+// left, what the sign-in page offers, and whether there is an access log to
+// open. The seconds are rounded down, so a page that ends at that time never
+// outlives the session.
 func readSession(s *server, w http.ResponseWriter, r *http.Request) {
 	count, err := s.problemCount(r.Context())
 	if err != nil {
@@ -114,9 +115,11 @@ func readSession(s *server, w http.ResponseWriter, r *http.Request) {
 		ProblemCount int         `json:"problem_count"`
 		ExpiresIn    int64       `json:"expires_in"`
 		SignIn       *signInJSON `json:"sign_in,omitempty"`
+		AccessLog    string      `json:"access_log,omitempty"`
 	}{
 		ProblemCount: count,
 		ExpiresIn:    int64(signedInSession(r).ExpiresIn / time.Second),
 		SignIn:       s.signInOffer(),
+		AccessLog:    s.accessLogState(),
 	})
 }
