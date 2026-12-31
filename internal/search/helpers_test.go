@@ -124,14 +124,12 @@ func newFixture(t *testing.T, program string) *fixture {
 	if err := os.Mkdir(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(dataDir, "catalog.db"))
 	t.Cleanup(func() { db.Close() })
 	logger, log := testutil.NewLogger()
 	f := &fixture{t: t, dataDir: dataDir, db: db, log: log, clock: testutil.NewFakeClock(time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))}
 	f.status = opstatus.New(logger, f.now)
+	var err error
 	f.archive, err = archive.Open(dataDir, db, f.status, logger, f.now)
 	if err != nil {
 		t.Fatal(err)

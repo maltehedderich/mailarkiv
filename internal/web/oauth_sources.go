@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 )
 
@@ -152,6 +154,9 @@ func finishOAuthSignIn(s *server, w http.ResponseWriter, r *http.Request) {
 		Mailbox     *mailboxJSON    `json:"mailbox"`
 	}
 	if mailbox.Reconnected != nil {
+		s.recordResult(r, func(ctx context.Context, record *accesslog.Record) error {
+			return record.SetIMAPSource(ctx, mailbox.Reconnected.ID)
+		})
 		source := newIMAPSourceJSON(*mailbox.Reconnected)
 		answer.Reconnected = &source
 	} else {
@@ -182,5 +187,8 @@ func addOAuthSource(s *server, w http.ResponseWriter, r *http.Request) {
 		s.writeIMAPSourceError(w, r, err)
 		return
 	}
+	s.recordResult(r, func(ctx context.Context, record *accesslog.Record) error {
+		return record.SetIMAPSource(ctx, source.ID)
+	})
 	writeJSON(w, http.StatusCreated, newIMAPSourceJSON(source))
 }

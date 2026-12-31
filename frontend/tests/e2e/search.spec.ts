@@ -11,11 +11,14 @@ import {
 import { formatSize } from "../../src/lib/format/size";
 import {
   EMAIL,
+  hold,
   importFile,
   openImport,
   openMessages,
   PASSWORD,
   signIn as signInPage,
+  waitUntilFound,
+  waitUntilIndexed,
 } from "./support/app";
 import {
   startServer,
@@ -42,8 +45,6 @@ const SEARCH_SET = new URL(
   "../../../internal/web/testdata/searchset/",
   import.meta.url,
 );
-// Every search below waits for this long at most to see a new message.
-const SEARCHABLE_WITHIN_MS = 60_000;
 
 let server: TestServer | null = null;
 
@@ -157,18 +158,12 @@ async function setDays(page: Page, first: string, last: string) {
   await dialog.getByRole("button", { name: "Apply" }).click();
 }
 
-/**
- * Searches until the total reads `total` and nothing is left out, which
- * means processing and indexing have reached every message.
- */
-async function searchUntilAll(page: Page, total: string) {
-  await expect(async () => {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(page.getByText(total, { exact: true })).toBeVisible({
-      timeout: 1_000,
-    });
-    await expect(page.getByText(/searched yet/)).toHaveCount(0);
-  }).toPass({ timeout: SEARCHABLE_WITHIN_MS });
+/** Searches once processing and indexing have reached every message. */
+async function searchAll(page: Page, total: string) {
+  await waitUntilIndexed(page, new URL(page.url()).origin);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText(total, { exact: true })).toBeVisible();
+  await expect(page.getByText(/searched yet/)).toHaveCount(0);
 }
 
 /** Imports the fixture, then returns to the list, where it is the one row. */
@@ -213,7 +208,7 @@ test("a body word finds its message, and no address holds the word", async ({
 
   // A new message is searchable within 60 s. Until then it isn't included.
   await field(page, "Search messages").fill(WORD);
-  await searchUntilAll(page, "1 message matches.");
+  await searchAll(page, "1 message matches.");
 
   const row = results(page).getByRole("listitem");
   await expect(row).toHaveCount(1);
@@ -541,7 +536,7 @@ test("at 1280 px a search doesn't scroll", async ({ page }) => {
   await signIn(page, running);
   await importNumbered(page, running, 3);
   await field(page, "Search messages").fill("body");
-  await searchUntilAll(page, "3 messages match.");
+  await searchAll(page, "3 messages match.");
 
   await page.evaluate(() => window.scrollTo(0, 0));
   const answered = page.waitForResponse("**/api/search");
@@ -576,7 +571,7 @@ test("each filter finds exactly its messages, newest first", async ({
   await expect(chip(page, "Date")).toHaveAccessibleName(
     "Date: 1 Jan 2000 or later",
   );
-  await searchUntilAll(page, "8 messages match.");
+  await searchAll(page, "8 messages match.");
 
   // Each sets one filter, which searches at once, after any words.
   const cases: {
@@ -692,7 +687,7 @@ test("Back from a result shows the same search and results, and a reload asks ag
   await importNumbered(page, running, 51);
 
   await field(page, "Search messages").fill("body");
-  await searchUntilAll(page, "51 messages match.");
+  await searchAll(page, "51 messages match.");
   await expect(results(page).getByRole("listitem")).toHaveCount(50);
 
   const pager = page.getByRole("navigation", { name: "Pages" });
@@ -755,6 +750,38 @@ test("Back from a result shows the same search and results, and a reload asks ag
   expect(sent[1].postDataJSON()).toMatchObject({ words: "body", page: 1 });
 });
 
+// Closing goes back in the browser's history, which ends only once the server
+// has answered.
+test("words typed while a closed message's address is still going stay and search", async ({
+  page,
+}) => {
+  const running = await start();
+  await signIn(page, running);
+  await importNumbered(page, running, 2);
+  await waitUntilIndexed(page, running);
+  await page.reload();
+  const sheet = await openMessage(
+    page,
+    page.getByRole("link", { name: "Open Message 1" }),
+  );
+
+  const session = await hold(page, "**/api/session", { times: 1 });
+  const asked = page.waitForRequest("**/api/session");
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await asked;
+  await expect(sheet).toBeHidden();
+  await field(page, "Search messages").fill("body");
+  const answered = page.waitForResponse("**/api/session");
+  session.release();
+  await answered;
+
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(
+    page.getByText("2 messages match.", { exact: true }),
+  ).toBeVisible();
+  await expect(field(page, "Search messages")).toHaveValue("body");
+});
+
 test("words and filters reach only the request body", async ({ page }) => {
   const requested: string[] = [];
   page.on("request", (request) => requested.push(request.url()));
@@ -804,12 +831,8 @@ test("the results header counts messages search can't include yet", async ({
   await importNumbered(page, running, 3);
 
   await field(page, "Search messages").fill("body");
-  await expect(async () => {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(page.locator(".outcome")).toHaveText(/^3 messages match\./, {
-      timeout: 1_000,
-    });
-  }).toPass({ timeout: SEARCHABLE_WITHIN_MS });
+  await waitUntilFound(page, running, "body", 3);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.locator(".outcome")).toHaveText(
     "3 messages match. 3 messages can't be searched yet, because processing or indexing hasn't reached them.",
   );

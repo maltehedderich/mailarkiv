@@ -9,6 +9,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 const mib = 1 << 20
@@ -95,7 +97,7 @@ func TestZip64Layout(t *testing.T) {
 	// writer takes each hash as given, so stand-ins spare hashing 4.65 GB.
 	body := func(i int) io.Reader {
 		first := fmt.Sprintf("X-Original: %02d\r\n", i)
-		return io.MultiReader(strings.NewReader(first), &generated{size: size - int64(len(first))})
+		return io.MultiReader(strings.NewReader(first), testutil.NewGenerated(size-int64(len(first))))
 	}
 	hashes := make([]string, originals)
 	var sums strings.Builder

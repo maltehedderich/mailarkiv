@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
+	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
 type crcSample struct {
@@ -31,7 +32,7 @@ var crcSamples = []crcSample{
 // OpenVerified computes the CRC-32 an export's ZIP header needs in the same
 // pass as the hash, and still returns the file at its start.
 func TestOpenVerifiedGivesCRC32(t *testing.T) {
-	large, err := io.ReadAll(newGenerated(3_000_000))
+	large, err := io.ReadAll(testutil.NewGenerated(3_000_000))
 	if err != nil {
 		t.Fatal(err)
 	}

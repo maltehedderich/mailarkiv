@@ -1,4 +1,4 @@
-# Create the mailarkiv-data volume, the first account, and the key first: see
+# Create the mailarkiv-data volume and the key first: see
 # docs/operator/container.md.
 
 services:
@@ -20,6 +20,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  # External, so that `docker compose down -v` can't delete the archive.
   mailarkiv-data:
     external: true
 

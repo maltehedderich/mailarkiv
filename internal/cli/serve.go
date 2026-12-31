@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/maltehedderich/mailarkiv/frontend"
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/buildinfo"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
@@ -53,6 +54,11 @@ const (
 
 	// keyFileEnv holds a key file path when --key-file isn't given.
 	keyFileEnv = "MAILARKIV_KEY_FILE"
+
+	// setupCodeEnv holds the code that creating the first account in the
+	// browser asks for. It has no option, because other users of the host can
+	// read a program's arguments.
+	setupCodeEnv = "MAILARKIV_SETUP_CODE"
 )
 
 // Startup causes, logged in the "cause" field when the server refuses to
@@ -65,10 +71,14 @@ const (
 	causeSMTPPort        = "smtp_port"
 	causeSMTPCertificate = "smtp_certificate"
 	causeKey             = "key"
+	causeSetupCode       = "setup_code"
 	causeWorkers         = "workers"
 	// causeSignIn is an error from a program built outside this repository
 	// about the identity provider it signs people in through.
 	causeSignIn = "sign_in"
+	// causeAccessLog is a setting of the access log that such a program can't
+	// use, or that serve can't.
+	causeAccessLog = "access_log"
 )
 
 // serveOptions are serve's settings besides the data directory.
@@ -80,6 +90,8 @@ type serveOptions struct {
 	smtpCert, smtpKey string
 	// key is nil when neither --key-file nor MAILARKIV_KEY_FILE is set.
 	key *passwordkey.Key
+	// setupCode is nil when MAILARKIV_SETUP_CODE isn't set.
+	setupCode *string
 	// extend is nil in the public program.
 	extend Extend
 }
@@ -130,6 +142,9 @@ func serve(args []string, extend Extend) int {
 	})
 	options := serveOptions{
 		listen: *listen, smtpListen: *smtpListen, smtpCert: *smtpCert, smtpKey: *smtpKey, extend: extend,
+	}
+	if code, set := os.LookupEnv(setupCodeEnv); set {
+		options.setupCode = &code
 	}
 	if keyPath != "" {
 		loaded, reason, err := loadKey(*dataDir, keyPath)
@@ -289,8 +304,34 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 	var added Additions
 	if options.extend != nil {
 		if added, err = options.extend(logger, accounts); err != nil {
+			if errors.Is(err, ErrAccessLog) {
+				return startupFailed(logger, causeAccessLog, err)
+			}
 			return startupFailed(logger, causeSignIn, err)
 		}
+	}
+	// Checked before anything is removed or recorded.
+	if log := added.AccessLog; log != nil && (log.Days < accesslog.MinDays || log.Days > accesslog.MaxDays) {
+		return startupFailed(logger, causeAccessLog,
+			fmt.Errorf("%w: records can stay from %d to %d days, not %d", ErrAccessLog, accesslog.MinDays, accesslog.MaxDays, log.Days))
+	}
+	// Setup makes an account with a password, which a server that takes no
+	// passwords would refuse at the next sign-in.
+	if added.Provider == nil || added.Provider.Passwords {
+		if err := accounts.AllowSetup(options.setupCode, originals.HasMessages); err != nil {
+			return startupFailed(logger, causeSetupCode, fmt.Errorf("%s: %w", setupCodeEnv, err))
+		}
+	}
+	// Said at every start, also by a program that keeps no records, because the
+	// catalog may have come from one that does.
+	records := accesslog.New(db, time.Now)
+	if err := records.SetRecording(context.Background(), added.AccessLog != nil); err != nil {
+		return startupFailed(logger, causeCatalog, err)
+	}
+	var accessLog *web.AccessLog
+	if added.AccessLog != nil {
+		accessLog = &web.AccessLog{Records: records, Open: added.AccessLog.Open}
+		tasks = append(tasks, func(ctx context.Context) { records.RemoveDaily(ctx, added.AccessLog.Days, logger) })
 	}
 	if added.Background != nil {
 		tasks = append(tasks, added.Background)
@@ -322,6 +363,7 @@ func serveCatalog(logger *slog.Logger, dataDir string, db *sqlitedb.DB, options 
 		Export:     exports,
 		Provider:   added.Provider,
 		License:    added.License,
+		AccessLog:  accessLog,
 	}), collector, tasks, exports.Stop)
 }
 

@@ -427,7 +427,7 @@ func TestDeletedMessageUnreachable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("finish the download: %v", err)
 	}
-	want, err := io.ReadAll(newGenerated(1 << 20))
+	want, err := io.ReadAll(testutil.NewGenerated(1 << 20))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@
 
 MailArkiv leaves some protection to you. This page lists what it doesn't protect, encrypt, or check. Read it before you put confidential mail in the archive or rely on it as evidence.
 
+- **A new archive:** whoever opens it first can create the account that sees everything. [Create the first account](accounts.md#create-the-first-account) before others can reach MailArkiv, or set a setup code.
 - **Access to the files:** originals are plain files, and the catalog is a plain SQLite database. Anyone who can write to the data directory can change or delete them. A download or an [integrity check](integrity.md) finds a changed original.
 - **Encryption:** MailArkiv encrypts the saved IMAP passwords and the access to Google mailboxes with [the key](key.md). For the archived mail, use disk encryption.
 - **Google mailboxes:** the access that MailArkiv stores could also change and delete mail, because [Google offers nothing narrower](google-mailboxes.md#what-mailarkiv-may-do-in-the-mailbox). MailArkiv only reads.

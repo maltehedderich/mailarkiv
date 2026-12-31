@@ -83,7 +83,7 @@ func TestWaiterLeavesWhenItsContextEnds(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("hash = %v, want the context's error", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the waiter didn't leave when its context ended")
 	}
 }

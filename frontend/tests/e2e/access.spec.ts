@@ -404,7 +404,9 @@ async function serveOtherSite(
 test("a first visit with no session shows only sign-in, and no session-ended message", async ({
   page,
 }) => {
-  await test.step("a fresh install, with no account yet", async () => {
+  await server.createAccount(EMAIL, PASSWORD);
+
+  await test.step("the archive's address", async () => {
     await page.goto(server.origin);
 
     await expect(page).toHaveURL(`${server.origin}/sign-in`);
@@ -416,8 +418,6 @@ test("a first visit with no session shows only sign-in, and no session-ended mes
     ).toHaveCount(0);
     await expect(page.getByText(/session ended/i)).toHaveCount(0);
   });
-
-  await server.createAccount(EMAIL, PASSWORD);
 
   // The server's download redirect always says ended=1. A new tab ignores it.
   await page.goto(`${server.origin}/sign-in?ended=1&next=%2F`);

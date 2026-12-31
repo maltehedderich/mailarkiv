@@ -70,10 +70,10 @@ func TestProgramThatDoesNotStart(t *testing.T) {
 
 func TestKilledProcessIsStartedAgain(t *testing.T) {
 	f := newFixture(t, testutil.SearchBinary(t))
+	f.fastRestarts()
 	f.runSearch()
 	f.waitFor("the search process", func() bool { return f.module.pid() != 0 })
-	first := f.module.pid()
-	if err := syscall.Kill(first, syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(f.module.pid(), syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 
@@ -82,12 +82,9 @@ func TestKilledProcessIsStartedAgain(t *testing.T) {
 	if event.Detail == nil || event.Detail.Signal == nil || *event.Detail.Signal != int(syscall.SIGKILL) || event.Detail.ExitStatus != nil {
 		t.Errorf("detail %+v, want signal 9", event.Detail)
 	}
-	f.waitFor("a new search process", func() bool {
-		pid := f.module.pid()
-		return pid != 0 && pid != first
-	})
+	f.waitFor("a second start", func() bool { return len(f.logged("search process started")) == 2 })
 	started := f.logged("search process started")
-	if len(started) != 2 || started[1]["restarts"] != float64(1) {
+	if started[1]["restarts"] != float64(1) {
 		t.Errorf("start log %v, want a second start with restarts 1", started)
 	}
 	f.waitFor("search available again", func() bool { return f.module.State().Search == SearchAvailable })
@@ -185,18 +182,20 @@ func TestRunStopsTheProcess(t *testing.T) {
 		f.module.Run(ctx)
 	}()
 	f.waitFor("the search process", func() bool { return f.module.pid() != 0 })
-	pid := f.module.pid()
+	f.module.mu.Lock()
+	cmd := f.module.current.cmd
+	f.module.mu.Unlock()
+	pid := cmd.Process.Pid
 
-	stopping := time.Now()
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Run didn't return within 10 s")
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run didn't return within 30 s")
 	}
-	// Closing standard input ends it well before the kill at 5 s.
-	if elapsed := time.Since(stopping); elapsed > 2*time.Second {
-		t.Errorf("stopping took %s", elapsed)
+	// Closing standard input ends it. The kill 5 s later would show as a signal.
+	if !cmd.ProcessState.Success() {
+		t.Errorf("the process ended with %s, want exit status 0", cmd.ProcessState)
 	}
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("process %d is still there: %v", pid, err)

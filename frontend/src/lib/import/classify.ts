@@ -19,10 +19,12 @@ const CAPTURE_FAILURES = [
 type CaptureFailure = (typeof CAPTURE_FAILURES)[number];
 
 /**
- * Why the file isn't archived: a capture failure MailArkiv reported, a marked
- * 403 from MailArkiv, or a proxy's upload limit.
+ * Why the file isn't archived: a capture failure MailArkiv reported, a record
+ * the access log couldn't take, a marked 403 from MailArkiv, or a proxy's
+ * upload limit.
  */
-export type FailedReason = CaptureFailure | "refused_by_server" | "proxy_limit";
+export type FailedReason =
+  CaptureFailure | "access_not_recorded" | "refused_by_server" | "proxy_limit";
 
 /** The body MailArkiv sends with an import's outcome. */
 const OutcomeSchema = v.variant("outcome", [
@@ -42,8 +44,13 @@ const OutcomeSchema = v.variant("outcome", [
 
 export type ImportResult =
   | v.InferOutput<typeof OutcomeSchema>
-  | { outcome: "failed"; reason: "refused_by_server" | "proxy_limit" }
+  | {
+      outcome: "failed";
+      reason: "access_not_recorded" | "refused_by_server" | "proxy_limit";
+    }
   | { outcome: "unconfirmed" };
+
+const NotRecordedSchema = v.object({ error: v.literal("access_not_recorded") });
 
 /**
  * A marked 401: the session ended before the upload was accepted. The page
@@ -96,6 +103,9 @@ export function classify(response: ImportResponse): Classified {
     body = JSON.parse(response.body);
   } catch {
     return UNCONFIRMED;
+  }
+  if (response.status === 503 && v.is(NotRecordedSchema, body)) {
+    return { outcome: "failed", reason: "access_not_recorded" };
   }
   const parsed = v.safeParse(OutcomeSchema, body);
   if (!parsed.success) return UNCONFIRMED;

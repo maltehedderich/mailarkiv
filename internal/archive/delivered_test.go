@@ -285,7 +285,7 @@ func TestStoreDeliveredSizeLimit(t *testing.T) {
 	t.Run("exactly the limit", func(t *testing.T) {
 		f := newFixture(t)
 		f.addSources(t)
-		result := f.storeDelivered(t, newGenerated(150_000_000), nil, sourcePostfix)
+		result := f.storeDelivered(t, testutil.NewGenerated(150_000_000), nil, sourcePostfix)
 		stored, ok := result.(Stored)
 		if !ok || stored.Outcome != Archived || stored.Message.Size != 150_000_000 {
 			t.Fatalf("the delivery gave %#v, want 150,000,000 bytes archived", result)
@@ -300,7 +300,7 @@ func TestStoreDeliveredSizeLimit(t *testing.T) {
 	t.Run("one byte over", func(t *testing.T) {
 		f := newFixture(t)
 		f.addSources(t)
-		result := f.storeDelivered(t, newGenerated(150_000_001), nil, sourcePostfix)
+		result := f.storeDelivered(t, testutil.NewGenerated(150_000_001), nil, sourcePostfix)
 		if refused, ok := result.(Refused); !ok || refused.Reason != TooLarge {
 			t.Fatalf("the delivery gave %#v, want Refused with TooLarge", result)
 		}

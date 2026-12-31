@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/collect"
 	"github.com/maltehedderich/mailarkiv/internal/export"
@@ -38,9 +39,12 @@ type route struct {
 	// method is empty only for the static files. Their handler answers 405 to
 	// anything but GET and HEAD itself, because a "GET /" pattern would
 	// conflict with the /api/ catch-all in ServeMux.
-	method  string
-	path    string
-	access  access
+	method string
+	path   string
+	access access
+	// record may name an action only on a signedIn route, because a record names
+	// the person.
+	record  recordRule
 	handler func(*server, http.ResponseWriter, *http.Request)
 	// noSession replaces a signedIn route's 401 answer for a caller without a
 	// valid session. Nil means the 401. It never runs when the lookup failed.
@@ -58,53 +62,55 @@ func (r route) pattern() string {
 // extend it.
 func routes() []route {
 	return []route{
-		{method: http.MethodPost, path: "/api/session", access: public, handler: signIn},
-		{method: http.MethodGet, path: "/api/session", access: signedIn, handler: readSession, noSession: answerNoSessionWithOffer},
-		{method: http.MethodDelete, path: "/api/session", access: signedIn, handler: signOut},
-		{method: http.MethodPost, path: "/api/imports", access: signedIn, handler: importFile},
-		{method: http.MethodGet, path: "/api/messages", access: signedIn, handler: listMessages},
-		{method: http.MethodGet, path: "/api/processing-problems", access: signedIn, handler: listProcessingProblems},
-		{method: http.MethodGet, path: "/api/messages/ids", access: signedIn, handler: listMessageIDs},
-		{method: http.MethodGet, path: "/api/processing-problems/ids", access: signedIn, handler: listProcessingProblemIDs},
-		{method: http.MethodPost, path: "/api/processing-problems/retry", access: signedIn, handler: startOperation(archive.Retry)},
-		{method: http.MethodPost, path: "/api/processing-problems/delete", access: signedIn, handler: startOperation(archive.Delete)},
-		{method: http.MethodGet, path: "/api/operations/{id}", access: signedIn, handler: readOperation},
-		{method: http.MethodGet, path: "/api/messages/{id}", access: signedIn, handler: readHistory},
-		{method: http.MethodPost, path: "/api/messages/{id}/delete", access: signedIn, handler: deleteMessage},
-		{method: http.MethodPost, path: "/api/search", access: signedIn, handler: searchMessages},
-		{method: http.MethodPost, path: "/api/search/ids", access: signedIn, handler: selectSearchResults},
-		{method: http.MethodPost, path: "/api/search/rebuild", access: signedIn, handler: startRebuild},
-		{method: http.MethodPost, path: "/api/integrity/check", access: signedIn, handler: startIntegrityCheck},
-		{method: http.MethodGet, path: "/api/messages/{id}/original", access: signedIn, handler: downloadOriginal, noSession: redirectToSignIn},
-		{method: http.MethodGet, path: "/api/messages/{id}/content", access: signedIn, handler: readContent},
-		{method: http.MethodGet, path: "/api/messages/{id}/text", access: signedIn, handler: readText},
-		{method: http.MethodGet, path: "/api/messages/{id}/html", access: signedIn, handler: readPreview, noSession: previewWithoutSession},
-		{method: http.MethodGet, path: "/api/messages/{id}/attachments/{position}", access: signedIn, handler: downloadAttachment, noSession: redirectToSignIn},
-		{method: http.MethodPost, path: "/api/exports", access: signedIn, handler: startExport},
-		{method: http.MethodGet, path: "/api/exports/{id}", access: signedIn, handler: readExport},
-		{method: http.MethodGet, path: "/api/exports/{id}/file", access: signedIn, handler: downloadExport},
-		{method: http.MethodGet, path: "/api/status", access: signedIn, handler: readStatus},
-		{method: http.MethodPost, path: "/api/sources/check", access: signedIn, handler: checkMailbox},
-		{method: http.MethodPost, path: "/api/sources", access: signedIn, handler: addIMAPSource},
-		{method: http.MethodGet, path: "/api/sources", access: signedIn, handler: listSources},
-		{method: http.MethodGet, path: "/api/sources/{id}", access: signedIn, handler: readIMAPSource},
-		{method: http.MethodPatch, path: "/api/sources/{id}", access: signedIn, handler: editIMAPSource},
-		{method: http.MethodPost, path: "/api/sources/{id}/check", access: signedIn, handler: checkIMAPSource},
-		{method: http.MethodPost, path: "/api/sources/{id}/pause", access: signedIn, handler: pauseIMAPSource},
-		{method: http.MethodPost, path: "/api/sources/{id}/resume", access: signedIn, handler: resumeIMAPSource},
-		{method: http.MethodPost, path: "/api/sources/{id}/sync", access: signedIn, handler: syncIMAPSource},
-		{method: http.MethodDelete, path: "/api/sources/{id}", access: signedIn, handler: removeIMAPSource},
-		{method: http.MethodGet, path: "/api/sources/google", access: signedIn, handler: readOAuthClient},
-		{method: http.MethodPost, path: "/api/sources/google", access: signedIn, handler: addOAuthSource},
-		{method: http.MethodPost, path: "/api/sources/google/client", access: signedIn, handler: saveOAuthClient},
-		{method: http.MethodPost, path: "/api/sources/google/sign-in", access: signedIn, handler: startOAuthSignIn},
-		{method: http.MethodPost, path: "/api/sources/google/finish", access: signedIn, handler: finishOAuthSignIn},
-		{method: http.MethodPost, path: "/api/sources/smtp", access: signedIn, handler: addSMTPSource},
-		{method: http.MethodGet, path: "/api/sources/smtp/{id}", access: signedIn, handler: readSMTPSource},
-		{method: http.MethodPatch, path: "/api/sources/smtp/{id}", access: signedIn, handler: editSMTPSource},
-		{method: http.MethodPost, path: "/api/sources/smtp/{id}/replace-address", access: signedIn, handler: replaceSMTPAddress},
-		{method: http.MethodDelete, path: "/api/sources/smtp/{id}", access: signedIn, handler: removeSMTPSource},
-		{path: "/", access: public, handler: serveStatic},
+		{method: http.MethodPost, path: "/api/session", access: public, record: recordedByIdentity, handler: signIn},
+		{method: http.MethodGet, path: "/api/session", access: signedIn, record: notRecorded, handler: readSession, noSession: answerNoSessionWithOffer},
+		{method: http.MethodDelete, path: "/api/session", access: signedIn, record: signOutRecorded, handler: signOut},
+		{method: http.MethodPost, path: "/api/setup", access: public, record: recordedByIdentity, handler: setUp},
+		{method: http.MethodPost, path: "/api/imports", access: signedIn, record: recorded(accesslog.MessageImport), handler: importFile},
+		{method: http.MethodGet, path: "/api/messages", access: signedIn, record: notRecorded, handler: listMessages},
+		{method: http.MethodGet, path: "/api/processing-problems", access: signedIn, record: notRecorded, handler: listProcessingProblems},
+		{method: http.MethodGet, path: "/api/messages/ids", access: signedIn, record: notRecorded, handler: listMessageIDs},
+		{method: http.MethodGet, path: "/api/processing-problems/ids", access: signedIn, record: notRecorded, handler: listProcessingProblemIDs},
+		{method: http.MethodPost, path: "/api/processing-problems/retry", access: signedIn, record: recorded(accesslog.ProcessingRetry), handler: startOperation(archive.Retry)},
+		{method: http.MethodPost, path: "/api/processing-problems/delete", access: signedIn, record: recorded(accesslog.MessageDelete), handler: startOperation(archive.Delete)},
+		{method: http.MethodGet, path: "/api/operations/{id}", access: signedIn, record: notRecorded, handler: readOperation},
+		{method: http.MethodGet, path: "/api/messages/{id}", access: signedIn, record: recordedMessage(accesslog.MessageOpen), handler: readHistory},
+		{method: http.MethodPost, path: "/api/messages/{id}/delete", access: signedIn, record: recordedMessage(accesslog.MessageDelete), handler: deleteMessage},
+		{method: http.MethodPost, path: "/api/search", access: signedIn, record: recorded(accesslog.Search), handler: searchMessages},
+		{method: http.MethodPost, path: "/api/search/ids", access: signedIn, record: recorded(accesslog.Search), handler: selectSearchResults},
+		{method: http.MethodPost, path: "/api/search/rebuild", access: signedIn, record: recorded(accesslog.SearchRebuildStart), handler: startRebuild},
+		{method: http.MethodPost, path: "/api/integrity/check", access: signedIn, record: recorded(accesslog.IntegrityCheckStart), handler: startIntegrityCheck},
+		{method: http.MethodGet, path: "/api/messages/{id}/original", access: signedIn, record: recordedMessage(accesslog.OriginalDownload), handler: downloadOriginal, noSession: redirectToSignIn},
+		{method: http.MethodGet, path: "/api/messages/{id}/content", access: signedIn, record: recordedMessage(accesslog.MessageOpen), handler: readContent},
+		{method: http.MethodGet, path: "/api/messages/{id}/text", access: signedIn, record: recordedMessage(accesslog.MessageOpen), handler: readText},
+		{method: http.MethodGet, path: "/api/messages/{id}/html", access: signedIn, record: recordedMessage(accesslog.MessageOpen), handler: readPreview, noSession: previewWithoutSession},
+		{method: http.MethodGet, path: "/api/messages/{id}/attachments/{position}", access: signedIn, record: recordedMessage(accesslog.AttachmentDownload), handler: downloadAttachment, noSession: redirectToSignIn},
+		{method: http.MethodPost, path: "/api/exports", access: signedIn, record: notRecorded, handler: startExport},
+		{method: http.MethodGet, path: "/api/exports/{id}", access: signedIn, record: notRecorded, handler: readExport},
+		{method: http.MethodGet, path: "/api/exports/{id}/file", access: signedIn, record: recorded(accesslog.ExportDownload), handler: downloadExport},
+		{method: http.MethodGet, path: "/api/status", access: signedIn, record: notRecorded, handler: readStatus},
+		{method: http.MethodPost, path: "/api/sources/check", access: signedIn, record: notRecorded, handler: checkMailbox},
+		{method: http.MethodPost, path: "/api/sources", access: signedIn, record: recorded(accesslog.IMAPSourceAdd), handler: addIMAPSource},
+		{method: http.MethodGet, path: "/api/sources", access: signedIn, record: notRecorded, handler: listSources},
+		{method: http.MethodGet, path: "/api/sources/{id}", access: signedIn, record: notRecorded, handler: readIMAPSource},
+		{method: http.MethodPatch, path: "/api/sources/{id}", access: signedIn, record: recordedIMAPSource(accesslog.IMAPSourceEdit), handler: editIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/check", access: signedIn, record: notRecorded, handler: checkIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/pause", access: signedIn, record: recordedIMAPSource(accesslog.IMAPSourcePause), handler: pauseIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/resume", access: signedIn, record: recordedIMAPSource(accesslog.IMAPSourceResume), handler: resumeIMAPSource},
+		{method: http.MethodPost, path: "/api/sources/{id}/sync", access: signedIn, record: recordedIMAPSource(accesslog.IMAPSourceSync), handler: syncIMAPSource},
+		{method: http.MethodDelete, path: "/api/sources/{id}", access: signedIn, record: recordedIMAPSource(accesslog.IMAPSourceRemove), handler: removeIMAPSource},
+		{method: http.MethodGet, path: "/api/sources/google", access: signedIn, record: notRecorded, handler: readOAuthClient},
+		{method: http.MethodPost, path: "/api/sources/google", access: signedIn, record: recorded(accesslog.IMAPSourceAdd), handler: addOAuthSource},
+		{method: http.MethodPost, path: "/api/sources/google/client", access: signedIn, record: recorded(accesslog.OAuthClientSave), handler: saveOAuthClient},
+		{method: http.MethodPost, path: "/api/sources/google/sign-in", access: signedIn, record: notRecorded, handler: startOAuthSignIn},
+		{method: http.MethodPost, path: "/api/sources/google/finish", access: signedIn, record: recorded(accesslog.IMAPSourceSignIn), handler: finishOAuthSignIn},
+		{method: http.MethodPost, path: "/api/sources/smtp", access: signedIn, record: recorded(accesslog.SMTPSourceAdd), handler: addSMTPSource},
+		{method: http.MethodGet, path: "/api/sources/smtp/{id}", access: signedIn, record: notRecorded, handler: readSMTPSource},
+		{method: http.MethodPatch, path: "/api/sources/smtp/{id}", access: signedIn, record: recordedSMTPSource(accesslog.SMTPSourceEdit), handler: editSMTPSource},
+		{method: http.MethodPost, path: "/api/sources/smtp/{id}/replace-address", access: signedIn, record: recordedSMTPSource(accesslog.SMTPSourceReplaceAddress), handler: replaceSMTPAddress},
+		{method: http.MethodDelete, path: "/api/sources/smtp/{id}", access: signedIn, record: recordedSMTPSource(accesslog.SMTPSourceRemove), handler: removeSMTPSource},
+		{method: http.MethodGet, path: "/api/access-log", access: signedIn, record: recorded(accesslog.LogOpen), handler: listAccessRecords},
+		{path: "/", access: public, record: notRecorded, handler: serveStatic},
 	}
 }
 
@@ -132,6 +138,8 @@ type Deps struct {
 	// signed-in page, so it answers from memory. Nil in the public program,
 	// which needs no license.
 	License func() LicenseStatus
+	// AccessLog is nil in the public program, which records nothing.
+	AccessLog *AccessLog
 	// selectLimit, if set, replaces the export's limit as the most messages
 	// Select all takes. Only tests set it.
 	selectLimit int
@@ -150,6 +158,7 @@ type server struct {
 	exports    *export.Module
 	provider   *ProviderSignIn
 	license    func() LicenseStatus
+	accessLog  *AccessLog
 	// selectLimit is the most messages Select all takes, so a selection
 	// never holds more than one export can.
 	selectLimit int
@@ -177,7 +186,7 @@ func added(provider *ProviderSignIn) []route {
 	var table []route
 	for _, r := range provider.Routes {
 		table = append(table, route{
-			method: http.MethodGet, path: r.Path, access: public,
+			method: http.MethodGet, path: r.Path, access: public, record: recordedByIdentity,
 			handler: func(_ *server, w http.ResponseWriter, req *http.Request) { r.Handler.ServeHTTP(w, req) },
 		})
 	}
@@ -211,17 +220,22 @@ func newServer(deps Deps) *server {
 		exports:     deps.Export,
 		provider:    deps.Provider,
 		license:     deps.License,
+		accessLog:   deps.AccessLog,
 		selectLimit: cmp.Or(deps.selectLimit, export.MaxMessages),
 	}
 }
 
-// guard applies the route's access rule before its handler runs. A handler that
-// reads a body therefore never reads one from a caller without a session.
+// guard applies the route's access rule before its handler runs, and then its
+// record rule. A handler that reads a body therefore never reads one from a
+// caller without a session.
 func (s *server) guard(rt route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch rt.access {
-		case public:
-		case signedIn:
+		switch {
+		case rt.record == undecided && rt.access != undeclared:
+			writeError(w, http.StatusForbidden, "no_record_rule")
+			return
+		case rt.access == public:
+		case rt.access == signedIn:
 			noSession := rt.noSession
 			if noSession == nil {
 				noSession = answerNoSession
@@ -233,6 +247,10 @@ func (s *server) guard(rt route) http.Handler {
 			r = r.WithContext(context.WithValue(r.Context(), sessionKey{}, session))
 		default:
 			writeError(w, http.StatusForbidden, "no_access_rule")
+			return
+		}
+		if s.accessLog != nil && rt.record.action != (accesslog.Action{}) {
+			s.serveRecorded(rt, w, r)
 			return
 		}
 		rt.handler(s, w, r)
@@ -336,15 +354,37 @@ func (s *server) logFailure(r *http.Request, err error) {
 // leading zero.
 var positiveInt = regexp.MustCompile(`^[1-9][0-9]*$`)
 
-// parseID reads a positive integer {id} from the path, or answers 404.
-func parseID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+// pathID reads a positive integer {id} from the path.
+func pathID(r *http.Request) (int64, bool) {
 	raw := r.PathValue("id")
 	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || !positiveInt.MatchString(raw) {
+	return id, err == nil && positiveInt.MatchString(raw)
+}
+
+// parseID is pathID, and answers 404 when there is none.
+func parseID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, ok := pathID(r)
+	if !ok {
 		writeError(w, http.StatusNotFound, "not_found")
-		return 0, false
 	}
-	return id, true
+	return id, ok
+}
+
+// parsePage reads the query's page, which is 1 when there is none, or answers
+// 400.
+func parsePage(w http.ResponseWriter, r *http.Request) (int, bool) {
+	values, given := r.URL.Query()["page"]
+	if !given {
+		return 1, true
+	}
+	if len(values) == 1 && positiveInt.MatchString(values[0]) {
+		// Only a number too large for an int fails here.
+		if page, err := strconv.Atoi(values[0]); err == nil {
+			return page, true
+		}
+	}
+	writeError(w, http.StatusBadRequest, "bad_page")
+	return 0, false
 }
 
 // setWriteDeadline moves the response's write deadline d ahead, or answers 500

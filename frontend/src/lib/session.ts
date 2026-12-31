@@ -229,6 +229,8 @@ export function planSignIn(
     return { kind: "show", passwords: true, provider: null, notice: null };
   }
   clearReloaded();
+  // The archive has no page to return to yet, so `next` is dropped.
+  if (state.kind === "setup") return { kind: "open", path: "/setup" };
 
   const next = safeNext(url.searchParams.get("next"), url.origin);
   const show = url.searchParams.get("show");

@@ -235,6 +235,19 @@ describe("planSignIn", () => {
     }
   });
 
+  test.each([
+    "/sign-in",
+    "/sign-in?ended=1&next=%2Fstatus",
+    "/sign-in?show=returned",
+  ])("%s leads to setup while there is no account", (path) => {
+    for (const needsCode of [true, false]) {
+      expect(planSignIn(at(path), { kind: "setup", needsCode })).toEqual({
+        kind: "open",
+        path: "/setup",
+      });
+    }
+  });
+
   test("a return with a session opens the page the person wanted", () => {
     const state = signedIn({ passwords: false, provider });
     expect(planSignIn(at("/sign-in?show=returned"), state)).toEqual({

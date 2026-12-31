@@ -196,7 +196,10 @@ description = "Run the Go tests with the race detector, then fuzz the boundary s
 depends = ["frontend:build", "search:build", "search:build:faults"]
 run = [
   "{% if os() == 'linux' %}command -v unzip >/dev/null && command -v bsdtar >/dev/null || { echo 'Install unzip and bsdtar: sudo apt-get install unzip libarchive-tools' >&2; exit 1; }{% endif %}",
-  "go test -race ./...",
+  # -race also turns on Go's unsafe-pointer checks. They find nothing of ours in
+  # the SQLite driver, C translated to Go, and make it about half as slow again.
+  # Data races in the driver and in our code are still reported.
+  "go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./...",
   "go test -run '^$' -fuzz FuzzBoundaryScanner -fuzztime 10s ./internal/mailparse",
   # Go would spend nearly all 10 seconds shrinking inputs that reach new code.
   "go test -run '^$' -fuzz FuzzDataReader -fuzztime 10s -fuzzminimizetime 1x ./internal/smtpserver",

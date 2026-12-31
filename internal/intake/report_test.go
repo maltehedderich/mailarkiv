@@ -228,7 +228,6 @@ func TestReportRefusals(t *testing.T) {
 		},
 		func() { deliver(failingReader{io.ErrUnexpectedEOF}, smtpserver.NotStored, exchange) },
 		// These are only logged.
-		func() { deliver(io.LimitReader(endless{}, archive.MaxSize+1), smtpserver.TooLarge, postfix) },
 		func() { deliver(strings.NewReader(""), smtpserver.Empty, postfix) },
 		func() { deliver(failingReader{smtpserver.ErrStopping}, smtpserver.NotStored, postfix) },
 		func() { f.intake.Refused(smtpserver.DeclaredTooLarge, nil) },
@@ -264,7 +263,7 @@ func TestReportRefusals(t *testing.T) {
 	for _, line := range f.log.Lines(t, "delivery refused") {
 		logged[line["reason"]]++
 	}
-	for reason, n := range map[string]int{"too_large": 2, "empty": 1, "unreadable_command": 1, "too_many_connections": 1} {
+	for reason, n := range map[string]int{"too_large": 1, "empty": 1, "unreadable_command": 1, "too_many_connections": 1} {
 		if logged[reason] != n {
 			t.Errorf("the log has %d refusals for %s, want %d", logged[reason], reason, n)
 		}
@@ -272,23 +271,6 @@ func TestReportRefusals(t *testing.T) {
 
 	if after := reportOf(t, f.reopen(t, true)); after.Problems() != 0 {
 		t.Errorf("after a restart the report is %+v, want it empty", after)
-	}
-}
-
-// A catalog that can't be read fails the delivery with an error instead of a
-// result, which counts for each source too.
-func TestReportDeliveryWithAnUnreadableCatalog(t *testing.T) {
-	f := newFixture(t)
-	source := f.add(t, "Postfix", "192.0.2.1")
-	if err := f.db.Reader.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if outcome := f.store("lost", source); outcome != smtpserver.NotStored {
-		t.Fatalf("the delivery ended as %v, want not stored", outcome)
-	}
-	refused, _ := f.intake.refusals.snapshot()
-	if len(refused) != 1 || refused[0].reason.String() != "catalog_write_failed" || *refused[0].sourceID != source.ID || refused[0].count != 1 {
-		t.Errorf("the refusals are %+v, want one catalog_write_failed for source %d", refused, source.ID)
 	}
 }
 

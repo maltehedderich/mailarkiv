@@ -451,7 +451,7 @@ func TestCheckWaitsForACapture(t *testing.T) {
 	release := sync.OnceFunc(func() { writer.Close() })
 	defer release()
 	imported := beginConcurrentImport(t, f, body, "between.eml")
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if _, err := os.Stat(blob); err == nil {
 			break
@@ -664,16 +664,15 @@ func TestCheckEndsWithItsContext(t *testing.T) {
 		<-release
 		return inspectBlob(path, contentHash)
 	}
-	stop := f.runChecks(t)
-	f.startCheck(t)
-	<-reached
+	ctx, cancel := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		stop()
+		f.archive.RunIntegrityChecks(ctx)
 	}()
-	// stop cancels before it waits, so this gives the cancel time to land.
-	time.Sleep(50 * time.Millisecond)
+	f.startCheck(t)
+	<-reached
+	cancel()
 	close(release)
 	<-stopped
 

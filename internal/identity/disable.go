@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
@@ -35,7 +36,10 @@ func (id *Identity) Disable(ctx context.Context, address string) error {
 		if err != nil {
 			return fmt.Errorf("disable the account: %w", err)
 		}
-		return endSessions(ctx, tx, accountID)
+		if err := endSessions(ctx, tx, accountID); err != nil {
+			return err
+		}
+		return accesslog.AddAccountCommand(ctx, tx, id.now(), accesslog.AccountDisable, accountID)
 	})
 }
 
@@ -69,6 +73,9 @@ func (id *Identity) Enable(ctx context.Context, address string) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM account_link WHERE account_id = ?", accountID); err != nil {
 			return fmt.Errorf("clear the link: %w", err)
 		}
-		return clearLimit(ctx, tx, addressKey(email))
+		if err := clearLimit(ctx, tx, addressKey(email)); err != nil {
+			return err
+		}
+		return accesslog.AddAccountCommand(ctx, tx, id.now(), accesslog.AccountEnable, accountID)
 	})
 }

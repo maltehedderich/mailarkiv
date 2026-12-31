@@ -11,24 +11,31 @@ const WCAG_22_AA = [
   "wcag22a",
   "wcag22aa",
 ];
+/** The WCAG rules whose result depends on colours. */
+const COLOUR_RULES = ["color-contrast", "link-in-text-block"];
 
 /**
  * The screen as it is now has no sideways scroll and meets WCAG 2.2 AA in the
  * light and the dark theme. The theme is one media query over the colour
- * tokens, so the page changes theme in place.
+ * tokens, so the page changes theme in place, and only the rules about colours
+ * can answer differently in the dark one.
  */
 export async function expectAccessible(
   page: Page,
   screen: string,
 ): Promise<void> {
   await expectNoSidewaysScroll(page, screen);
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
-    await expectNoAxeViolations(page, `${screen}, ${colorScheme} theme`);
-  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await expectNoAxeViolations(page, `${screen}, light theme`);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expectNoAxeViolations(page, `${screen}, dark theme`, COLOUR_RULES);
 }
 
-async function expectNoAxeViolations(page: Page, screen: string) {
+async function expectNoAxeViolations(
+  page: Page,
+  screen: string,
+  rules?: string[],
+) {
   // A toast fades in and the drawer slides in. Mid-way, colours are lighter
   // than they rest at, so measure once they've arrived. A cancelled animation
   // belongs to an element that has gone, so it has nothing to wait for.
@@ -42,11 +49,12 @@ async function expectNoAxeViolations(page: Page, screen: string) {
   // run inside it never ends. Legacy mode is the one that passes iframes:
   // false to axe, which then checks the frame element but not its contents.
   // options replaces what withTags set, so it comes first.
-  const { violations } = await new AxeBuilder({ page })
+  const axe = new AxeBuilder({ page })
     .options({ iframes: false })
-    .withTags(WCAG_22_AA)
-    .setLegacyMode()
-    .analyze();
+    .setLegacyMode();
+  const { violations } = await (
+    rules ? axe.withRules(rules) : axe.withTags(WCAG_22_AA)
+  ).analyze();
   expect(
     violations.map(({ id, nodes }) => ({
       id,

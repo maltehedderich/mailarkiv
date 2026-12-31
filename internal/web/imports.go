@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/fault"
 	"github.com/maltehedderich/mailarkiv/internal/opstatus"
@@ -66,6 +68,9 @@ func importFile(s *server, w http.ResponseWriter, r *http.Request) {
 	}
 	switch result := result.(type) {
 	case archive.Stored:
+		s.recordResult(r, func(ctx context.Context, record *accesslog.Record) error {
+			return record.AddMessages(ctx, []int64{result.Message.ID})
+		})
 		status := http.StatusOK
 		if result.Outcome == archive.Archived {
 			status = http.StatusCreated

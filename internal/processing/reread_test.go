@@ -80,7 +80,7 @@ func TestRereadKeepsResult(t *testing.T) {
 			damage:   func(path string) error { return os.WriteFile(path, []byte("Subject: other\r\n\r\n"), 0o600) },
 			category: "stored_original_damaged",
 		},
-		{name: "worker that dies", worker: "die", limit: testLimit, category: "worker"},
+		{name: "worker that dies", worker: "die", limit: MessageLimit, category: "worker"},
 		{name: "worker that takes too long", worker: "hang", limit: 200 * time.Millisecond, category: "worker"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

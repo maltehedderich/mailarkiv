@@ -163,11 +163,27 @@ var countCases = []countCase{
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := imported.(archive.Stored); !ok {
+			stored, ok := imported.(archive.Stored)
+			if !ok {
 				t.Fatalf("import = %#v, want Stored", imported)
 			}
 			collector := f.start(t)
 			id := addSource(t, f, collector, sourceFor(t, double, "tls", "INBOX"))
+
+			// The message keeps its ID and gains a collection entry.
+			history, err := f.archive.History(context.Background(), stored.Message.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(history.Entries) != 2 {
+				t.Fatalf("history = %+v, want two entries", history.Entries)
+			}
+			if _, ok := history.Entries[0].(archive.CollectionEntry); !ok {
+				t.Errorf("newest entry = %#v, want the collection", history.Entries[0])
+			}
+			if _, ok := history.Entries[1].(archive.ImportEntry); !ok {
+				t.Errorf("oldest entry = %#v, want the import", history.Entries[1])
+			}
 			return countScene{f, collector, []int64{id}}
 		},
 		messages: 1, blobs: 1, entries: 2, collected: []int{1},

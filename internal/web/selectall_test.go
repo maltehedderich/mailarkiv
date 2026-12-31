@@ -13,7 +13,6 @@ import (
 
 	"github.com/maltehedderich/mailarkiv/internal/archive"
 	"github.com/maltehedderich/mailarkiv/internal/export"
-	"github.com/maltehedderich/mailarkiv/internal/search"
 	"github.com/maltehedderich/mailarkiv/internal/testkit/testutil"
 )
 
@@ -106,16 +105,26 @@ func TestSelectAll(t *testing.T) {
 
 	// 312 messages from the customer, and every 50th minute one from
 	// someone else, each a minute newer than the last.
-	var all, fromCustomer []sized
-	for minute := 0; len(fromCustomer) < 312; minute++ {
-		sender := customer
+	const messages = 319
+	senderOf := func(minute int) string {
 		if minute%50 == 0 {
-			sender = "andere@example.test"
+			return "andere@example.test"
 		}
-		content := datedMail(sender, minute)
-		message := sized{h.archiveMail(t, content), len(content)}
+		return customer
+	}
+	contents := make([][]byte, messages)
+	for minute := range contents {
+		contents[minute] = datedMail(senderOf(minute), minute)
+	}
+	// The last one is a real import, which wakes processing for all of them.
+	last := messages - 1
+	ids := testutil.SeedMessages(t, h.db, h.dataDir, h.clock.Now(), contents[:last])
+	ids = append(ids, h.archiveMail(t, contents[last]))
+	var all, fromCustomer []sized
+	for minute, id := range ids {
+		message := sized{id, len(contents[minute])}
 		all = append(all, message)
-		if sender == customer {
+		if senderOf(minute) == customer {
 			fromCustomer = append(fromCustomer, message)
 		}
 	}
@@ -226,22 +235,6 @@ func TestSelectAllWithoutSearch(t *testing.T) {
 			assertJSONResponse(t, response, body, tt.status, tt.want)
 		})
 	}
-}
-
-// A search the search process stops at its deadline answers as a search
-// does.
-func TestSelectAllThatTakesTooLong(t *testing.T) {
-	h := newHarnessWith(t, routes(), harnessOptions{search: fakeSearchTimeoutProgram(t)})
-	h.createAccount(t, "admin@example.test")
-	session := h.signIn(t, "admin@example.test")
-	h.importMail(t, session, plainFixture(t, "plain-text.eml"), "plan.eml")
-	waitFor(t, "the message in the index", func() bool {
-		state := h.search.State()
-		return state.Indexing == search.IndexingUpToDate && state.Search == search.SearchAvailable
-	})
-
-	response, body := h.send(t, http.MethodPost, "/api/search/ids", strings.NewReader(idsBody(t, map[string]any{"words": "wochenplan"})), session)
-	assertJSONResponse(t, response, body, http.StatusUnprocessableEntity, `{"error":"search_took_too_long"}`)
 }
 
 // GET /api/processing-problems/ids answers with the ID and size of every

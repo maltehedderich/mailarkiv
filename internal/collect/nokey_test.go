@@ -42,7 +42,7 @@ func TestOpenWithoutKey(t *testing.T) {
 
 	deps := f.deps()
 	deps.Key = nil
-	collector, err := open(context.Background(), deps, testConfig)
+	collector, err := open(context.Background(), deps, productionConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestAddWithoutKey(t *testing.T) {
 	f := newFixture(t, double)
 	deps := f.deps()
 	deps.Key = nil
-	collector, err := open(context.Background(), deps, testConfig)
+	collector, err := open(context.Background(), deps, productionConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestAddWithoutKey(t *testing.T) {
 func TestPasswordUnreadableAtSignIn(t *testing.T) {
 	double := newDouble(t, imaptest.ImplicitTLS)
 	f := newFixture(t, double)
-	cfg := testConfig
+	cfg := productionConfig()
 	cfg.after = f.clock.After
 	collector := f.startWith(t, cfg)
 	input := sourceFor(t, double, "tls", "INBOX")

@@ -37,10 +37,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.Mkdir(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(dataDir, "catalog.db"))
 	t.Cleanup(func() { db.Close() })
 
 	logger, log := testutil.NewLogger()
@@ -212,12 +209,17 @@ func TestImportWithNoFileName(t *testing.T) {
 	}
 }
 
+// Until processing reads a message, it is dated by its first entry. Importing
+// the same bytes later adds an entry and changes neither time.
 func TestImportSameBytesAgain(t *testing.T) {
 	f := newFixture(t)
 	body := []byte("Subject: twice\n\nbody\n")
 	first := f.importBytes(t, body, name("first.eml")).(Stored)
+	f.assertArchiveTimes(t, first.Message.ID, testNow)
 
+	f.archive.now = func() time.Time { return testNow.Add(time.Hour) }
 	result := f.importBytes(t, body, name("second.eml"))
+	f.assertArchiveTimes(t, first.Message.ID, testNow)
 
 	stored, ok := result.(Stored)
 	if !ok || stored.Outcome != AlreadyArchived {
@@ -334,40 +336,9 @@ func TestRefusedFileStoresNothing(t *testing.T) {
 	}
 }
 
-// generated is a mail-shaped body of exactly size bytes that is never held in
-// memory whole.
-type generated struct {
-	remaining int64
-	head      []byte
-}
-
-// generatedFill is copied in blocks. A loop over single bytes takes seconds
-// for 150 MB under the race detector.
-var generatedFill = bytes.Repeat([]byte{'x'}, 64<<10)
-
-func newGenerated(size int64) *generated {
-	return &generated{remaining: size, head: []byte("Subject: large\r\n\r\n")}
-}
-
-func (g *generated) Read(p []byte) (int, error) {
-	if g.remaining == 0 {
-		return 0, io.EOF
-	}
-	if int64(len(p)) > g.remaining {
-		p = p[:g.remaining]
-	}
-	n := copy(p, g.head)
-	g.head = g.head[n:]
-	for n < len(p) {
-		n += copy(p[n:], generatedFill)
-	}
-	g.remaining -= int64(len(p))
-	return len(p), nil
-}
-
 func TestOverLimitBodyIsRefused(t *testing.T) {
 	f := newFixture(t)
-	result, err := f.archive.Import(context.Background(), newGenerated(MaxSize+1), ImportMeta{AccountEmail: account})
+	result, err := f.archive.Import(context.Background(), testutil.NewGenerated(MaxSize+1), ImportMeta{AccountEmail: account})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,26 +520,6 @@ func (f *fixture) assertArchiveTimes(t *testing.T, messageID int64, at time.Time
 		t.Errorf("message %d: first_archived_at %d, list_date %d, %s, processed_seq %v; want %d, %d, not_processed, NULL",
 			messageID, firstArchived, listDate, state, seq, want, want)
 	}
-}
-
-// Until processing reads a message, it is dated by its first entry. Importing
-// the same bytes later adds an entry and changes neither time.
-func TestImportSetsTheFirstArchiveTime(t *testing.T) {
-	f := newFixture(t)
-	body := []byte("Subject: Dated\r\n\r\nBody\r\n")
-
-	stored, ok := f.importBytes(t, body, name("first.eml")).(Stored)
-	if !ok || stored.Outcome != Archived {
-		t.Fatalf("first import = %#v, want Stored with Archived", stored)
-	}
-	f.assertArchiveTimes(t, stored.Message.ID, testNow)
-
-	f.archive.now = func() time.Time { return testNow.Add(time.Hour) }
-	again, ok := f.importBytes(t, body, name("again.eml")).(Stored)
-	if !ok || again.Outcome != AlreadyArchived || again.Message.ID != stored.Message.ID {
-		t.Fatalf("second import = %#v, want Stored with AlreadyArchived for message %d", again, stored.Message.ID)
-	}
-	f.assertArchiveTimes(t, stored.Message.ID, testNow)
 }
 
 // Importing the bytes of a missing, damaged, or unreferenced original again

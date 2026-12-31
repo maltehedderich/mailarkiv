@@ -5,10 +5,11 @@ This page lists every command of the `mailarkiv` program, every option, and what
 ## Run a command
 
 - **As a Linux service:** put `sudo -u mailarkiv` before the command, and use `--data-dir /var/lib/mailarkiv`.
-- **In the container:** put `docker compose exec mailarkiv` before the command, and use `--data-dir /data`. There are three exceptions:
+- **In the container:** put `docker compose exec mailarkiv` before the command, and use `--data-dir /data`. There are four exceptions:
   - `backup` needs `--stdout`, and `-T` after `exec`. Without `-T`, a terminal can change the bytes. See [Back up the archive](backup.md).
   - `restore` needs an empty volume, so it runs in a container of its own. See [Restore a backup](restore.md).
   - `key create` runs before the server does, also in a container of its own. See [Install with Docker](container.md).
+  - `account create` can run before the server does too. See [Use the account commands](accounts.md#use-the-account-commands).
 
 Run `account`, `import`, `backup`, and `restore` as the user that owns the data directory. Anyone else, including root, gets "Run this as the user that owns the data directory." The first three also work while the server runs.
 
@@ -57,7 +58,7 @@ mailarkiv restore --data-dir DIR --stdin
 | `--smtp-cert PATH`   | A temporary certificate at each start | [Your certificate](smtp-certificate.md) and its chain, in PEM                              |
 | `--smtp-key PATH`    | A temporary certificate at each start | The private key of that certificate, in PEM                                                |
 
-`--smtp-cert` and `--smtp-key` work only together, and only with `--smtp-listen`. If you set both `MAILARKIV_KEY_FILE` and `--key-file`, `--key-file` counts. MailArkiv reads no other environment variable, except for the enterprise edition's [settings for an identity provider](identity-provider-settings.md).
+`--smtp-cert` and `--smtp-key` work only together, and only with `--smtp-listen`. If you set both `MAILARKIV_KEY_FILE` and `--key-file`, `--key-file` counts. `MAILARKIV_SETUP_CODE` holds the optional [setup code](accounts.md#set-a-setup-code) for the first account. It has no option. MailArkiv reads no other environment variable, except for the enterprise edition's [settings for an identity provider](identity-provider-settings.md).
 
 MailArkiv has no configuration file. Both setups pass some options for you. Make your changes in the place that the table names, where an upgrade doesn't undo them:
 

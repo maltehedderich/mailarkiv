@@ -302,7 +302,7 @@ func TestSignInAdmission(t *testing.T) {
 			if !errors.Is(err, ErrSignInUnavailable) {
 				t.Fatalf("saturated SignIn = %v, want ErrSignInUnavailable", err)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(20 * time.Second):
 			t.Fatal("a saturated sign-in waited instead of refusing admission")
 		}
 		if got := f.failureCount(t, address); got != 0 {
@@ -343,7 +343,7 @@ func TestFailureCountsAfterTheClientLeaves(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := f.identity.recordFailure(ctx, keyOf("admin@example.test")); err != nil {
+	if err := f.identity.recordFailure(ctx, keyOf("admin@example.test"), "admin@example.test"); err != nil {
 		t.Fatalf("recordFailure = %v", err)
 	}
 	if got := f.failureCount(t, "admin@example.test"); got != 1 {

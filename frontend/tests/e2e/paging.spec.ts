@@ -33,122 +33,126 @@ function rows(page: Page) {
   return page.getByRole("list", { name: "Messages" }).getByRole("listitem");
 }
 
-test("51 messages take two pages, newest first", async ({ page }) => {
-  await signIn(page, server);
-  await importMany(page, server, 51);
-  await page.reload();
-
-  await expect(pages(page)).toContainText("1–50 of 51");
-  await expect(rows(page)).toHaveCount(50);
-  await expect(
-    rows(page)
-      .first()
-      .getByRole("link", { name: named(51) }),
-  ).toBeVisible();
-  // Screen readers may skip the dash, so they get the range in words.
-  await expect(pages(page)).toContainText("Messages 1 to 50 of 51");
-  // The first page has nothing before it.
-  await expect(
-    pages(page).getByRole("link", { name: "Previous page" }),
-  ).toHaveAttribute("aria-disabled", "true");
-
-  // SvelteKit announces the title after a navigation only when it changes,
-  // so the page number in it is what screen readers hear.
-  await expect(page).toHaveTitle("Messages · MailArkiv");
-  await pages(page).getByRole("link", { name: "Next page" }).click();
-  await expect(page).toHaveURL(`${server.origin}/?page=2`);
-  await expect(page).toHaveTitle("Messages, page 2 · MailArkiv");
-  await expect(pages(page)).toContainText("51–51 of 51");
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).getByRole("link", { name: named(1) })).toBeVisible();
-  await expect(
-    pages(page).getByRole("link", { name: "Next page" }),
-  ).toHaveAttribute("aria-disabled", "true");
-
-  await pages(page).getByRole("link", { name: "Previous page" }).click();
-  await expect(page).toHaveURL(`${server.origin}/`);
-  await expect(page).toHaveTitle("Messages · MailArkiv");
-  await expect(rows(page)).toHaveCount(50);
-});
-
-// The pager sits in the sticky header. A turn goes to the top of
-// the page, where the next one is.
-test("the pager stays in view, scrolled and after a turn", async ({ page }) => {
+test("51 messages take two pages, and the pager and the focus stay in view", async ({
+  page,
+}) => {
   await signIn(page, server);
   await importMany(page, server, 51);
 
-  for (const width of [1280, 360]) {
-    await test.step(`at ${width} px`, async () => {
-      await page.setViewportSize({ width, height: 720 });
-      await page.goto(server.origin);
-      await expect(rows(page)).toHaveCount(50);
+  await test.step("newest first, each page with its range and title", async () => {
+    await page.reload();
 
-      await page.evaluate(() =>
-        window.scrollTo(0, document.documentElement.scrollHeight),
-      );
-      const next = pages(page).getByRole("link", { name: "Next page" });
-      await expect(next).toBeInViewport();
-      await next.click();
-      await expect(page).toHaveURL(`${server.origin}/?page=2`);
-      await expect(
-        pages(page).getByRole("link", { name: "Previous page" }),
-      ).toBeInViewport();
-    });
-  }
-});
+    await expect(pages(page)).toContainText("1–50 of 51");
+    await expect(rows(page)).toHaveCount(50);
+    await expect(
+      rows(page)
+        .first()
+        .getByRole("link", { name: named(51) }),
+    ).toBeVisible();
+    // Screen readers may skip the dash, so they get the range in words.
+    await expect(pages(page)).toContainText("Messages 1 to 50 of 51");
+    // The first page has nothing before it.
+    await expect(
+      pages(page).getByRole("link", { name: "Previous page" }),
+    ).toHaveAttribute("aria-disabled", "true");
 
-// WCAG 2.4.11: focus moving up the list scrolls each control clear of the
-// sticky header.
-test("focus moving up the list stays clear of the header", async ({ page }) => {
-  await signIn(page, server);
-  await importMany(page, server, 51);
-  await page.reload();
-  await expect(rows(page)).toHaveCount(50);
+    // SvelteKit announces the title after a navigation only when it changes,
+    // so the page number in it is what screen readers hear.
+    await expect(page).toHaveTitle("Messages · MailArkiv");
+    await pages(page).getByRole("link", { name: "Next page" }).click();
+    await expect(page).toHaveURL(`${server.origin}/?page=2`);
+    await expect(page).toHaveTitle("Messages, page 2 · MailArkiv");
+    await expect(pages(page)).toContainText("51–51 of 51");
+    await expect(rows(page)).toHaveCount(1);
+    await expect(
+      rows(page).getByRole("link", { name: named(1) }),
+    ).toBeVisible();
+    await expect(
+      pages(page).getByRole("link", { name: "Next page" }),
+    ).toHaveAttribute("aria-disabled", "true");
 
-  await rows(page)
-    .getByRole("link", { name: /^Open / })
-    .last()
-    .focus();
-  for (let presses = 0; presses < 40; presses++) {
-    await page.keyboard.press("Shift+Tab");
-    const { top, headerBottom } = await page.evaluate(() => ({
-      top: document.activeElement!.getBoundingClientRect().top,
-      headerBottom: document
-        .querySelector("main > header")!
-        .getBoundingClientRect().bottom,
-    }));
-    expect(top).toBeGreaterThanOrEqual(headerBottom);
-  }
-});
+    await pages(page).getByRole("link", { name: "Previous page" }).click();
+    await expect(page).toHaveURL(`${server.origin}/`);
+    await expect(page).toHaveTitle("Messages · MailArkiv");
+    await expect(rows(page)).toHaveCount(50);
+  });
 
-// The pager shows the page being loaded at once, so a turn shows where it
-// went, and the arrows stay for the next one while the rows load.
-test("a turn shows its range before the rows arrive", async ({ page }) => {
-  await signIn(page, server);
-  await importMany(page, server, 51);
-  await page.reload();
-  await expect(rows(page)).toHaveCount(50);
+  // The pager sits in the sticky header. A turn goes to the top of the page,
+  // where the next one is.
+  await test.step("the pager stays in view, scrolled and after a turn", async () => {
+    for (const width of [1280, 360]) {
+      await test.step(`at ${width} px`, async () => {
+        await page.setViewportSize({ width, height: 720 });
+        await page.goto(server.origin);
+        await expect(rows(page)).toHaveCount(50);
 
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route(
-    (url) =>
-      url.pathname === "/api/messages" && url.searchParams.get("page") === "2",
-    async (route) => {
-      await held;
-      await route.fallback();
-    },
-  );
-  await pages(page).getByRole("link", { name: "Next page" }).click();
+        await page.evaluate(() =>
+          window.scrollTo(0, document.documentElement.scrollHeight),
+        );
+        const next = pages(page).getByRole("link", { name: "Next page" });
+        await expect(next).toBeInViewport();
+        await next.click();
+        await expect(page).toHaveURL(`${server.origin}/?page=2`);
+        await expect(
+          pages(page).getByRole("link", { name: "Previous page" }),
+        ).toBeInViewport();
+      });
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
 
-  await expect(pages(page)).toContainText("51–51 of 51");
-  await expect(page.getByRole("list", { name: "Messages" })).toHaveCount(0);
-  await expect(
-    pages(page).getByRole("link", { name: "Previous page" }),
-  ).not.toHaveAttribute("aria-disabled");
-  release();
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).getByRole("link", { name: named(1) })).toBeVisible();
+  // WCAG 2.4.11: focus moving up the list scrolls each control clear of the
+  // sticky header.
+  await test.step("focus moving up the list stays clear of the header", async () => {
+    await page.goto(server.origin);
+    await expect(rows(page)).toHaveCount(50);
+
+    await rows(page)
+      .getByRole("link", { name: /^Open / })
+      .last()
+      .focus();
+    for (let presses = 0; presses < 40; presses++) {
+      await page.keyboard.press("Shift+Tab");
+      const { top, headerBottom } = await page.evaluate(() => ({
+        top: document.activeElement!.getBoundingClientRect().top,
+        headerBottom: document
+          .querySelector("main > header")!
+          .getBoundingClientRect().bottom,
+      }));
+      expect(top).toBeGreaterThanOrEqual(headerBottom);
+    }
+  });
+
+  // The pager shows the page being loaded at once, so a turn shows where it
+  // went, and the arrows stay for the next one while the rows load.
+  await test.step("a turn shows its range before the rows arrive", async () => {
+    await page.reload();
+    await expect(rows(page)).toHaveCount(50);
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(
+      (url) =>
+        url.pathname === "/api/messages" &&
+        url.searchParams.get("page") === "2",
+      async (route) => {
+        await held;
+        await route.fallback();
+      },
+    );
+    await pages(page).getByRole("link", { name: "Next page" }).click();
+
+    await expect(pages(page)).toContainText("51–51 of 51");
+    await expect(page.getByRole("list", { name: "Messages" })).toHaveCount(0);
+    await expect(
+      pages(page).getByRole("link", { name: "Previous page" }),
+    ).not.toHaveAttribute("aria-disabled");
+    release();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(
+      rows(page).getByRole("link", { name: named(1) }),
+    ).toBeVisible();
+  });
 });
 
 // The list is ordered by list date, so an imported message can land on any

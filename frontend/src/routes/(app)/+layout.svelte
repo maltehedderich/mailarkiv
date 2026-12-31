@@ -4,6 +4,7 @@
   import FileUpIcon from "~icons/lucide/file-up";
   import LogOutIcon from "~icons/lucide/log-out";
   import MailIcon from "~icons/lucide/mail";
+  import AccessLogIcon from "~icons/lucide/scroll-text";
 
   import { onMount } from "svelte";
 
@@ -37,6 +38,11 @@
   // it never looks like zero.
   const problemCount = $derived(
     data.session.kind === "ok" ? data.session.value.problemCount : 0,
+  );
+
+  // A closed access log keeps its item, and its page says why it's closed.
+  const hasAccessLog = $derived(
+    data.session.kind === "ok" && data.session.value.accessLog !== undefined,
   );
 
   // A session that ends while the page is open takes the screen down at once,
@@ -169,6 +175,18 @@
           </span>
         {/if}
       </a>
+      {#if hasAccessLog}
+        <a
+          class="item"
+          href="/access-log"
+          aria-current={page.url.pathname === "/access-log"
+            ? "page"
+            : undefined}
+        >
+          <AccessLogIcon />
+          Access log
+        </a>
+      {/if}
 
       <div class="sign-out">
         <!-- Above the button, so the line grows upward and the button stays
@@ -342,13 +360,17 @@
       display: none;
     }
 
+    /* As wide as its label and an even share of what is left, so five tabs
+       fit a phone. */
     .item {
       position: relative;
-      flex: 1;
+      flex: auto;
       flex-direction: column;
       justify-content: center;
       gap: var(--space-2);
       height: var(--tab-bar-height);
+      padding-inline: 0;
+      white-space: nowrap;
       border-radius: 0;
       font-size: var(--size-label);
       line-height: var(--leading-label);

@@ -3,7 +3,6 @@ package collect
 import (
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/maltehedderich/mailarkiv/internal/testkit/imaptest"
 )
@@ -26,8 +25,7 @@ func TestSourcesIndependent(t *testing.T) {
 		return nil
 	})
 	f := newFixture(t, stalled, healthy)
-	// The stall would end at the idle limit, so it is long here.
-	collector := f.startWith(t, shortLimits(2*time.Second, time.Minute))
+	collector := f.start(t)
 
 	added, err := collector.Add(t.Context(), sourceFor(t, stalled, "tls", "INBOX"))
 	if err != nil {

@@ -284,6 +284,13 @@ func TestStoreFailure(t *testing.T) {
 			} else if len(failed) != 1 || failed[0]["level"] != "ERROR" || failed[0]["category"] != tt.category || failed[0]["error"] == nil {
 				t.Errorf("the log has %v, want the failure once at ERROR as %s with its cause", failed, tt.category)
 			}
+			if tt.category != "" {
+				counted, _ := f.intake.refusals.snapshot()
+				if len(counted) != 2 || counted[0].reason.String() != tt.category || counted[0].count != 1 ||
+					counted[1].reason.String() != tt.category || counted[1].count != 1 {
+					t.Errorf("the refusals are %+v, want one %s for each source", counted, tt.category)
+				}
+			}
 			for _, private := range []string{"private", postfix.Address, exchange.Address, "192.0.2.1", "198.51.100.9"} {
 				if strings.Contains(f.log.String(), private) {
 					t.Errorf("the log holds %q:\n%s", private, f.log.String())

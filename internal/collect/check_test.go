@@ -188,7 +188,7 @@ func TestCheckRefusals(t *testing.T) {
 
 	deps := f.deps()
 	deps.Key = nil
-	keyless, err := open(ctx, deps, testConfig)
+	keyless, err := open(ctx, deps, productionConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

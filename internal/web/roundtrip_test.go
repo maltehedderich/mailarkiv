@@ -94,7 +94,7 @@ func TestImportedBytesRoundTrip(t *testing.T) {
 	// The limit itself, from a reader, so the test never holds 150 MB.
 	t.Run("exactly 150,000,000 bytes", func(t *testing.T) {
 		input := sha256.New()
-		body := io.TeeReader(newGenerated(maxImport), input)
+		body := io.TeeReader(testutil.NewGenerated(maxImport), input)
 		stored := importForRoundTrip(t, h, admin, body, maxImport)
 		inputHash := hex.EncodeToString(input.Sum(nil))
 		if stored.Message.ContentHash != inputHash {

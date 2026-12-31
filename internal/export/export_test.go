@@ -62,10 +62,7 @@ func newFixtureAt(t *testing.T, now func() time.Time) *fixture {
 	if err := os.Mkdir(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(dataDir, "catalog.db"))
 	t.Cleanup(func() { db.Close() })
 
 	logger, log := testutil.NewLogger()

@@ -429,43 +429,28 @@ func TestServeKeyRefusals(t *testing.T) {
 // Contract: serve reads MAILARKIV_KEY_FILE when --key-file isn't given, with
 // the same validation and fail-fast rules, and --key-file overrides it.
 func TestServeKeyFileEnv(t *testing.T) {
-	t.Run("loads a valid key file with LF, no newline, or CRLF", func(t *testing.T) {
-		generated, err := passwordkey.Generate()
-		if err != nil {
-			t.Fatal(err)
+	t.Parallel()
+	t.Run("loads a valid key file", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		createAdmin(t, dataDir)
+
+		server := startServerWith(t, serverOpts{dataDir: dataDir, env: []string{keyFileEnv + "=" + createKey(t, dataDir)}})
+		_, token := attemptSignIn(server, adminAddress, accountPassword)
+
+		collection, _ := server.listedSources(token)
+		if collection != "available" {
+			t.Errorf("collection = %q, want available", collection)
 		}
-		bare := strings.TrimSuffix(generated, "\n")
-
-		for _, tt := range []struct {
-			name    string
-			content string
-		}{
-			{"LF", generated},
-			{"no final newline", bare},
-			{"CRLF", bare + "\r\n"},
-		} {
-			t.Run(tt.name, func(t *testing.T) {
-				dataDir := filepath.Join(t.TempDir(), "data")
-				createAdmin(t, dataDir)
-				keyPath := writeKeyFile(t, tt.content)
-
-				server := startServerWith(t, serverOpts{dataDir: dataDir, env: []string{keyFileEnv + "=" + keyPath}})
-				_, token := attemptSignIn(server, adminAddress, accountPassword)
-
-				collection, _ := server.listedSources(token)
-				if collection != "available" {
-					t.Errorf("collection = %q, want available", collection)
-				}
-				stopServer(t, server)
-				for _, entry := range logEntries(t, server.stderr()) {
-					if entry["msg"] == "collection unavailable" {
-						t.Errorf("unexpected log entry: %v", entry)
-					}
-				}
-			})
+		stopServer(t, server)
+		for _, entry := range logEntries(t, server.stderr()) {
+			if entry["msg"] == "collection unavailable" {
+				t.Errorf("unexpected log entry: %v", entry)
+			}
 		}
 	})
 
+	// TestServeKeyRefusals has the refusals that don't depend on where the path
+	// comes from. A mix-up of the key and its path only happens here.
 	t.Run("refuses bad key files via MAILARKIV_KEY_FILE", func(t *testing.T) {
 		tests := []struct {
 			name   string
@@ -473,44 +458,6 @@ func TestServeKeyFileEnv(t *testing.T) {
 			reason string
 			secret string
 		}{
-			{
-				name: "inside data dir",
-				key: func(t *testing.T, dataDir string) string {
-					if err := os.Mkdir(dataDir, 0o700); err != nil {
-						t.Fatal(err)
-					}
-					path := filepath.Join(dataDir, "key")
-					if err := passwordkey.Create(path); err != nil {
-						t.Fatal(err)
-					}
-					return path
-				},
-				reason: "inside_data_dir",
-			},
-			{
-				name:   "missing",
-				key:    func(t *testing.T, _ string) string { return filepath.Join(t.TempDir(), "missing.key") },
-				reason: "missing",
-			},
-			{
-				name: "unreadable directory",
-				key: func(t *testing.T, _ string) string {
-					path := filepath.Join(t.TempDir(), "dir")
-					if err := os.Mkdir(path, 0o700); err != nil {
-						t.Fatal(err)
-					}
-					return path
-				},
-				reason: "unreadable",
-			},
-			{
-				name: "invalid",
-				key: func(t *testing.T, _ string) string {
-					return writeKeyFile(t, keyMarker+":"+base64.StdEncoding.EncodeToString(make([]byte, 32))+"\n")
-				},
-				reason: "invalid",
-				secret: keyMarker,
-			},
 			{
 				name: "raw key value instead of path",
 				key: func(t *testing.T, _ string) string {
@@ -648,6 +595,7 @@ func TestServeKeyFileEnv(t *testing.T) {
 // Without a key, collection is unavailable and the rest works. A source
 // saved under an earlier start needs attention, and nothing signs in.
 func TestNoKey(t *testing.T) {
+	t.Parallel()
 	double, caFile := newProcessDouble(t)
 	dataDir := filepath.Join(t.TempDir(), "data")
 	keyPath := createKey(t, dataDir)
@@ -702,6 +650,7 @@ func TestNoKey(t *testing.T) {
 // Started with another key, no stored password opens: each source needs
 // attention, the log says so once per source, and nothing signs in.
 func TestWrongKey(t *testing.T) {
+	t.Parallel()
 	anna := newMailServer(t, mailboxUser, mailboxPassword)
 	ben := newMailServer(t, otherMailboxUser, otherMailboxPassword)
 	caFile := writeCAs(t, anna, ben)
@@ -754,8 +703,9 @@ func TestWrongKey(t *testing.T) {
 
 // A copy of the data directory taken while the server runs, with the WAL and
 // any temp files, holds no mailbox password in any form, and neither does
-// the log. Started with another key, the server opens none of them.
+// the log.
 func TestNoPasswordInDataDir(t *testing.T) {
+	t.Parallel()
 	anna := newMailServer(t, mailboxUser, mailboxPassword)
 	ben := newMailServer(t, otherMailboxUser, otherMailboxPassword)
 	caFile := writeCAs(t, anna, ben)
@@ -800,21 +750,4 @@ func TestNoPasswordInDataDir(t *testing.T) {
 			}
 		}
 	}
-
-	t.Run("another key opens no password", func(t *testing.T) {
-		stopServer(t, server)
-		started := time.Now()
-		restarted := startServerWith(t, serverOpts{dataDir: dataDir, keyFile: createKey(t, dataDir), caFile: caFile})
-		_, token := attemptSignIn(restarted, adminAddress, accountPassword)
-
-		_, sources := restarted.listedSources(token)
-		checked := time.Now()
-		for _, id := range ids {
-			source, ok := sources[id]
-			if !ok {
-				t.Fatalf("source %d isn't listed: %v", id, sources)
-			}
-			assertPasswordUnreadable(t, source, started, checked)
-		}
-	})
 }

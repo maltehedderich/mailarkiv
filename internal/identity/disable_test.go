@@ -159,21 +159,11 @@ func TestSetPasswordLeavesTheAccountDisabled(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.seedAccount(t, "admin@example.test")
-	setPassword := func() bool {
-		t.Helper()
-		disabled, err := f.identity.SetPassword(context.Background(), "Admin@example.test", newPassword)
-		if err != nil {
-			t.Fatalf("SetPassword = %v", err)
-		}
-		return disabled
-	}
-
-	if setPassword() {
-		t.Error("SetPassword reports an enabled account as disabled")
-	}
 	f.disable(t, "admin@example.test")
-	if !setPassword() {
-		t.Error("SetPassword reports a disabled account as enabled")
+
+	disabled, err := f.identity.SetPassword(context.Background(), "Admin@example.test", newPassword)
+	if err != nil || !disabled {
+		t.Fatalf("SetPassword = %t, %v, want a disabled account", disabled, err)
 	}
 	if err := f.signIn("admin@example.test", newPassword); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("SignIn with the new password = %v, want ErrInvalidCredentials", err)

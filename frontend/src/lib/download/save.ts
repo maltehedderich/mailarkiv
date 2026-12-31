@@ -16,6 +16,8 @@ export type DownloadFailure =
   /** Stored-original failures use the server's names. */
   | "stored_original_missing"
   | "stored_original_damaged"
+  /** The server records downloads, and couldn't save this one's record. */
+  | "access_not_recorded"
   /** The transfer broke after it started. */
   | "interrupted"
   /** No answer, or one this client doesn't recognize. */
@@ -32,6 +34,7 @@ const ErrorSchema = v.object({
     "not_found",
     "stored_original_missing",
     "stored_original_damaged",
+    "access_not_recorded",
   ]),
 });
 
@@ -39,6 +42,7 @@ const ERROR_STATUS = {
   not_found: 404,
   stored_original_missing: 404,
   stored_original_damaged: 500,
+  access_not_recorded: 503,
 };
 
 /** Reads an answer that isn't a marked 200, using its HTTP status and error code. */

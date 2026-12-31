@@ -55,7 +55,7 @@ func newSchedule(t *testing.T) *schedule {
 
 // start opens a new loop on the catalog.
 func (s *schedule) start() {
-	collector, err := open(context.Background(), s.deps, testConfig)
+	collector, err := open(context.Background(), s.deps, productionConfig())
 	if err != nil {
 		s.t.Fatal(err)
 	}

@@ -101,7 +101,7 @@ func (o *oauthFixture) open(t *testing.T) {
 	t.Helper()
 	deps := o.deps()
 	deps.Google = o.provider
-	cfg := testConfig
+	cfg := productionConfig()
 	cfg.after = o.clock.After
 	if o.dailyBytes != 0 {
 		cfg.googleDailyBytes = o.dailyBytes

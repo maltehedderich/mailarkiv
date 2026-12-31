@@ -15,6 +15,7 @@ func TestCredentialRefusalPreservesAccountAndSession(t *testing.T) {
 		password string
 		want     error
 	}{
+		{"password too short", "admin@example.test", "elevenchars", ErrPasswordTooShort},
 		{"password too long", "admin@example.test", strings.Repeat("a", 4097), ErrPasswordTooLong},
 		{"multibyte password too long", "admin@example.test", strings.Repeat("ä", 2049), ErrPasswordTooLong},
 		{"invalid password encoding", "admin@example.test", goodPassword + "\xff", ErrPasswordEncoding},

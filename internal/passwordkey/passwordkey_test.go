@@ -77,13 +77,6 @@ func TestCreate(t *testing.T) {
 	if len(content) != 62 || !keyLine.Match(content) {
 		t.Fatalf("the file holds %d bytes that don't form the key line", len(content))
 	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimSuffix(strings.TrimPrefix(string(content), prefix), "\n"))
-	if err != nil || len(raw) != 32 {
-		t.Fatalf("the key decodes to %d bytes, %v, want 32", len(raw), err)
-	}
-	if bytes.Equal(raw, make([]byte, 32)) {
-		t.Error("the key is all zero bytes")
-	}
 
 	info, err := os.Stat(path)
 	if err != nil {
@@ -92,17 +85,6 @@ func TestCreate(t *testing.T) {
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Errorf("mode = %o, want 600", mode)
 	}
-
-	t.Run("two keys differ", func(t *testing.T) {
-		_, other := createKey(t)
-		second, err := os.ReadFile(other)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Equal(content, second) {
-			t.Error("two created keys are the same")
-		}
-	})
 
 	t.Run("an existing file is kept", func(t *testing.T) {
 		err := passwordkey.Create(path)

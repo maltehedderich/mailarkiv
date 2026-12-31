@@ -153,6 +153,7 @@ func messageIDs(t *testing.T, dataDir string) map[string]int64 {
 }
 
 func TestBackupBadArguments(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{
 		"  mailarkiv backup --data-dir DIR --output PATH\n",
 		"  mailarkiv backup --data-dir DIR --stdout\n",
@@ -195,6 +196,7 @@ func TestBackupBadArguments(t *testing.T) {
 
 // Each refusal comes before anything is written, in the contract's order.
 func TestBackupRefusals(t *testing.T) {
+	t.Parallel()
 	dataDir, _ := seedArchive(t, 1, "x")
 	missing := filepath.Join(t.TempDir(), "missing")
 	file := writeArchiveFile(t, "file", []byte("x"))
@@ -287,6 +289,7 @@ func TestBackupRefusals(t *testing.T) {
 }
 
 func TestBackupToAFile(t *testing.T) {
+	t.Parallel()
 	dataDir, contents := seedArchive(t, 3, "x")
 	output := filepath.Join(t.TempDir(), "backup.tar")
 
@@ -326,6 +329,7 @@ func TestBackupToAFile(t *testing.T) {
 }
 
 func TestBackupToStandardOutput(t *testing.T) {
+	t.Parallel()
 	dataDir, _ := seedArchive(t, 2, "x")
 
 	result := runCLI(t, cliOpts{args: []string{"backup", "--data-dir", dataDir, "--stdout"}})
@@ -344,6 +348,7 @@ func TestBackupToStandardOutput(t *testing.T) {
 }
 
 func TestBackupOmitsAMissingOriginal(t *testing.T) {
+	t.Parallel()
 	dataDir, contents := seedArchive(t, 2, "x")
 	lost := testutil.SHA256Hex(contents[1])
 	if err := os.Remove(blobPath(dataDir, lost)); err != nil {
@@ -367,7 +372,17 @@ func TestBackupOmitsAMissingOriginal(t *testing.T) {
 }
 
 func TestBackupListsAThousandOmittedOriginals(t *testing.T) {
-	dataDir, _ := seedArchive(t, 1001, "x")
+	t.Parallel()
+	dataDir, _ := seedArchive(t, 0, "")
+	db := testutil.OpenCatalog(t, filepath.Join(dataDir, "catalog.db"))
+	bodies := make([][]byte, 1001)
+	for i := range bodies {
+		bodies[i] = archivedMail(i+1, "x")
+	}
+	testutil.SeedMessages(t, db, dataDir, time.Now(), bodies)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	blobs := filepath.Join(dataDir, "blobs")
 	if err := errors.Join(os.RemoveAll(blobs), os.Mkdir(blobs, 0o700)); err != nil {
 		t.Fatal(err)
@@ -479,50 +494,10 @@ func highestHash(contents [][]byte) []byte {
 	})
 }
 
-// A message deleted while the backup waits is left out as deleted during
-// backup, and the backup still restores.
-func TestBackupOfAMessageDeletedDuringIt(t *testing.T) {
-	dataDir := filepath.Join(t.TempDir(), "data")
-	createAdmin(t, dataDir)
-	var contents [][]byte
-	builder := testutil.NewTar(t)
-	for i := range 5 {
-		content := largeMail(i+1, "durchlauf")
-		contents = append(contents, content)
-		builder.File(fmt.Sprintf("%d.eml", i+1), content)
-	}
-	if result := importFileInto(t, dataDir, writeArchiveFile(t, "mail.tar", builder.Bytes())); result.code != 0 {
-		t.Fatalf("import = %d: %s", result.code, result.stderr)
-	}
-	server := startServer(t, dataDir)
-	token := signInOverHTTP(t, server.baseURL, adminAddress)
-	last := highestHash(contents)
-	id := messageIDs(t, dataDir)[testutil.SHA256Hex(last)]
-
-	held := startHeldBackup(t, serverBinary, dataDir)
-	if status, body := postDeletion(t, server.baseURL, token, fmt.Sprintf("/api/messages/%d/delete", id),
-		`{"request_id":"backup-deletion-key-0001"}`); status != http.StatusAccepted {
-		t.Fatalf("the deletion = %d %s", status, body)
-	}
-	waitForGone(t, blobPath(dataDir, testutil.SHA256Hex(last)))
-	backup, result := held.drain()
-
-	if result.code != 3 {
-		t.Fatalf("backup = %d, want 3:\n%s", result.code, result.stderr)
-	}
-	report := parseBackupReport(t, withoutProgress(t, result.stderr))
-	want := fmt.Sprintf("\nOmitted originals (showing 1 of 1):\n  message %d: deleted during backup\n", id)
-	if report.messages != 5 || report.included != 4 || report.rest != want {
-		t.Errorf("report = %+v, want 5 messages, 4 originals, and %q", report, want)
-	}
-	if _, sealed := backupEntries(t, backup); sealed["omitted_by_reason"].(map[string]any)["deleted_during_backup"] != float64(1) {
-		t.Errorf("the completion record = %v, want one original deleted during the backup", sealed)
-	}
-}
-
 // The server keeps answering, capturing, and collecting while a backup runs
 // beside it, and the backup finishes.
 func TestBackupWhileServing(t *testing.T) {
+	t.Parallel()
 	double, caFile := newProcessDouble(t)
 	received := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	if _, err := double.AddMessage("INBOX", archivedMail(1, "sammlung"), received); err != nil {

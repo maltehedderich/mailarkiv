@@ -61,6 +61,18 @@ export async function setLicense(
   expect(response.status).toBe(204);
 }
 
+/** Lets a running server's access log be read, or closes it. */
+export async function setAccessLogOpen(
+  server: TestServer,
+  open: boolean,
+): Promise<void> {
+  const response = await fetch(`${server.providerOrigin()}/access-log`, {
+    method: "PUT",
+    body: JSON.stringify(open),
+  });
+  expect(response.status).toBe(204);
+}
+
 /** The sign-in page's link to the provider. */
 export function providerLink(page: Page, name = PROVIDER_NAME): Locator {
   return page.getByRole("link", { name: `Sign in with ${name}`, exact: true });

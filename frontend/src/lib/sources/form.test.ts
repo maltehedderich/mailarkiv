@@ -9,7 +9,6 @@ import {
 import {
   chosenNames,
   currentChoice,
-  DEFAULT_PORTS,
   firstChoice,
   isValidName,
   journalMailboxChange,
@@ -24,12 +23,6 @@ import {
 
 // The port defaults to 993 for TLS and 143 for STARTTLS, and the inbox is
 // preselected.
-
-describe("DEFAULT_PORTS", () => {
-  test("are 993 for TLS and 143 for STARTTLS", () => {
-    expect(DEFAULT_PORTS).toEqual({ tls: 993, starttls: 143 });
-  });
-});
 
 describe("portAfterSwitch", () => {
   test.each([

@@ -265,6 +265,7 @@ func assertArchiveLogged(t *testing.T, stderr, category string) {
 // The walking skeleton: add a source over HTTP, let the first sync run, and
 // read every message back byte for byte.
 func TestCollectFirstSync(t *testing.T) {
+	t.Parallel()
 	double, caFile := newProcessDouble(t)
 	if err := double.AddFolder("Gesendete Objekte"); err != nil {
 		t.Fatal(err)
@@ -379,6 +380,7 @@ func TestUsageIncludesCollection(t *testing.T) {
 // message. The failure events on the status screen are for imports, so it
 // lists none. A restart without the fault archives the message.
 func TestCollectStorageFailures(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		faults   string
 		category string

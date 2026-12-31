@@ -22,8 +22,11 @@ export interface ImapOptions {
   folders: ImapFolder[];
   /** Files added unchanged after the synthetic messages, in this order. */
   messages?: { folder: string; path: string }[];
-  /** How long each message's first body fetch waits, so a sync can be watched. */
-  fetchDelayMs?: number;
+  /**
+   * Holds each folder's synthetic messages from this one on, counted from 1,
+   * so a sync lasts until release().
+   */
+  holdFrom?: number;
 }
 
 export interface ImapServer {
@@ -32,6 +35,8 @@ export interface ImapServer {
   port: number;
   /** The test CA, for the MailArkiv server's SSL_CERT_FILE. */
   caFile: string;
+  /** Lets every held message through, now and later. */
+  release(): void;
   stop(): Promise<void>;
 }
 
@@ -56,8 +61,8 @@ export async function startImap(options: ImapOptions): Promise<ImapServer> {
   for (const message of options.messages ?? []) {
     args.push("--message", `${message.folder}=${message.path}`);
   }
-  if (options.fetchDelayMs !== undefined) {
-    args.push("--fetch-delay", `${options.fetchDelayMs}ms`);
+  if (options.holdFrom !== undefined) {
+    args.push("--hold-from", String(options.holdFrom));
   }
 
   const child = spawn(BINARY, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -75,6 +80,9 @@ export async function startImap(options: ImapOptions): Promise<ImapServer> {
     host: address.slice(0, at),
     port: Number(address.slice(at + 1)),
     caFile,
+    release: () => {
+      child.kill("SIGUSR1");
+    },
     stop: async () => {
       await stopProcess(child);
       await rm(dir, { recursive: true, force: true });

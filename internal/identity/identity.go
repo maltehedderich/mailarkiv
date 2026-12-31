@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/maltehedderich/mailarkiv/internal/accesslog"
 	"github.com/maltehedderich/mailarkiv/internal/sqlitedb"
 )
 
@@ -86,6 +87,8 @@ type Identity struct {
 	db        *sqlitedb.DB
 	now       func() time.Time
 	passwords *passwords
+	// setup is nil while setup isn't allowed.
+	setup *setupRules
 }
 
 // New returns the module over an open catalog. now is the clock, which tests
@@ -169,21 +172,51 @@ func (id *Identity) SeedTestAccount(ctx context.Context, address, password strin
 
 // insertAccount stores hash as NULL for an account without a password.
 func (id *Identity) insertAccount(ctx context.Context, email string, hash sql.NullString) error {
-	result, err := id.db.Writer.ExecContext(ctx,
-		`INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)
-		 ON CONFLICT (email) DO NOTHING`,
-		email, hash, id.now().UnixMilli())
+	now := id.now()
+	return sqlitedb.InTx(ctx, id.db.Writer, func(tx *sql.Tx) error {
+		var accountID int64
+		err := tx.QueryRowContext(ctx,
+			`INSERT INTO account (email, password_hash, created_at) VALUES (?, ?, ?)
+			 ON CONFLICT (email) DO NOTHING RETURNING id`,
+			email, hash, now.UnixMilli()).Scan(&accountID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrAccountExists
+		}
+		if err != nil {
+			return fmt.Errorf("store the account: %w", err)
+		}
+		return accesslog.AddAccountCommand(ctx, tx, now, accesslog.AccountCreate, accountID)
+	})
+}
+
+// Addresses returns the address of each account ID that exists, in one query.
+func (id *Identity) Addresses(ctx context.Context, accountIDs []int64) (map[int64]string, error) {
+	addresses := make(map[int64]string, len(accountIDs))
+	if len(accountIDs) == 0 {
+		return addresses, nil
+	}
+	args := make([]any, len(accountIDs))
+	for i, accountID := range accountIDs {
+		args[i] = accountID
+	}
+	rows, err := id.db.Reader.QueryContext(ctx,
+		"SELECT id, email FROM account WHERE id IN (?"+strings.Repeat(", ?", len(accountIDs)-1)+")", args...)
 	if err != nil {
-		return fmt.Errorf("store the account: %w", err)
+		return nil, fmt.Errorf("read addresses: %w", err)
 	}
-	added, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("store the account: %w", err)
+	defer rows.Close()
+	for rows.Next() {
+		var accountID int64
+		var email string
+		if err := rows.Scan(&accountID, &email); err != nil {
+			return nil, fmt.Errorf("read addresses: %w", err)
+		}
+		addresses[accountID] = email
 	}
-	if added == 0 {
-		return ErrAccountExists
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read addresses: %w", err)
 	}
-	return nil
+	return addresses, nil
 }
 
 // SignIn checks the password and starts a session. It returns the session
@@ -233,7 +266,7 @@ func (id *Identity) SignIn(ctx context.Context, address, password string) (strin
 		return "", err
 	}
 	if !hash.Valid || !match || disabled {
-		if err := id.recordFailure(ctx, key); err != nil {
+		if err := id.recordFailure(ctx, key, email); err != nil {
 			return "", err
 		}
 		return "", ErrInvalidCredentials
@@ -262,7 +295,7 @@ func (id *Identity) startSession(ctx context.Context, accountID int64, checkedHa
 		if _, err := tx.ExecContext(ctx, "DELETE FROM sign_in_failure WHERE address_key = ?", key); err != nil {
 			return fmt.Errorf("delete the address's failures: %w", err)
 		}
-		token, err = id.storeSession(ctx, tx, accountID)
+		token, err = id.storeSession(ctx, tx, accountID, accesslog.SignInPassword)
 		if errors.Is(err, ErrDisabled) {
 			return ErrInvalidCredentials
 		}
@@ -279,8 +312,9 @@ func (id *Identity) startSession(ctx context.Context, accountID int64, checkedHa
 // the same rules. A disabled account gets none, and the answer is ErrDisabled.
 //
 // Only the token's SHA-256 reaches the catalog. Expired sessions go in the same
-// transaction, so the table can't grow without limit.
-func (id *Identity) storeSession(ctx context.Context, tx *sql.Tx, accountID int64) (string, error) {
+// transaction, so the table can't grow without limit. how is what the access
+// log records.
+func (id *Identity) storeSession(ctx context.Context, tx *sql.Tx, accountID int64, how accesslog.Action) (string, error) {
 	random := make([]byte, tokenLength)
 	// crypto/rand.Read never returns an error. It crashes the program instead.
 	_, _ = rand.Read(random)
@@ -304,6 +338,9 @@ func (id *Identity) storeSession(ctx context.Context, tx *sql.Tx, accountID int6
 	}
 	if added == 0 {
 		return "", ErrDisabled
+	}
+	if err := accesslog.AddSignIn(ctx, tx, now, accountID, how); err != nil {
+		return "", err
 	}
 	return token, nil
 }

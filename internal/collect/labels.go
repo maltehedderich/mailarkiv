@@ -55,33 +55,32 @@ WHERE f.id IN (?`+strings.Repeat(", ?", len(folderIDs)-1)+`)`, args...)
 	return labels, nil
 }
 
-// SourceNames returns the name of each source ID that exists, removed or
+// SourceLabels returns the label of each source ID that exists, removed or
 // not, in one query.
-func (c *Collector) SourceNames(ctx context.Context, sourceIDs []int64) (map[int64]string, error) {
-	names := make(map[int64]string, len(sourceIDs))
+func (c *Collector) SourceLabels(ctx context.Context, sourceIDs []int64) (map[int64]SourceLabel, error) {
+	labels := make(map[int64]SourceLabel, len(sourceIDs))
 	if len(sourceIDs) == 0 {
-		return names, nil
+		return labels, nil
 	}
 	args := make([]any, len(sourceIDs))
 	for i, id := range sourceIDs {
 		args[i] = id
 	}
 	rows, err := c.deps.DB.Reader.QueryContext(ctx,
-		"SELECT id, name FROM imap_source WHERE id IN (?"+strings.Repeat(", ?", len(sourceIDs)-1)+")", args...)
+		"SELECT id, name, host, user_name, removed_at IS NOT NULL FROM imap_source WHERE id IN (?"+strings.Repeat(", ?", len(sourceIDs)-1)+")", args...)
 	if err != nil {
-		return nil, fmt.Errorf("read source names: %w", err)
+		return nil, fmt.Errorf("read source labels: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id int64
-		var name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return nil, fmt.Errorf("read source names: %w", err)
+		var label SourceLabel
+		if err := rows.Scan(&label.ID, &label.Name, &label.Host, &label.UserName, &label.Removed); err != nil {
+			return nil, fmt.Errorf("read source labels: %w", err)
 		}
-		names[id] = name
+		labels[label.ID] = label
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read source names: %w", err)
+		return nil, fmt.Errorf("read source labels: %w", err)
 	}
-	return names, nil
+	return labels, nil
 }

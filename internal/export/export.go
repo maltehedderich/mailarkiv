@@ -350,21 +350,44 @@ func newID() string {
 // since StartedAt, and comes first. Every other request gets
 // ErrNotClaimable.
 func (m *Module) Claim(id string, key identity.SessionKey) (*Export, error) {
+	var claimed *Export
+	err := m.whileClaimable(id, key, func(e *Export) {
+		e.state = Sending
+		e.timer.Stop()
+		claimed = e
+	})
+	return claimed, err
+}
+
+// Selected returns the ID of every message in an export that Claim would hand
+// over right now, or ErrNotClaimable. The export stays claimable.
+func (m *Module) Selected(id string, key identity.SessionKey) ([]int64, error) {
+	var ids []int64
+	err := m.whileClaimable(id, key, func(e *Export) {
+		for _, item := range e.items {
+			ids = append(ids, item.MessageID)
+		}
+	})
+	return ids, err
+}
+
+// whileClaimable runs fn on the locked export, or returns ErrNotClaimable by
+// Claim's rules.
+func (m *Module) whileClaimable(id string, key identity.SessionKey, fn func(*Export)) error {
 	m.mu.Lock()
 	e, ok := m.exports[id]
 	m.mu.Unlock()
 	if !ok {
-		return nil, ErrNotClaimable
+		return ErrNotClaimable
 	}
 	now := m.config.Now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.state != Waiting || e.SessionKey != key || now.Sub(e.StartedAt) >= FileWindow {
-		return nil, ErrNotClaimable
+		return ErrNotClaimable
 	}
-	e.state = Sending
-	e.timer.Stop()
-	return e, nil
+	fn(e)
+	return nil
 }
 
 // finish moves e from the state from to its outcome, logs the end line, and

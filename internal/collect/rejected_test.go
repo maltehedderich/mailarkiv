@@ -15,7 +15,7 @@ func TestSignInRejectedStops(t *testing.T) {
 	rejecting := newDouble(t, imaptest.ImplicitTLS)
 	healthy := newDoubleFor(t, imaptest.StartTLS, "ben@example.test")
 	f := newFixture(t, rejecting, healthy)
-	cfg := testConfig
+	cfg := productionConfig()
 	cfg.after = f.clock.After
 	collector := f.startWith(t, cfg)
 
@@ -75,7 +75,7 @@ func TestSignInRejectedStops(t *testing.T) {
 func TestSignInUnavailableRetries(t *testing.T) {
 	double := newDouble(t, imaptest.ImplicitTLS)
 	f := newFixture(t, double)
-	cfg := testConfig
+	cfg := productionConfig()
 	cfg.after = f.clock.After
 	collector := f.startWith(t, cfg)
 	id := addSource(t, f, collector, sourceFor(t, double, "tls", "INBOX"))

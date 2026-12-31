@@ -138,7 +138,7 @@ func TestImportOutcomes(t *testing.T) {
 	// The client can't know the length of a reader of unknown type, so it sends
 	// the body chunked.
 	t.Run("a chunked body is refused once it passes the limit", func(t *testing.T) {
-		response, body := importFile(t, newGenerated(maxImport+1), nil)
+		response, body := importFile(t, testutil.NewGenerated(maxImport+1), nil)
 		assertJSONResponse(t, response, body, http.StatusRequestEntityTooLarge, `{"outcome":"refused","reason":"too_large"}`)
 		assertNoTempFiles(t, h.dataDir)
 	})

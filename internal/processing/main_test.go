@@ -120,9 +120,6 @@ func modeWorkerCommand(marker string, modes ...string) func() *exec.Cmd {
 	}
 }
 
-// testLimit stands in for the 60 s limit, so a hung worker costs 2 s.
-const testLimit = 2 * time.Second
-
 func newTestPool(t *testing.T, size int, logger *slog.Logger) *Pool {
 	t.Helper()
 	return newTestPoolWith(t, size, testutil.ParseWorkerCommand, logger)
@@ -130,7 +127,7 @@ func newTestPool(t *testing.T, size int, logger *slog.Logger) *Pool {
 
 func newTestPoolWith(t *testing.T, size int, command func() *exec.Cmd, logger *slog.Logger) *Pool {
 	t.Helper()
-	pool, err := NewPool(size, testLimit, command, logger)
+	pool, err := NewPool(size, MessageLimit, command, logger)
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
 	}

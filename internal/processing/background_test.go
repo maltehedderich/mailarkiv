@@ -34,7 +34,7 @@ type processingFixture struct {
 
 func newProcessingFixture(t *testing.T) *processingFixture {
 	t.Helper()
-	return newProcessingFixtureWith(t, 2, testLimit, testutil.ParseWorkerCommand)
+	return newProcessingFixtureWith(t, 2, MessageLimit, testutil.ParseWorkerCommand)
 }
 
 func newProcessingFixtureWith(t *testing.T, workers int, limit time.Duration, command func() *exec.Cmd) *processingFixture {
@@ -67,10 +67,7 @@ func newProcessingFixtureOn(t *testing.T, pool *Pool, logger *slog.Logger, log *
 // that captures does for itself.
 func openArchive(t *testing.T, dataDir string, logger *slog.Logger) (*sqlitedb.DB, *archive.Archive, *opstatus.Status) {
 	t.Helper()
-	db, err := sqlitedb.Open(filepath.Join(dataDir, "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testutil.OpenCatalog(t, filepath.Join(dataDir, "catalog.db"))
 	t.Cleanup(func() { db.Close() })
 	status := opstatus.New(logger, time.Now)
 	a, err := archive.Open(dataDir, db, status, logger, time.Now)
@@ -409,6 +406,7 @@ func TestMIMEUpgrade(t *testing.T) {
 	if _, err := f.db.Writer.Exec(`
  DROP TABLE problem_item; DROP TABLE problem_operation; DROP TABLE processing_counter; DROP TABLE reread; DROP TABLE index_update; DROP TABLE imap_journal_source;
  DROP TABLE smtp_source_network; DROP TABLE smtp_journal_source; DROP TABLE smtp_source_delivery; DROP TABLE smtp_source;
+ DROP TABLE access_record_message; DROP TABLE access_record; DROP TABLE access_log_state;
  DROP TABLE account_link; ALTER TABLE account DROP COLUMN disabled;
  DROP TABLE oauth_client; ALTER TABLE imap_source DROP COLUMN oauth_subject; ALTER TABLE imap_source DROP COLUMN sign_in;
  DROP TABLE imap_download; ALTER TABLE imap_source DROP COLUMN resume_at;
@@ -506,7 +504,7 @@ func TestAdminRetry(t *testing.T) {
 }
 
 func TestRetryWorkerFailureKeepsResult(t *testing.T) {
-	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand("", "die"))
+	f := newProcessingFixtureWith(t, 1, MessageLimit, modeWorkerCommand("", "die"))
 	ctx := t.Context()
 	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)
@@ -538,7 +536,7 @@ func TestRetryWorkerFailureKeepsResult(t *testing.T) {
 // reported missing. Processing logs no error and records no failure.
 func TestDeletionDuringProcessing(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "reading")
-	f := newProcessingFixtureWith(t, 1, testLimit, modeWorkerCommand(marker, "pause"))
+	f := newProcessingFixtureWith(t, 1, MessageLimit, modeWorkerCommand(marker, "pause"))
 	ctx := t.Context()
 	if _, err := f.db.Writer.Exec("INSERT INTO account (id, email, password_hash, created_at) VALUES (1,'admin@example.test','unused',0)"); err != nil {
 		t.Fatal(err)

@@ -264,7 +264,9 @@ func TestContentWithoutTheOriginal(t *testing.T) {
 // Both interactive workers hang. Requests that hold them end at the limit,
 // and one that finds neither free ends after the wait.
 func TestContentWhenWorkersAreBusy(t *testing.T) {
-	h, session := newViewHarness(t, harnessOptions{views: "hang", viewLimit: 2 * time.Second, viewWait: 300 * time.Millisecond})
+	t.Parallel()
+	// The third request has to give up before the first reaches its limit.
+	h, session := newViewHarness(t, harnessOptions{views: "hang", viewLimit: 10 * time.Second, viewWait: 100 * time.Millisecond})
 	content := mail("Haengt")
 	id := h.importMail(t, session, content, "hang.eml")
 	h.recordProcessed(t, id, processedResult(archive.Processed, testNow, &archive.Summary{Subject: text("Haengt")}))
