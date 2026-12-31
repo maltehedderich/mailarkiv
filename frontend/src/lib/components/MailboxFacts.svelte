@@ -1,9 +1,11 @@
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
+
   import type { ImapSource } from "#lib/api.js";
   import Facts from "#lib/components/Facts.svelte";
+  import Time from "#lib/components/Time.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
-  import { formatTime } from "#lib/format/time.js";
   import { problemSummary, SECURITY_WORDS } from "#lib/sources/describe.js";
 
   // The facts the list and a mailbox's page share. The page lists folders in
@@ -17,7 +19,7 @@
     problems = false,
     mailbox = true,
     brief = false,
-    format = formatTime,
+    times = {},
   }: {
     source: Omit<ImapSource, "folders">;
     folders?: string[] | null;
@@ -30,8 +32,8 @@
      * the first one has ended, the count of messages.
      */
     brief?: boolean;
-    /** Formats each time. The list drops today's date. */
-    format?: (rfc3339: string) => string;
+    /** How the list shows its times. */
+    times?: Omit<ComponentProps<typeof Time>, "at">;
   } = $props();
 
   const summary = $derived(problems ? problemSummary(source.problems) : null);
@@ -91,9 +93,9 @@
         {#if source.lastSuccess === null}
           None yet
         {:else}
-          <time datetime={source.lastSuccess.at}>
-            {format(source.lastSuccess.at)}
-          </time>, {formatCount(source.lastSuccess.archived)} new
+          <Time at={source.lastSuccess.at} {...times} />, {formatCount(
+            source.lastSuccess.archived,
+          )} new
         {/if}
       </dd>
     </div>
@@ -119,11 +121,6 @@
 </Facts>
 
 <style>
-  /* A line breaks before a time, never inside it. */
-  time {
-    white-space: nowrap;
-  }
-
   /* The one fact that someone may have to act on. */
   .problems {
     display: flex;

@@ -857,7 +857,7 @@ test("without the search program, search says why and the list still works", asy
   await expect(page.locator(".outcome")).toContainText("Search is unavailable");
   await expect(
     page.getByText(
-      /^Search is unavailable\. The search process couldn't be started, such as when its program is missing\. (Search starts again at \d{2}:\d{2}:\d{2} \+0[12]:00|Search is starting again now)\. The list below still works\.$/,
+      /^Search is unavailable\. The search process couldn't be started, such as when its program is missing\. (Search starts again at \d{2}:\d{2}:\d{2}|Search is starting again now)\. The list below still works\.$/,
     ),
   ).toBeVisible();
   await expect(rows).toHaveCount(3);

@@ -1,5 +1,3 @@
-import { formatTime } from "#lib/format/time.js";
-
 /**
  * A retry shows on its button once it has lasted this long, so a quick one
  * doesn't flash. The import box waits as long before it announces a step.
@@ -7,7 +5,7 @@ import { formatTime } from "#lib/format/time.js";
 export const SETTLE_MS = 400;
 
 function now(): string {
-  return formatTime(new Date().toISOString());
+  return new Date().toISOString();
 }
 
 /**

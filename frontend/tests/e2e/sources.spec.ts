@@ -220,6 +220,9 @@ test("an administrator adds a source and follows its first sync", async ({
   await expect(sourcesLink).toHaveAttribute("aria-current", "page");
   await expect(
     page.getByRole("heading", { name: "Anna", level: 1 }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole("status").getByText("Mailbox added."),
   ).toBeVisible();
   await expectState(page, "Syncing");
   await expect(stateSection(page)).toContainText(

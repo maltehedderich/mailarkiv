@@ -48,7 +48,7 @@ Either way, pick some messages that people sent and received in one day, and [se
 
 Google [refuses ordinary passwords over IMAP](https://knowledge.workspace.google.com/admin/sync/transition-from-less-secure-apps-to-oauth) and accepts only OAuth and app passwords. MailArkiv can use both:
 
-- **With OAuth,** the mailbox's owner signs in at Google, and you need no password. It takes a client that you create at Google once, and an address for MailArkiv that Google accepts. See [Collect Gmail and Google Workspace mailboxes](google-mailboxes.md). Releases up to 2026.12.9 don't have this.
+- **With OAuth,** the mailbox's owner signs in at Google, and you need no password. It takes a client that you create at Google once, and an address for MailArkiv that Google accepts. See [Collect Gmail and Google Workspace mailboxes](google-mailboxes.md). Releases up to 2026.12.10 don't have this.
 - **With an app password,** you need no client. The owner creates the password at Google, unless the organization doesn't allow it. Then [add the mailbox over IMAP](imap.md#add-a-mailbox) with the server `imap.gmail.com`, and enter that password. **Connect** tells you at once whether the sign-in works.
 
 You can't switch a source from one to the other. Remove it and add the mailbox again. MailArkiv stores no message twice.

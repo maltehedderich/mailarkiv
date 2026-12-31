@@ -11,16 +11,16 @@ MailArkiv can sign in to an IMAP mailbox, archive the messages in the folders yo
 
 ## Add a mailbox
 
-1. Open **Sources → Add a mailbox**. Enter the server, the connection security, the port, and the mailbox's own user name and password, not those of your MailArkiv account. After 2026.12.9, the form warns you when the server belongs to Google or Microsoft, because neither accepts a mailbox's own password, and says what to do instead.
+1. Open **Sources → Add a mailbox**. After 2026.12.10, the button opens a menu once you have a source: choose **IMAP mailbox**. Enter the server, the connection security, the port, and the mailbox's own user name and password, not those of your MailArkiv account. After 2026.12.10, the form warns you when the server belongs to Google or Microsoft, because neither accepts a mailbox's own password, and says what to do instead.
 2. Press **Connect**. MailArkiv signs in and lists the mailbox's folders. Nothing is saved yet.
-3. Choose the folders. Releases up to 2026.12.9 check only INBOX at first. Later ones check all of them, except these:
+3. Choose the folders. Releases up to 2026.12.10 check only INBOX at first. Later ones check all of them, except these:
    - **Trash, Spam, and the folders in them.** MailArkiv recognizes the two by the mail server's marks. If the server marks none, it goes by common names, such as "Papierkorb" and "Junk Email", so look through the list for one that it got wrong.
-   - **Folders that others share with the mailbox,** such as a colleague's or a public one. Check one only if everyone who signs in to MailArkiv may read its mail. MailArkiv leaves these folders unchecked if the mail server says which ones they are. Not every server does, and MailArkiv misses them below a shared folder whose name has letters such as "ö". So look through the list, and uncheck the rest yourself.
+   - **Folders that others share with the mailbox,** such as a colleague's or a public one. Check one only if everyone who signs in to MailArkiv may read its mail. MailArkiv leaves these folders unchecked if the mail server says which ones they are. Not every server does, so look through the list and uncheck the rest yourself.
 
    If one of the mailbox's own folders holds all mail, as at Gmail, only that one is checked. The form names the folders that it left out, but not those inside a folder that it names. It cuts a long list short, as in "and 4 more", so look through the checkboxes too.
 
 4. Check **Journal mailbox** only for a mailbox that receives nothing but [journal reports](journal-reports.md) from your own mail server. See [Collecting from a journal mailbox](journal-reports.md#collecting-from-a-journal-mailbox).
-5. Press **Save**. The first sync starts at once. If you have more mailboxes on the same server, press **Save and add another** instead (after 2026.12.9). The form then keeps the server, the connection security, and the port for the next one.
+5. Press **Save**. The first sync starts at once. If you have more mailboxes on the same server, press **Save and add another** instead (after 2026.12.10). The form then keeps the server, the connection security, and the port for the next one.
 
 A mailbox can be added only once. **Edit** on the source's page changes its name, connection security, port, password, folders, and **Journal mailbox**. The server and the user name can't change. MailArkiv signs in with a new port, connection security, or password before it saves them. If that fails, nothing changes. A Google mailbox has no port, connection security, or password to change.
 
@@ -44,14 +44,14 @@ MailArkiv never changes the mailbox. It opens folders read-only, so messages are
 
 ## States
 
-| State               | What it means                                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Waiting             | No sync has failed since the last one that worked. The time of the next sync shows beside it                                                                              |
-| Syncing             | A sync is running. It shows how many messages it found and how many of them are archived. After a failed sync, its [problem](#problems) stays beside it (after 2026.12.9) |
-| Retrying            | The last sync failed. The [problem](#problems) and the time of the next attempt show beside it                                                                            |
-| Daily limit reached | Only for Google: MailArkiv [stopped for the day](google-mailboxes.md#the-daily-limit). The time when it goes on shows beside it                                           |
-| Needs attention     | MailArkiv stopped, because [another try wouldn't help](#mailarkiv-stops-until-you-act). It collects nothing until you act                                                 |
-| Paused              | Someone pressed **Pause**. It collects nothing until someone presses **Resume**, even after a restart                                                                     |
+| State               | What it means                                                                                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Waiting             | No sync has failed since the last one that worked. The time of the next sync shows beside it                                                                               |
+| Syncing             | A sync is running. It shows how many messages it found and how many of them are archived. After a failed sync, its [problem](#problems) stays beside it (after 2026.12.10) |
+| Retrying            | The last sync failed. The [problem](#problems) and the time of the next attempt show beside it                                                                             |
+| Daily limit reached | Only for Google, after 2026.12.10: MailArkiv [stopped for the day](google-mailboxes.md#the-daily-limit). The time when it goes on shows beside it                          |
+| Needs attention     | MailArkiv stopped, because [another try wouldn't help](#mailarkiv-stops-until-you-act). It collects nothing until you act                                                  |
+| Paused              | Someone pressed **Pause**. It collects nothing until someone presses **Resume**, even after a restart                                                                      |
 
 The source's page has these buttons:
 
@@ -67,12 +67,12 @@ The source's page shows what happened, since when, how many attempts failed, and
 
 Repeated wrong sign-ins can lock an account on the mail server, so MailArkiv doesn't repeat one by itself. For a Google mailbox, [connect it again](google-mailboxes.md#connect-a-mailbox-again) instead of saving a password.
 
-Releases up to 2026.12.9 call the second problem "Password can't be read".
+Releases up to 2026.12.10 call the second problem "Password can't be read".
 
-| Problem                      | `category`            | What happened                                                                                                                        | What to do                                                                                            |
-| ---------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Sign-in rejected             | `sign_in_rejected`    | The mail server refused the user name or password. Some providers also answer this way when IMAP is off or they want an app password | Press **Edit** and save the mailbox's current password. If the saved one is right, press **Sync now** |
-| Stored sign-in can't be read | `password_unreadable` | The server runs without the key, or the saved password was encrypted with another key                                                | Start the server with the right [key](key.md), or save the password again                             |
+| Problem                      | `category`            | What happened                                                                                                                        | What to do                                                                                                                                                     |
+| ---------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in rejected             | `sign_in_rejected`    | The mail server refused the user name or password. Some providers also answer this way when IMAP is off or they want an app password | Press **Enter new password**, or **Edit** in releases up to 2026.12.10, and save the mailbox's current password. If the saved one is right, press **Sync now** |
+| Stored sign-in can't be read | `password_unreadable` | The server runs without the key, or the saved password was encrypted with another key                                                | Start the server with the right [key](key.md), or save the password again                                                                                      |
 
 ### MailArkiv tries the sync again
 

@@ -14,7 +14,7 @@
   import { entryName, rowDisplay, selectionName } from "#lib/format/row.js";
   import { senderSpoken, senderTitle } from "#lib/format/sender.js";
   import { formatSize } from "#lib/format/size.js";
-  import { formatListDate, formatTime } from "#lib/format/time.js";
+  import { formatLocalTime, formatTime } from "#lib/format/time.js";
   import { sheetHref } from "#lib/list/pages.js";
   import { selection } from "#lib/selection/selection.svelte.js";
 
@@ -38,7 +38,9 @@
   const fromTitle = $derived(
     shown.kind === "summary" ? senderTitle(shown.sender) : null,
   );
-  const listDate = $derived(formatListDate(message.listDate));
+  const listDate = $derived(
+    formatLocalTime(message.listDate, { minute: true }),
+  );
 
   // The row the sheet or a history over the list is about stays marked
   // while it shows. The mark follows where a navigation within the list is

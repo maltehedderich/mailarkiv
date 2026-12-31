@@ -11,17 +11,20 @@ import {
   chosenNames,
   currentChoice,
   firstChoice,
+  imapFieldProblem,
   isValidName,
   journalMailboxChange,
   leftOut,
   listsFoldersOnOpen,
   mailServerChange,
+  needsNewPassword,
   networksProblem,
   parsePort,
   portAfterSwitch,
   splitNetworks,
   trimSourceField,
   widenChoice,
+  widenedNetworks,
 } from "./form";
 
 // The port defaults to 993 for TLS and 143 for STARTTLS, and every folder
@@ -273,6 +276,57 @@ describe("listsFoldersOnOpen", () => {
   });
 });
 
+describe("needsNewPassword", () => {
+  const since = "2026-11-02T08:14:55Z";
+  const source = (category: SyncCategory) => ({
+    signIn: "password" as const,
+    state: "needs_attention" as const,
+    failure: { category, since, failedAttempts: 1, lastAt: since, reply: null },
+  });
+
+  test("after a refused password, and after one that can't be read", () => {
+    expect(needsNewPassword(source("sign_in_rejected"), true)).toBe(true);
+    expect(needsNewPassword(source("password_unreadable"), true)).toBe(true);
+  });
+
+  test("not while the server has no key to save one with", () => {
+    expect(needsNewPassword(source("password_unreadable"), false)).toBe(false);
+  });
+
+  test("not for a Google mailbox, which has none", () => {
+    expect(
+      needsNewPassword(
+        { ...source("sign_in_rejected"), signIn: "google" },
+        true,
+      ),
+    ).toBe(false);
+  });
+
+  test("not while another sync tries the saved one again", () => {
+    expect(
+      needsNewPassword(
+        { ...source("sign_in_rejected"), state: "syncing" },
+        true,
+      ),
+    ).toBe(false);
+  });
+
+  test("not after a failure that MailArkiv retries, or without one", () => {
+    expect(
+      needsNewPassword(
+        { ...source("server_not_reachable"), state: "retrying" },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      needsNewPassword(
+        { signIn: "password", state: "waiting", failure: null },
+        true,
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("currentChoice", () => {
   test("lists a source's folders in sync order, all chosen, with no counts", () => {
     expect(currentChoice(["INBOX", "Projekte"])).toEqual([
@@ -328,6 +382,52 @@ describe("journalMailboxChange", () => {
     [true, true, {}],
   ])("from %j to %j sends %j", (before, now, want) => {
     expect(journalMailboxChange(before, now)).toEqual(want);
+  });
+});
+
+describe("imapFieldProblem", () => {
+  test("asks for a missing user name or password in plain words", () => {
+    const nothing = { userName: "", password: "" };
+    expect(imapFieldProblem("user_name", nothing)).toBe("Enter the user name.");
+    expect(imapFieldProblem("password", nothing)).toBe(
+      "Enter the mailbox's password.",
+    );
+  });
+
+  test.each(["anna\t@example.test", "anna\u0085", "\u0000", "anna\u009F"])(
+    "names the hidden character in the user name %j",
+    (userName) => {
+      expect(imapFieldProblem("user_name", { userName })).toBe(
+        "The user name has a hidden character in it, such as a tab. Type it instead of pasting it.",
+      );
+    },
+  );
+
+  test("counts bytes, as the server does, and says so only over the limit", () => {
+    const long =
+      "Too long. MailArkiv takes at most 1,024 bytes, and this has 1,026.";
+    // 513 characters of 2 bytes each.
+    expect(imapFieldProblem("password", { password: "ä".repeat(513) })).toBe(
+      long,
+    );
+    expect(imapFieldProblem("user_name", { userName: "a".repeat(1026) })).toBe(
+      long,
+    );
+    expect(imapFieldProblem("password", { password: "ä".repeat(512) })).toBe(
+      "Enter the mailbox's password.",
+    );
+  });
+
+  test("a password may have hidden characters, so they aren't the problem", () => {
+    expect(imapFieldProblem("password", { password: "a\tb" })).toBe(
+      "Enter the mailbox's password.",
+    );
+  });
+
+  test("says nothing about the sign-in under another field", () => {
+    expect(
+      imapFieldProblem("port", { userName: "\t", password: "a".repeat(2000) }),
+    ).toBe("Enter a port from 1 to 65535.");
   });
 });
 
@@ -492,6 +592,79 @@ describe("networksProblem", () => {
 
   test("has the general line for nothing", () => {
     expect(networksProblem([])).toBe(GENERAL);
+  });
+});
+
+// What the server saves is in internal/intake/network.go: the range with every
+// bit after the prefix length cleared, and IPv4 where IPv6 only wraps it.
+describe("widenedNetworks", () => {
+  test("names the range that one address in it stands for", () => {
+    expect(widenedNetworks(["10.0.0.5/24"])).toEqual({
+      lines: ["10.0.0.5/24 is saved as 10.0.0.0/24, a range of 256 addresses."],
+      nextStep: "To allow only 10.0.0.5, leave out /24.",
+    });
+  });
+
+  test.each([
+    ["192.0.2.201/25", "192.0.2.128/25", "128"],
+    ["192.0.2.1/31", "192.0.2.0/31", "2"],
+    ["172.16.77.9/12", "172.16.0.0/12", "1,048,576"],
+    ["255.255.255.255/1", "128.0.0.0/1", "2,147,483,648"],
+    ["2001:db8::5/64", "2001:db8::/64", "more than 4 billion"],
+    ["2001:DB8:0:1::5/56", "2001:db8::/56", "more than 4 billion"],
+    ["2001:db8::1ff/120", "2001:db8::100/120", "256"],
+    ["2001:db8::1:2:3/96", "2001:db8::1:0:0/96", "4,294,967,296"],
+    ["1:2:3:4:5:6:7:8/127", "1:2:3:4:5:6:7:8/127", null],
+    ["1:2:3:4:5:6:7:9/127", "1:2:3:4:5:6:7:8/127", "2"],
+    ["::ffff:192.0.2.7/120", "192.0.2.0/24", "256"],
+  ])("%s is saved as %s, %s addresses", (entry, network, addresses) => {
+    expect(widenedNetworks([entry])?.lines ?? null).toEqual(
+      addresses === null
+        ? null
+        : [
+            `${entry} is saved as ${network}, a range of ${addresses} addresses.`,
+          ],
+    );
+  });
+
+  test.each([
+    ["an address", "10.0.0.5"],
+    ["an address with its full length", "10.0.0.5/32"],
+    ["an IPv6 address", "2001:db8::5"],
+    ["an IPv6 address with its full length", "2001:db8::5/128"],
+    ["a range by its first address", "10.0.0.0/24"],
+    ["an IPv6 range by its first address", "2001:db8::/64"],
+    // The server refuses these, and the line under the field says why.
+    ["a range of every address", "10.0.0.5/0"],
+    ["every IPv4 address written as IPv6", "::ffff:10.0.0.5/96"],
+    ["no address", "mail.example.test/24"],
+    ["a prefix length over 32", "10.0.0.5/33"],
+  ])("says nothing about %s", (_name, entry) => {
+    expect(widenedNetworks([entry])).toBeNull();
+  });
+
+  test("finds them among others, and gives several one next step", () => {
+    expect(
+      widenedNetworks(["192.0.2.0/24", "10.0.0.5/24", "10.0.1.9/30"]),
+    ).toEqual({
+      lines: [
+        "10.0.0.5/24 is saved as 10.0.0.0/24, a range of 256 addresses.",
+        "10.0.1.9/30 is saved as 10.0.1.8/30, a range of 4 addresses.",
+      ],
+      nextStep:
+        "To allow only one address, leave out its slash and the number after it.",
+    });
+  });
+
+  test("names three and counts the rest", () => {
+    const entries = [1, 2, 3, 4, 5].map((n) => `10.0.${n}.9/24`);
+    expect(widenedNetworks(entries)?.lines.slice(2)).toEqual([
+      "10.0.3.9/24 is saved as 10.0.3.0/24, a range of 256 addresses.",
+      "2 more entries are saved as a whole range too.",
+    ]);
+    expect(widenedNetworks(entries.slice(0, 4))?.lines.at(-1)).toBe(
+      "1 more entry is saved as a whole range too.",
+    );
   });
 });
 

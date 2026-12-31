@@ -21,7 +21,7 @@
   import {
     chosenNames,
     DEFAULT_PORTS,
-    IMAP_FIELD_PROBLEMS,
+    imapFieldProblem,
     firstChoice,
     isValidName,
     NO_PASSWORD_MANAGER,
@@ -60,8 +60,6 @@
 
   const id = $props.id();
 
-  /** The one host where MailArkiv keeps to Google's daily limit. */
-  const LIMITED_HOST = "imap.gmail.com";
   /** How long Connect or Save may take before the form says what it waits for. */
   const SLOW_MS = 10_000;
 
@@ -161,7 +159,9 @@
   });
 
   function problem(field: ImapSourceField): string | null {
-    return refused.includes(field) ? IMAP_FIELD_PROBLEMS[field] : null;
+    return refused.includes(field)
+      ? imapFieldProblem(field, { userName, password })
+      : null;
   }
 
   /** Clears a field's line once someone changes the field. */
@@ -266,7 +266,9 @@
         }
         // Still busy until the source's page replaces the list.
         drawer.release();
-        await goto(`/sources/${result.value.id}`);
+        await goto(`/sources/${result.value.id}`, {
+          state: { news: "Mailbox added." },
+        });
         return;
       case "session_ended":
         await goto(signInPath(page.url));
@@ -417,7 +419,7 @@
       >
         <FolderNote
           folders={listed}
-          google={connected.host.toLowerCase() === LIMITED_HOST}
+          google={refusesPasswords(connected.host) === "google"}
           again="Change details, then Connect"
         />
       </FolderChoice>

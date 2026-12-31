@@ -2,6 +2,7 @@
   import { onDestroy, tick } from "svelte";
 
   import { refreshAll } from "$app/navigation";
+  import Time from "#lib/components/Time.svelte";
   import { RetryState } from "#lib/ui/retry.svelte.js";
 
   // Data that didn't arrive leaves this block in place of the content, never
@@ -111,7 +112,9 @@
   >
     Last tried
     {#key retryState.tries}
-      <span class={{ fresh: retryState.tries > 0 }}>{retryState.triedAt}</span>
+      <span class={{ fresh: retryState.tries > 0 }}>
+        <Time at={retryState.triedAt} />
+      </span>
     {/key}
   </p>
 </div>

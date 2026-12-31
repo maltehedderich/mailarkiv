@@ -365,7 +365,9 @@
         forgetMailbox();
         // Still busy until the source's page replaces the list.
         drawer.release();
-        await goto(`/sources/${result.value.id}`);
+        await goto(`/sources/${result.value.id}`, {
+          state: { news: "Mailbox added." },
+        });
         return;
       case "session_ended":
         await goto(signInPath(page.url));

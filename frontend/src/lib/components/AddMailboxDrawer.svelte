@@ -91,7 +91,7 @@
     // showModal() would focus Close, the first control.
     afterOpen: () => void startStep(),
     onClose: () => onclose(),
-    onScrimClose: guard.close,
+    guard,
   });
 
   /** Where a step's focus starts, other than on its title. */
@@ -144,7 +144,7 @@
   class="drawer"
   aria-labelledby="{id}-kind {id}-title"
   onclose={modal.onclose}
-  oncancel={guard.oncancel}
+  oncancel={modal.oncancel}
   onpointerdown={modal.onpointerdown}
   onclick={modal.onclick}
 >

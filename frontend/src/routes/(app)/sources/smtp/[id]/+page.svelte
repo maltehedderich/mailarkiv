@@ -14,10 +14,9 @@
   import Microsoft365Steps from "#lib/components/Microsoft365Steps.svelte";
   import SourcePage from "#lib/components/SourcePage.svelte";
   import StateLine from "#lib/components/StateLine.svelte";
-  import { formatTime } from "#lib/format/time.js";
+  import Time from "#lib/components/Time.svelte";
   import { REFRESH_MS, SOURCES_DATA } from "#lib/sources/describe.js";
   import { QUIET_WORDS, REFUSAL_WORDS } from "#lib/status/smtp.js";
-  import { isPlainClick } from "#lib/ui/click.js";
 
   import type { PageProps } from "./$types";
 
@@ -84,28 +83,26 @@
     before = now;
   });
 
-  // A plain click keeps focus on the link, so the drawer gives it back there.
-  function openEdit(event: MouseEvent) {
-    if (!isPlainClick(event)) return;
-    event.preventDefault();
-    void goto("?edit", { reset: false });
-  }
-
   // Leaves the drawer's address, which closes the drawer if it's still open.
-  async function stopEditing() {
-    if (editing) await goto(page.url.pathname, { reset: false });
-  }
-
   async function closed() {
     const path = page.url.pathname;
-    await stopEditing();
-    // After a direct address, focus has no link to return to by itself.
-    if (page.url.pathname === path) editLink?.focus();
+    if (editing) await goto(path, { reset: false });
+    // Or the form was opened again meanwhile.
+    if (editing || page.url.pathname !== path) return;
+    // Closing gave focus back to the link that opened the drawer. After a
+    // direct address there is none.
+    if (document.activeElement === document.body) editLink?.focus();
+    // Nothing was loaded meanwhile, and a save without an answer may have
+    // changed the source.
+    await invalidate(SOURCES_DATA);
   }
 
   async function saved() {
     await invalidate(SOURCES_DATA);
-    await stopEditing();
+    await goto(page.url.pathname, {
+      reset: false,
+      state: { news: "Changes saved." },
+    });
   }
 
   async function showNewAddress() {
@@ -119,7 +116,13 @@
 {#snippet actions()}
   {#if data.source.kind === "ok"}
     {const source = $derived(data.source.value)}
-    <a bind:this={editLink} class="button" href="?edit" onclick={openEdit}>
+    <!-- Focus stays on the link, so the drawer gives it back there. -->
+    <a
+      bind:this={editLink}
+      class="button"
+      href="?edit"
+      data-sveltekit-reset="false"
+    >
       Edit
     </a>
     <button class="button" type="button" onclick={() => removal?.open()}>
@@ -227,7 +230,7 @@
                 </StateLine>
                 <p class="note">{words.nextStep}</p>
                 <p class="note">
-                  Latest at <time datetime={lastAt}>{formatTime(lastAt)}</time>
+                  Latest at <Time at={lastAt} />
                 </p>
               </li>
             {/each}
@@ -315,10 +318,5 @@
   .refused li {
     display: grid;
     gap: var(--space-4);
-  }
-
-  time {
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
 </style>

@@ -133,7 +133,7 @@ describe("unavailable search says why, then when it starts again", () => {
       },
       {
         what: "Search is unavailable. The search process exited or crashed.",
-        next: "Search starts again at 14:05:30 +01:00. The list below still works.",
+        next: "Search starts again at 14:05:30. The list below still works.",
       },
     ],
     [
@@ -144,7 +144,7 @@ describe("unavailable search says why, then when it starts again", () => {
       },
       {
         what: "Search is unavailable. The search process couldn't be started, such as when its program is missing.",
-        next: "Search starts again at 30 Nov 2026, 01:30:00 +01:00. The list below still works.",
+        next: "Search starts again at 30 Nov 2026, 01:30:00. The list below still works.",
       },
     ],
     [

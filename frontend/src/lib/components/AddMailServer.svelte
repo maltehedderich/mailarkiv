@@ -32,7 +32,10 @@
   title="Add a mail server"
   start={{ name: "", networks: [], journalReports: false }}
   save={(input) => addSmtpSource(input)}
-  onsaved={(source) => goto(`/sources/smtp/${source.id}`)}
+  onsaved={(source) =>
+    goto(`/sources/smtp/${source.id}`, {
+      state: { news: "Mail server added." },
+    })}
 >
   {#snippet intro(fill)}
     <p class="intro">

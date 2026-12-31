@@ -83,12 +83,6 @@
     color: var(--text-2);
   }
 
-  /* A line breaks before a time, never inside it. */
-  .detail :global(time) {
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-
   /* The facts' grid. The dot sits in the gutter left of the column, so the
      state word starts on the labels' edge. The detail takes the facts' size,
      leaving the state word as the line's one emphasis. */

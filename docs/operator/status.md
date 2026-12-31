@@ -4,6 +4,8 @@ The status screen shows whether MailArkiv works and what went wrong since the se
 
 It shows the latest start, what recovery and the latest [integrity check](integrity.md) found, and every capture, recovery, download, search, and index failure since that start. Each signed-in page shows how many problems the status screen lists. A restart clears the failures from the screen, and the log keeps them.
 
+Times on this and every other screen are in your browser's time zone. Point at a time to see its UTC offset, for example to find it in [the log](logs.md), which uses the server's time zone. Releases up to 2026.12.10 show the offset beside most times.
+
 It opens with three counts under **Archive**:
 
 - **Captured:** the messages in the archive. A deleted message leaves this count at once, even while its cleanup is pending.

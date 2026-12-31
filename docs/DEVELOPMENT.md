@@ -172,7 +172,7 @@ Run the loop again with `folder='Entwürfe' prefix=drafts count=10` to seed a se
 
 When `.data/ca.pem` exists, `mise run dev` sets `SSL_CERT_FILE` to it so MailArkiv trusts the test CA. An existing `SSL_CERT_FILE` takes precedence. Restart `mise run dev` after creating or replacing `.data/ca.pem`.
 
-In **Sources → Add a mailbox**, enter:
+In **Sources**, press **Add a mailbox**, choose **IMAP mailbox** if a menu opens, and enter:
 
 | Field               | Value                                    |
 | ------------------- | ---------------------------------------- |
@@ -217,4 +217,4 @@ MAILARKIV_TEST_GOOGLE=LINE SSL_CERT_FILE=.data/google-ca.pem \
   bin/faults/mailarkiv serve --data-dir .data/google --key-file .data/google.key
 ```
 
-Open `http://localhost:8080`, and enter the client ID and secret from above under **Sources → Add a Google mailbox**. To end the access, send a `POST` to `/withdraw` at the first address in the line. To clean up, delete `.data/google`, `.data/google.key`, and `.data/google-ca.pem`.
+Open `http://localhost:8080`, and enter the client ID and secret from above in **Sources**, under **Add a Google mailbox**, or **Add a mailbox → Google mailbox** once there is a source. To end the access, send a `POST` to `/withdraw` at the first address in the line. To clean up, delete `.data/google`, `.data/google.key`, and `.data/google-ca.pem`.

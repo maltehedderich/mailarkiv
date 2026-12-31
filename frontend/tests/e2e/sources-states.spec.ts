@@ -13,7 +13,7 @@ import {
 } from "./support/app";
 import { startImap, type ImapServer } from "./support/imap";
 import { startServer, type TestServer } from "./support/server";
-import { addMailbox, expectState, MAILBOX } from "./support/sources";
+import { addMailbox, expectState, MAILBOX, openAdd } from "./support/sources";
 
 // The states a first sync doesn't reach: no key, more than one source, a
 // source that fails, a reload that fails, and a source's problem lists. And how
@@ -164,8 +164,8 @@ test("without the key, Sources says why and offers no way to add one", async ({
   await expect(
     page.getByRole("link", { name: "section on the key" }),
   ).toHaveAttribute("href", "https://docs.mailarkiv.com/key");
-  // The notice already says why the list is empty, so the empty state
-  // keeps only its heading.
+  // The notice already says why no mailbox can be added, so the empty state
+  // doesn't repeat it.
   await expect(
     page.getByRole("heading", { name: "No sources yet" }),
   ).toBeVisible();
@@ -263,7 +263,7 @@ test("Status lists a source that can't reach its server, and leads to it", async
     const inbox = folders.getByRole("listitem").filter({ hasText: "INBOX" });
     await expect(
       inbox.getByText(
-        /^Renumbered by the server .+, so MailArkiv collected it again$/,
+        /^Renumbered by the server .+, so MailArkiv collected it\s+again$/,
       ),
     ).toBeVisible();
     await expect(inbox.locator("time")).toHaveAttribute(
@@ -482,7 +482,7 @@ test("an empty list offers each kind of source that can be added", async ({
 }) => {
   const server = await startEmpty(page);
   const kinds = [
-    { heading: "Mailbox", button: "Add a mailbox" },
+    { heading: "IMAP mailbox", button: "Add a mailbox" },
     { heading: "Google mailbox", button: "Add a Google mailbox" },
     { heading: "Mail server", button: "Add a mail server" },
   ];
@@ -514,12 +514,212 @@ test("an empty list offers each kind of source that can be added", async ({
       await expect(main.getByText(/^Collection needs/)).toHaveCount(
         collection === "available" ? 0 : 1,
       );
-      await expect(main.getByText(/^SMTP intake is off/)).toHaveCount(
+      // Nothing is wrong when nobody wants a mail server.
+      await expect(main.getByText(/^SMTP intake is off/)).toHaveCount(0);
+      await expect(main.getByText(/once SMTP intake is on/)).toHaveCount(
         intake === "listening" ? 0 : 1,
       );
       await page.unroute("**/api/sources");
     });
   }
+});
+
+test("SMTP intake that is off shows only where a mail server needs it", async ({
+  page,
+}) => {
+  const server = await startEmpty(page);
+  const off = page.getByText(/^SMTP intake is off/);
+  const mailServer = {
+    type: "smtp",
+    id: 1,
+    name: "Postfix",
+    networks: ["192.0.2.0/24"],
+    journal_reports: false,
+    created_at: "2026-11-20T08:15:00.000Z",
+    last_delivery_at: "2026-11-20T08:15:00.000Z",
+    archived: 3,
+    quiet: false,
+  };
+  let sources: Listed[] = [mailbox(1, "Anna")];
+  await answerWith(page, () => sources, { intake: "off" });
+
+  await page.goto(`${server.origin}/sources`);
+  await expect(names(page)).toHaveText(["Anna"]);
+  await expect(off).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Add a mail server" }),
+  ).toHaveCount(0);
+
+  // The form's own address can't open it, so the page says why.
+  await page.goto(`${server.origin}/sources?add=smtp`);
+  await expect(off).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  sources = [mailbox(1, "Anna"), mailServer];
+  await page.goto(`${server.origin}/sources`);
+  await expect(names(page)).toHaveText(["Anna", "Postfix"]);
+  await expect(off).toBeVisible();
+});
+
+test.describe("the menu that adds a mailbox", () => {
+  const button = (page: Page) =>
+    page.getByRole("button", { name: "Add a mailbox", exact: true });
+  const item = (page: Page, name: "IMAP mailbox" | "Google mailbox") =>
+    page.getByRole("menuitem", { name });
+  const dialog = (page: Page, name: string) =>
+    page.getByRole("dialog", { name: new RegExp(`^${name}`) });
+
+  test("works by keyboard, and has focus again after the form", async ({
+    page,
+  }) => {
+    const server = await startEmpty(page);
+    await answerWith(page, () => [mailbox(1, "Anna")], { intake: "listening" });
+    await page.goto(`${server.origin}/sources`);
+    const imap = item(page, "IMAP mailbox");
+    const google = item(page, "Google mailbox");
+    await expect(button(page)).toHaveAttribute("aria-haspopup", "menu");
+    await expect(button(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("menuitem")).toHaveCount(0);
+
+    for (const key of ["Enter", "Space", "ArrowDown"]) {
+      await test.step(`${key} opens it, and Escape closes it`, async () => {
+        await button(page).press(key);
+        await expect(imap).toBeFocused();
+        await expect(button(page)).toHaveAttribute("aria-expanded", "true");
+        await page.keyboard.press("Escape");
+        await expect(imap).toBeHidden();
+        await expect(button(page)).toBeFocused();
+        await expect(button(page)).toHaveAttribute("aria-expanded", "false");
+      });
+    }
+
+    await test.step("arrows, Home, and End move in it", async () => {
+      await button(page).press("ArrowDown");
+      await expect(imap).toBeFocused();
+      for (const [key, focused] of [
+        ["ArrowDown", google],
+        ["ArrowDown", imap],
+        ["ArrowUp", google],
+        ["Home", imap],
+        ["End", google],
+      ] as const) {
+        await page.keyboard.press(key);
+        await expect(focused).toBeFocused();
+      }
+      await expect(google).toHaveAccessibleName(
+        "Google mailbox For Gmail or Google Workspace.",
+      );
+    });
+
+    await test.step("Tab leaves it", async () => {
+      await page.keyboard.press("Tab");
+      await expect(google).toBeHidden();
+      await expect(
+        page.getByRole("link", { name: "Add a mail server" }),
+      ).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(button(page)).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(imap).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(imap).toBeHidden();
+      await expect(button(page)).toBeFocused();
+    });
+
+    for (const { keys, title, address } of [
+      { keys: ["Enter"], title: "Add a mailbox", address: "?add" },
+      {
+        keys: ["ArrowDown", "Space"],
+        title: "Add a Google mailbox",
+        address: "?add=google",
+      },
+    ]) {
+      await test.step(`${keys.at(-1)} opens "${title}"`, async () => {
+        await button(page).press("ArrowDown");
+        await expect(imap).toBeFocused();
+        for (const key of keys) await page.keyboard.press(key);
+        await expect(dialog(page, title)).toBeVisible();
+        await expect(page).toHaveURL(`${server.origin}/sources${address}`);
+        await expect(imap).toBeHidden();
+        await page.keyboard.press("Escape");
+        await expect(dialog(page, title)).toBeHidden();
+        await expect(page).toHaveURL(`${server.origin}/sources`);
+        await expect(button(page)).toBeFocused();
+      });
+
+      await test.step(`"${title}" opened by its address`, async () => {
+        await page.goto(`${server.origin}/sources${address}`);
+        await expect(dialog(page, title)).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog(page, title)).toBeHidden();
+        await expect(button(page)).toBeFocused();
+      });
+    }
+  });
+
+  test("closes on a press outside, and opens a form in a new tab", async ({
+    page,
+    context,
+  }) => {
+    const server = await startEmpty(page);
+    await answerWith(page, () => [mailbox(1, "Anna")]);
+    await page.goto(`${server.origin}/sources`);
+    const google = item(page, "Google mailbox");
+
+    for (const outside of [
+      button(page),
+      page.getByRole("heading", { name: "Sources", level: 1 }),
+    ]) {
+      await button(page).click();
+      await expect(google).toBeVisible();
+      await outside.click();
+      await expect(google).toBeHidden();
+    }
+
+    await button(page).click();
+    const opened = context.waitForEvent("page");
+    await google.click({ modifiers: ["ControlOrMeta"] });
+    await expect(await opened).toHaveURL(`${server.origin}/sources?add=google`);
+    await expect(page).toHaveURL(`${server.origin}/sources`);
+    await expect(google).toBeHidden();
+  });
+
+  test("isn't there when no mailbox can be added", async ({ page }) => {
+    const server = await startEmpty(page);
+    await answerWith(page, () => [mailbox(1, "Anna")], {
+      collection: "no_key",
+      intake: "listening",
+    });
+    await page.goto(`${server.origin}/sources`);
+    await expect(page.locator("header a.primary")).toHaveText(
+      "Add a mail server",
+    );
+    await expect(button(page)).toHaveCount(0);
+  });
+
+  test.describe("on a phone", () => {
+    test.use({ hasTouch: true, viewport: { width: 320, height: 568 } });
+
+    test("fits, and works by touch", async ({ page }) => {
+      const server = await startEmpty(page);
+      await answerWith(page, () => [mailbox(1, "Anna")], {
+        intake: "listening",
+      });
+      await page.goto(`${server.origin}/sources`);
+      await button(page).tap();
+      for (const name of ["IMAP mailbox", "Google mailbox"] as const) {
+        await expect(item(page, name)).toBeInViewport({ ratio: 1 });
+        const box = await item(page, name).boundingBox();
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+      }
+      await expectNoSidewaysScroll(page, "the open menu");
+      await item(page, "Google mailbox").tap();
+      await expect(dialog(page, "Add a Google mailbox")).toBeVisible();
+      await page.getByRole("button", { name: "Close" }).tap();
+      await expect(dialog(page, "Add a Google mailbox")).toBeHidden();
+      await expect(button(page)).toBeFocused();
+    });
+  });
 });
 
 test("a click anywhere on a row opens its source, and the row shows that it's loading", async ({
@@ -567,6 +767,66 @@ test("a click anywhere on a row opens its source, and the row shows that it's lo
   });
 });
 
+test.describe("times on a row", () => {
+  test.use({ timezoneId: "Europe/Berlin" });
+
+  test("read to the minute, give the offset on hover, and open the source", async ({
+    page,
+  }) => {
+    const server = await startEmpty(page);
+    await page.clock.install({ time: new Date("2026-11-20T22:50:00Z") });
+    await answerWith(page, () => [
+      mailbox(7, "Anna", {
+        last_success: { at: "2026-11-20T08:15:42Z", archived: 3 },
+      }),
+      mailbox(8, "Ben", {
+        last_success: { at: "2026-07-02T08:15:42Z", archived: 0 },
+      }),
+    ]);
+    const time = (name: string) =>
+      list(page)
+        .getByRole("listitem")
+        .filter({ hasText: name })
+        .locator("time");
+
+    for (const { name, shown, full, address } of [
+      {
+        name: "Anna",
+        shown: "09:15",
+        full: "20 Nov 2026, 09:15:42 +01:00",
+        address: "/sources/7",
+      },
+      {
+        name: "Ben",
+        shown: "2 Jul 2026, 10:15",
+        full: "2 Jul 2026, 10:15:42 +02:00",
+        address: "/sources/8",
+      },
+    ]) {
+      await test.step(name, async () => {
+        await page.goto(`${server.origin}/sources`);
+        await expect(time(name)).toHaveText(shown);
+        // Hover and click need the time to be on top, where the row's link
+        // doesn't cover it.
+        await time(name).hover();
+        await expect(page.locator("[title]:hover")).toHaveAttribute(
+          "title",
+          full,
+        );
+        await time(name).click();
+        await expect(page).toHaveURL(`${server.origin}${address}`);
+      });
+    }
+
+    await test.step("today's time has its date again after midnight", async () => {
+      await page.goto(`${server.origin}/sources`);
+      await expect(time("Anna")).toHaveText("09:15");
+      await page.clock.fastForward("11:00");
+      await expect(time("Anna")).toHaveText("20 Nov 2026, 09:15");
+    });
+  });
+});
+
 test("the list reloads once a sync is due, and not under an open form", async ({
   page,
 }) => {
@@ -606,7 +866,7 @@ test("the list reloads once a sync is due, and not under an open form", async ({
   });
 
   await test.step("no read while a form is open", async () => {
-    await page.getByRole("link", { name: "Add a mailbox" }).click();
+    await openAdd(page, "IMAP mailbox");
     await page.getByLabel("Server", { exact: true }).fill("imap.example.test");
     const before = count.reads;
     await page.clock.fastForward("10:00");

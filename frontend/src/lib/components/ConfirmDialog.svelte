@@ -1,8 +1,10 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
+
+  import { answerEscape } from "#lib/ui/escape.js";
 
   // Shared confirmation dialog shell. Cancel comes first and takes focus on
-  // open so Enter alone changes nothing. Escape is blocked while busy, and
+  // open so Enter alone changes nothing. Nobody can close it while busy, and
   // closing restores focus to what opened the dialog unless the caller clears
   // it (for example when navigating away or moving focus to a heading).
 
@@ -40,6 +42,11 @@
   let dialog: HTMLDialogElement;
   let cancelButton: HTMLButtonElement;
   let opener: HTMLElement | null = null;
+  let stopEscape: (() => void) | undefined;
+  /** What had focus as the browser asked to close the dialog. */
+  let focused: Element | null = null;
+  /** The caller closes it, which it may do while busy. */
+  let closing = false;
 
   export function open() {
     if (dialog.open) return;
@@ -47,12 +54,20 @@
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    closing = false;
     dialog.showModal();
+    stopEscape?.();
+    stopEscape = answerEscape(dialog, cancel);
     cancelButton.focus();
+  }
+
+  function cancel() {
+    if (!busy) dialog.close();
   }
 
   export function close(options?: { restoreFocus?: boolean }) {
     if (options?.restoreFocus === false) opener = null;
+    closing = true;
     if (dialog.open) dialog.close();
   }
 
@@ -62,13 +77,25 @@
   }
 
   function closed() {
+    if (dialog.open) return;
+    // The browser may close it without asking, for a close request that isn't
+    // Escape.
+    if (busy && !closing) {
+      dialog.showModal();
+      if (focused instanceof HTMLElement) focused.focus();
+      return;
+    }
+    stopEscape?.();
     if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
     opener = null;
   }
 
   function cancelled(event: Event) {
+    focused = document.activeElement;
     if (busy) event.preventDefault();
   }
+
+  onDestroy(() => stopEscape?.());
 </script>
 
 <dialog
@@ -96,7 +123,7 @@
       class="button large"
       type="button"
       aria-disabled={busy ? "true" : undefined}
-      onclick={() => busy || dialog.close()}
+      onclick={cancel}
     >
       {cancelLabel}
     </button>

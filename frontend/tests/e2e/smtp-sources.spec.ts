@@ -56,7 +56,8 @@ const REPORT = [
 ].join("\r\n");
 
 /** What the page of a source without a delivery says. */
-const UNDELIVERED = /No delivery yet\s+Added \d+ \w+ \d{4}, [\d:]+ \S+/;
+const UNDELIVERED =
+  /No delivery yet\s+Added \d+ \w+ \d{4}, \d\d:\d\d:\d\d(?!\s*[+-])/;
 
 /**
  * How long a page waits between reloads while a mailbox syncs, or a mail
@@ -487,6 +488,56 @@ test("the form names what it can't take, and asks before it drops edits", async 
   });
 });
 
+test("the form says when an address stands for a whole range", async ({
+  page,
+}) => {
+  await page.goto(`${server.origin}/sources`);
+  await addLink(page).click();
+  const save = addDrawer(page).getByRole("button", { name: "Save" });
+  await expect(field(page, "Name")).toBeFocused();
+  await page.keyboard.type("Office Postfix");
+  const note = addDrawer(page)
+    .getByRole("status")
+    .filter({ hasText: "is saved as" });
+
+  await field(page, "Networks").fill("192.0.2.0/24\n10.0.0.0/24");
+  await field(page, "Networks").press("End");
+  // Over the pause after which it looks at what was typed.
+  await page.waitForTimeout(600);
+  await expect(note).toHaveCount(0);
+
+  const before = await save.boundingBox();
+  await field(page, "Networks").fill("192.0.2.0/24\n10.0.0.5/24");
+  await expect(note).toHaveText(
+    /^\s*10\.0\.0\.5\/24 is saved as 10\.0\.0\.0\/24, a range of 256 addresses\.\s+To allow only 10\.0\.0\.5, leave out \/24\.\s*$/,
+  );
+  await expect(note).toBeInViewport({ ratio: 1 });
+  expect(await save.boundingBox()).toEqual(before);
+
+  await save.click();
+  await expect(fact(page, "Networks").getByRole("listitem")).toHaveText([
+    "192.0.2.0/24",
+    "10.0.0.0/24",
+  ]);
+});
+
+test("the field being typed in stays in view above a note on a small phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`${server.origin}/sources?add=smtp`);
+  const networks = field(page, "Networks");
+  // At the lower end of what shows, as while typing down the form.
+  await networks.evaluate((box) => box.scrollIntoView({ block: "end" }));
+  await networks.fill("10.0.0.5/24\n2001:db8::25/64");
+  await expect(networks).toBeInViewport({ ratio: 1 });
+  await expect(
+    addDrawer(page).getByText("10.0.0.5/24 is saved as"),
+  ).toBeVisible();
+  await expect(networks).toBeInViewport({ ratio: 1 });
+  await expect(networks).toBeFocused();
+});
+
 test("closing the form after a save without an answer shows what was saved", async ({
   page,
 }) => {
@@ -623,7 +674,8 @@ test("an administrator replaces an address, changes the networks, and removes th
     await drawer.getByRole("button", { name: "Save" }).click();
     await expect(drawer).toBeHidden();
     await expect(page).toHaveURL(path);
-    await expect(edit).toBeFocused();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect(page.getByText("Changes saved.")).toBeVisible();
     await expect(fact(page, "Networks")).toHaveText("192.0.2.0/24");
     await expectTurnedAway(server);
   });

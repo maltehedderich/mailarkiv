@@ -1,4 +1,5 @@
 import type {
+  ImapSource,
   OAuthResult,
   Security,
   ServerFolder,
@@ -173,6 +174,22 @@ export function listsFoldersOnOpen(failure: SyncFailure | null): boolean {
   );
 }
 
+/**
+ * Whether a mailbox goes on once someone saves its password again. Without the
+ * server's key, no password can be read or saved, so the key comes first.
+ */
+export function needsNewPassword(
+  source: Pick<ImapSource, "signIn" | "state" | "failure">,
+  hasKey: boolean,
+): boolean {
+  return (
+    source.signIn === "password" &&
+    source.state === "needs_attention" &&
+    hasKey &&
+    !listsFoldersOnOpen(source.failure)
+  );
+}
+
 export function chosenNames(options: FolderOption[]): string[] {
   return options.filter(({ chosen }) => chosen).map(({ name }) => name);
 }
@@ -194,13 +211,38 @@ export const IMAP_FIELD_PROBLEMS: Record<ImapSourceField, string> = {
   host: "Enter the server's name or address.",
   port: "Enter a port from 1 to 65535.",
   security: "Choose TLS or STARTTLS.",
-  user_name: "Enter the user name, with no control characters.",
-  password: "Enter the mailbox's password, up to 1,024 bytes.",
+  user_name: "Enter the user name.",
+  password: "Enter the mailbox's password.",
   folders: "Choose at least one folder, and at most 1,000.",
   client_id:
     "Enter the client ID from Google, which ends in .apps.googleusercontent.com.",
   client_secret: "Enter the client secret from Google.",
 };
+
+/** The most bytes that the server takes in a user name or a password. */
+const MAX_SIGN_IN_BYTES = 1024;
+
+/**
+ * The line under a refused field of a mailbox. A user name or password that has
+ * a rarer problem than being empty gets a line about that. `typed` is what was
+ * sent.
+ */
+export function imapFieldProblem(
+  field: ImapSourceField,
+  typed: { userName?: string; password?: string },
+): string {
+  if (field === "user_name" && /\p{Cc}/u.test(typed.userName ?? "")) {
+    return "The user name has a hidden character in it, such as a tab. Type it instead of pasting it.";
+  }
+  const value = { user_name: typed.userName, password: typed.password };
+  if (field === "user_name" || field === "password") {
+    const { length } = new TextEncoder().encode(value[field]);
+    if (length > MAX_SIGN_IN_BYTES) {
+      return `Too long. MailArkiv takes at most ${formatCount(MAX_SIGN_IN_BYTES)} bytes, and this has ${formatCount(length)}.`;
+    }
+  }
+  return IMAP_FIELD_PROBLEMS[field];
+}
 
 /** The line under a mail server's field that was refused. */
 export const SMTP_FIELD_PROBLEMS: Record<SmtpSourceField, string> = {
@@ -275,6 +317,110 @@ function networkBits(entry: string): number | null {
   const prefix = entry.slice(slash + 1);
   if (!/^(0|[1-9]\d{0,2})$/.test(prefix)) return null;
   return Number(prefix) <= longest ? Number(prefix) : null;
+}
+
+/** What the server makes of entries such as 10.0.0.5/24, for the form to say. */
+export interface WidenedNetworks {
+  /** A line each, for a few of them. */
+  lines: string[];
+  /** How to allow a single address instead. */
+  nextStep: string;
+}
+
+/**
+ * The ranges that were typed as one address in them. The server saves the whole
+ * range, so more machines may deliver than the entry seems to name. Null when
+ * there are none. Entries that the server refuses don't count.
+ */
+export function widenedNetworks(entries: string[]): WidenedNetworks | null {
+  const widened = entries.flatMap((entry) => widenedNetwork(entry) ?? []);
+  if (widened.length === 0) return null;
+  const lines = widened
+    .slice(0, NETWORKS_NAMED)
+    .map(
+      ({ entry, network, addresses }) =>
+        `${entry} is saved as ${network}, a range of ${addresses} addresses.`,
+    );
+  const more = widened.length - lines.length;
+  if (more > 0) {
+    lines.push(
+      `${formatCount(more)} more ${more === 1 ? "entry is" : "entries are"} saved as a whole range too.`,
+    );
+  }
+  const [{ entry }] = widened;
+  const slash = entry.lastIndexOf("/");
+  return {
+    lines,
+    nextStep:
+      widened.length === 1
+        ? `To allow only ${entry.slice(0, slash)}, leave out ${entry.slice(slash)}.`
+        : "To allow only one address, leave out its slash and the number after it.",
+  };
+}
+
+function widenedNetwork(
+  untrimmed: string,
+): { entry: string; network: string; addresses: string } | null {
+  const entry = trimSourceField(untrimmed);
+  const bits = networkBits(entry);
+  if (bits === null || !entry.includes("/")) return null;
+  const address = entry.slice(0, entry.lastIndexOf("/"));
+  const typed = addressValue(address);
+  // As the server does, a range of IPv4 addresses in IPv6 form is one of IPv4.
+  const mapped = typed.size === 128 && typed.value >> 32n === 0xffffn;
+  const isIPv4 = typed.size === 32 || (mapped && bits >= 96);
+  const free = BigInt(typed.size - bits);
+  const prefix = (isIPv4 ? 32 : 128) - Number(free);
+  const first = (typed.value >> free) << free;
+  // The server refuses a range of every address.
+  if (prefix === 0 || first === typed.value) return null;
+  return {
+    entry,
+    network: `${isIPv4 ? ipv4Text(first) : ipv6Text(first)}/${prefix}`,
+    addresses:
+      free <= 32n ? formatCount(2 ** Number(free)) : "more than 4 billion",
+  };
+}
+
+/** Reads an address that addressBits accepts. */
+function addressValue(address: string): { value: bigint; size: 32 | 128 } {
+  if (!address.includes(":")) {
+    const value = address
+      .split(".")
+      .reduce((sum, part) => (sum << 8n) | BigInt(part), 0n);
+    return { value, size: 32 };
+  }
+  // The URL has every group in hex, and at most one gap.
+  const [head, tail] = ipv6Host(address).split("::");
+  const groups = (part: string | undefined) =>
+    part === undefined || part === "" ? [] : part.split(":");
+  const gap = 8 - groups(head).length - groups(tail).length;
+  const all = [
+    ...groups(head),
+    ...Array.from({ length: gap }, () => "0"),
+    ...groups(tail),
+  ];
+  const value = all.reduce(
+    (sum, group) => (sum << 16n) | BigInt(`0x${group}`),
+    0n,
+  );
+  return { value, size: 128 };
+}
+
+function ipv4Text(value: bigint): string {
+  return [24n, 16n, 8n, 0n].map((shift) => (value >> shift) & 0xffn).join(".");
+}
+
+function ipv6Text(value: bigint): string {
+  const groups = Array.from({ length: 8 }, (_, index) =>
+    ((value >> BigInt(16 * (7 - index))) & 0xffffn).toString(16),
+  );
+  return ipv6Host(groups.join(":"));
+}
+
+/** An IPv6 address in its short form, which the server also uses. */
+function ipv6Host(address: string): string {
+  return new URL(`http://[${address}]/`).hostname.slice(1, -1);
 }
 
 /** 32 for an IPv4 address and 128 for an IPv6 one. */

@@ -1,8 +1,10 @@
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
+
   import type { ImapSource } from "#lib/api.js";
   import StateLine from "#lib/components/StateLine.svelte";
+  import Time from "#lib/components/Time.svelte";
   import { formatCount } from "#lib/format/count.js";
-  import { formatTime } from "#lib/format/time.js";
   import { stateTone } from "#lib/sources/describe.js";
   import { categoryWords, STATE_WORDS } from "#lib/sources/words.js";
 
@@ -12,12 +14,12 @@
 
   let {
     source,
-    format = formatTime,
+    times = {},
     aligned = false,
   }: {
     source: Omit<ImapSource, "folders">;
-    /** Formats each time. The list drops today's date. */
-    format?: (rfc3339: string) => string;
+    /** How the list shows its times. */
+    times?: Omit<ComponentProps<typeof Time>, "at">;
     /** In the list, where the state lines up with the facts below it. */
     aligned?: boolean;
   } = $props();
@@ -67,7 +69,7 @@
 {#snippet nextSync()}
   {#if source.nextSyncAt !== null}
     Next sync
-    <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
+    <Time at={source.nextSyncAt} {...times} />
   {/if}
 {/snippet}
 
@@ -78,7 +80,7 @@
   {#if source.nextSyncAt !== null}
     <span class={{ line: aligned }}>
       Next attempt
-      <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
+      <Time at={source.nextSyncAt} {...times} />
     </span>
   {/if}
 {/snippet}
@@ -91,7 +93,7 @@
 {#snippet goesOn()}
   {#if source.nextSyncAt !== null}
     Goes on
-    <time datetime={source.nextSyncAt}>{format(source.nextSyncAt)}</time>
+    <Time at={source.nextSyncAt} {...times} />
   {/if}
 {/snippet}
 
@@ -103,7 +105,7 @@
 {#snippet paused()}
   {#if source.pausedAt !== null}
     Since
-    <time datetime={source.pausedAt}>{format(source.pausedAt)}</time>
+    <Time at={source.pausedAt} {...times} />
   {/if}
 {/snippet}
 

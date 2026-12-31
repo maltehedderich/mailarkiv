@@ -19,10 +19,12 @@
   import MailServerState from "#lib/components/MailServerState.svelte";
   import MailboxFacts from "#lib/components/MailboxFacts.svelte";
   import MailboxState from "#lib/components/MailboxState.svelte";
+  import MenuButton from "#lib/components/MenuButton.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { formatCount } from "#lib/format/count.js";
-  import { formatTimeToday, untilMidnight } from "#lib/format/time.js";
+  import { untilMidnight } from "#lib/format/time.js";
   import {
+    INTAKE_GUIDE_URL,
     KEY_GUIDE_URL,
     REFRESH_MS,
     reloadDelay,
@@ -54,7 +56,12 @@
     const timer = setTimeout(() => (now = new Date()), untilMidnight(now));
     return () => clearTimeout(timer);
   });
-  const format = $derived((rfc3339: string) => formatTimeToday(rfc3339, now));
+  /** How a row's times read. A click on one opens the source, as in its row. */
+  const timesOf = (source: ImapSource | SmtpSource) => ({
+    minute: true,
+    now,
+    href: pageOf(source),
+  });
 
   const loaded = $derived(
     data.session.kind === "ok" && data.sources.kind === "ok",
@@ -69,8 +76,12 @@
     smtp: "/sources?add=smtp",
   };
 
-  // Collection and SMTP intake are independent. When one is off, a notice says
-  // why, and nothing offers to add its kind of source.
+  // The address opens an add drawer, so Back closes it and the address can be
+  // shared.
+  const asked = $derived(page.url.searchParams.get("add"));
+
+  // Collection and SMTP intake are independent. When one is off, nothing
+  // offers to add its kind of source.
   const canCollect = $derived(
     data.sources.kind === "ok" && data.sources.value.collection === "available",
   );
@@ -80,6 +91,14 @@
 
   const sources = $derived(
     data.sources.kind === "ok" ? data.sources.value.sources : [],
+  );
+
+  // Many archives only collect from mailboxes and never turn SMTP intake on.
+  // So the notice waits for a mail server that can't deliver, or for someone
+  // who follows a link to the form that adds one.
+  const missesIntake = $derived(
+    !canReceive &&
+      (asked === "smtp" || sources.some((source) => source.type === "smtp")),
   );
 
   /** How many sources sign in at Google. */
@@ -169,10 +188,6 @@
       : `/sources/smtp/${source.id}`;
   }
 
-  // The address opens an add drawer, so Back closes it and the address can be
-  // shared.
-  const asked = $derived(page.url.searchParams.get("add"));
-
   // A plain click keeps focus on the link, so the drawer gives it back there.
   // Other clicks open the address as the browser would.
   function openAdd(event: MouseEvent, kind: Kind) {
@@ -181,6 +196,9 @@
     void goto(ADDRESSES[kind], { reset: false });
   }
 
+  /** Holds the links to both forms for a mailbox once there is a source. */
+  let addMenu: MenuButton | undefined = $state();
+
   // The drawer has closed, by Escape, Close, Cancel, or Back.
   async function closeAdd(kind: Kind) {
     if (page.url.pathname !== "/sources") return;
@@ -188,9 +206,12 @@
     // Closing after a direct address or a scrim click may leave focus on
     // the document. Restore it after navigation has finished too.
     if (page.url.pathname === "/sources" && asked === null) {
-      document
-        .querySelector<HTMLElement>(`main a[href="${ADDRESSES[kind]}"]`)
-        ?.focus();
+      if (addMenu && (kind === "" || kind === "google")) addMenu.focus();
+      else {
+        document
+          .querySelector<HTMLElement>(`main a[href="${ADDRESSES[kind]}"]`)
+          ?.focus();
+      }
     }
     // This form led to another one. A reload that fails would take that one,
     // and the list reloads when it closes.
@@ -319,6 +340,15 @@
   </div>
 {/snippet}
 
+<!-- Why the other way in isn't offered. Nothing is wrong, so it stays quiet. -->
+{#snippet intakeHint()}
+  <p class="next">
+    A mail server can send MailArkiv its mail once SMTP intake is on. The
+    documentation's <DocsLink href={INTAKE_GUIDE_URL}>section on SMTP</DocsLink> says
+    how to turn it on.
+  </p>
+{/snippet}
+
 <!-- Its ::after stretches over the row, so the whole row opens the source. -->
 {#snippet nameLink(source: ImapSource | SmtpSource)}
   <h2 class="name">
@@ -362,8 +392,14 @@
     {/if}
   </div>
   <div class="evidence">
-    <MailboxState {source} {format} aligned />
-    <MailboxFacts {source} {format} problems mailbox={false} brief={!trouble} />
+    <MailboxState {source} times={timesOf(source)} aligned />
+    <MailboxFacts
+      {source}
+      times={timesOf(source)}
+      problems
+      mailbox={false}
+      brief={!trouble}
+    />
   </div>
 {/snippet}
 
@@ -385,10 +421,10 @@
     {/if}
   </div>
   <div class="evidence">
-    <MailServerState {source} {format} aligned />
+    <MailServerState {source} times={timesOf(source)} aligned />
     <!-- Before the first delivery the state line has said it all. -->
     {#if trouble || source.lastDeliveryAt !== null}
-      <DeliveryFacts {source} {format} brief={!trouble} />
+      <DeliveryFacts {source} times={timesOf(source)} brief={!trouble} />
     {/if}
   </div>
 {/snippet}
@@ -404,8 +440,27 @@
           <p class="count">{total}</p>
         {/if}
         {#if canCollect}
-          {@render addMailbox()}
-          {@render addGoogleMailbox()}
+          <!-- As wide as both buttons, so it ends where they do. -->
+          <MenuButton
+            bind:this={addMenu}
+            label="Add a mailbox"
+            primary
+            width={268}
+            items={[
+              {
+                name: "IMAP mailbox",
+                hint: "Signs in with a user name and password.",
+                href: ADDRESSES[""],
+                onclick: (event) => openAdd(event, ""),
+              },
+              {
+                name: "Google mailbox",
+                hint: "For Gmail or Google Workspace.",
+                href: ADDRESSES.google,
+                onclick: (event) => openAdd(event, "google"),
+              },
+            ]}
+          />
         {/if}
         {#if canReceive}{@render addMailServer()}{/if}
       </div>
@@ -440,7 +495,7 @@
           </p>
         </div>
       {/if}
-      {#if !canReceive}
+      {#if missesIntake}
         <div class="notice">
           <IntakeOff
             consequence="No mail server can deliver to MailArkiv, and none can be added."
@@ -497,7 +552,7 @@
           <h2>No sources yet</h2>
           {#if canCollect}
             {@render kind(
-              "Mailbox",
+              "IMAP mailbox",
               "MailArkiv collects from an IMAP mailbox: first every message in the folders you choose, then new mail every 5\u00a0minutes. You'll need the server's address, a user name, and a password.",
               addMailbox,
             )}
@@ -516,12 +571,13 @@
               "For Microsoft 365, Exchange Server, Postfix, or another mail server that can send MailArkiv a copy of every message. You'll need the IP addresses it connects from. For Microsoft 365, the form can fill them in.",
               addMailServer,
             )}
+          {:else if !missesIntake}
+            {@render intakeHint()}
           {/if}
         </div>
       {:else}
-        <!-- The notices above already say why the list is empty and nothing
-             can be added. -->
         <h2 class="none">No sources yet</h2>
+        {#if !missesIntake}{@render intakeHint()}{/if}
       {/if}
       {#if canCollect && connected > 0}
         <p class="client">
@@ -711,7 +767,8 @@
   /* Who the source is beside its state and the evidence, so the states of
      every source sit in one column, and the one that needs attention is
      found by reading down it. The evidence column fits the label
-     column and the widest value, a dated time with "1,204 new". */
+     column and a line of about 48 characters, which is more than a dated time
+     with "1,204 new" takes. */
   .sources > li {
     position: relative;
     isolation: isolate;
@@ -749,7 +806,7 @@
   }
 
   /* Pressed, until the source's page has arrived. */
-  .sources > li:is(:has(.name a:active), .opening) {
+  .sources > li:is(:has(a:active), .opening) {
     background: var(--fill-2);
     transition: none;
   }

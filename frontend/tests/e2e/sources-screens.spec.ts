@@ -92,7 +92,7 @@ async function toggleJournalMailbox(page: Page, checked: boolean) {
  * Opens each sources screen in turn and runs check on each: the empty
  * list, the add form plain, with field problems, and with a failed check,
  * the folder choice, a source, its edit form, its remove confirmation, and
- * the list with the source. Both forms are checked with Journal mailbox on.
+ * the list with the source and its menu. Both forms are checked with Journal mailbox on.
  * Then the form for a mail server, plain and with field problems, its page
  * before and after a delivery, its edit form, the confirmations to replace its
  * address and to remove it, and the list with both kinds, with many sources and
@@ -148,11 +148,12 @@ async function visitSourceScreens(
   await expectState(page, "Waiting", 20_000);
   await check("a source");
 
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("link", { name: "Edit" }).click();
   await expect(page.getByText(REMOVAL_WARNING)).toBeVisible();
   await toggleJournalMailbox(page, true);
   await check("the edit form");
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
 
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Remove Anna?" });
@@ -163,6 +164,14 @@ async function visitSourceScreens(
   await page.goto(`${server.origin}/sources`);
   await expect(page.getByRole("link", { name: "Anna" })).toBeVisible();
   await check("the sources list");
+
+  // By keyboard, so its focused item shows its fill and its ring.
+  await page.getByRole("button", { name: "Add a mailbox" }).press("ArrowDown");
+  await expect(
+    page.getByRole("menuitem", { name: "IMAP mailbox" }),
+  ).toBeFocused();
+  await check("the menu that adds a mailbox");
+  await page.keyboard.press("Escape");
 
   await page.getByRole("link", { name: "Add a mail server" }).click();
   const adding = page.getByRole("dialog", { name: "Add a mail server" });
@@ -182,6 +191,9 @@ async function visitSourceScreens(
   await adding.getByRole("button", { name: "Save" }).click();
   await expect(page).toHaveURL(/\/sources\/smtp\/\d+$/);
   await expect(page.getByText("No delivery yet")).toBeVisible();
+  await expect(
+    page.getByRole("status").getByText("Mail server added."),
+  ).toBeVisible();
   await check("a mail server");
 
   const address = await page

@@ -21,6 +21,26 @@ export interface Connection {
   password?: string;
 }
 
+/**
+ * Opens an add form from the list: through the menu, or on an empty list by
+ * the form's own link.
+ */
+export async function openAdd(
+  page: Page,
+  choice: "IMAP mailbox" | "Google mailbox",
+): Promise<void> {
+  const menu = page.getByRole("button", { name: "Add a mailbox", exact: true });
+  const link = page.getByRole("main").getByRole("link", {
+    name: choice === "IMAP mailbox" ? "Add a mailbox" : "Add a Google mailbox",
+    exact: true,
+  });
+  await expect(menu.or(link)).toBeVisible();
+  if (await menu.isVisible()) {
+    await menu.click();
+    await page.getByRole("menuitem", { name: choice }).click();
+  } else await link.click();
+}
+
 /** Fills the add drawer's first step and presses Connect, by pointer. */
 export async function connect(
   page: Page,

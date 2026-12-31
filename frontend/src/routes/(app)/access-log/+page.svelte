@@ -8,9 +8,9 @@
   } from "#lib/access-log/words.js";
   import FailedLoad from "#lib/components/FailedLoad.svelte";
   import ListHeader from "#lib/components/ListHeader.svelte";
+  import Time from "#lib/components/Time.svelte";
   import UntrustedText from "#lib/components/UntrustedText.svelte";
   import { REMOVED } from "#lib/format/row.js";
-  import { formatListDate, formatTime } from "#lib/format/time.js";
   import { focusHeadingOnRecovery } from "#lib/ui/focus.svelte.js";
 
   import type { PageProps } from "./$types";
@@ -79,12 +79,7 @@
             {const outcome = $derived(OUTCOMES[record.outcome])}
             {const action = $derived(actionWords(record))}
             <li>
-              <time
-                datetime={record.recordedAt}
-                title={formatTime(record.recordedAt)}
-              >
-                {formatListDate(record.recordedAt)}
-              </time>
+              <Time at={record.recordedAt} minute />
               <!-- In full, however long, because it says who. -->
               <span class="person">
                 {#if record.actor === "person"}<bdi>
@@ -186,10 +181,9 @@
     padding-block: var(--space-8);
   }
 
-  time {
+  li > :global(time) {
     color: var(--text-3);
     font-size: var(--size-label);
-    white-space: nowrap;
   }
 
   .person {
@@ -281,7 +275,7 @@
       grid-area: 2 / 1;
     }
 
-    time {
+    li > :global(time) {
       grid-area: 2 / 2;
       justify-self: end;
     }
@@ -293,7 +287,7 @@
       grid-column: 1 / -1;
     }
 
-    time {
+    li > :global(time) {
       grid-area: 3 / 1 / auto / -1;
       justify-self: start;
     }

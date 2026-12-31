@@ -65,6 +65,7 @@
         } else {
           await goto(`/sources/${result.value.reconnected.id}`, {
             replace: true,
+            state: { news: "Mailbox connected again." },
           });
         }
         return;

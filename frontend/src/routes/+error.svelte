@@ -4,6 +4,7 @@
 
   import CatalogDrawer from "#lib/components/CatalogDrawer.svelte";
   import Logo from "#lib/components/Logo.svelte";
+  import Time from "#lib/components/Time.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
   import { RetryState } from "#lib/ui/retry.svelte.js";
 
@@ -93,7 +94,7 @@
         Last tried
         {#key retryState.tries}
           <span class={{ fresh: retryState.tries > 0 }}>
-            {retryState.triedAt}
+            <Time at={retryState.triedAt} />
           </span>
         {/key}
       </p>

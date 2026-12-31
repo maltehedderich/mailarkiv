@@ -1,7 +1,9 @@
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
+
   import type { SmtpSource } from "#lib/api.js";
   import StateLine from "#lib/components/StateLine.svelte";
-  import { formatTime } from "#lib/format/time.js";
+  import Time from "#lib/components/Time.svelte";
   import { NO_DELIVERY_WORD } from "#lib/sources/standing.js";
   import { QUIET_WORDS } from "#lib/status/smtp.js";
 
@@ -10,12 +12,12 @@
 
   let {
     source,
-    format = formatTime,
+    times = {},
     aligned = false,
   }: {
     source: Pick<SmtpSource, "createdAt" | "lastDeliveryAt" | "quiet">;
-    /** Formats the time. The list drops today's date. */
-    format?: (rfc3339: string) => string;
+    /** How the list shows its times. */
+    times?: Omit<ComponentProps<typeof Time>, "at">;
     /** Line the state up with the facts below it. */
     aligned?: boolean;
   } = $props();
@@ -28,6 +30,6 @@
   </StateLine>
 {:else if source.lastDeliveryAt === null}
   <StateLine tone="neutral" word={NO_DELIVERY_WORD} {aligned}>
-    Added <time datetime={source.createdAt}>{format(source.createdAt)}</time>
+    Added <Time at={source.createdAt} {...times} />
   </StateLine>
 {/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { SearchStatus } from "#lib/api.js";
+  import Time from "#lib/components/Time.svelte";
   import { formatCount } from "#lib/format/count.js";
-  import { formatTime } from "#lib/format/time.js";
   import { NEEDS_REBUILD_WORDS } from "#lib/status/detail.js";
   import {
     canRebuild,
@@ -34,9 +34,7 @@
   {#if search.needsRebuild !== null}
     <p class="note">
       {NEEDS_REBUILD_WORDS[search.needsRebuild.cause]}, since
-      <time datetime={search.needsRebuild.since}>
-        {formatTime(search.needsRebuild.since)}
-      </time>
+      <Time at={search.needsRebuild.since} />
     </p>
     <p class="what">
       Search answers when it can, with a notice that results may be incomplete.
@@ -46,9 +44,7 @@
     <p class="note">
       {#if search.nextStartAt !== null}
         Next start
-        <time datetime={search.nextStartAt}>
-          {formatTime(search.nextStartAt)}
-        </time>
+        <Time at={search.nextStartAt} />
       {:else}
         A start is under way
       {/if}
@@ -74,9 +70,7 @@
       {#if search.rebuild !== null}
         <p class="note">
           Started by {search.rebuild.startedBy} at
-          <time datetime={search.rebuild.startedAt}>
-            {formatTime(search.rebuild.startedAt)}
-          </time>
+          <Time at={search.rebuild.startedAt} />
         </p>
       {/if}
     </dd>
@@ -166,14 +160,8 @@
 
   /* Only numbers take tabular figures: they widen the hyphen in an
      account name such as it-admin. */
-  time,
   .count dd {
     font-variant-numeric: tabular-nums;
-  }
-
-  /* A line breaks before a time, never inside it. */
-  time {
-    white-space: nowrap;
   }
 
   /* The page spans this list across its label and value columns, and each

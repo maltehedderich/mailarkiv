@@ -203,7 +203,7 @@ test("a collected journal report shows as the message inside it only while its s
   /** Changes the setting on the source's page, which starts no sync. */
   async function setJournalMailbox(marked: boolean) {
     await page.goto(source);
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("link", { name: "Edit" }).click();
     await expect(box).toBeChecked({ checked: !marked });
     await box.setChecked(marked);
     const saving = page.waitForRequest(

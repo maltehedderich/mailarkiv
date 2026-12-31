@@ -1,10 +1,10 @@
 <script lang="ts">
   import type { Observation } from "#lib/api.js";
   import { deletionText } from "#lib/deletion/words.js";
+  import Time from "#lib/components/Time.svelte";
   import { formatCount } from "#lib/format/count.js";
   import { entryName, NO_SENDER_GIVEN, REMOVED } from "#lib/format/row.js";
   import { formatSize } from "#lib/format/size.js";
-  import { formatTime } from "#lib/format/time.js";
   import type { Identity } from "#lib/message/load.js";
   import {
     DELETION_REFUSED,
@@ -191,9 +191,7 @@
           <div>
             <dt>{shown.dateIsArchiveTime ? "Archived" : "Date"}</dt>
             <dd>
-              <time class="value" datetime={shown.date}>
-                {formatTime(shown.date)}
-              </time>
+              <span class="value"><Time at={shown.date} /></span>
             </dd>
           </div>
         {/if}

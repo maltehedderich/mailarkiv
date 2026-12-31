@@ -12,6 +12,7 @@ import { startServer, type TestServer } from "./support/server";
 import {
   expectState,
   folderChoice,
+  openAdd,
   REMOVAL_WARNING,
   stateSection,
 } from "./support/sources";
@@ -60,7 +61,7 @@ async function atGoogle(page: Page, from: string, answer: string) {
 }
 
 async function openDrawer(page: Page) {
-  await page.getByRole("link", { name: "Add a Google mailbox" }).click();
+  await openAdd(page, "Google mailbox");
 }
 
 async function enterClient(page: Page, secret: string = GOOGLE_CLIENT.secret) {
@@ -87,6 +88,12 @@ async function addGoogleMailbox(page: Page): Promise<string> {
   await expect(page).toHaveURL(/\/sources\/\d+$/);
   await expectState(page, "Waiting", 10_000);
   return page.url();
+}
+
+/** A source's page says what was saved, and has focus at its name. */
+async function expectSaid(page: Page, news: string) {
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(page.getByRole("status").getByText(news)).toBeVisible();
 }
 
 /** The links under a sign-in that failed, in order. */
@@ -155,11 +162,12 @@ for (const width of [1280, 360]) {
     await expectAccessible(page, "the folder choice");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page).toHaveURL(/\/sources\/\d+$/);
+    await expectSaid(page, "Mailbox added.");
     await expectState(page, "Waiting", 10_000);
     await expect(page.getByText("2 messages", { exact: true })).toBeVisible();
 
     // A Google mailbox has no password to edit.
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("link", { name: "Edit" }).click();
     await expect(folder("INBOX")).toBeVisible();
     await expect(page.getByLabel("Password")).toHaveCount(0);
     await expectAccessible(page, "the edit form");
@@ -175,6 +183,7 @@ for (const width of [1280, 360]) {
     await expectAccessible(page, "a source that lost its access");
     await atGoogle(page, "Connect again", "Allow");
     await expect(page).toHaveURL(/\/sources\/\d+$/);
+    await expectSaid(page, "Mailbox connected again.");
     await expectState(page, "Waiting", 10_000);
     await expect(page.getByText("2 messages", { exact: true })).toBeVisible();
 
@@ -694,7 +703,7 @@ test("a source left open shows its next sync, except in the edit form", async ({
   await page.clock.fastForward("00:15");
   await expect.poll(() => reads).toBeGreaterThan(1);
 
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("link", { name: "Edit" }).click();
   await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
   const before = reads;
   await page.clock.fastForward("10:00");

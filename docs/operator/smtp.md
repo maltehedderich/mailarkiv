@@ -45,10 +45,10 @@ The startup log then has a line `smtp listening` with the address in `addr`. Mai
 
 ## Add the mail server
 
-Open **Sources → Add a mail server** and enter:
+Open **Sources → Add a mail server**. If that button is missing, [turn intake on](#turn-intake-on) first. Enter:
 
 - **Name:** what the source list and each message's history call it.
-- **Networks:** the IP addresses the mail server connects from, one per line. A line can also be a range, such as `192.0.2.0/24` or `2001:db8::/64`. In a container, first check that MailArkiv [sees the real addresses](#real-addresses-in-a-container).
+- **Networks:** the IP addresses the mail server connects from, one per line. A line can also be a range, such as `192.0.2.0/24` or `2001:db8::/64`. For a single address, leave out the slash: MailArkiv saves `10.0.0.5/24` as `10.0.0.0/24`, which allows 256 addresses. After 2026.12.10, the form says so above **Save**. In a container, first check that MailArkiv [sees the real addresses](#real-addresses-in-a-container).
 - **Sends journal reports:** check it for a server that wraps every message in a [journal report](journal-reports.md): Exchange Server, Exchange Online, or AWS WorkMail. Leave it off for Postfix or Google Workspace, which send plain copies. MailArkiv trusts what a report from a marked source says, so check it only if nobody else can send through the networks you allow. Microsoft 365 is the exception: all its customers share the same networks, and the secret address keeps the others out.
 
 The page that opens shows the address MailArkiv made up, without a domain. Add an `@` and a domain that you use for nothing else, such as `archive.example.test`. The domain needs no DNS record, because you tell the mail server where to deliver. Only [Microsoft 365](smtp-microsoft-365.md#point-the-domain-to-mailarkiv) needs one.
@@ -57,7 +57,7 @@ Keep the address secret. Together with the allowed networks, it decides who can 
 
 ## Wait for the first delivery
 
-Until the first message arrives, the source's page says **No delivery yet** and when it was added, or **Quiet** after 24 hours. Releases up to 2026.12.9 say **Nothing delivered yet**. In later ones, the page shows the first delivery without a reload.
+Until the first message arrives, the source's page says **No delivery yet** and when it was added, or **Quiet** after 24 hours. Releases up to 2026.12.10 say **Nothing delivered yet**. In releases after 2026.12.9, the page shows the first delivery without a reload.
 
 While it waits, **Refused deliveries** on the same page lists why MailArkiv refused a delivery from an allowed network, such as **Unknown address** or **No encryption**, with the latest time and what to do. MailArkiv often can't tell which mail server a refused delivery came from, so every waiting source shows those, and another mail server may be the cause. A reason stays listed after you fix it, until the first delivery or a restart. Compare its time with the time of your change.
 

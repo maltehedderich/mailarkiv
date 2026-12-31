@@ -3,7 +3,7 @@
   import { page } from "$app/state";
 
   import { startIntegrityCheck, type IntegrityCheck } from "#lib/api.js";
-  import { formatTime } from "#lib/format/time.js";
+  import Time from "#lib/components/Time.svelte";
   import { signInPath } from "#lib/session.js";
   import {
     CHECK_REFRESH_MS,
@@ -73,7 +73,7 @@
 {#snippet at(label: string, value: string)}
   <p class="note">
     {label}
-    <time datetime={value}>{formatTime(value)}</time>
+    <Time at={value} />
   </p>
 {/snippet}
 
@@ -210,11 +210,6 @@
     font-size: var(--size-label);
     font-variant-numeric: tabular-nums;
     line-height: var(--leading-label);
-  }
-
-  /* A line breaks before a time, never inside it. */
-  time {
-    white-space: nowrap;
   }
 
   /* The count keeps its line, and the bar takes what is left of it. */

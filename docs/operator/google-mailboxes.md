@@ -2,7 +2,7 @@
 
 MailArkiv can collect a Gmail or Google Workspace mailbox after its owner has signed in at Google once, without an app password. This page covers the OAuth client that you create at Google first, how to add a mailbox, and what to do when a mailbox shows **Needs attention** or Google shows an error.
 
-Releases up to 2026.12.9 don't have this. With those, collect the mailbox over IMAP [with an app password](bring-mail-in.md#google), which goes on working in newer ones too.
+Releases up to 2026.12.10 don't have this. With those, collect the mailbox over IMAP [with an app password](bring-mail-in.md#google), which goes on working in newer ones too.
 
 The menu names and limits on this page are from Google's own documentation of December 2026. The sign-in, the syncs, access that the owner removed, and **Connect again** have been tested with one Google Workspace mailbox and the audience **Internal**. **External**, Gmail accounts outside Google Workspace, and the other errors below have been tested only with a stand-in for Google. If Google behaves differently, [tell us](troubleshooting.md#ask-a-question-or-report-a-bug).
 
@@ -45,7 +45,7 @@ Gmail accounts outside Google Workspace always have IMAP on.
 
 ## Add a mailbox
 
-1. Open **Sources → Add a Google mailbox**. The first time, enter the client ID and the client secret, and press **Save client**.
+1. Open **Sources → Add a mailbox** and choose **Google mailbox**. While you have no source yet, press **Add a Google mailbox** instead. The first time, enter the client ID and the client secret, and press **Save client**.
 2. Press **Continue to Google**. The mailbox's owner signs in and allows the access, within 15 minutes. If Google warns that it hasn't verified the app, the owner goes on under **Advanced**. MailArkiv never sees the password.
 3. Google sends the browser back to MailArkiv, which lists the folders. Nothing is saved yet, and you have another 15 minutes to finish. Reloading the page keeps the sign-in, but not the name and the folders that you chose. Closing the form or signing out ends it.
 4. Choose the folders. The one with all mail, **All Mail** in English, is checked. It has everything except Spam and Trash, so it's usually the only one you need. If the form says that Gmail doesn't show it, [turn it on first](#all-mail-is-missing). A message in two folders that you choose is still stored only once.
@@ -72,7 +72,9 @@ A source that reaches this shows **Daily limit reached** and when it goes on, ab
 - **New mail waits until then,** because MailArkiv starts with the oldest message. Ask the owner to delete nothing before the source shows **Waiting**. MailArkiv never gets a message that is deleted earlier.
 - **Other mail programs count too.** If the owner sets up a phone or a computer over IMAP on the same day, press **Pause** meanwhile.
 
-The limit also holds for a mailbox that you added with an app password and the server `imap.gmail.com`.
+The limit also holds for a mailbox that you added with an app password, at `imap.gmail.com` or `imap.googlemail.com`. Both names lead to the same mailbox, so releases after 2026.12.10 refuse to add it under the second one. If you already have it under both, both sources stay and share the limit.
+
+Releases up to 2026.12.10 have no limit. A mailbox that you added with one of them keeps to it from the first sync after the upgrade, so the rest of a large first sync can then take days. What it downloaded before the upgrade doesn't count. If that was more than 500 MB on the same day, press **Pause**, and press **Resume** a day later.
 
 ## What MailArkiv may do in the mailbox
 
@@ -98,7 +100,7 @@ The **Server's reply** on the source's page says why Google refused:
 
 ## Change the client
 
-Press **Change Google client** under the list in **Sources**. It's there as soon as you have a Google mailbox. Before that, open **Sources → Add a Google mailbox** and press **Change client**.
+Press **Change Google client** under the list in **Sources**. It's there as soon as you have a Google mailbox. Before that, open the form for [a new Google mailbox](#add-a-mailbox) and press **Change client**.
 
 - **A new secret for the same client:** at Google, open the client and press **Add secret**. Enter the new secret in MailArkiv, which doesn't check it. Press **Sync now** on a Google mailbox's page. When that sync has worked, disable the old secret at Google. The mailboxes go on without a new sign-in.
 - **Another client ID:** every Google mailbox needs attention from its next sync on, until its owner has [connected it again](#connect-a-mailbox-again). MailArkiv says how many mailboxes that is, and saves the client only after you press **Change client**.
